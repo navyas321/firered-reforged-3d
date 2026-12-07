@@ -3399,6 +3399,15 @@ fn spawn_scenery(
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
+            if let Some(rail) = rooms.rails.get(&map.source) {
+                for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
+                    let handle = if place.cap { rail.cap.as_ref() } else { Some(&rail.bar) };
+                    if let Some(handle) = handle {
+                        c.spawn((geo(), SceneRoot(handle.clone()), Transform::from_translation(Vec3::new(place.x, 0., place.z) + origin()).with_rotation(Quat::from_rotation_y(place.turn))));
+                    }
+                }
+            }
         } else {
             timed!(sp.terrain, match built {
                 Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
@@ -4445,6 +4454,13 @@ pub(super) fn animate(
     // again the frame after (nothing is kept).
     if let Some(look) = exhibit.closeup.or(exhibit.framed) {
         *camera.0 = Transform::from_translation(look.eye).looking_at(look.target, Vec3::Y);
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
+        return;
+    }
+    // S10: while the S.S. ANNE leaves, the eye stands on the gangway north of the player and looks south over him at the hull.
+    if let Some(ship) = super::ss_anne_screen::camera_ship(&scenery, &field, &s.game.map) {
+        let (eye, target) = firered_native_prototype::ss_anne_scene::departure_framing((s.displayed.x, s.displayed.z), ship);
+        *camera.0 = Transform::from_xyz(eye.0, eye.1, eye.2).looking_at(Vec3::new(target.0, target.1, target.2), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: super::exhibit::FOV, near: 0.05, ..default() });
         return;
     }

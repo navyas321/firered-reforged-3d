@@ -153,3 +153,11 @@ pub(super) fn update(
         }
     }
 }
+
+/// S10: the hull's middle (x, z) while the departure runs, for the camera (`presentation::camera`); None when no ship stands at the berth or
+/// the departure is not running.
+pub(super) fn camera_ship(scenery: &models::Scenery, field: &Field, map: &str) -> Option<(f32, f32)> {
+    let d = &field.departure;
+    let b = scenery.berths.get(HARBOUR)?;
+    (map == HARBOUR && d.active()).then(|| (b.at[0] + d.boat_offset() as f32 / TILE as f32 * (b.length / LENGTH), b.at[1] + b.depth / 2.))
+}

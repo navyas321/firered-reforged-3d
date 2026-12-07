@@ -2540,3 +2540,57 @@ mod tests {
         assert!(fixed.is_empty(), "these warps now show a door: take them out of the known list: {fixed:#?}");
     }
 }
+
+/// One piece of the deck's handrail (D-587): where it stands (cell units from the map's origin), its turn about Y (radians), and whether
+/// it is an end post.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailPlace {
+    pub x: f32,
+    pub z: f32,
+    pub turn: f32,
+    pub cap: bool,
+}
+
+/// The pieces of a handrail hung on `edges` ((x, z, side) of a walkable cell: 0 north, 1 east, 2 south, 3 west): one bar for each edge,
+/// turned so its outside faces away from the cell, and, when `caps`, an end post at each end of a run (where the next cell along the same
+/// side has no edge).
+pub fn rail_places(edges: &[(i32, i32, u8)], caps: bool) -> Vec<RailPlace> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    const SIDE: [((f32, f32), f32); 4] = [((0., -1.), 0.), ((1., 0.), -FRAC_PI_2), ((0., 1.), PI), ((-1., 0.), FRAC_PI_2)];
+    let mut out = Vec::new();
+    for &(x, z, side) in edges {
+        let ((dx, dz), turn) = SIDE[usize::from(side) % 4];
+        let (cx, cz) = (x as f32 + dx * 0.5, z as f32 + dz * 0.5);
+        out.push(RailPlace { x: cx, z: cz, turn, cap: false });
+        if caps {
+            // Along the edge: east-west for a north or south side, north-south for an east or west one.
+            let (tx, tz) = if dx == 0. { (1, 0) } else { (0, 1) };
+            for sign in [-1, 1] {
+                if !edges.contains(&(x + tx * sign, z + tz * sign, side)) {
+                    out.push(RailPlace { x: cx + tx as f32 * sign as f32 * 0.5, z: cz + tz as f32 * sign as f32 * 0.5, turn, cap: true });
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+
+    /// A run of three edges on the north side is three bars and two end posts; a lone edge on the east side is one bar turned a quarter, with
+    /// a post at each end; with no cap piece there are bars only.
+    #[test]
+    fn a_handrail_run_has_a_bar_per_edge_and_a_post_at_each_end() {
+        let run = rail_places(&[(4, 2, 0), (5, 2, 0), (6, 2, 0)], true);
+        assert_eq!(run.iter().filter(|p| !p.cap).count(), 3);
+        let posts: Vec<_> = run.iter().filter(|p| p.cap).map(|p| p.x).collect();
+        assert_eq!(posts.len(), 2);
+        assert!(posts.contains(&3.5) && posts.contains(&6.5), "{posts:?}");
+        let one = rail_places(&[(3, 3, 1)], true);
+        assert_eq!(one.len(), 3);
+        assert!((one[0].x - 3.5).abs() < 1e-6 && (one[0].turn + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(rail_places(&[(3, 3, 1)], false).len(), 1);
+    }
+}

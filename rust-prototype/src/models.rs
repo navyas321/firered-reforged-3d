@@ -825,6 +825,16 @@ pub(super) struct RoomArt {
     /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
     /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
+    /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
+    pub rails: HashMap<String, DeckRail>,
+}
+/// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
+/// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
+/// 2 south, 3 west of the walkable cell (x, z).
+pub(super) struct DeckRail {
+    pub bar: Handle<Scene>,
+    pub cap: Option<Handle<Scene>>,
+    pub edges: Vec<(i32, i32, u8)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
@@ -969,6 +979,11 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 }
             }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
+                let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
+                let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
+                out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
             continue;
         }
         let mut surface = |key: &str| {

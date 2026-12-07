@@ -30,6 +30,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1639,7 +1640,7 @@ def glb_box(path):
     return lo, hi
 
 
-def scene_room(romfs, room, fr, dest, work, log=print):
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -1667,11 +1668,75 @@ def scene_room(romfs, room, fr, dest, work, log=print):
     turn = t if turn is None else turn
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
     log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
-    return {
+    entry = {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
                   "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
     }
+    if ground:
+        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
+    return entry
+
+
+def handrail_meshes(glb_path):
+    """D-587: the mesh indices of the scene's handrail nodes (a node named `*handrail*` and everything under it)."""
+    data = open(glb_path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    nodes = j["nodes"]
+    out = []
+
+    def walk(i, under):
+        node = nodes[i]
+        under = under or "handrail" in node.get("name", "").lower()
+        if under and "mesh" in node:
+            out.append(node["mesh"])
+        for c in node.get("children", []):
+            walk(c, under)
+    roots = {c for nd in nodes for c in nd.get("children", [])}
+    for i in range(len(nodes)):
+        if i not in roots:
+            walk(i, False)
+    return sorted(set(out))
+
+
+def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
+    """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
+    `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
+    that FireRed blocks (not a piece of the plan's) with Let's Go's deck floor under it, or no cell at all. Returns the manifest keys to add
+    (`rail`, `rail_cap`, `rail_edges`), none when the model has no straight run."""
+    meshes = handrail_meshes(dst)
+    box = room_cover.rail_box(dst, meshes, 1.0 / UNIT) if meshes else None
+    if not box:
+        log(f"rooms: {map_name}: the deck's handrail has no straight run: no rail on the inner edge")
+        return {}
+    base = os.path.join(dest, map_name)
+    bar, cap = base + "_rail.glb", base + "_rail_cap.glb"
+    floor = floor_y / UNIT
+    size = room_cover.straight_run(dst, bar, meshes=meshes, box=box, scale=1.0 / UNIT, floor_at=floor)
+    post = room_cover.straight_run(dst, cap, meshes=meshes, box=(box[0] + 0.4, box[0] + 0.6, box[2], box[3]), scale=1.0 / UNIT, floor_at=floor)
+    if not size:
+        log(f"rooms: {map_name}: the deck's handrail cut came out empty: no rail")
+        return {}
+    walk = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "."}
+    w = len(fr["tiles"][0])
+    h = len(fr["tiles"])
+    pieces = {(c[0], c[1]) for pc in (plan or []) for c in pc.get("cells", [])}
+    ax, az = round(at[0]), round(at[2])
+    floor_cells = {(x + ax, z + az) for x, z in scene_fit.turned(ground, turn)}
+    edges = []
+    for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
+        for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+            nb = (x + dx, z + dz)
+            if nb in walk or nb in pieces or nb not in floor_cells:
+                continue
+            edges.append([x, z, side])
+    out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
+           "rail_edges": edges}
+    if post:
+        out["rail_cap"] = {"path": "letsgo/rooms/" + os.path.basename(cap), "size": post}
+    log(f"rooms: {map_name}: handrail run {size} from box {[round(b, 2) for b in box]}, hung on {len(edges)} edges of the deck's inner side")
+    return out
 
 
 class RoomRun:
@@ -1740,7 +1805,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log)
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name))
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
