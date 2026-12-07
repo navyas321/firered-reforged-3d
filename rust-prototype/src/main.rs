@@ -287,7 +287,7 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
 /// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
-const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
+pub(crate) const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -604,6 +604,7 @@ fn main() {
     } else {
         PathBuf::from("data/world.json")
     };
+    let data_from = std::time::Instant::now();
     let world = match World::load(&path) {
         Ok(w) => w,
         Err(e) => {
@@ -611,6 +612,8 @@ fn main() {
             std::process::exit(1)
         }
     };
+    let world_ms = data_from.elapsed().as_millis();
+    let battle_from = std::time::Instant::now();
     // E-1d (D-370): every battle is the battle engine's, on FireRed's own scripts (battle_all.json beside
     // world.json). Without it there is no battle, so the game stops here as for the world's data.
     match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
@@ -620,6 +623,8 @@ fn main() {
             std::process::exit(1)
         }
     }
+    let battle_ms = battle_from.elapsed().as_millis();
+    let intro_from = std::time::Instant::now();
     // S-3: Oak's welcome, FireRed's texts and names (intro.json beside world.json); a Story game cannot start without it.
     let intro = match firered_native_prototype::intro::Intro::load(&path.with_file_name("intro.json")) {
         Ok(i) => i,
@@ -628,6 +633,8 @@ fn main() {
             std::process::exit(1)
         }
     };
+    let intro_ms = intro_from.elapsed().as_millis();
+    let shops_from = std::time::Instant::now();
     // S-6: the marts and the shop's words (shops.json beside world.json); a clerk's `pokemart` cannot open without it.
     let shops = match firered_native_prototype::shops::Shops::load(&path.with_file_name("shops.json")) {
         Ok(s) => s,
@@ -636,6 +643,11 @@ fn main() {
             std::process::exit(1)
         }
     };
+    title_gate::note(format!(
+        "data {} ms (world {world_ms}, battle {battle_ms}, intro {intro_ms}, shops {})",
+        data_from.elapsed().as_millis(),
+        shops_from.elapsed().as_millis()
+    ));
     // 0.18.0 (the play test): `--make-state <route file>#<leg> --out <path>` makes a state a leg starts from, and ends, before any window.
     if let Some(code) = state_maker::run(&args, &world, &intro) {
         std::process::exit(code);
@@ -1340,7 +1352,7 @@ fn main() {
         .add_plugins(gpu_watch::PipelineLog)
         .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
-        .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
+        .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
