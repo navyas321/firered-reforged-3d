@@ -113,6 +113,8 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=follower`): a Story game with a PIDGEY that follows him, on Route 1.
+    SetupFollower,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
     SetHour(f32),
     /// Hold a key for this many frames (a direction to fly).
@@ -174,6 +176,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
+            return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
@@ -373,6 +378,21 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
+/// 0.18.0 (play test C01, `FR3D_RIDE_SMOKE=follower`): a PIDGEY follows him; walked on Route 1 (it is drawn just behind him), across the
+/// border from Pallet Town, through a door, down a ledge, and into and out of a wild battle (put away, then back). Pictures ride-follower-*.png.
+fn follower_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
+    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
+        Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(80), Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+        Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
+    v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
+    v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
+        Step::EndBattle, Step::Wait(80), Step::Check("follower: back after the battle"), Step::Shot("ride-follower-06-after")]);
+    v
+}
+
 /// 0.18.0 (play test C03, `FR3D_RIDE_SMOKE=clock`): the clock stepped through its four parts (03:00 night, 06:00 dawn, 12:30 day, 19:00 dusk) on
 /// Route 1, each pictured (ride-clock-*.png) and checked (the light is the hour's, the game's clock stands at it), then the same four hours in the
 /// player's house, where the hour is ignored (the room's own light). The hour is held as the hidden `--hour` switch holds it (TD-16).
@@ -485,7 +505,7 @@ pub(super) fn drive(
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
-    (mut pin, day_look, indoors): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>),
+    (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -919,6 +939,35 @@ pub(super) fn drive(
             let hm = data.ids["ITEM_HM02"];
             let _ = state.bag.add(data, &mut state.events, hm, 1);
             s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SetupFollower => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            member(&mut session, "SPECIES_PIDGEY");
+            let persistence::Session { state, .. } = &mut *session;
+            let slot = state.party.len() - 1;
+            let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
+            s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("follower: ") => {
+            // Where it is drawn against where he is drawn (cells), and why not when it is not.
+            let him = [s.displayed.x, s.displayed.z];
+            let gap = follow.drawn.map(|d| ((d.at[0] - him[0]).powi(2) + (d.at[1] - him[1]).powi(2)).sqrt());
+            let near = gap.is_some_and(|g| (0.3..3.5).contains(&g));
+            let same_map = follow.trail.map() == s.game.map;
+            let (ok, detail) = match name {
+                "follower: drawn just behind him" => (near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                "follower: kept up across the map border" => (near && same_map, format!("gap {gap:?} trail map {} his map {} hidden {:?}", follow.trail.map(), s.game.map, follow.hidden)),
+                "follower: through a door" => (near && same_map, format!("gap {gap:?} trail map {} his map {} hidden {:?}", follow.trail.map(), s.game.map, follow.hidden)),
+                "follower: over a ledge" => (near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                "follower: put away in a battle" => (battle.active && follow.drawn.is_none(), format!("battle {} drawn {:?} hidden {:?}", battle.active, follow.drawn.is_some(), follow.hidden)),
+                "follower: back after the battle" => (!battle.active && near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
             sm.next();
         }
         Step::SetHour(h) => {
