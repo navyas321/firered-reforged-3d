@@ -134,6 +134,7 @@ mod world_shots;
 mod world_fill;
 mod portraits;
 mod start_menu;
+mod screens_up;
 mod style_sheet;
 mod ui_icons;
 mod ui_parts;
@@ -1396,6 +1397,9 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
+        .init_resource::<screens_up::ScreensUp>()
+        .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
+        .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
@@ -1474,6 +1478,7 @@ fn main() {
             let battle = match at(8).as_deref() {
                 Some("battle-trainer") => Some(script_stills::BattleKind::Trainer(at(9).and_then(|v| v.parse().ok()).unwrap_or(116))),
                 Some("battle-wild") => Some(script_stills::BattleKind::Wild),
+                Some("battle-roam") => Some(script_stills::BattleKind::WildRoam),
                 _ => None,
             };
             script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), battle, base.join("roam-smoke-result.json"))
@@ -1606,6 +1611,7 @@ fn main() {
                 firered_native_prototype::crash_log::set_map(&last);
             }
         })
+        .add_systems(Update, (models::eye_scan, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
         .init_resource::<follow_field::DayCareScene>()
         .init_resource::<field_fx_draw::FxState>()
@@ -2214,10 +2220,10 @@ fn advance(
     replay: Res<smoke::Replay>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
-    team: Res<team_screen::Team>,
+    up: Res<screens_up::ScreensUp>,
 ) {
     s.ticks = 0;
-    if p.menu || battle.active || team.open {
+    if up.0 || battle.active {
         return;
     }
     let free_mode = p.free_move && p.third_person;

@@ -1275,7 +1275,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             }
             Shot { eye, look, fov: default_fov }
         }
-        View::Main | View::Side(_) | View::Ball => {
+        View::Main | View::Side(_) | View::Ball | View::Front(_) => {
             let subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
             let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
             let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
@@ -1711,6 +1711,12 @@ pub(super) fn camera(
             eye = eye.lerp(big.1, k);
             look = look.lerp(big.2, k);
         }
+    }
+    if let Some(super::battle_director::View::Front(b)) = director.player.view {
+        let b = b.min(layout.count() - 1);
+        (eye, look) = front_view(layout.battler(b), layout.battler(b ^ 1), heights[b]);
+        // (The Pokemon is framed high, above the command bar.)
+        look.y -= 0.4 * heights[b].max(0.2);
     }
     // A short shake when a hit is shown (the old idle sway is gone: the arc is the idle motion, BC-6).
     let since = time.elapsed_secs() - state.shake;
