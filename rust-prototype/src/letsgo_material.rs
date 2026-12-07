@@ -983,7 +983,7 @@ mod outside_tests {
     #[test]
     fn no_battle_under_the_ground_shows_sky() {
         use super::*;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut under = 0;
         for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
             under += 1;
@@ -1202,7 +1202,7 @@ mod tests {
     fn a_piece_between_the_camera_and_red_is_on_the_line_the_shader_reads() {
         use super::*;
         use bevy::camera::primitives::Aabb;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let mut prefs = crate::Preferences::load(Default::default());
         prefs.letsgo_scenery = true;

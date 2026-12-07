@@ -151,7 +151,7 @@ impl Sets {
 
     /// The sets as the importer made them (data/trainer_tower.json).
     pub fn source() -> Self {
-        serde_json::from_str(&crate::made(include_str!("../data/trainer_tower.json"))).expect("Original Trainer Tower sets")
+        serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/trainer_tower.json")))).expect("Original Trainer Tower sets")
     }
     /// Floor `floor` (0 for the first floor, 0 to 7) of mode `mode` (0 to 3).
     pub fn floor(&self, mode: u8, floor: u8) -> Option<&Floor> {

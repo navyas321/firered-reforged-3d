@@ -726,7 +726,7 @@ mod tests {
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
     #[test]
     fn every_ledge_cell_has_its_lip_on_its_drop_side() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let (mut lips, mut ledges, mut side, mut ridges) = (0, 0, 0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor) {
             let mut covered = std::collections::HashSet::new();
@@ -766,7 +766,7 @@ mod tests {
     /// by a kit piece placed from FireRed's cells or by a filler, and no filler stands on a cell one can walk on.
     #[test]
     fn every_blocked_cell_of_every_kit_map_shows_something() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut filled = 0;
         for m in world.maps.iter().filter(|m| !m.indoor) {
             let f = fillers(m, &|_, _| 0., true, &[], true, 3);
@@ -787,7 +787,7 @@ mod tests {
     /// and a blocked tile one only arrives on is never spanned while its doorway has a tile one enters by.
     #[test]
     fn every_way_into_a_building_has_its_door_on_its_entry_tile() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let indoor = |id: &str| world.map(id).indoor;
         let (mut rows, mut warps, mut grouped) = (0, 0, Vec::new());
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -828,7 +828,7 @@ mod tests {
     #[test]
     fn walking_into_every_door_enters_its_building() {
         use firered_native_prototype::{Game, Input};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let indoor = |id: &str| world.map(id).indoor;
         let (mut walked, mut bad) = (0, Vec::new());
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn every_door_has_a_building_behind_its_face_and_nothing_walkable_behind_it() {
         use firered_native_prototype::{doors, Game, Input};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let indoor = |id: &str| world.map(id).indoor;
         let (mut bad, mut doors_seen, mut cells_walked, mut lanes) = (Vec::new(), 0, 0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -918,7 +918,7 @@ mod tests {
     /// the building is its block of rows 13 to 18 behind it (no tree of the rows below), and the doorway's outer cells warp.
     #[test]
     fn route_2_north_gate_is_a_doorway_four_wide_in_a_building() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let m = world.map("route2");
         let into = |x| m.warps.iter().find(|w| w.at == Cell(x, 13)).map(|w| w.map.as_str());
         for x in 4..=7 {
@@ -957,7 +957,7 @@ mod tests {
     /// WR-16 over every outdoor map: no open entry tile has a side face with nothing beside it and no wall.
     #[test]
     fn every_open_entry_tile_is_a_porch() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let indoor = |id: &str| world.map(id).indoor;
         let (mut open, mut walls) = (0, 0);
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -1000,7 +1000,7 @@ mod tests {
     /// 0x2aa, 0x2ab, 0x2b2 and 0x2ba no others are.
     #[test]
     fn the_imported_trees_are_the_ones_the_tile_data_draws() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let want: [(&str, &[u16]); 4] = [
             ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
             // 0x2b9, 0x2bb (and 0x2d0 below, 0xb5 in the general tileset): a tree's right half with its top-right
@@ -1163,7 +1163,7 @@ mod tests {
     #[test]
     fn every_border_shows_the_same_people_from_either_side() {
         use crate::presentation::{in_view, neighbourhood};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let data = firered_native_prototype::actors::Data::source();
         let mut pairs: Vec<(String, String)> = Vec::new();
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -1223,7 +1223,7 @@ mod tests {
     fn every_border_shows_the_same_from_either_side() {
         use crate::presentation::{in_view, neighbourhood};
         use std::collections::BTreeSet;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         const KINDS: usize = 3;
         // A height per map that tells the maps apart (the real ones come from the import; only whose it is matters).
         let height = |id: &str| id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 1000;

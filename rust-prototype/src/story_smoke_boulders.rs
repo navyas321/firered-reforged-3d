@@ -116,7 +116,7 @@ mod tests {
     fn a_boulder_of_the_seafoam_islands_1f_goes_into_a_hole() {
         // The imported world as it is, with every boulder: `World::load` leaves out an object FireRed hides behind a flag (free play), and the smoke
         // plays the story's own people, whose boulders the 1F shows until they are sunk.
-        let world: World = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
         let m = world.map("seafoam_islands_1f");
         let start = m.warps.iter().find(|w| w.map == "route20").map(|w| w.at).expect("the way in from Route 20");
         let presses = plan(&world, "seafoam_islands_1f", start).expect("a way to drop a boulder through a hole");

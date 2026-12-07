@@ -255,7 +255,7 @@ pub(super) fn press(
         .and_then(|state| std::fs::write(dir.join(FILES[2]), state).map_err(|e| e.to_string()));
     match written {
         Ok(()) => {
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(FILES[0])));
+            crate::flat_check::shoot(&mut c, dir.join(FILES[0]));
             prune(&saves.join("reports"));
             // The small screen asks what kind of problem it is (RP-7); the game waits behind it.
             *screen = ReportScreen { open: true, just_changed: true, dir, stamp, map: place_name, ..default() };

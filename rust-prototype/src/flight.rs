@@ -486,7 +486,7 @@ mod tests {
     use crate::{Game, Input};
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     fn pass(w: &World, fly: bool, surf: bool, badges: &[u8], stood: &[&str]) -> Pass {
         let mut p = Pass { modern: true, fly, surf, ..Pass::default() };

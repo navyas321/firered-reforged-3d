@@ -335,7 +335,7 @@ pub(super) fn capture(
     let Some(dir) = ws.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let file = format!("{}-{:02}.png", kind.name(), ws.taken);
-    c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+    crate::flat_check::shoot(&mut c, dir.join(&file));
     let n = ws.taken;
     ws.pictures.push(serde_json::json!({
         "kind": kind.name(), "file": file, "n": n, "t": now, "model": key, "clip": motion,

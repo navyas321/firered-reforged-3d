@@ -679,6 +679,13 @@ fn side(name: &str) -> Option<Cell> {
     }
 }
 
+/// The one rule for every list the smoke is told a row of (Act::Floor, Act::Ferry): the key that takes the cursor a step toward the row
+/// named (case aside), A on it; None when no row has that name (the list is some other question, answered by the default below).
+fn key_to_row(rows: &[&str], cursor: usize, want: &str) -> Option<KeyCode> {
+    let row = rows.iter().position(|r| r.trim().eq_ignore_ascii_case(want.trim()))?;
+    Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
     let script = who.label();
@@ -804,7 +811,7 @@ pub(super) fn drive(
         if sm.moment_wait[i] == MOMENT_FRAMES[i] {
             sm.moment_taken[i] = true;
             let shot = format!("{}.png", MOMENTS[i]);
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+            crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
             sm.note(format!("MOMENT {} (frame {})", MOMENTS[i], sm.frames));
             sm.shots.push(shot);
         }
@@ -966,7 +973,7 @@ pub(super) fn drive(
         sm.tm_frames += 1;
         if sm.tm_frames >= 10 {
             sm.tm_shot = true;
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-town-map.png")));
+            crate::flat_check::shoot(&mut c, path.with_file_name("story-town-map.png"));
             sm.shots.push("story-town-map.png".into());
             sm.note("the TOWN MAP is open (story-town-map.png)".into());
         }
@@ -980,7 +987,7 @@ pub(super) fn drive(
                 // The picture of the way he moves, taken in the middle of the sprint.
                 if sm.sprint.len() == SPRINT_STEPS / 2 {
                     let shot = format!("story-sprint-{:02}.png", sm.beat + 1);
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+                    crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
                     sm.shots.push(shot);
                 }
             }
@@ -997,7 +1004,7 @@ pub(super) fn drive(
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
         let shot = format!("story-{:02}.png", sm.beat + 1);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+        crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.shots.push(shot);
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
         // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
@@ -1052,7 +1059,7 @@ pub(super) fn drive(
         sm.note(format!("STOPPED at {}: {why}", beat.name));
         let held_by = if field.script_label.is_empty() { act.clone() } else { field.script_label.clone() };
         sm.raise("beat-timeout", format!("beat-timeout|{}|{held_by}", s.game.map), format!("{}: {why}", beat.name), true);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
+        crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
         sm.shots.push("story-stopped.png".into());
         sm.finish_at = Some(sm.frames + 30);
         return;
@@ -1104,9 +1111,9 @@ pub(super) fn drive(
         if sm.frames % 20 == 0 {
             // A list the beat names a row of (the lift's floors): the cursor goes to that row, and A.
             if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
-                if let Some(row) = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(want)) {
-                    let cur = list.cursor();
-                    keys.press(if cur < row { KeyCode::ArrowDown } else if cur > row { KeyCode::ArrowUp } else { KeyCode::Space });
+                let rows: Vec<&str> = list.rows.iter().map(|r| r.left.as_str()).collect();
+                if let Some(k) = key_to_row(&rows, list.cursor(), want) {
+                    keys.press(k);
                     return;
                 }
             }
@@ -1821,6 +1828,30 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// The rule that answers a named row of a list: from every cursor row of the Rocket Hideout's list (B1F, B2F, B4F, Exit) the keys reach
+    /// each row in at most three steps and then A; a name no row has is left to the default.
+    #[test]
+    fn a_named_row_is_walked_to_and_answered() {
+        let rows = ["B1F", "B2F", "B4F", "Exit"];
+        for want in rows {
+            for start in 0..rows.len() {
+                let (mut cursor, mut steps) = (start, 0);
+                loop {
+                    match key_to_row(&rows, cursor, &want.to_lowercase()).unwrap() {
+                        KeyCode::ArrowDown => cursor += 1,
+                        KeyCode::ArrowUp => cursor -= 1,
+                        KeyCode::Space => break,
+                        k => panic!("{k:?}"),
+                    }
+                    steps += 1;
+                    assert!(steps <= 3, "{want} from {start}");
+                }
+                assert_eq!(rows[cursor], want);
+            }
+        }
+        assert_eq!(key_to_row(&rows, 0, "B3F"), None);
+    }
+
     use super::*;
 
     /// G-2 through the real path: the rule reads the game's own trainer data and its own map data, with no number per beat. FireRed's
@@ -1829,7 +1860,7 @@ mod tests {
     /// way does not pass does not count).
     #[test]
     fn the_training_rule_reads_the_game_s_own_trainers_and_ways() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let field = field_screen::Field::new(0);

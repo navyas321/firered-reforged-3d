@@ -272,7 +272,7 @@ pub const VM_SPECIALS: [&str; 71] = [
 ];
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(&crate::made(include_str!("../data/field.json"))).expect("Original field script archive");
+        let mut data: Self = serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/field.json")))).expect("Original field script archive");
         for row in crate::own_words::table() {
             let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
             data.own.insert(at, row.line);
@@ -3003,7 +3003,7 @@ mod tests {
         assert!(route1.hidden.is_empty() && !route1.objects.iter().any(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL"));
         assert_eq!(core.text.std_strings.len(), 29);
         assert_eq!((core.text.std_strings[12].as_str(), core.text.std_strings[26].as_str()), ("POK\u{e9} BALLS", "POK\u{e9} BALLS POCKET"));
-        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let forest = &actor_data.maps["viridian_forest"];
         let mut state = State::new(&core, 42, 1234);
         let start = ["ITEM_POKE_BALL", "ITEM_ANTIDOTE", "ITEM_POTION"].map(|i| held(&core, &state, i));
@@ -3039,7 +3039,7 @@ mod tests {
     #[test]
     fn a_hidden_item_is_found_by_pressing_a_on_its_cell() {
         let (core, actor_data) = (CoreData::source(), crate::actors::Data::source());
-        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let mut state = State::new(&core, 42, 1234);
         let mut actors = crate::actors::Actors::default();
         actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();

@@ -157,7 +157,7 @@ pub(super) fn replay(
     }
     if r.frames > if r.free_mode { 8000 } else { 30_000 } {
         let shot = r.report.with_file_name(format!("smoke-{}-timeout.png", r.mode));
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(shot));
+        crate::flat_check::shoot(&mut c, shot);
         crate::smoke_report::write(&r.report,serde_json::json!({"passed":false,"reason":"timeout","goal":r.goal,"map":s.game.map,"position":s.free.position,"next":r.path.front().map(|v|format!("{} {:?}",v.map,v.to))}).to_string()).unwrap();
         r.closing = Some(30);
         return;
@@ -257,7 +257,7 @@ pub(super) fn replay(
             if s.game.busy() && !r.script_shot {
                 r.script_shot = true;
                 let shot = r.report.with_file_name(format!("smoke-{}-script-line.png", r.mode));
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(shot));
+                crate::flat_check::shoot(&mut c, shot);
             }
             if r.pending && s.game.dialogue.is_none() {
                 r.pending = false;

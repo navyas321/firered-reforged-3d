@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn the_title_is_drawn_under_the_cover_and_input_and_music_wait_for_the_lift() {
         use super::super::{launcher::Launcher, ui_icons::Icons, ui_tokens::Fonts};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut app = App::new();
         let mut launcher = Launcher::default();
         launcher.open_on(std::env::temp_dir().join(format!("fr3d-title-gate-{}", std::process::id())), &world);
