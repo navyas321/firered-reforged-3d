@@ -2247,7 +2247,11 @@ mod tests {
         for id in STRETCH_6_7_MAPS {
             assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
         }
-        for id in ["saffron_center_2f", "cinnabar_center_2f", "route19_unused_house"] {
+        // (The Centers' upper floors are in now: maps batch 3.)
+        for id in ["saffron_center_2f", "cinnabar_center_2f"] {
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
+        }
+        for id in ["route19_unused_house"] {
             assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
         }
     }
@@ -2358,6 +2362,8 @@ mod tests {
                 &["current_stopped"]
             } else if floor {
                 &["doubles", "knockout"]
+            } else if m.id == "three_island_dunsparce_tunnel" {
+                &["dug_out"] // the tunnel the DUNSPARCE dug out (maps batch 3)
             } else {
                 &[]
             };
@@ -2435,7 +2441,7 @@ mod tests {
             assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
         }
         for id in ["one_island_center_2f", "two_island_center_2f", "three_island_center_2f", "three_island_dunsparce_tunnel"] {
-            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world (maps batch 3)");
         }
         // The harbours are the same room (LAYOUT_ISLAND_HARBOR), the houses the same layout, with their own people.
         assert_eq!(w.map("one_island_harbor").tiles, w.map("three_island_harbor").tiles);
@@ -2497,7 +2503,8 @@ mod tests {
         }
         assert!(w.map("three_isle_port").warps.iter().any(|x| x.map == "three_island_harbor" && x.source_index == 2));
         // The doorway's lane cells beside it warp too (doors.rs), and are not FireRed's own.
-        assert_eq!(w.map("three_isle_port").warps.iter().filter(|x| x.source_index != LANE).count(), 1);
+        // (Three Isle Port's two tunnel warps are in too, now that the Dunsparce Tunnel is: maps batch 3.)
+        assert_eq!(w.map("three_isle_port").warps.iter().filter(|x| x.source_index != LANE).count(), 3);
         // No map of the visit has a second layout.
         assert!(SEVII_1_3_MAPS.iter().all(|id| w.map(id).alt_layouts.is_empty()));
     }
@@ -2687,7 +2694,7 @@ mod tests {
             assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world");
         }
         for id in ["four_island_center_2f", "five_island_center_2f", "six_island_center_2f", "seven_island_center_2f"] {
-            assert!(!w.maps.iter().any(|m| m.id == id), "{id} is left out");
+            assert!(w.maps.iter().any(|m| m.id == id), "{id} is not in the world (maps batch 3)");
         }
         assert!(!w.maps.iter().any(|m| m.source == "SevenIsland_UnusedHouse"), "the unused house is left out");
         // The harbours are the same room (LAYOUT_ISLAND_HARBOR); the Trainer Tower's lobby leads to its first floor, its outside and its lift.
