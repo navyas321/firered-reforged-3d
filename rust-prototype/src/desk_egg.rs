@@ -18,6 +18,9 @@ const DESK_ROOM: &str = "PalletTown_ProfessorOaksLab";
 const EGG: Vec3 = Vec3::new(0.22, 0.30, 0.22);
 /// How far along the desk's width (from its middle, in the piece's own size) the egg stands: away from the PC at the right end.
 const EGG_SIDE: f32 = -0.25;
+/// A desk's top, in metres, for a room import that measured no surface (rooms.json without `rest`): the box round the office desk is as tall
+/// as the monitor that stood on it, not the board the egg lies on.
+const DESK_TOP: f32 = 0.75;
 
 /// Where the desk piece's middle is on the floor: between its two cells.
 pub(crate) fn desk_at() -> Vec3 {
@@ -56,7 +59,7 @@ pub(super) fn update(
     let shell = materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.93, 0.80), perceptual_roughness: 0.5, ..default() });
     let spot = materials.add(StandardMaterial { base_color: Color::srgb(0.45, 0.72, 0.42), perceptual_roughness: 0.5, ..default() });
     let sphere = meshes.add(Sphere::new(0.5).mesh().uv(24, 16));
-    let (middle, size) = egg_on(base, desk.size.x, desk.rest.unwrap_or(desk.size.y));
+    let (middle, size) = egg_on(base, desk.size.x, desk.rest.unwrap_or(DESK_TOP));
     let mut part = |material: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
         c.spawn((DeskPart, NotShadowCaster, Mesh3d(sphere.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(at).with_scale(size)));
     };
