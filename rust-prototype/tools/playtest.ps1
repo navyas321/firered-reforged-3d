@@ -1349,7 +1349,7 @@ function Invoke-Close {
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
@@ -1824,6 +1824,32 @@ function Invoke-OneCheck($Rr, $Build) {
         $okFs = ($over.Count -eq 0)
         return @{ verdict = $(if ($okFs) { "${cid}: reached (no played clip over $bound cm)" } else { "${cid}: BUG $($ids.Count) clip(s) over $bound cm: $($ids -join ', ')" }); record = ($ids -join ','); passed = $okFs; env_fault = $false }
     }
+    if ($kindOfRun -eq 'script-run') {
+        # A script of the repo's own (the check's `script`, with `script_args`) runs into this check's own folder (-Out): exit 0 and the
+        # `makes` file it writes last mean reached; exit 3 is no result; any other exit is one record. Used by C08 (named headless tests)
+        # and C11 (one real Setup run).
+        $script = Join-Path $Wt ("$(Pick $raw @('script') '')" -replace '/', '')
+        $makes = Join-Path $dir "$(Pick $raw @('makes') '')"
+        if (-not (Test-Path -LiteralPath $script)) { return @{ verdict = "${cid}: NOT A RESULT, the script $script is not in the tree"; record = ''; passed = $false; env_fault = $true } }
+        $extra = @(Pick $raw @('script_args') @())
+        $hold = Enter-PcLock -Slot heavy -Job "playtest $cid script"
+        $logFile = Join-Path $dir 'script.log'
+        try {
+            $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $null = & powershell.exe -NoProfile -File $script -Out $dir @extra *> $logFile
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $ea
+        } finally { Exit-PcLock $hold }
+        $text = if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Raw } else { '' }
+        if ($code -eq 3) { return @{ verdict = "${cid}: NOT A RESULT, $(Get-Oneline $text 200)"; record = ''; passed = $false; env_fault = $true } }
+        $okRun = ($code -eq 0 -and (Test-Path -LiteralPath $makes))
+        if ($okRun) { return @{ verdict = "${cid}: reached ($(Split-Path $script -Leaf) passed)"; record = ''; passed = $true; env_fault = $false } }
+        $f = New-CheckFault $cid $title $dir "$(Split-Path $script -Leaf) failed (exit $code): $(Get-Oneline $text 300)" $null @() 'script'
+        $f.signature = "check|$cid|script"
+        $f.log_tail = @($text -split "`n" | Select-Object -Last 40 | ForEach-Object { Get-Plain $_ })
+        $id = (Add-Fault $f $ctx).id
+        return @{ verdict = "${cid}: BUG $id"; record = "$id"; passed = $false; env_fault = $false }
+    }
     $mode = "$(Pick $raw @('mode') '')"
     $argList = @(Pick $raw @('arguments') @("--$mode"))
     $saved = @{}
@@ -1882,7 +1908,7 @@ function Invoke-Check {
             Say "${cid}: not written, it owes: $owed"
             continue
         }
-        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
         if (-not $isTest) { $build.exe = (Get-ExePath) }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
         $o = $null

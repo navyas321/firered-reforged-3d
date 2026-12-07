@@ -40,11 +40,14 @@ fn tree_gone(w: &Seen) -> bool {
 
 pub(super) const BEATS: &[Beat] = &[
     // Trained on Route 4: the rival stands on the way to Route 24. North over Cerulean's bridge (the rival waits at its foot, the Nugget Bridge's trainers and the Rocket on it), to Route 25.
+    // 0.18.2: the rival has a beat of his own, known from FireRed's own variable (CeruleanCity/scripts.inc 56: VAR_MAP_SCENE_CERULEAN_CITY_RIVAL is 1 once
+    // he is fought and gone), not from the bridge: the lead trains to his team's top, then the walk north to Route 24 meets him at the bridge's foot.
     Beat {
-        name: "North over the bridge to Route 25",
-        reached: |w| w.s.game.map == "route25",
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route25", None)],
+        name: "The rival at the Nugget Bridge's end",
+        reached: |w| w.session.state.events.var_get(0x4052) == Ok(1),
+        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route24", None)],
     },
+    Beat { name: "North over the bridge to Route 25", reached: |w| w.s.game.map == "route25", acts: &[Act::Go("route25", None)] },
     Beat { name: "BILL's sea cottage", reached: |w| w.s.game.map == "route25_sea_cottage", acts: &[Act::Go("route25_sea_cottage", None)] },
     // BILL the Pokémon asks for help (YES) and walks into the machine.
     Beat {

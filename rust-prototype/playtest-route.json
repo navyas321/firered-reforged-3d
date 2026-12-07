@@ -112,13 +112,16 @@
       "end": "Vermilion City",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
+        {"kind": "flag", "name": "FLAG_GOT_SS_TICKET", "number": "0x234"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1, "note": "the rival fought and gone at the Nugget Bridge's end (CeruleanCity/scripts.inc 56)"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_SS_TICKET", "quantity": 1},
           {"item": "ITEM_TM28", "quantity": 1}
@@ -418,7 +421,9 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C"},
-        {"kind": "flag", "name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"}
+        {"kind": "flag", "name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_TOWER_2F", "number": "0x405D", "value": 1, "note": "the rival fought on 2F (PokemonTower_2F/scripts.inc 43)"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_TOWER_6F", "number": "0x4059", "value": 1, "note": "the GHOST on 6F unveiled by the SILPH SCOPE and calmed (PokemonTower_6F/scripts.inc 27); without the scope it is never set: the player is pushed back"}
       ],
       "makes": {
         "flags": [
@@ -460,7 +465,10 @@
       "end": "KOGA's SOULBADGE and TM06",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_BADGE05_GET", "number": "0x824"}
+        {"kind": "flag", "name": "FLAG_BADGE05_GET", "number": "0x824"},
+        {"kind": "flag", "name": "FLAG_WOKE_UP_ROUTE_12_SNORLAX", "number": "0x253", "note": "Route 12's SNORLAX woken with the POKe FLUTE (Route12/scripts.inc 29)"},
+        {"kind": "flag", "name": "FLAG_HIDE_ROUTE_12_SNORLAX", "number": "0x054"},
+        {"kind": "flag", "name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080", "note": "Route 16's SNORLAX is gone too (FireRed keeps no WOKE_UP flag for it)"}
       ],
       "makes": {
         "flags": [
@@ -565,7 +573,8 @@
       "proofs": [
         {"kind": "flag", "name": "FLAG_GOT_LAPRAS_FROM_SILPH", "number": "0x246"},
         {"kind": "flag", "name": "FLAG_GOT_MASTER_BALL_FROM_SILPH", "number": "0x250"},
-        {"kind": "flag", "name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"}
+        {"kind": "flag", "name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_SILPH_CO_7F", "number": "0x405C", "value": 1, "note": "the rival fought on 7F and gone (SilphCo_7F/scripts.inc 57)"}
       ],
       "makes": {
         "flags": [
@@ -575,6 +584,7 @@
           {"name": "FLAG_HIDE_SAFFRON_CIVILIANS", "number": "0x03F", "state": "clear"}
         ],
         "vars": [
+          {"name": "VAR_MAP_SCENE_SILPH_CO_7F", "number": "0x405C", "value": 1},
           {"name": "VAR_MAP_SCENE_SILPH_CO_11F", "number": "0x4060", "value": 1}
         ],
         "items": [
@@ -1309,16 +1319,34 @@
       "id": "C07",
       "title": "Mega Evolution part 2: the Mega scene, the item names",
       "item": "Mega Evolution (PC-OWES 6; #461)",
-      "written": false,
-      "owed": "no battle-flow case with a KEY STONE yet: add the case, the scene pictured"
+      "written": true,
+      "mode": "battle-flow-smoke",
+      "arguments": [
+        "--battle-flow-smoke",
+        "--battle-flow-cases",
+        "mega"
+      ],
+      "env": {},
+      "covers": "the battle-flow mega case: a BEEDRILL holding its stone, the KEY STONE in the bag, the MEGA EVOLUTION button on offer (pictured), M, the move, the scene's line and the Mega form's box (pictured), the win",
+      "owed": "the item names in the bag and the shop (a bag and shop sheet)"
     },
     {
       "id": "C08",
       "title": "The roaming legendary after CELIO's machine: met, fled from, met again",
       "item": "The roaming legendary (design step 11)",
-      "written": false,
+      "written": true,
       "start": "P08",
-      "owed": "needs a seeded roamer smoke from P08's end state"
+      "kind_of_run": "script-run",
+      "script": "rust-prototype/tools/run-named-tests.ps1",
+      "script_args": [
+        "-Tests",
+        "roamer::tests::a_roamer_is_met_fled_from_and_met_again_with_its_hp_and_status_and_its_area",
+        "roamer::tests::init_roamer_by_the_script_then_one_after_the_other",
+        "pokedex_screen::tests::the_roamers_area_is_the_map_sections_name"
+      ],
+      "makes": "named-tests.ok",
+      "covers": "headless, from InitRoamer's own script: the roamer is met, hurt and poisoned, fled from, keeps its HP and status, is met again as the same Pokemon, and its area shows on the Pokedex (the roamer's rule tests, no window)",
+      "owed": "a windowed picture of the roamer in the grass and of the Pokedex area page"
     },
     {
       "id": "C09",
@@ -1345,8 +1373,13 @@
       "id": "C11",
       "title": "One real Setup run on this PC's own game files, then the O4 strip",
       "item": "Let's Go effects recipe, Brilliant Diamond models, new songs, sound and battle-art imports",
-      "written": false,
-      "owed": "a Setup-run tool into a run's own folder"
+      "written": true,
+      "kind_of_run": "script-run",
+      "script": "rust-prototype/tools/real-setup-run.ps1",
+      "script_args": [],
+      "makes": "setup-run.ok",
+      "covers": "installer/test-setup.ps1 run once on this PC's own FireRed ROM (and Let's Go files when FR3D_LETSGO names them) with Setup's TEMP and install inside the run's own folder; the Setup exe is named by FR3D_SETUP_EXE",
+      "owed": "the O4 strip after the run"
     },
     {
       "id": "C12",

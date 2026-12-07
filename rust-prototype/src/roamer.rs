@@ -537,6 +537,33 @@ mod tests {
         }
     }
 
+    /// C08 as one chain (the playtest's check): a roamer is met, hurt and poisoned, the player runs from it, and it keeps its HP and status
+    /// while it moves to another set; met again it is the same Pokemon with the same HP and status; and its area shows for the kind that
+    /// roams (RM-5 to RM-8). Then a catch retires it and its area is gone.
+    #[test]
+    fn a_roamer_is_met_fled_from_and_met_again_with_its_hp_and_status_and_its_area() {
+        let core = Data::source();
+        let mut rng = Rng { state: 11, calls: 0 };
+        let mut roamers = roamer_at("route5");
+        assert_eq!(roamers.area_of("RAIKOU"), Some("route5"));
+        // Met: the Pokemon of the battle is the record's (its HP, no status yet), then hurt and poisoned in the fight.
+        let met = roamers.battle_mon(&core, 1234).unwrap();
+        assert_eq!((met.level, met.hp, met.status), (LEVEL, 120.min(met.stats[0]), 0));
+        let (hurt, poisoned) = (40u16.min(met.hp), 0x8u32);
+        // Fled from (the player ran: winner 2): it stays, with the HP and status it ended with, in another set.
+        roamers.after_battle(&mut rng, Outcome::of(2, false), hurt, poisoned);
+        let r = roamers.current.as_ref().unwrap();
+        assert!(r.active && (r.hp, r.status) == (hurt, poisoned));
+        let area = roamers.area_of("RAIKOU").expect("the area shows while it roams").to_string();
+        assert_ne!(area, "route5", "it moved to another set at once");
+        // Met again where it went: the same Pokemon (personality and IVs), the HP and status kept.
+        let again = roamers.battle_mon(&core, 1234).unwrap();
+        assert_eq!((again.personality, again.ivs, again.hp, again.status), (met.personality, met.ivs, hurt, poisoned));
+        // Caught at last: gone for good, and the area with it.
+        roamers.after_battle(&mut rng, Outcome::of(0, true), 1, 0);
+        assert!(!roamers.current.as_ref().unwrap().active && roamers.area_of("RAIKOU").is_none());
+    }
+
     /// RM-8: the area shows only while it roams, and only for the kind that roams.
     #[test]
     fn the_area_is_shown_for_the_roaming_kind_only() {
