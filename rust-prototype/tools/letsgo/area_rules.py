@@ -436,6 +436,95 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
     return cells, dy
 
 
+FIT_SHIFTS = tuple(i * 0.5 for i in range(-4, 5))        # SF-14: a footprint fit moves a building by up to two cells
+FIT_SCALES = (1.0, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15)    # ... and scales it along ONE axis by up to 15%
+DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell under a building's face is not a fault
+
+
+def building_clusters(parts):
+    """SF-14: the building parts side by side (their boxes within a quarter tile of each other) as one building: [[part]]."""
+    parts = [p for p in parts if p['kind'] in ('building', 'door')]
+    parent = list(range(len(parts)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i, a in enumerate(parts):
+        for j in range(i + 1, len(parts)):
+            b = parts[j]
+            if a['bbox'][0] - 0.25 <= b['bbox'][1] and b['bbox'][0] - 0.25 <= a['bbox'][1]                     and a['bbox'][2] - 0.25 <= b['bbox'][3] and b['bbox'][2] - 0.25 <= a['bbox'][3]:
+                parent[find(j)] = find(i)
+    out = {}
+    for i, p in enumerate(parts):
+        out.setdefault(find(i), []).append(p)
+    return list(out.values())
+
+
+def footprint_fit(cluster, fm, ground, free=()):
+    """SF-14 (the footprint fit of a building no door places): a building whose standing walls cover a cell one walks on is moved
+    by up to two cells and scaled along one axis by up to 15% (about its middle) to the placement that covers the fewest such
+    cells (`free`: door cells, never counted); 0 left is a fit. Returns dict(dx, dz, kx, kz, cx, cz, before, after, parts) with the
+    smallest change that reaches the fewest cells, or None when the building covers none to begin with."""
+    import numpy as np
+    pts = []
+    for p in cluster:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
+                # what the report counts against an open cell: standing above a quarter tile, not wholly above head height
+                pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.tri_samples(tri)]
+    if not pts:
+        return None
+    pts = np.array(sorted(set(pts)), dtype=float)
+    xs0 = [p['bbox'][0] for p in cluster] + [p['bbox'][1] for p in cluster]
+    zs0 = [p['bbox'][2] for p in cluster] + [p['bbox'][3] for p in cluster]
+    cx, cz = (min(xs0) + max(xs0)) / 2, (min(zs0) + max(zs0)) / 2
+    free = set(free)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    ok = np.array([[0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW' and (x, z) not in free for x in range(-2, w + 2)]
+                   for z in range(-2, h + 2)], dtype=bool)
+
+    def cells_at(dx, dz, kx, kz):
+        x = cx + kx * (pts[:, 0] - cx) + dx
+        z = cz + kz * (pts[:, 1] - cz) + dz
+        ci = np.floor(x + 0.5).astype(int) + 2
+        cj = np.floor(z + 0.5).astype(int) + 2
+        good = (ci >= 0) & (ci < w + 4) & (cj >= 0) & (cj < h + 4)
+        key = cj[good] * (w + 4) + ci[good]
+        uniq, cnt = np.unique(key, return_counts=True)
+        need = world_fit.SUB ** 2 / 2 / (kx * kz)
+        return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if c > need and ok[k // (w + 4), k % (w + 4)])
+    before = cells_at(0, 0, 1, 1)
+    if before == 0:
+        return None
+    best = None
+    for kx, kz in [(a, 1.0) for a in FIT_SCALES] + [(1.0, a) for a in FIT_SCALES[1:]]:
+        for dx in FIT_SHIFTS:
+            for dz in FIT_SHIFTS:
+                n = cells_at(dx, dz, kx, kz)
+                cost = (n, abs(dx) + abs(dz) + 10 * (abs(kx - 1) + abs(kz - 1)))
+                if best is None or cost < best[0]:
+                    best = (cost, dict(dx=dx, dz=dz, kx=kx, kz=kz))
+    out = dict(best[1], cx=cx, cz=cz, before=before, after=best[0][0], parts=[p['key'] for p in cluster])
+    return out
+
+
+def moved_part(p, f):
+    """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles)."""
+    cx, cz, kx, kz, dx, dz = f['cx'], f['cz'], f['kx'], f['kz'], f['dx'], f['dz']
+    mv = lambda v: (cx + kx * (v[0] - cx) + dx, v[1], cz + kz * (v[2] - cz) + dz)
+    q = dict(p, tris=[(n, tuple(mv(v) for v in tri)) for n, tri in p['tris']])
+    xs = [v[0] for _, tri in q['tris'] for v in tri]
+    zs = [v[2] for _, tri in q['tris'] for v in tri]
+    q['bbox'] = (min(xs), max(xs), min(zs), max(zs))
+    q['centre'] = ((q['bbox'][0] + q['bbox'][1]) / 2, (q['bbox'][2] + q['bbox'][3]) / 2)
+    return q
+
+
 def orphan_on_walkable(t, fm):
     """SF-4b: a building part that belongs to no placed building stands on a cell one walks on when it covers half
     of it, at any height (the ground under it may still change: FireRed's own ground, SF-13)."""

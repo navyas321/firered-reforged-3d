@@ -1176,6 +1176,34 @@ def place_building(models, cands, entry, fm, ground, log=print):
     return None
 
 
+def footprint_fits(md, aparts, placed, fm, ground, log, mid):
+    """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
+    walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
+    each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
+    (it is never cut). Returns the parts with the fitted ones moved (md['shift'] carries the move to the scene)."""
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    moved = {}
+    free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
+    for cluster in area_rules.building_clusters(free_parts):
+        f = area_rules.footprint_fit(cluster, fm, ground, free)
+        if f is None:
+            continue
+        box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
+        if f['after'] > 0:
+            log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
+                f'(best leaves {f["after"]}): left as it is, for a stand-in decision (SF-14)')
+            continue
+        tx, tz = md['root'][0], md['root'][1]
+        for p in cluster:
+            moved[p['key']] = area_rules.moved_part(p, f)
+            md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx) / SCALE, (f['cz'] - tz) / SCALE)
+        log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} fitted to its footprint: moved ({f["dx"]:+.1f}, {f["dz"]:+.1f}) '
+            f'scale x {f["kx"]:.2f} z {f["kz"]:.2f}; cells one walks on under its walls {f["before"]} -> 0 (SF-14)')
+    return [moved.get(p['key'], p) for p in aparts]
+
+
 def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, later=()):
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""
@@ -1454,6 +1482,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
+        if not md['cave'] and north:
+            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
             # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
