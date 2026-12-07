@@ -4578,11 +4578,11 @@ fainted!".into(), id: None },
     #[test]
     fn the_defeated_line_comes_before_the_cut_to_the_trainer() {
         let events = vec![
-            ShowEvent::Line { text: "Player defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
+            ShowEvent::Line { text: "RED defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
         ];
         let beats = beats_of(&events, true, "", Some(true));
         let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
-        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("Player defeated")));
+        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("RED defeated")));
         let cut = at(&|b| *b == Beat::View(View::Beaten));
         assert!(line < cut, "the line is printed, then the camera cuts: {beats:?}");
     }

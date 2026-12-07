@@ -2216,6 +2216,31 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
 
                 transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
+                // D-589: the follower is the one doing the move: the same model steps up beside him, works on the cell and goes back to
+                // following, no second model (the scene's own is not spawned for it).
+                match field.fx.as_ref().filter(|fx| follow.slot == Some(fx.slot) && !battle.active) {
+                    Some(fx) => {
+                        let pose = firered_native_prototype::field_move::pose(fx.frames);
+                        let face = Vec3::new(s.game.facing.0 as f32, 0., s.game.facing.1 as f32);
+                        let side = Vec3::new(face.z, 0., -face.x);
+                        let at = s.displayed + side * 0.9 + face * 0.4;
+                        let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
+                        transform.translation = at + Vec3::Y * 0.025;
+                        transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                        if let Some(h) = fx.bird {
+                            transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                            transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                            root.action = Some((1, now + 1.));
+                        }
+                        transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                        if pose.attack && !root.attacked && root.ready {
+                            root.attacked = true;
+                            root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                            root.acting = true;
+                        }
+                    }
+                    None => root.attacked = false,
+                }
                 true
             }
             Role::Battle(i) => {
@@ -2441,7 +2466,7 @@ pub(super) fn update(
         }
     }
     // A field move's scene (field_move.rs): its Pokemon's model comes in when the scene starts and goes when it is over.
-    if let Some(fx) = field.fx.as_ref().filter(|_| p.pokemon_models && !battle.active) {
+    if let Some(fx) = field.fx.as_ref().filter(|fx| p.pokemon_models && !battle.active && (follow.slot != Some(fx.slot) || follow.drawn.is_none())) {
         if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
             if let Some(key) = catalog.kind_of_dex(fx.species) {
                 spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);
@@ -2621,6 +2646,31 @@ pub(super) fn ride_mount(
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
+}
+/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds and how
+/// many the camera may see, where it stands, how far the farthest of its meshes is from that, and where RED stands (None: no mount root).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MountDraw {
+    pub ready: bool,
+    pub failed: bool,
+    pub meshes: usize,
+    pub seen: usize,
+    pub root: Vec3,
+    pub far: f32,
+    pub player: Option<Vec3>,
+}
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
+    let (entity, root, visibility, at) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount))?;
+    let (mut all, mut seen, mut far) = (0, 0, 0f32);
+    for child in children.iter_descendants(entity) {
+        if let Ok((inherited, place)) = meshes.get(child) {
+            all += 1;
+            seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+            far = far.max(place.translation().distance(at.translation()));
+        }
+    }
+    let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
+    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, root: at.translation(), far, player })
 }
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
@@ -3832,5 +3882,45 @@ mod attack_clip_tests {
             assert_eq!(super::attack_clip(id, 6), 6, "{id}");
         }
         assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
+    }
+}
+
+#[cfg(test)]
+mod mount_draw_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The owner's find (0.17.3, Vermilion): RED rode with no bicycle drawn. A mount whose scene is ready and holds a mesh the camera may see is
+    /// drawn; one with no mesh, one that failed to load and one hidden are not, and `mount_draw` says which.
+    #[test]
+    fn a_ridden_mount_is_drawn_only_with_a_visible_mesh() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut character = Character::new("thing_bicycle", Role::Mount);
+        character.ready = true;
+        let root = world.spawn((character, Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.))).id();
+        let read = |world: &mut bevy::ecs::world::World| {
+            world
+                .run_system_once(
+                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
+                        mount_draw(&roots, &children, &meshes)
+                    },
+                )
+                .unwrap()
+        };
+        let counts = |d: Option<MountDraw>| d.map(|d| (d.ready, d.failed, d.meshes, d.seen));
+        assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let d = read(&mut world).unwrap();
+        assert_eq!((d.meshes, d.seen), (1, 1), "a visible mesh under the mount is drawn");
+        assert!(d.far < 1. && d.root == Vec3::new(1., 0., 1.) && d.player.is_none(), "its meshes stand at the mount: {d:?}");
+        world.spawn((Character::new("red", Role::Player), Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.)));
+        assert_eq!(read(&mut world).unwrap().player, Some(Vec3::new(1., 0., 1.)), "and RED's place is read too");
+        world.entity_mut(root).insert(Visibility::Hidden);
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a hidden mount is not");
+        world.entity_mut(root).insert(Visibility::Inherited);
+        world.entity_mut(mesh).insert(InheritedVisibility::HIDDEN);
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
+        world.entity_mut(root).get_mut::<Character>().unwrap().failed = true;
+        assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
     }
 }

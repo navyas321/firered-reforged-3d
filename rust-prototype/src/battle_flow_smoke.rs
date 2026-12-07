@@ -1945,7 +1945,7 @@ pub(super) fn drive(
                     }
                     // BL-3221: with a switch by choice in it (the lead called back, its twin sent in).
                     Case::Trainer => {
-                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
+                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has(&format!("{} defeated BUG CATCHER RICK!", session.state.player_name())) && session.state.money == sm.money_before + 72
                     }
                     // WS-11c: the beep asked while red and stopped when the POTION lifted the bar, before the win.
                     Case::Red => has(" fainted!") && super::sound_proof::beep_stopped_before(&sm.timeline, " fainted!"),

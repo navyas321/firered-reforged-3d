@@ -8,6 +8,18 @@ use crate::gait;
 
 /// How far behind the player it walks, in tiles of the path he took (FP-3: "a step behind you along the way you went").
 pub const GAP: f32 = 1.0;
+/// The clear space kept between the follower's body and RED's, tiles.
+pub const CLEAR: f32 = 0.1;
+
+/// How far behind the player a follower of this size walks, in tiles of his path: RED's radius, the follower's own bounding radius (the larger of
+/// its turning envelope, when the import wrote one, and half the longer floor side of its box: it must clear RED while turning, not only along
+/// the walk) and a small clear space, never nearer than `GAP`. Every kind by its own mesh, no list of the big ones.
+pub fn gap_for(size: [f32; 3], envelope: Option<f32>) -> f32 {
+    let half = size[0].max(size[2]) / 2.;
+    let radius = envelope.unwrap_or(0.).max(half);
+    (crate::free::RADIUS + radius + CLEAR).max(GAP)
+}
+
 /// A step of the head larger than this between two looks, with no map seam crossed, is a warp: the trail starts again there.
 const RESET: f32 = 3.0;
 /// Two path points closer than this are one (the head moves a little each frame; the path keeps a point every so often).
@@ -69,11 +81,13 @@ pub struct Trail {
     lift: f32,
     gone: f32,
     moved: bool,
+    /// How far behind the head it walks, tiles of the way (`gap_for` the kind's size; `GAP` until it is known).
+    gap: f32,
 }
 
 impl Default for Trail {
     fn default() -> Self {
-        Self { map: String::new(), points: Vec::new(), at: [0.; 2], facing: [0., 1.], lift: 0., gone: 0., moved: false }
+        Self { map: String::new(), points: Vec::new(), at: [0.; 2], facing: [0., 1.], lift: 0., gone: 0., moved: false, gap: GAP }
     }
 }
 
@@ -82,6 +96,13 @@ fn gap_between(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 impl Trail {
+    /// How far behind the player the Pokemon walks from now on (`gap_for`); never under `GAP`.
+    pub fn set_gap(&mut self, gap: f32) {
+        self.gap = gap.max(GAP);
+    }
+    pub fn gap(&self) -> f32 {
+        self.gap
+    }
     /// The map the trail is on.
     pub fn map(&self) -> &str {
         &self.map
@@ -108,7 +129,7 @@ impl Trail {
     }
     /// The trail starts again at `at` on `map`: the Pokemon stands where the player does and walks out behind him.
     pub fn reset(&mut self, map: &str, at: [f32; 2]) {
-        *self = Self { map: map.into(), points: vec![Point { at, weight: 1. }], at, facing: self.facing, lift: 0., gone: 0., moved: false };
+        *self = Self { map: map.into(), points: vec![Point { at, weight: 1. }], at, facing: self.facing, lift: 0., gone: 0., moved: false, gap: self.gap };
     }
     /// Where the player was at the last look (the head of the trail).
     pub fn head(&self) -> Option<[f32; 2]> {
@@ -151,10 +172,10 @@ impl Trail {
         self.settle();
     }
 
-    /// Works out where the Pokemon is: `GAP` of the way back from the head, and drops the way behind it.
+    /// Works out where the Pokemon is: `gap` of the way back from the head, and drops the way behind it.
     fn settle(&mut self) {
         let before = self.at;
-        let mut need = GAP;
+        let mut need = self.gap;
         let mut found = None;
         for i in (1..self.points.len()).rev() {
             let (a, b) = (self.points[i - 1].at, self.points[i].at);
@@ -618,5 +639,27 @@ mod tests {
         // The first look at a follower (a map loaded, a warp) is no ball.
         let mut fresh = Pop::default();
         assert_eq!(fresh.step(Some("025"), false, dt).map(|l| l.size), Some(1.));
+    }
+
+    #[test]
+    fn the_biggest_followers_rest_clear_of_his_capsule() {
+        // Footprints in metres (width, height, depth) of the largest followers; the walk is a long straight line.
+        let kinds: [(&str, [f32; 3]); 5] = [
+            ("GYARADOS", [2.4, 6.5, 4.0]), ("ONIX", [1.5, 8.8, 3.0]), ("SNORLAX", [2.6, 2.1, 2.4]),
+            ("LAPRAS", [2.2, 2.5, 3.4]), ("DRAGONITE", [2.2, 2.2, 1.8]),
+        ];
+        for (name, size) in kinds {
+            let mut t = Trail::default();
+            t.reset("a", [5., 30.]);
+            t.set_gap(gap_for(size, None));
+            let mut head = [5., 30.];
+            for _ in 0..20 {
+                walk(&mut t, head, [head[0], head[1] - 1.], false);
+                head[1] -= 1.;
+            }
+            let radius = size[0].max(size[2]) / 2.;
+            let d = gap_between(t.at(), head);
+            assert!(d >= crate::free::RADIUS + radius - 1e-3, "{name} rests {d} from him, inside his capsule");
+        }
     }
 }

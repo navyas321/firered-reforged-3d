@@ -50,7 +50,7 @@ pub(super) const GUIDE: [Bind; 23] = [
     bind(Role::Save, ("main.rs", "save"), &[K::F5], Pad::Words("MENU, then SAVE")),
     bind(Role::TextBox, ("main.rs", "hide or show the text box"), &[K::F1], Pad::Buttons(&[B::LeftTrigger2], "")),
     bind(Role::Team, ("team_screen.rs", "open the team; party order"), &[K::KeyT], Pad::Buttons(&[B::West], "")),
-    bind(Role::Ride, ("ride_field.rs", "ride; hold for the bicycle"), &[K::KeyX], Pad::Buttons(&[B::North], "")),
+    bind(Role::Ride, ("ride_field.rs", "ride"), &[K::KeyX], Pad::Buttons(&[B::North], "")),
     Bind { role: Role::Camera, row: None, keys: &[], pad: Pad::LookStick },
     bind(Role::CameraTurn, ("main.rs", "turn the camera"), &[K::KeyQ, K::KeyE], Pad::Buttons(&[B::LeftTrigger, B::RightTrigger], " / ")),
     bind(Role::CameraReset, ("main.rs", "reset the camera"), &[K::KeyR], Pad::Buttons(&[B::RightThumb], "")),

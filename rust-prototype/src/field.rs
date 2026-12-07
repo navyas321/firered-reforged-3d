@@ -190,7 +190,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 68] = [
+pub const VM_SPECIALS: [&str; 71] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -262,6 +262,10 @@ pub const VM_SPECIALS: [&str; 68] = [
     "JohtoStarterOpen",
     // D-570(1): whether the pier sailor lets the player onto the empty dock (mew_truck::dock_open).
     "MewDockOpen",
+    // D-579: the Mega Stone givers' questions (own_scenes.rs): the MEGA EVOLUTION rule, a full-friendship Pokemon, an AERODACTYL in the party.
+    "MegaRuleOn",
+    "PartyHasFullFriendship",
+    "PartyHasAerodactyl",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1336,6 +1340,19 @@ impl Vm {
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
                     "MewDockOpen" => {
                         state.events.var_set(result, u16::from(crate::mew_truck::dock_open(state)))?;
+                        return Ok(None);
+                    }
+                    // D-579: Giovanni's stones and the three new givers ask these (own-scenes.json).
+                    "MegaRuleOn" => {
+                        state.events.var_set(result, u16::from(state.rules().mega_evolution()))?;
+                        return Ok(None);
+                    }
+                    "PartyHasFullFriendship" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.friendship == 255)))?;
+                        return Ok(None);
+                    }
+                    "PartyHasAerodactyl" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.species == 142)))?;
                         return Ok(None);
                     }
                     // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).

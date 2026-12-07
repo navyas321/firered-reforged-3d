@@ -7,7 +7,7 @@
 //! and models are removed. The cards show the still pictures.
 use super::models::{self, Catalog, Character, Role};
 use super::ui_parts::Portrait;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::{RenderTarget, ScalingMode, visibility::{NoFrustumCulling, RenderLayers}};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -65,6 +65,10 @@ pub(super) struct Portraits {
     /// The still pictures by team slot (filled in as each final render is copied; the cards use these
     /// through `picture`).
     pub images: Vec<Handle<Image>>,
+    /// Each kind's finished picture, kept across redraws and reorders: the 3D picture follows the Pokemon (its kind), never the
+    /// slot, and a card keeps showing it while the set is drawn again (owner 2026-12-07: the 3D sprites flashed to 2D when
+    /// a Pokemon was moved).
+    kept: std::collections::HashMap<String, Handle<Image>>,
     /// The team slot each drawn picture belongs to (a kind with no model is not drawn).
     slots: Vec<usize>,
     /// The kinds by team slot, and each slot's picture until (or unless) its model's is ready. RED comes
@@ -73,10 +77,6 @@ pub(super) struct Portraits {
     /// How many of the slots are the team's.
     team: usize,
     fallback: Vec<Portrait>,
-    /// Every team kind's finished picture, kept by kind through the next draw: a Pokémon moved or swapped to another
-    /// slot (or another one joining) starts a new draw, and until it is done a card shows its kind's earlier picture
-    /// rather than the 2D fallback (the 0.17.1 flicker when a Pokémon was moved in the boxes).
-    known: HashMap<String, Handle<Image>>,
     /// FireRed's egg icon for a party card (BR-9), when the player's file made it (assets/battle/egg_card_icon.png).
     egg_icon: Option<Portrait>,
     /// Drawn pictures whose model drew nothing at all.
@@ -287,11 +287,9 @@ impl Portraits {
             c.entity(e).despawn();
         }
         let failed = std::mem::take(&mut self.failed);
+        let kept = std::mem::take(&mut self.kept);
         let base = self.base;
-        // Only the kinds this set draws (and its extras) stay remembered: a long session never keeps the pictures of every kind it has seen.
-        let mut known = self.remembered();
-        known.retain(|k, _| keys.contains(k) || extra.contains(k));
-        *self = Portraits { failed, base, known, ..default() };
+        *self = Portraits { failed, kept, base, ..default() };
         let mark = |c: &mut Commands, e: Entity| {
             if base > 0 { c.entity(e).insert(BoxPart); } else { c.entity(e).insert(PortraitPart); }
         };
@@ -360,33 +358,28 @@ impl Portraits {
         let drawn = self.slots.iter().position(|s| *s == i).filter(|d| self.done && !self.blank[*d]);
         match drawn {
             Some(_) => Portrait::Model(self.images[i].clone()),
-            // While a new set is drawn, a kind already drawn keeps its picture wherever it now stands.
-            None if !self.done && i < self.team => match self.known.get(&self.keys[i]) {
-                Some(img) => Portrait::Model(img.clone()),
-                None => self.fallback.get(i).cloned().unwrap_or(Portrait::Letter('?')),
+            // Not ready yet (the set is being drawn again): the kind's kept picture, never the 2D one while a 3D one exists.
+            None => match self.keys.get(i).and_then(|k| self.kept.get(k)) {
+                Some(h) if !self.slots.contains(&i) || !self.done => Portrait::Model(h.clone()),
+                _ => self.fallback.get(i).cloned().unwrap_or(Portrait::Letter('?')),
             },
-            None => self.fallback.get(i).cloned().unwrap_or(Portrait::Letter('?')),
         }
+    }
+
+    /// The kind's own 3D picture, if one was ever finished: it follows the Pokemon wherever it moves.
+    pub fn kept_of(&self, key: &str) -> Option<Portrait> {
+        self.kept.get(key).map(|h| Portrait::Model(h.clone()))
     }
 
     /// Team slot `i`'s picture when the set holds the kind `key` there, else the kind's own fallback (FireRed's battle picture, else its
     /// letter): a screen that shows a party the set has not been drawn for yet (the boxes' Summary lends the party) never shows
     /// another kind's picture on a card.
     pub fn picture_of(&self, server: &AssetServer, i: usize, key: &str) -> Portrait {
-        if self.keys.get(i).is_some_and(|k| k == key) { self.picture(i) } else { fallback(server, key) }
-    }
-
-    /// The kinds' finished pictures so far: the earlier ones plus this set's team slots that drew.
-    fn remembered(&self) -> HashMap<String, Handle<Image>> {
-        let mut known = self.known.clone();
-        if self.done {
-            for i in 0..self.team.min(self.keys.len()) {
-                if matches!(self.picture(i), Portrait::Model(_)) {
-                    known.insert(self.keys[i].clone(), self.images[i].clone());
-                }
-            }
+        match self.picture(i) {
+            p @ Portrait::Model(_) if self.keys.get(i).is_some_and(|k| k == key) => p,
+            // The party was reordered or is being drawn again: the picture is the kind's, found by the kind.
+            _ => self.kept_of(key).unwrap_or_else(|| if self.keys.get(i).is_some_and(|k| k == key) { self.picture(i) } else { fallback(server, key) }),
         }
-        known
     }
 
     /// A kind's picture on any screen (BL-3025): the team's model picture when a team member is that kind
@@ -397,7 +390,6 @@ impl Portraits {
             .position(|k| k == key)
             .map(|i| self.picture(i))
             .filter(|p| matches!(p, Portrait::Model(_)))
-            .or_else(|| self.known.get(key).map(|img| Portrait::Model(img.clone())))
             .unwrap_or_else(|| fallback(server, key))
     }
 
@@ -451,6 +443,18 @@ impl Portraits {
         self.copied = 0;
         self.copies = self.targets.clone().into_iter().map(|t| c.spawn(Screenshot::image(t)).observe(copied).id()).collect();
     }
+}
+
+/// True when the party's kinds are the same set as before and only their order changed (a swap, a move): the pictures follow
+/// the kinds, so nothing needs drawing again. `team` is how many of the keys are the party's; the rest (RED, extras) must match.
+pub(super) fn only_reordered(old: &[String], new: &[String], team: usize) -> bool {
+    if old.len() != new.len() || team > new.len() || new[team..] != old[team..] {
+        return false;
+    }
+    let (mut a, mut b) = (new[..team].to_vec(), old[..team].to_vec());
+    a.sort();
+    b.sort();
+    a == b
 }
 
 /// The team slots whose kind has a model (the others keep their fallback picture).
@@ -822,6 +826,14 @@ fn on_copy(event: &ScreenshotCaptured, portraits: &mut Portraits, c: &mut Comman
         );
         let team = portraits.slots[slot];
         portraits.images[team] = images.add(still);
+        if let Some(key) = portraits.keys.get(team).cloned() {
+            if portraits.blank[slot] {
+                portraits.kept.remove(&key);
+            } else {
+                let handle = portraits.images[team].clone();
+                portraits.kept.insert(key, handle);
+            }
+        }
     }
     portraits.copied += 1;
     if portraits.phase == Phase::Copying && portraits.copied == portraits.copies.len() {
@@ -848,8 +860,30 @@ mod tests {
         assert_eq!(pick(icon_only, "bulbasaur"), Pick::Letter, "another kind's icon is not this kind's");
     }
 
-    fn handle(n: u128) -> Handle<Image> {
-        Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(n), std::marker::PhantomData)
+    /// Owner 2026-12-07: moving a Pokemon (box move, party SELECT switch) flashed its 3D picture to the 2D one while the set
+    /// was drawn again. A reorder draws nothing again, and while a set is being drawn each kind keeps its finished picture.
+    #[test]
+    fn a_moved_pokemon_never_shows_the_2d_picture_while_a_3d_one_exists() {
+        let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert!(only_reordered(&s(&["a", "b", "RED"]), &s(&["b", "a", "RED"]), 2), "a swap draws nothing again");
+        assert!(!only_reordered(&s(&["a", "b", "RED"]), &s(&["b", "c", "RED"]), 2), "a new kind is drawn");
+        assert!(!only_reordered(&s(&["a", "b"]), &s(&["a"]), 1) && !only_reordered(&s(&["a", "b", "x"]), &s(&["a", "b", "y"]), 2));
+        let keys = s(&["a", "b"]);
+        let (ha, hb): (Handle<Image>, Handle<Image>) = (bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000001"), bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000002"));
+        let fallback: Vec<Portrait> = keys.iter().map(|k| letter(k)).collect();
+        let kept = [("a".to_string(), ha.clone()), ("b".to_string(), hb.clone())].into_iter().collect();
+        let mut p = Portraits { images: vec![ha.clone(), hb.clone()], blank: vec![false; 2], slots: vec![0, 1], keys, fallback, team: 2, kept, done: true, ..default() };
+        // After the swap the slot order is b, a: each card asks by its own kind and gets its own 3D picture.
+        let server_free = |p: &Portraits, i: usize, key: &str| match p.picture(i) {
+            m @ Portrait::Model(_) if p.keys.get(i).is_some_and(|k| k == key) => m,
+            _ => p.kept_of(key).expect("kept"),
+        };
+        assert_eq!(server_free(&p, 0, "b"), Portrait::Model(hb.clone()));
+        assert_eq!(server_free(&p, 1, "a"), Portrait::Model(ha.clone()));
+        // While the set is drawn again (not done), no slot's card is the 2D picture.
+        p.done = false;
+        assert_eq!(p.picture(0), Portrait::Model(ha.clone()));
+        assert_eq!(p.picture(1), Portrait::Model(hb));
     }
 
     #[test]
@@ -869,16 +903,6 @@ mod tests {
         assert_eq!(p.picture(2), Portrait::Letter('P'));
         assert_eq!(letter("nidoran_f"), Portrait::Letter('N'));
         assert_eq!(letter("#412"), Portrait::Letter('?'));
-        // A swap starts a new draw with the kinds in other slots: every card keeps its kind's picture meanwhile.
-        p.images = vec![handle(1), Handle::default(), handle(3)];
-        let (a, c) = (p.images[0].clone(), p.images[2].clone());
-        p.blank[1] = false;
-        let known = p.remembered();
-        let swapped: Vec<String> = ["pidgey", "no-model", "bulbasaur"].map(String::from).into();
-        let q = Portraits { fallback: swapped.iter().map(|k| letter(k)).collect(), keys: swapped, team: 3, known, ..default() };
-        assert_eq!(q.picture(0), Portrait::Model(c), "the kind that moved to slot 0 keeps its picture");
-        assert_eq!(q.picture(2), Portrait::Model(a));
-        assert_eq!(q.picture(1), Portrait::Letter('N'), "a kind never drawn has its fallback");
         // No RED after the team: no Trainer Card picture, and the team's pictures are only the team's.
         assert_eq!(p.trainer(), None);
         assert_eq!(p.pictures().len(), 3);

@@ -2159,8 +2159,16 @@ mod tests {
         state.events.flag_set(0x821);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
-        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that could learn it, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
+        // D-583: the Bulbasaur could learn CUT but was never taught it: it is not the doer, the default is lent.
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16), "a team Pokemon that could learn it but does not know it: the default is lent, no question: asked {}, effect {:?}", v.asked, v.effect_slot);
         assert!(!standing(&actors), "the tree is gone");
+        // The same team with the Bulbasaur taught CUT: it does it itself.
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(0x821);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_CUT"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world.clone());
+        assert!(!v.asked && v.effect_slot == Some(0), "a team Pokemon that knows it does it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cut_machine = 50; // CanMonLearnTMHM counts HM01 as 50
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, cut_machine)).min().expect("a kind that cannot learn CUT");
         let (mut state, mut actors, mut game) = start();
@@ -2321,7 +2329,13 @@ mod tests {
         state.events.flag_set(badge06);
         hm_given(&mut state);
         let v = visit(&mut state, &mut actors, &mut game, &mut world);
-        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon: asked {}, effect {:?}", v.asked, v.effect_slot);
+        assert!(!v.asked && v.effect_slot == Some(crate::field_move::LENT_SLOT as i16) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that could learn it but does not know it (D-583): the default is lent: asked {}, effect {:?}", v.asked, v.effect_slot);
+        let (mut state, mut actors, mut game) = start();
+        state.events.flag_set(badge06);
+        hm_given(&mut state);
+        state.party[0].moves[1] = core.ids["MOVE_ROCK_SMASH"];
+        let v = visit(&mut state, &mut actors, &mut game, &mut world);
+        assert!(!v.asked && v.effect_slot == Some(0) && v.encounter_asked && !standing(&actors), "Modern, a team Pokemon that knows it: asked {}, effect {:?}", v.asked, v.effect_slot);
         let cannot = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 55)).min().expect("a kind that cannot learn ROCK SMASH");
         let (mut state, mut actors, mut game) = start();
         state.party[0].species = cannot;
