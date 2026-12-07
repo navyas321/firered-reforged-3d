@@ -5441,7 +5441,7 @@ impl Battle {
         };
         if let (true, Some(pick)) = (crate::ai_smart::should_switch(level, case), best_mate) {
             let (out, label) = (foe.name.to_uppercase(), self.foe_label.clone());
-            self.say(format!("{label} withdrew {out}!"), None);
+            self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
             let old = self.mons[1].clone();
@@ -5475,7 +5475,7 @@ impl Battle {
             if let Some(at) = self.foe_items.iter().position(want) {
                 let item = self.foe_items.remove(at);
                 let label = self.foe_label.clone();
-                self.say(format!("{label} used {}!", item.name), None);
+                self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
                 let from = self.mons[1].hp;
                 if item.heal > 0 {
                     let to = if item.heal == 0xFFFF { max as u16 } else { (u32::from(from) + u32::from(item.heal)).min(max) as u16 };
