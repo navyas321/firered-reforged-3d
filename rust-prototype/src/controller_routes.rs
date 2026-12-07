@@ -236,7 +236,8 @@ fn every_action_has_a_controller_route() {
 /// that key on another button. SELECT's key is read from `team_screen::SELECT_KEY`, never repeated here.
 #[test]
 fn every_select_route_is_the_pads_select_button() {
-    use crate::bindings::{of, Pad as Way, Role};
+    use crate::bindings::{of, Pad as Way};
+    use firered_native_prototype::controls_guide::Role;
     let select_key = crate::team_screen::SELECT_KEY;
     let mut seen = 0;
     for (file, action, keys, route) in ACTIONS {
