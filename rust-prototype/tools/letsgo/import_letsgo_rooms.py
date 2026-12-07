@@ -1177,14 +1177,14 @@ def base_texture(model, texdir, bone, level=False):
 
 def wall_measure(model, texdir):
     """What wall_texture and wall_trim read from the model's upright faces at its bounds: the area of each material, the
-    picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units).
-    (None when the model has no upright faces at its bounds.)"""
+    picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units),
+    and the rates up the wall (the fourth). (None when the model has no upright faces at its bounds.)"""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
         return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band = {}, {}, [], {}
+    area, span, faces, band, up = {}, {}, [], {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1213,12 +1213,20 @@ def wall_measure(model, texdir):
         band[t] = (min(lo, low), max(hi, top))
         uv = cols.get(3)
         if uv:
-            for a, b in ((f[0], f[1]), (f[1], f[2])):
+            for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
                 d = math.dist(cols[0][a][:3], cols[0][b][:3])
                 du = math.dist(uv[a][:2], uv[b][:2])
                 if d > 1 and du > 1e-4:
-                    span.setdefault(t, []).append(du / d)
-    return (area, span, band) if area else None
+                    # Let's Go maps a wall picture on its own span along the wall and its own up it, so the rate is read on the
+                    # edges that run along (level) and on the edges that run up (plumb) apart; a slanting edge is neither.
+                    lean = abs(cols[0][a][1] - cols[0][b][1]) / d
+                    if lean <= 0.2:
+                        span.setdefault(t, []).append(du / d)
+                    elif lean >= 0.8:
+                        up.setdefault(t, []).append(du / d)
+    for t in up:
+        span.setdefault(t, list(up[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
+    return (area, span, band, up) if area else None
 
 
 # 0.17.1 (the Champion's room): a floor picture is a tile; one whose measured repeat is wider than any shipped room's (7.2 cells) was mapped ONCE
@@ -1241,6 +1249,15 @@ def cells_per_repeat(span, t):
     return round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
 
 
+def wall_rows(model, texdir, t):
+    """How many cells one repeat of wall picture `t` covers UP the wall, read on the plumb edges of the faces wall_texture read
+    (None when the model gives none, or when it is the same as along: the key is then left out and the rooms' files do not change)."""
+    m = wall_measure(model, texdir)
+    if m is None or not m[3].get(t):
+        return None
+    return cells_per_repeat(m[3], t)
+
+
 def wall_trim(model, texdir, trim_share=0.2):
     """The wall's second picture (a cabin's wood frame beside its paint): the runner-up material of wall_texture when it
     covers `trim_share` of the area or more, else None. Returns {texture, cells, share, band: [low, high] (cells above the
@@ -1250,7 +1267,7 @@ def wall_trim(model, texdir, trim_share=0.2):
     m = wall_measure(model, texdir)
     if m is None or len(m[0]) < 2:
         return None
-    area, span, band = m
+    area, span, band, _ = m
     ranked = sorted(area, key=area.get, reverse=True)
     t, total = ranked[1], sum(area.values())
     share = area[t] / total
@@ -1270,7 +1287,7 @@ def wall_texture(model, texdir):
     m = wall_measure(model, texdir)
     if m is None:
         return None, None, 0.0
-    area, span, _ = m
+    area, span, _, _ = m
     t = max(area, key=area.get)
     return t, cells_per_repeat(span, t), round(area[t] / sum(area.values()), 2)
 
@@ -1704,6 +1721,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
+            rows = wall_rows(own, texdir, t)
+            if rows and cells and abs(rows - cells) > 0.05 * cells:
+                entry["wall"]["rows"] = rows
             # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:

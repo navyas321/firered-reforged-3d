@@ -536,6 +536,17 @@ const AIDE_EXPLAIN: &str = "Route15_WestEntrance_2F_Text_ExplainExpShare";
 /// JE-2: OAK's aide in the Route 11 gate (data/maps/Route11_EastEntrance_2F/scripts.inc), who gives the ITEMFINDER at 30 kinds caught: the
 /// last line of both his talks (the one that gives it and every later one) explains it, and under Modern one line follows it.
 const JUDGE_AIDE_EXPLAIN: &str = "Route11_EastEntrance_2F_Text_ExplainItemfinder";
+/// BADGE STAT BOOSTS off (Modern): the BADGE GUIDE in Cerulean's house drops the stat line of a badge that raised a stat (BOULDER, THUNDER,
+/// SOUL, VOLCANO) and keeps what still holds: the move the badge lets the player use outside of battle. The obedience lines (CASCADE,
+/// RAINBOW, MARSH, EARTH) stay as FireRed's: the disobedience they tell of is the game's own rule (owner's decision). With the rule on the
+/// house is FireRed's own, unchanged.
+const BADGE_GUIDE_MODERN: [(&str, &str); 4] = [
+    ("CeruleanCity_House1_Text_AttackStatFlash", "This BADGE lets you use the move\\nFLASH outside of battle."),
+    ("CeruleanCity_House1_Text_SpeedStatFly", "This BADGE lets you use the move\\nFLY outside of battle."),
+    ("CeruleanCity_House1_Text_DefenseStatSurf", "This BADGE lets you use the move\\nSURF outside of battle."),
+    ("CeruleanCity_House1_Text_SpStatsWaterfall", "This BADGE lets you use the move\\nWATERFALL outside of battle."),
+];
+
 /// JE-6: the Pokemon Center nurse's line before she takes the team (pkmn_center_nurse.inc, EventScript_PkmnCenterNurse_HealPkmn).
 const NURSE_TAKES_TEAM: &str = "Text_TakeYourPkmnForFewSeconds";
 
@@ -844,6 +855,11 @@ impl Vm {
                     let own = data.text(value)?.trim_end_matches('$');
                     self.text_override = Some((value, format!("{own}\\p{}$", crate::judge::AIDE_LINE)));
                     state.events.flag_set(crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE));
+                }
+                if !state.rules().badge_boost() {
+                    if let Some((_, line)) = BADGE_GUIDE_MODERN.iter().find(|(label, _)| data.labels.get(*label) == Some(&value)) {
+                        self.text_override = Some((value, format!("{line}$")));
+                    }
                 }
             }
             "copylocal" => {
@@ -2752,9 +2768,9 @@ mod tests {
         assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
         assert!(tms > 0, "a TM ball says its move");
         // The counts of the maps the game has: FireRed's map.json files hold 178 balls (168 with an `_EventScript_Item` script, 10 of the story),
-        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 164 to find, 6 underfoot, 12 coin spots.
+        // all of them here; the three more story balls (two, and MELTAN's in the Power Plant) are the game's own scenes' (own-scenes.json). Hidden: 165 to find (one in the Dunsparce Tunnel or a Center's upper floor, maps batch 3), 6 underfoot, 12 coin spots.
         assert_eq!((balls, story_balls), (168, 13), "the 181 balls");
-        assert_eq!((hidden, underfoot, coins), (164, 6, 12), "the 182 hidden items");
+        assert_eq!((hidden, underfoot, coins), (165, 6, 12), "the 183 hidden items");
     }
 
     /// The Game Corner's coin spots (the 12 hidden items whose item is ITEM_NONE), each through FireRed's own script

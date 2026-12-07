@@ -302,6 +302,53 @@ pub fn hidden(s: &Scene) -> Option<Hidden> {
     }
 }
 
+/// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
+pub const SCENE_HOLD: f32 = 0.6;
+
+/// FP-8: whether a script is moving the player now, and how much of the scene's hold is left. The scene is the script's own steps after
+/// it took control: the step the player's own walk finishes on the frame the script locks him (a picked-up item ball, a sign, a person)
+/// is not one of them, so the Pokemon beside him stays where it is and is not blinked away (C22: the BUTTERFREE of an item pickup).
+pub fn scene_hold(locked: bool, was_locked: bool, moved: bool, hold: f32, dt: f32) -> (bool, f32) {
+    let hold = if locked && was_locked && moved { SCENE_HOLD } else { (hold - dt).max(0.) };
+    (locked && hold > 0., hold)
+}
+
+/// Whether a battle puts the Pokemon away now. The lead stands on the field through the battle's swirl and white-out (they are drawn over the
+/// field) and goes under the white; any other goes back into its ball as the battle begins. `integrated`: a world battle; `directing`: its
+/// director has begun; `over_field`: the swirl and white-out are still drawn over the field.
+pub fn battle_hides(active: bool, integrated: bool, directing: bool, over_field: bool, recalled: bool) -> bool {
+    active && (recalled || !(integrated && (!directing || over_field)))
+}
+
+/// Seconds it takes to come out of, or go back into, its ball in the field (Let's Go: a short grow out of red light, a short shrink back).
+pub const BALL_SECS: f32 = 0.35;
+
+/// One look at how far out of its ball it is (0 in, 1 out): it grows while it should be drawn and shrinks while it should not.
+pub fn out_of_ball(level: f32, drawn: bool, dt: f32) -> f32 {
+    (level + if drawn { dt } else { -dt } / BALL_SECS).clamp(0., 1.)
+}
+
+/// How a battle's start treats the Pokemon beside the player: the one that leads (it fights first) walks in with no ball; any other is
+/// recalled into its ball first, and the lead is thrown as usual. `out`: it stands beside the player now; `lead`: the party slot that
+/// goes first; `follower`: the slot that follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entrance {
+    /// No follower beside him: the lead comes out of its ball.
+    Thrown,
+    /// The follower is the lead: it walks into place, no ball.
+    WalksIn,
+    /// The follower is not the lead: it goes back into its ball, and the lead is thrown.
+    Recalled,
+}
+
+pub fn entrance(out: bool, follower: Option<usize>, lead: usize) -> Entrance {
+    match follower {
+        Some(f) if out && f == lead => Entrance::WalksIn,
+        Some(_) if out => Entrance::Recalled,
+        _ => Entrance::Thrown,
+    }
+}
+
 /// FP-9: what it does when the player talks to it (A, facing it), by how close they are: five lines in FireRed's plain style.
 pub fn talk_line(name: &str, friendship: u8) -> String {
     match friendship {
@@ -329,6 +376,8 @@ pub struct Pop {
     battle: bool,
     /// Seconds into the one that plays now (negative: waiting for the old lead to go in first), and which one (true: coming out).
     play: Option<(bool, f32)>,
+    /// The battle that is on began with this follower walking in (no ball); its end is no ball either.
+    walked: bool,
 }
 
 /// What `Pop::step` says of one look.
@@ -343,14 +392,22 @@ pub struct Look {
 impl Pop {
     /// One look: `want` is the key of what the follower rules say stands beside the player now (None: nothing; a battle does not count against it)
     /// and `battle` whether a battle is on. None when nothing is drawn at all.
-    pub fn step(&mut self, want: Option<&str>, battle: bool, dt: f32) -> Option<Look> {
+    /// `walks_in`: the battle's start has this Pokemon (the lead) walk into the battle itself, so it goes into no ball: it stays drawn, whole,
+    /// while the start's swirl shows the field (the caller says so with `walks_in`), and it is simply there again when the battle is over.
+    pub fn step(&mut self, want: Option<&str>, battle: bool, walks_in: bool, dt: f32) -> Option<Look> {
         if battle && !self.battle && self.last.is_some() {
-            self.play = Some((false, 0.));
-        } else if !battle && self.battle && want.is_some() {
+            self.walked = walks_in;
+            if !walks_in {
+                self.play = Some((false, 0.));
+            }
+        } else if !battle && self.battle && want.is_some() && !self.walked {
             self.play = Some((true, 0.));
         } else if !battle && self.last.is_some() && want.is_some() && self.last.as_deref() != want {
             // The lead was changed: the old one goes in, then the new one comes out.
             self.play = Some((true, -BALL_IN_SECS));
+        }
+        if !battle {
+            self.walked = false;
         }
         self.battle = battle;
         self.last = want.map(str::to_string);
@@ -369,7 +426,7 @@ impl Pop {
             None => (!battle && want.is_some()).then_some(Look { size: 1., ball: None }),
         };
         if battle && self.play.is_none() {
-            return None;
+            return (walks_in && self.walked && want.is_some()).then_some(Look { size: 1., ball: None });
         }
         look
     }
@@ -385,6 +442,50 @@ mod tests {
             pp_bonuses: 0, friendship: 70, ability_num: 0, held_item: 0, status: 0, poke_ball: 4, nickname: None, ot_name: None, owed_moves: Vec::new(),
             forgotten: Vec::new(), form: 0, met_place: None, follows: false, size: crate::size::average(), pokerus: 0, conditions: [0; 5], is_egg: false,
         }
+    }
+
+    #[test]
+    fn an_item_pickup_never_blinks_the_follower_away_but_a_scene_still_does() {
+        // The pickup: the script locks the player on the frame his own step lands (he "moved" that frame), then he stands.
+        let (mut hold, mut was) = (0., false);
+        let mut hidden = false;
+        for (locked, moved) in [(false, true), (true, true), (true, false), (true, false), (true, false), (false, false)] {
+            let (scripted, h) = scene_hold(locked, was, moved, hold, 0.016);
+            hold = h;
+            was = locked;
+            hidden |= scripted;
+        }
+        assert!(!hidden, "no frame of an item pickup hides it");
+        // A scene: the script walks him after it took control.
+        let (mut hold, mut was, mut hid) = (0., false, false);
+        for (locked, moved) in [(true, false), (true, true), (true, true)] {
+            let (scripted, h) = scene_hold(locked, was, moved, hold, 0.016);
+            (hold, was) = (h, locked);
+            hid |= scripted;
+        }
+        assert!(hid, "a script that moves him still puts it away");
+    }
+
+    #[test]
+    fn the_follower_is_never_hidden_through_a_battle_s_start_until_the_white() {
+        // The lead: no battle, the battle begun but not directed, the swirl over the field: drawn every frame; under the white: put away.
+        for (active, directing, over_field) in [(false, false, false), (true, false, false), (true, true, true), (true, true, true)] {
+            assert!(!battle_hides(active, true, directing, over_field, false), "{active} {directing} {over_field}");
+        }
+        assert!(battle_hides(true, true, true, false, false), "under the white it goes");
+        // Another follower is recalled the moment the battle begins; a panel battle (no world) hides as always.
+        assert!(battle_hides(true, true, false, false, true));
+        assert!(battle_hides(true, false, false, false, false));
+    }
+
+    #[test]
+    fn the_lead_walks_in_and_another_is_recalled() {
+        assert_eq!(entrance(true, Some(0), 0), Entrance::WalksIn);
+        assert_eq!(entrance(true, Some(2), 0), Entrance::Recalled);
+        assert_eq!(entrance(false, Some(0), 0), Entrance::Thrown, "put away already: thrown as usual");
+        assert_eq!(entrance(true, None, 0), Entrance::Thrown);
+        assert_eq!(out_of_ball(0., true, BALL_SECS), 1.);
+        assert_eq!(out_of_ball(1., false, BALL_SECS / 2.), 0.5);
     }
 
     fn walk(trail: &mut Trail, from: [f32; 2], to: [f32; 2], jump: bool) {
@@ -525,29 +626,29 @@ mod tests {
         assert_eq!((BALL_IN_SECS, BALL_OUT_SECS), (20. / 60., 21. / 60.), "the battle send-out's own lengths (battle_director ABSORB_SECS, OPEN_SECS)");
         let dt = 1. / 60.;
         let mut pop = Pop::default();
-        assert_eq!(pop.step(Some("025"), false, dt), Some(Look { size: 1., ball: None }), "standing beside the player: full size, no ball");
+        assert_eq!(pop.step(Some("025"), false, false, dt), Some(Look { size: 1., ball: None }), "standing beside the player: full size, no ball");
         // A battle starts: it shrinks into the ball and is gone when the ball has it.
         let mut sizes = vec![];
         for _ in 0..40 {
-            sizes.push(pop.step(Some("025"), true, dt).map(|l| l.size));
+            sizes.push(pop.step(Some("025"), true, false, dt).map(|l| l.size));
         }
         assert!(sizes[0].unwrap() < 1. && sizes[5].unwrap() < sizes[0].unwrap(), "it shrinks: {sizes:?}");
         assert_eq!(sizes.last().copied().flatten(), None, "and then it is not drawn in the battle");
         // The battle is over: it comes out, growing to its full size and staying there.
-        let looks: Vec<Look> = (0..40).map(|_| pop.step(Some("025"), false, dt).unwrap()).collect();
+        let looks: Vec<Look> = (0..40).map(|_| pop.step(Some("025"), false, false, dt).unwrap()).collect();
         assert!(looks[0].ball.is_some_and(|(out, _)| out) && looks[39].ball.is_none(), "the ball opens while it comes out and is gone when it is out");
         let out: Vec<f32> = looks.iter().map(|l| l.size).collect();
         assert!(out[0] < 0.1 && out.windows(2).all(|w| w[1] >= w[0]) && out[39] == 1., "it grows out: {out:?}");
         // Another lead: nothing for the length of the old one going in, then the new one comes out.
-        let first = pop.step(Some("004"), false, dt).unwrap().size;
+        let first = pop.step(Some("004"), false, false, dt).unwrap().size;
         assert!(first < 0.01, "the old one is in the ball first");
-        let rest: Vec<f32> = (0..60).map(|_| pop.step(Some("004"), false, dt).unwrap().size).collect();
+        let rest: Vec<f32> = (0..60).map(|_| pop.step(Some("004"), false, false, dt).unwrap().size).collect();
         assert!(rest[0] < 0.01 && rest[59] == 1., "then the new one comes out");
         // Nobody follows: nothing is drawn, no ball.
-        assert_eq!(pop.step(None, false, dt), None);
+        assert_eq!(pop.step(None, false, false, dt), None);
         // The first look at a follower (a map loaded, a warp) is no ball.
         let mut fresh = Pop::default();
-        assert_eq!(fresh.step(Some("025"), false, dt).map(|l| l.size), Some(1.));
+        assert_eq!(fresh.step(Some("025"), false, false, dt).map(|l| l.size), Some(1.));
     }
 
     #[test]

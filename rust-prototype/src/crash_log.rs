@@ -77,10 +77,38 @@ pub fn entry(time: &str, version: &str, kind: &str, thread: &str, message: &str,
 
 /// `existing` with `new` after it, keeping the last `keep` entries.
 pub fn keep_last(existing: &str, new: &str, keep: usize) -> String {
-    let mut entries: Vec<&str> = existing.split(SEPARATOR).filter(|e| !e.trim().is_empty()).collect();
-    entries.push(new.trim_start_matches(SEPARATOR));
+    keep_last_by(SEPARATOR, existing, new, keep)
+}
+
+fn keep_last_by(separator: &str, existing: &str, new: &str, keep: usize) -> String {
+    let mut entries: Vec<&str> = existing.split(separator).filter(|e| !e.trim().is_empty()).collect();
+    entries.push(new.trim_start_matches(separator));
     let from = entries.len().saturating_sub(keep);
-    entries[from..].iter().map(|e| format!("{SEPARATOR}{e}")).collect::<Vec<_>>().concat()
+    entries[from..].iter().map(|e| format!("{separator}{e}")).collect::<Vec<_>>().concat()
+}
+
+/// The file of a start's phase times (title_gate.rs), beside the crash log: the last `START_KEEP` starts stay.
+pub const START_FILE: &str = "startup-log.txt";
+pub const START_KEEP: usize = 10;
+const START_SEPARATOR: &str = "==== start ====";
+
+/// `existing` (the file's text) with one start's lines after it, keeping the last `START_KEEP` starts.
+pub fn start_entries(existing: &str, time: &str, lines: &[String]) -> String {
+    let entry = format!("
+{time} version {}
+{}
+", env!("CARGO_PKG_VERSION"), lines.join("
+"));
+    keep_last_by(START_SEPARATOR, existing, &entry, START_KEEP)
+}
+
+/// Writes one start's lines into the game's folder (`startup-log.txt`). Errors are dropped.
+pub fn record_start(lines: &[String]) {
+    if let Some(dir) = folder() {
+        let path = dir.join(START_FILE);
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::write(&path, start_entries(&old, &utc_now(), lines));
+    }
 }
 
 /// The last `n` lines of a text file ("" lines at the end dropped); none when it is not there.
