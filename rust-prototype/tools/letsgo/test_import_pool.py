@@ -183,6 +183,18 @@ def test_a_part_of_one_map_is_counted_smaller_than_a_part_of_four():
     assert field_parts.part_memory([]) == field_parts.PART_FLOOR
 
 
+def test_a_part_is_counted_by_the_size_it_measures_with_a_margin_and_no_4_gib_limit():
+    gib = 1 << 30
+    cells = {'small': 1024, 'ref': 4096, 'big': 16384, 'huge': 40000}
+    assert field_parts.part_memory(['ref'], cells) == field_parts.PART_FLOOR == 3 * gib // 2     # 1.25 GiB measured, under the floor
+    assert field_parts.part_memory(['big'], cells) == 5 * gib > field_parts.PART_MEMORY
+    assert field_parts.part_memory(['ref'] * 4, cells) == 5 * gib, 'four maps of the reference size: 4 GiB measured, 1.25 over'
+    assert field_parts.part_memory(['ref'] * 2, cells) == 5 * gib // 2, 'a part that measures smaller is held to it'
+    assert field_parts.part_memory(['huge'], cells) == field_parts.PART_CEILING
+    assert field_parts.part_memory(['small'], cells) == field_parts.PART_FLOOR, 'never under the floor'
+    assert field_parts.part_memory(['ref', 'nowhere'], cells) == 2 * gib, 'a map not measured: counted by its maps, as before'
+
+
 def test_the_memory_budget_holds_parts_back_by_their_own_size():
     """Parts of one map (1.5 GiB each) run four at once in 6 GiB; parts of four maps (4 GiB each) one at a time: the budget, not a flat
     4 GiB a part, decides (and one part always runs)."""

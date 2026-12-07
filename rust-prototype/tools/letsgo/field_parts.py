@@ -26,10 +26,22 @@ MAP_MEMORY = 1 << 30     # what one map of a part adds to a process's peak (3.6 
 PART_FLOOR = 3 << 29     # ... and what any part needs before its first map (a part of one map, as the plan pass's, measures 1.5 GiB)
 
 
-def part_memory(part):
-    """What a process making `part` may hold, in bytes: a part of one map needs far less than a part of four (0.18.0, Setup's speed: the
-    4 GiB every part was counted at kept a PC with 8 GiB free to one process at a time). At most PART_MEMORY."""
-    return min(PART_MEMORY, max(PART_FLOOR, MAP_MEMORY * len(part)))
+MARGIN = 1.25            # what a measured part is counted over its measure (the measure is of cells, not of what the importer holds)
+REFERENCE_CELLS = 4096   # a map of this many cells (64 x 64) adds MAP_MEMORY; a smaller map adds less, a larger one more
+PART_CEILING = 6 << 30   # a measured part is never counted over this (a part is at most four maps)
+
+
+def part_memory(part, cells=None):
+    """What a process making `part` may hold, in bytes. Without `cells` ({map: its cell count}) it is counted by its maps: a part of one map
+    needs far less than a part of four (0.18.0, Setup's speed), at most PART_MEMORY. With `cells` (0.19.0) each map is counted by its own
+    size, with MARGIN over it, and the 4 GiB limit is lifted: a part that measures smaller is held to what it measures, between PART_FLOOR
+    and PART_CEILING."""
+    if cells is None or any(m not in cells for m in part):
+        return min(PART_MEMORY, max(PART_FLOOR, MAP_MEMORY * len(part)))
+    measured = sum(MAP_MEMORY * cells[m] / REFERENCE_CELLS for m in part)
+    return int(min(PART_CEILING, max(PART_FLOOR, MARGIN * measured)))
+
+
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 
 
@@ -57,7 +69,7 @@ def read_json(path):
         return json.load(f)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), plan=None, budget=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), plan=None, budget=None, cells=None):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -141,7 +153,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(pending):
                 if len(running) >= capacity:
                     break
-                if budget is not None and running and sum(part_memory(parts[k]) for k in running) + part_memory(parts[j]) > budget:
+                if budget is not None and running and sum(part_memory(parts[k], cells) for k in running) + part_memory(parts[j], cells) > budget:
                     continue
                 if deps[j] <= done:
                     pending.remove(j)
