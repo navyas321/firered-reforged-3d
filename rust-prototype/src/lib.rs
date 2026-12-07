@@ -460,6 +460,10 @@ pub struct Map {
     pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
+    /// A cell's word as the import shipped it, kept the first time a script changes it (`set_metatile`): the Let's Go room is matched on the
+    /// map as shipped, so a gate a script opens or shuts (SURGE's beams, BLAINE's doors) never makes the room fall back to plain blocks.
+    #[serde(skip)]
+    pub shipped: std::collections::HashMap<usize, u16>,
     /// The cells of this map's warp events that FireRed sends to its DYNAMIC warp (MAP_DYNAMIC: a lift's doors), by cell. The
     /// destination is whatever `setdynamicwarp`, or the way into the lift, last set ([`Game::dynamic_warp`]). An import from
     /// before them has none.
@@ -685,6 +689,15 @@ impl Map {
             0xffff
         }
     }
+    /// The cell as the import shipped it (before any `setmetatile`): what the room's match reads.
+    pub fn shipped_cell(&self, p: Cell) -> u16 {
+        if self.in_bounds(p) {
+            let i = self.index(p);
+            self.shipped.get(&i).copied().unwrap_or(self.cells[i])
+        } else {
+            0xffff
+        }
+    }
     pub fn behavior(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
             self.behaviors[self.index(p)]
@@ -755,6 +768,7 @@ impl Map {
             return;
         }
         let i = self.index(p);
+        self.shipped.entry(i).or_insert(self.cells[i]);
         let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
         self.cells[i] = word;
         let b = self.behaviors.get(i).copied().unwrap_or(0);
@@ -777,6 +791,7 @@ impl Map {
     /// nothing changes, when the map has no second layout of that number.
     pub fn set_layout(&mut self, layout_id: u16) -> bool {
         let Some(alt) = self.alt_layouts.iter().find(|a| a.id == layout_id).cloned() else { return false };
+        self.shipped.clear();
         self.cells = alt.cells;
         self.behaviors = alt.behaviors;
         self.terrains = alt.terrains;
@@ -798,6 +813,7 @@ impl Map {
         }
         if let Some(first) = self.first_layout.take() {
             let first = *first;
+            self.shipped.clear();
             self.cells = first.cells;
             self.behaviors = first.behaviors;
             self.terrains = first.terrains;
@@ -822,6 +838,11 @@ impl Map {
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
+    /// Whether the cell has no collision as the map SHIPPED (a script's setmetatile does not change it): what the room's plan reads, so a
+    /// gate a script opens or shuts is still the room's same piece.
+    pub fn shipped_walkable(&self, p: Cell) -> bool {
+        self.in_bounds(p) && ((self.shipped_cell(p) >> 10) & 3) == 0
+    }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
     }
@@ -840,6 +861,7 @@ impl Map {
             spawn: Cell(0, 0),
             tiles: vec![".".repeat(width); height],
             cells: vec![0; width * height],
+            shipped: Default::default(),
             behaviors: vec![0; width * height],
             terrains: vec![],
             encounter_types,

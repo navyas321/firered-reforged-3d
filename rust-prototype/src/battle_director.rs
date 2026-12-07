@@ -2470,13 +2470,24 @@ impl Player {
                 if let Some(at) = self.hit_at.take() {
                     eprintln!("[hit] the bar starts {:.0} ms after the hit sound and the blink (FireRed: {} frames, {:.0} ms)", (self.wall - at) * 1000., HIT_BLINK_FRAMES, HIT_BLINK_SECS * 1000.);
                 }
-                let frames = (self.t * 60.) as u32;
-                let hp = show::bar_value(*max, *from, *to, frames);
-                if let Some(b) = self.boxes[*side].as_mut() {
-                    b.hp = hp;
-                    b.max = *max;
+                // FireRed drains the bar after the whole animation, its blends undone (Move_BRICK_BREAK darkens the background and
+                // brings it back inside the script): a look still blending the screen holds the bar, and the bar's frames count from then.
+                let blending = self.look.as_ref().is_some_and(|l| {
+                    let over = firered_native_prototype::move_tasks::blends_over_secs(&l.move_id, firered_native_prototype::move_tasks::turn_index(&l.move_id, l.turn));
+                    l.t < over.min(l.length)
+                });
+                if blending {
+                    self.t = 0.;
+                    false
+                } else {
+                    let frames = (self.t * 60.) as u32;
+                    let hp = show::bar_value(*max, *from, *to, frames);
+                    if let Some(b) = self.boxes[*side].as_mut() {
+                        b.hp = hp;
+                        b.max = *max;
+                    }
+                    hp == *to
                 }
-                hp == *to
             }
             Beat::Recall(side, ball) => {
                 self.at(before, 0., Ask::Hook("recall"));
@@ -3075,6 +3086,49 @@ fainted!".into(), id: None },
         let mon = firered_native_prototype::battle::Mon::create_at_level(&d, index, 5, [31; 6], [0; 6], 0).unwrap();
         b.send_in_saying(&d, side, mon, line.into(), "STRINGID_SWITCHINMON").unwrap();
         turn_beats(&b.show_events(), false, "RATTATA", true)
+    }
+
+    /// The owner's find (0.17.2 on): a battle message of two lines showed only its first ("PIDGEOTTO grew to" without "LV. 32!", "Foe GOLDEEN"
+    /// without its move, "gained" without the points). Through the director as the game drives it: the line the box holds while a two-line
+    /// message is up is the whole message, with its second line, until the next message comes; and no string of the game's table that
+    /// breaks lines has more than the box's two (a third would lose its first).
+    #[test]
+    fn a_two_line_message_is_in_the_box_whole_and_no_string_has_more_than_two_lines() {
+        let events = [
+            ShowEvent::Line { text: "PIDGEY gained\n12 EXP. Points!".into(), id: Some("STRINGID_PKMNGAINEDEXP".into()) },
+            ShowEvent::Line { text: "PIDGEOTTO grew to\nLV. 32!".into(), id: Some("STRINGID_PKMNGREWTOLV".into()) },
+            ShowEvent::Line { text: "Foe GOLDEEN\nused SPLASH!".into(), id: Some("STRINGID_USEDMOVE".into()) },
+            ShowEvent::Line { text: "FISHERMAN DALE is about to use GOLDEEN.\nWill RED change POKéMON?".into(), id: None },
+        ];
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        while !p.choosing() {
+            p.step(1. / 60., true, false);
+        }
+        p.chosen(turn_beats(&events, false, "GOLDEEN", true));
+        let mut whole = Vec::new();
+        for _ in 0..4000 {
+            p.step(1. / 60., true, false);
+            let shown = p.box_line();
+            if shown.contains('\n') && whole.last() != Some(&shown) {
+                whole.push(shown);
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!(whole.len(), 4, "every two-line message was the box's line, whole: {whole:?}");
+        assert!(whole.iter().all(|l| l.lines().count() == 2 && l.lines().all(|x| !x.is_empty())), "{whole:?}");
+        // The table: no message breaks into more lines than the box has.
+        let strings = &firered_native_prototype::engine::active().expect("battle data").strings;
+        // The table keeps FireRed's own breaks ("\\n" a line, "\\p" a page; a scrolled line "\\l" shows two at a time and is not counted) as written, and may hold real newlines.
+        let lines_of = |t: &str| t.split("\\p").map(|page| 1 + page.matches("\\n").count() + page.trim_end().matches('\n').count()).max().unwrap_or(1);
+        let mut broken: Vec<(&String, usize)> = strings.iter().map(|(id, t)| (id, lines_of(t))).filter(|(_, n)| *n > 2).collect();
+        broken.sort();
+        let breaks = strings.values().filter(|t| lines_of(t) > 1).count();
+        println!("{breaks} strings break a line; over two lines: {broken:?}");
+        assert!(breaks > 50, "the census saw the table");
+        assert!(broken.is_empty(), "strings of more than two lines lose their first: {broken:?}");
     }
 
     /// Every ability that acts as a Pokemon comes in (at the battle's start, where the rules run it before the director, and on a switch-in
@@ -4545,6 +4599,38 @@ fainted!".into(), id: None },
         let prize = at(&|b| matches!(b, Beat::Prize { .. }));
         assert!(matches!(beats[prize], Beat::Prize { waits: true, .. }), "FireRed's prize string waits for a press: {beats:?}");
         assert!(!beats[prize..].iter().any(|b| matches!(b, Beat::Wait(_) | Beat::Message(..))), "no pause after the page that waited: {beats:?}");
+    }
+
+    /// The owner's find of 2026-12-07 (BRICK BREAK darkens the screen "after a move ends"): FireRed's script darkens the background in the
+    /// third punch's wind-up and brings it back before the animation ends, and the bar drains after. So in the real path the screen is dark
+    /// while the wind-up plays, with the bar untouched, and is back to normal when the bar first moves.
+    #[test]
+    fn brick_break_s_darkening_is_over_before_the_bar_drains() {
+        use firered_native_prototype::move_tasks::{evaluate, Ctx, SIDES};
+        let ctx = Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 };
+        let mut p = Player::default();
+        p.begin(vec![
+            Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_BRICK_BREAK".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+            Beat::UntilHit,
+            Beat::Bar { side: 1, from: 100, to: 40, max: 100 },
+            Beat::Choose,
+        ]);
+        // `begin` starts the player afresh (its boxes too): the foe's box is put after it.
+        p.boxes[1] = Some(BoxMon { side: 1, name: "FOE".into(), species: "SPECIES_RATTATA".into(), level: 5, hp: 100, max: 100, status: 0, form: None });
+        let (mut dark_seen, mut drained_at) = (false, None);
+        for _ in 0..1200 {
+            p.step(1. / 60., false, false);
+            let hp = p.boxes[1].as_ref().map_or(100, |b| b.hp);
+            let tint = p.look.as_ref().map_or(0., |l| evaluate("MOVE_BRICK_BREAK", 0, &ctx, l.t * 60., false, 150.).tint[3]);
+            if hp == 100 && tint > 0.05 {
+                dark_seen = true;
+            }
+            if hp < 100 && drained_at.is_none() {
+                drained_at = Some(tint);
+            }
+        }
+        assert!(dark_seen, "the screen darkens in the wind-up while the bar waits");
+        assert!(drained_at.is_some_and(|t| t <= 0.002), "the screen is normal when the bar first moves: {drained_at:?}");
     }
 
     /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.

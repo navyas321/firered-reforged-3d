@@ -8692,6 +8692,51 @@ mod tests {
         assert!(done, "TAKE DOWN never hit");
     }
 
+    /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
+    /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
+    #[test]
+    fn every_added_move_the_engine_plays_shows_an_attack_animation_for_both_sides() {
+        // The game's path for an added move: under MODERN BATTLES, on Modern's data (engine::active under set_modern(true)).
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        let names: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
+        let (mut played, mut missing, mut unclaimed) = (0, Vec::new(), Vec::<String>::new());
+        for m in &names {
+            if !claims(&all, m, true) {
+                unclaimed.push(m.clone());
+                continue;
+            }
+            // The look the director would draw for it: a row with parts.
+            if crate::move_looks::looks().row_for(m, false).is_none_or(|r| r.parts.is_empty()) {
+                missing.push(format!("{m}: no look row with parts"));
+            }
+            for foe_uses in [true, false] {
+                let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
+                let (mut b, d2) = engine_battle(&d, &all, 4, mine, theirs);
+                b.split = true;
+                let side = u8::from(foe_uses);
+                if b.play(&d2, 0).is_err() {
+                    missing.push(format!("{m}: the engine stopped"));
+                    continue;
+                }
+                let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
+                // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
+                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"));
+                if shown {
+                    played += 1;
+                } else if no_effect {
+                    played += 1;
+                } else {
+                    missing.push(format!("{m} (foe {foe_uses}): {:?}", b.log));
+                }
+            }
+        }
+        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
+        assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
+    }
+
+
     /// The owner's find of 2026-12-07 (an item's heal "just jumps to full"; in battle the bar filled only when the foe's hit came): every way a
     /// Pokemon's HP rises in battle is a bar that runs up from the old value at FireRed's pace, as an event of its own (HealthBarUpdate): the
     /// moves that heal (RECOVER, REST, GIGA_DRAIN), LEFTOVERS and a berry at the turn's end. (The BAG's and the foe's items are tested where they
