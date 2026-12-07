@@ -56,6 +56,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("bag_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("bag_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    ("bag_screen.rs", "SELECT lifts an item to move it within its pocket", &[K::KeyN], Gesture("tap View")),
+    ("bag_screen.rs", "X changes the pocket's sort", &[K::KeyX], Key(FIELD, b(B::North))),
     // The shop (S-6): the Bag's keys, through the same buttons.
     ("shop_screen.rs", "move the cursor; how many", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("shop_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),

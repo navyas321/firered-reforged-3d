@@ -75,5 +75,7 @@ if $dry; then
   echo "DRY RUN: would publish dist-tested/$file ($size bytes) as release $tag from run $found"
   exit 0
 fi
-gh release create "$tag" "dist-tested/$file" --repo "$repo" --title "FireRed Reforged 3D $tag" --notes-file .github/release/NOTES.md
+# A beta (vX.Y.Z-beta.N, after 1.0.0) is published as a GitHub prerelease.
+pre=(); [[ "$tag" =~ -beta\.[0-9]+$ ]] && pre=(--prerelease)
+gh release create "$tag" "dist-tested/$file" --repo "$repo" --title "FireRed Reforged 3D $tag" --notes-file .github/release/NOTES.md "${pre[@]}"
 echo "published $tag: $file, $size bytes, sha256 $have, built by run $found"

@@ -3041,6 +3041,49 @@ fainted!".into(), id: None },
         turn_beats(&b.show_events(), false, "RATTATA", true)
     }
 
+    /// The owner's find (0.17.2 on): a battle message of two lines showed only its first ("PIDGEOTTO grew to" without "LV. 32!", "Foe GOLDEEN"
+    /// without its move, "gained" without the points). Through the director as the game drives it: the line the box holds while a two-line
+    /// message is up is the whole message, with its second line, until the next message comes; and no string of the game's table that
+    /// breaks lines has more than the box's two (a third would lose its first).
+    #[test]
+    fn a_two_line_message_is_in_the_box_whole_and_no_string_has_more_than_two_lines() {
+        let events = [
+            ShowEvent::Line { text: "PIDGEY gained\n12 EXP. Points!".into(), id: Some("STRINGID_PKMNGAINEDEXP".into()) },
+            ShowEvent::Line { text: "PIDGEOTTO grew to\nLV. 32!".into(), id: Some("STRINGID_PKMNGREWTOLV".into()) },
+            ShowEvent::Line { text: "Foe GOLDEEN\nused SPLASH!".into(), id: Some("STRINGID_USEDMOVE".into()) },
+            ShowEvent::Line { text: "FISHERMAN DALE is about to use GOLDEEN.\nWill RED change POKéMON?".into(), id: None },
+        ];
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        while !p.choosing() {
+            p.step(1. / 60., true, false);
+        }
+        p.chosen(turn_beats(&events, false, "GOLDEEN", true));
+        let mut whole = Vec::new();
+        for _ in 0..4000 {
+            p.step(1. / 60., true, false);
+            let shown = p.box_line();
+            if shown.contains('\n') && whole.last() != Some(&shown) {
+                whole.push(shown);
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert_eq!(whole.len(), 4, "every two-line message was the box's line, whole: {whole:?}");
+        assert!(whole.iter().all(|l| l.lines().count() == 2 && l.lines().all(|x| !x.is_empty())), "{whole:?}");
+        // The table: no message breaks into more lines than the box has.
+        let strings = &firered_native_prototype::engine::active().expect("battle data").strings;
+        // The table keeps FireRed's own breaks ("\\n" a line, "\\p" a page; a scrolled line "\\l" shows two at a time and is not counted) as written, and may hold real newlines.
+        let lines_of = |t: &str| t.split("\\p").map(|page| 1 + page.matches("\\n").count() + page.trim_end().matches('\n').count()).max().unwrap_or(1);
+        let mut broken: Vec<(&String, usize)> = strings.iter().map(|(id, t)| (id, lines_of(t))).filter(|(_, n)| *n > 2).collect();
+        broken.sort();
+        let breaks = strings.values().filter(|t| lines_of(t) > 1).count();
+        println!("{breaks} strings break a line; over two lines: {broken:?}");
+        assert!(breaks > 50, "the census saw the table");
+        assert!(broken.is_empty(), "strings of more than two lines lose their first: {broken:?}");
+    }
+
     /// Every ability that acts as a Pokemon comes in (at the battle's start, where the rules run it before the director, and on a switch-in
     /// mid-battle) has its events turned into beats by the ONE rule: the animation and sound first where it moves a stat, then its line. The
     /// table is the engine's own list of such abilities (announce_abilities, on_switch_in) with what stops INTIMIDATE (CLEAR BODY, HYPER
@@ -4435,11 +4478,11 @@ fainted!".into(), id: None },
     #[test]
     fn the_defeated_line_comes_before_the_cut_to_the_trainer() {
         let events = vec![
-            ShowEvent::Line { text: "Player defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
+            ShowEvent::Line { text: "RED defeated\nBUG CATCHER RICK!".into(), id: Some("STRINGID_PLAYERDEFEATEDTRAINER1".into()) },
         ];
         let beats = beats_of(&events, true, "", Some(true));
         let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
-        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("Player defeated")));
+        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("RED defeated")));
         let cut = at(&|b| *b == Beat::View(View::Beaten));
         assert!(line < cut, "the line is printed, then the camera cuts: {beats:?}");
     }

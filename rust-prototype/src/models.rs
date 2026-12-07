@@ -2189,6 +2189,31 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
                 transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
+                // D-589: the follower is the one doing the move: the same model steps up beside him, works on the cell and goes back to
+                // following, no second model (the scene's own is not spawned for it).
+                match field.fx.as_ref().filter(|fx| follow.slot == Some(fx.slot) && !battle.active) {
+                    Some(fx) => {
+                        let pose = firered_native_prototype::field_move::pose(fx.frames);
+                        let face = Vec3::new(s.game.facing.0 as f32, 0., s.game.facing.1 as f32);
+                        let side = Vec3::new(face.z, 0., -face.x);
+                        let at = s.displayed + side * 0.9 + face * 0.4;
+                        let target = Vec3::new(fx.target.0 as f32, at.y, fx.target.1 as f32);
+                        transform.translation = at + Vec3::Y * 0.025;
+                        transform.rotation = Quat::from_rotation_y((target.x - at.x).atan2(target.z - at.z));
+                        if let Some(h) = fx.bird {
+                            transform.translation = s.displayed + Vec3::Y * (0.025 + h);
+                            transform.rotation = Quat::from_rotation_y(face.x.atan2(face.z));
+                            root.action = Some((1, now + 1.));
+                        }
+                        transform.scale = Vec3::splat(pose.scale.max(0.001) * catalog.0.get(&root.key).map_or(1., |m| m.scale));
+                        if pose.attack && !root.attacked && root.ready {
+                            root.attacked = true;
+                            root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                            root.acting = true;
+                        }
+                    }
+                    None => root.attacked = false,
+                }
                 true
             }
             Role::Battle(i) => {
@@ -2409,7 +2434,7 @@ pub(super) fn update(
         }
     }
     // A field move's scene (field_move.rs): its Pokemon's model comes in when the scene starts and goes when it is over.
-    if let Some(fx) = field.fx.as_ref().filter(|_| p.pokemon_models && !battle.active) {
+    if let Some(fx) = field.fx.as_ref().filter(|fx| p.pokemon_models && !battle.active && (follow.slot != Some(fx.slot) || follow.drawn.is_none())) {
         if !roots.iter().any(|(_, r, _, _, _)| matches!(r.role, Role::FieldMove)) {
             if let Some(key) = catalog.kind_of_dex(fx.species) {
                 spawn(&mut c, &catalog, &key, Role::FieldMove, s.displayed);

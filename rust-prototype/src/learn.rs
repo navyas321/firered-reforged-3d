@@ -157,6 +157,18 @@ pub fn level_up(data: &Data, mon: &mut Pokemon, from: u8, runnable: impl Fn(u16)
     Ok(steps)
 }
 
+/// gText_PokeSum_HmMovesCantBeForgotten: what every "Forget which move?" says when the move picked is an HM's. Only the
+/// MOVE DELETER (`forget`) takes an HM move away.
+pub const HM_MOVE_CANT_BE_FORGOTTEN: &str = "HM moves can't be
+forgotten now.";
+
+/// The one check every "Forget which move?" shares (level-up in a battle, after an evolution, a TM or HM from the BAG, the
+/// MOVE REMINDER): the line to say when the move in `slot` is an HM's, else None.
+pub fn forget_refusal(data: &Data, mon: &Pokemon, slot: usize) -> Option<&'static str> {
+    let old = mon.moves.get(slot).copied().filter(|&m| m != 0)?;
+    crate::tm_case::is_hm_move(data, old).then_some(HM_MOVE_CANT_BE_FORGOTTEN)
+}
+
 /// The player's answer to "Forget which move?" for `move_id`: `Some(slot)` forgets that slot's move and
 /// learns `move_id` in its place (returns the forgotten move); `None` is "Do not learn".
 pub fn answer(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize>) -> Result<Option<u16>, String> {
@@ -164,6 +176,9 @@ pub fn answer(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize
     let old = *mon.moves.get(slot).ok_or("No such move slot")?;
     if old == 0 {
         return Err("That move slot is empty".into());
+    }
+    if let Some(line) = forget_refusal(data, mon, slot) {
+        return Err(line.into());
     }
     set_slot(data, mon, slot, move_id)?;
     // Remembered for REMEMBER MOVES (BL-3012).
@@ -267,6 +282,35 @@ mod tests {
 
     fn data() -> Data {
         Data::source()
+    }
+
+    /// An HM's move is never forgotten to learn another (IsHMMove2 in every forget flow): the one shared check says FireRed's line for
+    /// each of the seven HM moves in each slot, `answer` and `remember` (every "Forget which move?" ends in one of them) refuse and
+    /// leave the moves as they were; the same slot with an ordinary move forgets as before. Only the MOVE DELETER (`forget`) may.
+    #[test]
+    fn an_hm_move_cannot_be_forgotten_to_learn_another() {
+        let d = data();
+        let mut rng = Rng { state: 1, calls: 0 };
+        let id = |n: &str| d.ids[n];
+        let hms = ["MOVE_CUT", "MOVE_FLY", "MOVE_SURF", "MOVE_STRENGTH", "MOVE_FLASH", "MOVE_ROCK_SMASH", "MOVE_WATERFALL"];
+        for hm in hms {
+            for slot in 0..4 {
+                let mut b = Pokemon::create(&d, &mut rng, id("SPECIES_BULBASAUR"), 15, 31, Some(0), OtId::Player, 1).unwrap();
+                b.moves = [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id("MOVE_VINE_WHIP")];
+                b.moves[slot] = id(hm);
+                let before = b.moves;
+                assert_eq!(forget_refusal(&d, &b, slot), Some(HM_MOVE_CANT_BE_FORGOTTEN), "{hm} in slot {slot}");
+                assert_eq!(answer(&d, &mut b, id("MOVE_SLEEP_POWDER"), Some(slot)), Err(HM_MOVE_CANT_BE_FORGOTTEN.to_string()), "{hm} in slot {slot}");
+                assert_eq!(remember(&d, &mut b, id("MOVE_SLEEP_POWDER"), Some(slot)), Err(HM_MOVE_CANT_BE_FORGOTTEN.to_string()));
+                assert_eq!(b.moves, before, "{hm} stays");
+                let other = (slot + 1) % 4;
+                assert_eq!(forget_refusal(&d, &b, other), None);
+                // An explicit DELETE MOVE (the party's move menu, the Move Deleter) may take an HM's move.
+                let mut c = b.clone();
+                assert!(forget(&mut c, slot).is_ok() && !c.moves.contains(&id(hm)), "{hm} deleted from slot {slot}");
+                assert!(answer(&d, &mut b, id("MOVE_SLEEP_POWDER"), Some(other)).is_ok());
+            }
+        }
     }
 
     /// REMEMBER MOVES (BL-3012): the kind's moves up to its level, a forgotten one, an owed one; learning

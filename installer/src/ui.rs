@@ -1273,6 +1273,12 @@ mod tests {
         assert!(version_newer("1.0.0", "0.9.9"));
         assert!(!version_newer("0.2.0", "0.2.0"));
         assert!(!version_newer("0.2.0-dev.8", "0.2.0"));
+        // After 1.0.0: betas are ordered, and a stable is newer than its own betas.
+        assert!(version_newer("1.0.1-beta.2", "1.0.1-beta.1"));
+        assert!(version_newer("1.0.1-beta.1", "1.0.0"));
+        assert!(version_newer("1.0.1", "1.0.1-beta.9"));
+        assert!(!version_newer("1.0.1-beta.1", "1.0.1"));
+        assert!(!version_newer("1.0.1-beta.1", "1.0.1-beta.1"));
         assert!(!version_newer("0.1.0", "0.2.0"));
         assert!(!version_newer("", "0.2.0"));
         assert!(!version_newer("junk", "0.2.0"));

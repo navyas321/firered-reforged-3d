@@ -76,7 +76,7 @@ pub(super) fn drive(
             if session.state.rules().no_hms() {
                 if ask == Some(surf::Ask::Waterfall) && field_move::is_on(&session.data, &session.state, WATERFALL) {
                     if let Some(who) = field_move::pick(&session.data, &session.state, WATERFALL, None, &|_| true) {
-                        begin_waterfall(&mut field, s, &session.data, &session.state.party, who);
+                        super::field_move_use::begin(&mut field, s, &session, WATERFALL, who, super::field_move_use::Then::Waterfall);
                     }
                 } else {
                     s.game.pending_script = Some((surf::CANT_USE_WATERFALL.into(), String::new()));
@@ -127,7 +127,7 @@ pub(super) fn drive(
                 // FH-5: one press, no question: FH-17's Pokemon comes out and he jumps onto the water on it.
                 Ask::Surf => {
                     if let Some(who) = field_move::pick(&session.data, &session.state, SURF, None, &|m| fits(&catalog, m.species)) {
-                        begin(&mut field, s, &session.data, &session.state.party, who);
+                        super::field_move_use::begin(&mut field, s, &session, SURF, who, super::field_move_use::Then::Surf);
                     }
                 }
             }
