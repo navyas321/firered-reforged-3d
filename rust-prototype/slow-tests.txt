@@ -1,0 +1,10 @@
+# The tests that run in the slow job (.github/workflows/slow-tests.yml, nightly and by hand), one per line: the crate (lib or bin),
+# then the test's full path as `cargo test -- --list --ignored` prints it. Each runs alone, in a process of its own (`--exact`): the soaks
+# under Modern set the engine's data once per process.
+# Every ignored test in src says `slow:` in its reason AND is listed here, and every line here is such a test:
+# tests/ignored_tests.rs checks both ways, so no ignored test is left that nothing runs.
+lib engine_sweep::soak_firered_original
+lib engine_sweep::soak_every_engine_move
+lib engine_sweep::soak_modern
+lib engine_sweep::soak_every_engine_move_modern
+lib ma0::tests::show_events_drop_no_script_command_modern
