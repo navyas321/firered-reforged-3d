@@ -87,7 +87,8 @@ fn parts(b: Ball) -> [Color; 5] {
         Ball::Healthy => [Color::srgb(0.92, 0.46, 0.30), cream, grey, Color::srgb(1., 1., 1.), ink],
         Ball::Status => [dark, dark, dark, dark, ink],
         Ball::Fainted => [grey, cream, dark, cream, ink],
-        Ball::Empty => [Color::NONE, Color::NONE, Color::NONE, Color::NONE, ink],
+        // The hollow ball (tile +1) has the dark band across the middle, broken by the button's ring: the band and the ring are the ink.
+        Ball::Empty => [Color::NONE, Color::NONE, ink, Color::NONE, ink],
     }
 }
 
@@ -150,11 +151,15 @@ pub fn draw(
                 .with_children(|tray| {
                     for slot in 0..SLOTS {
                         // A small Poke Ball: red top, white bottom, the band across and the button in the middle.
+                        // Each half is a half disc (rounded on its outer corners to the ball's inner radius): the clip of a rounded box is a rectangle's,
+                        // so a square half poked its corners past the outline.
+                        let inner = px((DOT - 3.) / 2.);
                         let half = |part: usize, top: bool| {
                             (
                                 BallPart(side, slot, part),
                                 Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), top: if top { px(0.) } else { percent(50.) }, height: percent(50.), ..default() },
                                 BackgroundColor(Color::NONE),
+                                if top { BorderRadius::top(inner) } else { BorderRadius::bottom(inner) },
                             )
                         };
                         tray.spawn((
@@ -259,5 +264,16 @@ mod tests {
         assert_eq!(next, [Ball::Fainted, Ball::Healthy, Ball::Healthy, Ball::Empty, Ball::Empty, Ball::Empty]);
         // A status condition has its own ball; the player's slots are the party's own order.
         assert_eq!(player_balls(&[(30, 0), (0, 0), (12, 1)]), [Ball::Healthy, Ball::Fainted, Ball::Status, Ball::Empty, Ball::Empty, Ball::Empty]);
+    }
+
+    /// The owner's find of 2026-12-07 ("The empty pokeballs are missing the line across the middle"): FireRed's hollow ball (tile +1) has the
+    /// dark band across the middle and the button's ring; the band is drawn in the outline's ink, not left clear.
+    #[test]
+    fn an_empty_ball_has_the_band_across_the_middle_and_the_button_ring() {
+        let empty = parts(Ball::Empty);
+        assert_ne!(empty[2], Color::NONE, "the band is drawn");
+        assert_eq!(empty[2], empty[4], "in the outline's ink");
+        assert_eq!(empty[0], Color::NONE, "the halves stay hollow");
+        assert_eq!(empty[1], Color::NONE);
     }
 }
