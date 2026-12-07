@@ -1131,7 +1131,13 @@ pub(super) fn draw(
             if let Some(image) = image {
                 root.spawn((ImageNode::new(image), full.clone()));
             }
-            root.spawn((full.clone(), BackgroundColor(Color::srgba(1., 1., 1., 0.)), Flash));
+            // A Let's Go trade's scene fades in and out of black (trade_scene sets it every frame): a root rebuilt while the black is up
+            // (the line changes at the dim's end) spawns it already as black as it is, never clear for a frame.
+            let flash = match (&run.trade, run.phase) {
+                (Some(t), Phase::Hold(secs)) if t.mode == trade_cable::Mode::Lets => Color::srgba(0., 0., 0., trade_cable::fade(secs)),
+                _ => Color::srgba(1., 1., 1., 0.),
+            };
+            root.spawn((full.clone(), BackgroundColor(flash), Flash));
             // The cable part of a trade has no window (FireRed clears it): an empty line draws no box.
             if !shown.line.is_empty() {
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
