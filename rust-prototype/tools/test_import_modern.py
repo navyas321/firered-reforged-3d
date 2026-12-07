@@ -339,6 +339,23 @@ def test_meltan_and_melmetal_are_read_from_the_pinned_rows_with_their_moves_left
     assert melmetal['abilities'] == ['Iron Fist'] and 'ironfist' in im.ADDED_ABILITIES
 
 
+def test_an_import_that_changes_nothing_leaves_the_files_it_writes_alone():
+    """A build or a run that changes nothing must not change a tracked file: a file holding the text already (with the CRLF a checkout makes)
+    is not rewritten, so git does not list it; a file that differs is written, with LF."""
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'x.json')
+        with open(path, 'wb') as f:
+            f.write(b'{"a": 1}\r\n')
+        before = os.stat(path)
+        im.write(path, '{"a": 1}')
+        after = os.stat(path)
+        assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size), 'the same text was written again'
+        im.write(path, '{"a": 2}')
+        assert open(path, 'rb').read() == b'{"a": 2}\n'
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
