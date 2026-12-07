@@ -98,10 +98,10 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     # R6 (after SF-6a): the nearest (wide) is scaled to fit its cell (at most 1.5 across: 0.54), which clears the path: it is chosen, not the narrow.
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
     assert out[0]['scale'] == 0.54 and out[0]['source']['at'] == [5, 5] and not out[0]['shrunk'], out
-    # (a thing whose body lies off its centre, over the path: scaling it to fit its cell does not move it off)
-    lopsided = dict(kind='tree', parts=[part('tree', (6.2, 5), size=0.4)], centre=(5, 5))
+    # (a thing whose body lies off its centre, over the path: scaling it to fit its cell does not move it off: it takes the 0.75 shrink, counted, never full size on a cell one walks on)
+    lopsided = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
-    assert out[0]['source'] is None and out[0]['dropped'], out
+    assert out[0]['scale'] == 0.75 and out[0]['shrunk'], out
 
 
 def test_nothing_covers_a_way_in():
