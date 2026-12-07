@@ -1562,7 +1562,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel
             .spawn((
                 ForgetPanel,
-                Node { display: Display::None, column_gap: px(FORGET_COLUMN_GAP), padding: UiRect::all(px(FORGET_PAD)), margin: UiRect::bottom(px(10)), ..default() },
+                // The compare panel gives way (clips) when the room is short, so the buttons under it stay on the screen above the bar.
+                Node { display: Display::None, column_gap: px(FORGET_COLUMN_GAP), padding: UiRect::all(px(FORGET_PAD)), margin: UiRect::bottom(px(10)), flex_shrink: 1., min_height: px(0), overflow: Overflow::clip(), ..default() },
                 BackgroundColor(super::ui_tokens::BATTLE_INFO_FILL.with_alpha(super::ui_tokens::BATTLE_GLASS)),
                 BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)),
             ))
@@ -1613,7 +1614,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         // The team chooser (D-42): one button per slot, in two rows of three.
         // Six equal cards, two columns of three, as the arrows step them (`SLOT_SHAPE`, across then down): slots 0, 2, 4 on the left
         // and 1, 3, 5 on the right. A slot with no Pokemon is an empty card of the same size, so the grid stays even.
-        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), ..default() })).with_children(|row| {
+        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), flex_shrink: 0., ..default() })).with_children(|row| {
             for first in 0..2 {
                 row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
                     for slot in (first..6).step_by(2) {
@@ -1623,21 +1624,21 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         // The BAG (0.10.0 S-7): one page of its list, then BACK.
-        panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
+        panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,flex_shrink:0.,..default()})).with_children(|row| {
             for i in 0..BAG_PAGE {
                 battle_button(row, Action::BagItem(i), "");
             }
             battle_button(row, Action::BagBack, "");
         });
         // "Use next POKéMON?": YES and NO.
-        panel.spawn((NextRow, Node { display: Display::None, ..super::ui_parts::choice_node(NEXT_SHAPE) })).with_children(|row| {
+        panel.spawn((NextRow, Node { display: Display::None, flex_shrink: 0., ..super::ui_parts::choice_node(NEXT_SHAPE) })).with_children(|row| {
             battle_button(row, Action::UseNext(true), "");
             battle_button(row, Action::UseNext(false), "");
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         // One row of five equal cards, the new move's the far right.
         panel
-            .spawn((LearnRow, Node { display: Display::None, grid_template_columns: RepeatedGridTrack::minmax(5, MinTrackSizingFunction::Px(0.), MaxTrackSizingFunction::Fraction(1.)), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
+            .spawn((LearnRow, Node { display: Display::None, flex_shrink: 0., grid_template_columns: RepeatedGridTrack::minmax(5, MinTrackSizingFunction::Px(0.), MaxTrackSizingFunction::Fraction(1.)), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
             .with_children(|row| {
                 for choice in 0..5 {
                     let action = Action::Forget(choice);
@@ -3127,6 +3128,41 @@ mod tests {
         let back = super::card_slide(share, false, 1. / 60.);
         assert!(back < 1. && back > 0.8, "the next send-out brings it back by an ease: {back}");
         assert_eq!(super::card_slide(back, false, 5.), 0.);
+    }
+
+    /// The owner's find (0.17.3 on, "Forget EMBER?" on the handheld): the compare panel pushed YES and NO down under the footer bar. The panels
+    /// that can be tall (the compare panel) clip and give way; every row of buttons keeps its own height (it does not shrink, so it never
+    /// moves out of the safe area, which ends above the hint bar by the stage's bottom padding), and the bar and the fixed rows fit under the
+    /// handheld's height with room left for the panel.
+    #[test]
+    fn the_compare_panel_gives_way_and_the_button_rows_never_do() {
+        use super::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let world = app.world_mut();
+        let compare = world.query_filtered::<&Node, With<ForgetPanel>>().single(world).unwrap().clone();
+        assert_eq!((compare.overflow, compare.flex_shrink, compare.min_height), (Overflow::clip(), 1., px(0)), "the compare panel clips and gives way");
+        let rows: Vec<(&str, f32)> = vec![
+            ("YES/NO", world.query_filtered::<&Node, With<NextRow>>().single(world).unwrap().flex_shrink),
+            ("moves", world.query_filtered::<&Node, With<LearnRow>>().single(world).unwrap().flex_shrink),
+            ("team", world.query_filtered::<&Node, With<SlotRow>>().single(world).unwrap().flex_shrink),
+            ("bag", world.query_filtered::<&Node, With<BagRow>>().single(world).unwrap().flex_shrink),
+            ("text box", world.query_filtered::<&Node, With<LogBox>>().single(world).unwrap().flex_shrink),
+        ];
+        for (what, shrink) in rows {
+            assert_eq!(shrink, 0., "{what}: a row of buttons (or the text box) never shrinks, so it never leaves the safe area");
+        }
+        // At the shortest layout the game takes (the handheld's 16:10 and 16:9 both give at least 720 layout pixels) the fixed rows
+        // (text box, YES / NO, the bar's room) leave the compare panel at least its smallest, one line of each column.
+        let t = super::super::ui_tokens::BATTLE_TEXT_PAD;
+        let fixed = 2. * t.1 + log_box_height(2) + super::super::ui_tokens::BATTLE_STAGE_GAP + super::super::ui_tokens::BATTLE_BUTTON_HEIGHT + super::super::ui_tokens::BATTLE_STAGE_BOTTOM;
+        let smallest_panel = 2. * FORGET_PAD + 14. + 30. + FORGET_NUMBERS_SIZE * 1.2;
+        let top_cards = 20. + stage_stack_heights()[1];
+        assert!(720. - fixed - top_cards >= smallest_panel, "{fixed} + {top_cards} + {smallest_panel} must fit 720");
     }
 
     #[test]

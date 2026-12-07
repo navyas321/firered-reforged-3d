@@ -399,6 +399,7 @@ pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
 impl BagScreen {
     pub fn open_bag(&mut self) {
         self.open = true;
+        self.moving = None;
         self.mode = Mode::List;
     }
     fn cursor(&self) -> usize {
@@ -935,6 +936,61 @@ mod order_and_sort_tests {
         let old: Bag = serde_json::from_value(old).unwrap();
         assert_eq!(old.meta, Default::default());
         assert_eq!(names(&data, &old, 0), ["POTION", "ESCAPE ROPE", "ANTIDOTE"], "an older save is in its own order");
+    }
+
+    /// SELECT through the real path (`reorder`, the one the game's keys reach): it lifts the item under the cursor, the arrows carry it, A
+    /// puts it down; B puts it back where it came from; a sort other than the player's order refuses SELECT; X cycles the sorts per pocket and
+    /// the cursor stays on its item.
+    #[test]
+    fn select_lifts_the_arrows_carry_and_b_puts_it_back() {
+        use super::{reorder, BagScreen, Mode};
+        use bevy::prelude::{ButtonInput, KeyCode};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route8");
+        let mut session = super::super::persistence::Session::open(Default::default(), false, &mut game, &world);
+        for n in ["POTION", "ANTIDOTE", "REVIVE"] {
+            let id = session.data.ids[&format!("ITEM_{n}")];
+            let super::super::persistence::Session { data, state, .. } = &mut session;
+            state.bag.add(data, &mut state.events, id, 1);
+        }
+        let order = |s: &super::super::persistence::Session| super::items(s, 0).iter().map(|(id, _)| super::item_name(&s.data, *id)).collect::<Vec<_>>();
+        let start = order(&session);
+        let mut bag = BagScreen::default();
+        bag.open_bag();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut tap = |bag: &mut BagScreen, session: &mut super::super::persistence::Session, key: KeyCode| {
+            keys.clear();
+            keys.press(key);
+            let used = reorder(bag, session, &keys);
+            keys.release(key);
+            used
+        };
+        // Lift the first, carry it two places down, put it down with A.
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert_eq!(bag.moving, Some(0));
+        assert!(tap(&mut bag, &mut session, KeyCode::ArrowDown) && tap(&mut bag, &mut session, KeyCode::ArrowDown));
+        assert_eq!(bag.cursors[0], 2);
+        assert!(tap(&mut bag, &mut session, KeyCode::Space));
+        assert_eq!(bag.moving, None);
+        let moved = order(&session);
+        let mut want = start.clone();
+        let first = want.remove(0);
+        want.insert(2, first);
+        assert_eq!(moved, want, "the first item is now third");
+        // Lift it again and press B: it goes back where it was lifted from.
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert!(tap(&mut bag, &mut session, KeyCode::ArrowUp));
+        assert!(tap(&mut bag, &mut session, KeyCode::Escape));
+        assert_eq!((order(&session), bag.cursors[0], bag.moving), (moved.clone(), 2, None));
+        // X cycles the sort, the cursor stays on its item, and SELECT refuses a sort that is not the player's order.
+        let on = moved[2].clone();
+        assert!(tap(&mut bag, &mut session, KeyCode::KeyX));
+        assert_eq!(session.state.bag.meta.sort[0], 1);
+        assert_eq!(super::item_name(&session.data, super::items(&session, 0)[bag.cursors[0]].0), on, "the cursor stays on its item");
+        assert!(tap(&mut bag, &mut session, super::super::team_screen::SELECT_KEY));
+        assert!(matches!(bag.mode, Mode::Message(_)) && bag.moving.is_none(), "SELECT refuses while a sort is on");
+        // The other pockets keep their own sort.
+        assert_eq!(session.state.bag.meta.sort[1], 0);
     }
 
     /// X's sorts: recently got and last used are the newest first (an item with no note keeps its place after those that have one), name is
