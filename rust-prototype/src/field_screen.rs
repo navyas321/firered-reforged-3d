@@ -7980,6 +7980,7 @@ mod chooser_tests {
             .init_resource::<super::super::battle_director::Director>()
             .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
             .init_resource::<super::super::follow_field::Follow>()
+            .init_resource::<super::super::follow_field::DayCareScene>()
             .add_systems(Update, super::super::follow_field::observe)
             .add_systems(Update, super::super::music::update.after(update));
         app.add_systems(Update, super::super::sound_device::advance);
