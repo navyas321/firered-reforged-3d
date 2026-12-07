@@ -136,7 +136,7 @@ pub(super) fn field_auras(
             c.entity(entity).despawn();
             continue;
         };
-        if battle.active || roamers.entity(part.id).is_none() {
+        if roamers.shown(part.id) < roaming::MIN_SHOWN || roamers.entity(part.id).is_none() {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;
             }

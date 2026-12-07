@@ -3005,7 +3005,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    scenery: Option<Res<super::models::Scenery>>,
+    (scenery, up): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3182,7 +3182,10 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
-    field.actor_time += delta;
+    // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
+    if !up.is_some_and(|u| u.0) {
+        field.actor_time += delta;
+    }
     // The frames that went by, for the music's fades and the screen's (a script waits for them as FireRed's does).
     let frames = (delta * firered_native_prototype::TICK_HZ) as f32;
     script_music.tick(frames, sound.sounds.fanfare_waiting());
@@ -5673,6 +5676,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .init_resource::<super::script_music::ScriptMusic>()
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
+    .init_resource::<super::screens_up::ScreensUp>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -6882,6 +6886,7 @@ mod trainer_battle_tests {
         .init_resource::<crate::script_music::ScriptMusic>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8207,6 +8212,7 @@ mod chooser_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8506,7 +8512,7 @@ mod chooser_tests {
         });
     }
 
-    /// FV-3, FV-6, FV-8, FV-11 through the real path, from the player's A on the trader in Cerulean's POKeMON CENTER: with REGIONAL FORMS
+    /// FV-3, FV-6, FV-8, FV-11 through the real path, from the player's A on the trader in Cerulean's badge house: with REGIONAL FORMS
     /// off nobody is there; on, FireRed's own trade flow runs (the question, the chooser, the scene, FireRed's lines). A Kanto RATTATA
     /// is taken and the Alolan RATTATA comes at its level (OT KALANI, the form's own types and abilities, friendship 70), the form is
     /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
@@ -8515,11 +8521,11 @@ mod chooser_tests {
     fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
         use firered_native_prototype::{core::Rules, forms};
         const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
-        let mut app = app_in("CeruleanCity_PokemonCenter_1F", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
+        let mut app = app_in("CeruleanCity_House1", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
         // Off: no one is there to talk to.
         app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::firered());
         own_people_in(&mut app);
-        assert!(!app.world().resource::<Simulation>().world.map("cerulean_center").npcs.iter().any(|n| n.script == SCRIPT), "REGIONAL FORMS off: no trader");
+        assert!(!app.world().resource::<Simulation>().world.map("cerulean_house1").npcs.iter().any(|n| n.script == SCRIPT), "REGIONAL FORMS off: no trader");
         // On.
         app.world_mut().resource_mut::<Session>().state.rules = Some(Rules::modern());
         own_people_in(&mut app);
@@ -8554,7 +8560,7 @@ mod chooser_tests {
     }
 
     /// FV-3: one trader per kind, ten in all, each with a flag of its own (FireRed's unused 0x0B0 to 0x0BA but 0x0B6, listed in game-flags.json),
-    /// and the Centers they stand in are Cerulean, Vermilion, Route 10, Lavender, Celadon and Fuchsia.
+    /// and the places they stand in are Cerulean's badge house (two, moved there from its Center), and the Vermilion, Route 10, Lavender, Celadon and Fuchsia Centers.
     #[test]
     fn each_alolan_trader_has_a_flag_of_its_own_and_a_place_in_a_center() {
         let kinds = ["RATTATA", "GEODUDE", "DIGLETT", "SANDSHREW", "VULPIX", "RAICHU", "MAROWAK", "MEOWTH", "GRIMER", "EXEGGUTOR"];
@@ -8566,7 +8572,7 @@ mod chooser_tests {
             let p = people.iter().find(|p| p.id == format!("ALOLAN_TRADER_{k}")).expect(k);
             *centers.entry(p.map.clone()).or_default() += 1;
         }
-        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_center".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
+        assert_eq!(centers.into_iter().collect::<Vec<_>>(), [("celadon_center".to_string(), 2), ("cerulean_house1".to_string(), 2), ("fuchsia_center".to_string(), 1), ("lavender_center".to_string(), 2), ("route10_center".to_string(), 1), ("vermilion_center".to_string(), 2)]);
     }
 
     /// SAIGE in the Underground Path's north house, the same way: a NIDORAN-male for MS. NIDO, FireRed's side of the table (never
@@ -8681,6 +8687,7 @@ mod scripted_walk_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8793,6 +8800,7 @@ mod ss_anne_tests {
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
