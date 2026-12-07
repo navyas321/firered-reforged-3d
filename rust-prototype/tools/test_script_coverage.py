@@ -138,6 +138,10 @@ STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for nam
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    'BufferEReaderTrainerGreeting': "no e-Reader trainer is stored (ValidateEReaderTrainer answers 1: battle_tower.c's empty trainer), so the greeting is empty as FireRed's is; only a visiting trainer's script reaches it",
+    'SetEReaderTrainerGfxId': "no e-Reader trainer is stored, so no trainer's picture is set; only a visiting trainer's script reaches it",
+    'StartSpecialBattle': "no e-Reader trainer is stored, so no special battle starts; reached only after the party chooser, which answers 0 (declined) with no trainer",
+    'ReducePlayerPartyToThree': "no e-Reader trainer is stored, so no battle cuts the team to three; reached only after the party chooser, which answers 0 (declined) with no trainer",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
