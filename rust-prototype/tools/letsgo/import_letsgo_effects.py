@@ -309,5 +309,14 @@ if __name__ == '__main__':
         report(romfs, out)
     else:
         manifest, seconds, _ = build(romfs, out)
+        # The in-game trade's scene (recipe 2, D-567): bin/demo's sd9130_trade into assets/letsgo_effects/trade. A Let's Go file without it leaves the
+        # moves as they are made and the game plays the plain scene.
+        shutil.rmtree(os.path.join(out, 'trade'), ignore_errors=True)
+        try:
+            import import_letsgo_trade
+            trade = import_letsgo_trade.build(romfs, os.path.join(out, 'trade'))
+            print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
+        except Exception as e:  # noqa: BLE001 - the reason is printed, the rest of the group stands
+            print('letsgo_effects trade scene NOT made:', type(e).__name__, e)
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')

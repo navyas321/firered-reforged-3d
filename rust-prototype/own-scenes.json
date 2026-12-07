@@ -853,6 +853,9 @@
     {"id": "SHOWME_440", "map": "pokemon_mansion_2f", "at": [18, 22], "facing": "west", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 740, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_440", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 440 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "SHOWME_441", "map": "pokemon_mansion_1f", "at": [12, 17], "facing": "south", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 741, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_441", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 441 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "MASTER_TITLE_WOMAN", "map": "celadon_condo_3f", "at": [6, 4], "facing": "west", "kind": "OBJ_EVENT_GFX_BEAUTY", "local_id": 299, "when": [{"rule": "master_trainers", "set": true}], "script": "OwnScene_Title_Woman", "built": true, "why": "0.25.0 MT-7: the woman who tells everyone which MASTER title the player likes best (the Trainer Card shows it)."},
+    {"id": "GF_REMAKER", "map": "celadon_condo_3f", "at": [6, 14], "facing": "north", "kind": "OBJ_EVENT_GFX_WORKER_M", "local_id": 742, "when": [], "script": "OwnScene_GameFreak_Remaker", "built": false, "not_built": "The development room's own desks are not a built room; the fifth desk is the desk module's (desk_egg.rs).", "why": "D-570(2): the fifth desk of the GAME FREAK room, beside the programmer, the graphic artist, the writer and the designer: the 3D REMAKER, who credits the remake and CLAUDE. The desk (6, 13) is the next row, with the POKeMON EGG on it."},
+    {"id": "GF_REMAKER_DESK", "map": "celadon_condo_3f", "at": [6, 13], "facing": "south", "kind": "OBJ_EVENT_GFX_REMAKER_DESK", "local_id": 743, "when": [], "script": "OwnScene_GameFreak_RemakerDesk", "built": false, "not_built": "Drawn by desk_egg.rs (the desk and the egg on it), not by the people's update.", "why": "D-570(2): the fifth desk stands on the cell so nobody walks through it; reading it says what lies on it."},
+    {"id": "GF_REMAKER_DESK_2", "map": "celadon_condo_3f", "at": [7, 13], "facing": "south", "kind": "OBJ_EVENT_GFX_REMAKER_DESK", "local_id": 744, "when": [], "script": "OwnScene_GameFreak_RemakerDesk", "built": false, "not_built": "Drawn by desk_egg.rs (the desk and the egg on it), not by the people's update.", "why": "D-570(2): the fifth desk, the second of its two cells, so nobody walks through it; reading it says what lies on it."},
     {
       "id": "INDIGO_STONE_SELLER",
       "map": "indigo_center",
@@ -868,6 +871,8 @@
     }
   ],
   "scripts": [
+    {"label": "OwnScene_GameFreak_Remaker", "commands": ["lock", "faceplayer", "msgbox OwnScene_Text_GameFreakRemaker, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_GameFreak_RemakerDesk", "commands": ["msgbox OwnScene_Text_GameFreakEgg, MSGBOX_DEFAULT", "end"]},
     {"label": "OwnScene_AlteringGirl", "commands": ["lock", "faceplayer", "goto_if_eq VAR_GAME_ALTERING_CAVE, 1, OwnScene_AlteringGirl_1", "goto_if_eq VAR_GAME_ALTERING_CAVE, 2, OwnScene_AlteringGirl_2", "goto_if_eq VAR_GAME_ALTERING_CAVE, 3, OwnScene_AlteringGirl_3", "goto_if_eq VAR_GAME_ALTERING_CAVE, 4, OwnScene_AlteringGirl_4", "goto_if_eq VAR_GAME_ALTERING_CAVE, 5, OwnScene_AlteringGirl_5", "goto_if_eq VAR_GAME_ALTERING_CAVE, 6, OwnScene_AlteringGirl_6", "goto_if_eq VAR_GAME_ALTERING_CAVE, 7, OwnScene_AlteringGirl_7", "goto_if_eq VAR_GAME_ALTERING_CAVE, 8, OwnScene_AlteringGirl_8", "msgbox OwnScene_Text_AlteringGirl0, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_AlteringGirl_1", "commands": ["msgbox OwnScene_Text_AlteringGirl1, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_AlteringGirl_2", "commands": ["msgbox OwnScene_Text_AlteringGirl2, MSGBOX_DEFAULT", "release", "end"]},
@@ -1749,6 +1754,8 @@
     }
   ],
   "texts": [
+    {"label": "OwnScene_Text_GameFreakRemaker", "line": "I'm the 3D REMAKER!\\nNAVYAS321, that's me!\\pI rebuilt your world in 3D,\\nand CLAUDE wrote the code with me!"},
+    {"label": "OwnScene_Text_GameFreakEgg", "line": "It's a POKéMON EGG.\\p...It looks like an Easter egg."},
     {"label": "OwnScene_Text_AlteringGirl0", "line": "I put my ear to the cave today.\\nIt sounds like ZUBAT in there!"},
     {"label": "OwnScene_Text_AlteringGirl1", "line": "I put my ear to the cave today.\\nIt sounds like MAREEP in there!"},
     {"label": "OwnScene_Text_AlteringGirl2", "line": "I put my ear to the cave today.\\nIt sounds like PINECO in there!"},

@@ -103,6 +103,9 @@ pub struct Trainer {
     #[serde(default)]
     pub encounter: String,
     pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
+    /// FireRed's `.items` (trainers.h): what the trainer may use in a battle (TA-13); data made before this field has none.
+    #[serde(default)]
+    pub items: Vec<u16>,
 }
 impl Trainer {
     /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a
@@ -1876,6 +1879,15 @@ pub struct Rules {
     /// BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wild_size: Option<bool>,
+    /// TRAINERS (0.19.0 TA-1): ON is SMART, a trainer chooses by its class's level (design AI-trainers-and-wild-pokemon: BAD MOVE, TRY TO FAINT,
+    /// VIABILITY, the two-hit knock-out, a beginner's mistakes); OFF is ORIGINAL, FireRed's scripts exactly. On in Modern, off in FireRed original.
+    /// Missing from a save made before it: it follows MODERN BATTLES' row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smart_trainers: Option<bool>,
+    /// WILD POKeMON (TA-2, TA-8): ON is SENSIBLE, a wild Pokemon still chooses at random but never a move that cannot work this turn; OFF is
+    /// ORIGINAL, FireRed's plain random choice. On in Modern, off in FireRed original. Missing from a save made before it: follows MODERN BATTLES.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensible_wild: Option<bool>,
     /// EGG NATURE (BR-6, ST-13): ON, an EVERSTONE held by a parent hands its nature to the egg (today's games); OFF, the egg's nature is random, as in FireRed. On in Modern, off in FireRed original. Missing from a save made before it: it follows MODERN BATTLES' row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub egg_nature: Option<bool>,
@@ -1957,10 +1969,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -2020,7 +2032,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -2062,6 +2074,14 @@ impl Rules {
     /// WILD POKeMON'S SIZE AND AURA's value (SZ-6): the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn wild_size(self) -> bool {
         self.wild_size.unwrap_or(self.split)
+    }
+    /// TRAINERS' value (TA-1): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn smart_trainers(self) -> bool {
+        self.smart_trainers.unwrap_or(self.split)
+    }
+    /// WILD POKeMON's value (TA-2): the row's own, else MODERN BATTLES' (a save from before the row).
+    pub fn sensible_wild(self) -> bool {
+        self.sensible_wild.unwrap_or(self.split)
     }
     /// EGG NATURE's value (BR-6): the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn egg_nature(self) -> bool {
