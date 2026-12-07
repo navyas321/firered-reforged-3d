@@ -614,7 +614,30 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
+/// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
+/// One `[shot-log]` line per still, written the frame it is asked for.
+pub(super) fn shot_log(
+    sm: Res<RideSmoke>,
+    s: Res<Simulation>,
+    clear: Res<ClearColor>,
+    mut seen: Local<usize>,
+    cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
+    roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
+    meshes: Query<&ViewVisibility, With<Mesh3d>>,
+) {
+    if sm.result.is_none() || sm.shots.len() <= *seen {
+        return;
+    }
+    *seen = sm.shots.len();
+    let name = sm.shots.last().cloned().unwrap_or_default();
+    let cam = cameras.single().map(|(c, t, g, p)| format!("active {} target {:?} at {:?} global {:?} projection {:?}", c.is_active, c.target, t.translation, g.translation(), p)).unwrap_or_else(|e| format!("no camera: {e}"));
+    let hidden = roots.iter().filter(|(v, _)| v.is_some_and(|v| *v == Visibility::Hidden)).count();
+    let in_view = roots.iter().filter(|(_, v)| v.get()).count();
+    let meshes_in_view = meshes.iter().filter(|v| v.get()).count();
+    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {}", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
