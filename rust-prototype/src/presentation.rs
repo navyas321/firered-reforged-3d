@@ -4226,7 +4226,7 @@ pub(super) fn rebuild(
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
-    clear.0 = super::letsgo_material::outside_at(m.indoor, false, look.sky());
+    clear.0 = super::letsgo_material::outside_at(m.indoor && !rooms.scenes.contains_key(&m.source), false, look.sky());
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
