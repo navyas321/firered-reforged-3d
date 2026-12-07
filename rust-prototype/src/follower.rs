@@ -376,6 +376,8 @@ pub struct Pop {
     battle: bool,
     /// Seconds into the one that plays now (negative: waiting for the old lead to go in first), and which one (true: coming out).
     play: Option<(bool, f32)>,
+    /// The battle that is on began with this follower walking in (no ball); its end is no ball either.
+    walked: bool,
 }
 
 /// What `Pop::step` says of one look.
@@ -390,14 +392,22 @@ pub struct Look {
 impl Pop {
     /// One look: `want` is the key of what the follower rules say stands beside the player now (None: nothing; a battle does not count against it)
     /// and `battle` whether a battle is on. None when nothing is drawn at all.
-    pub fn step(&mut self, want: Option<&str>, battle: bool, dt: f32) -> Option<Look> {
+    /// `walks_in`: the battle's start has this Pokemon (the lead) walk into the battle itself, so it goes into no ball: it stays drawn, whole,
+    /// while the start's swirl shows the field (the caller says so with `walks_in`), and it is simply there again when the battle is over.
+    pub fn step(&mut self, want: Option<&str>, battle: bool, walks_in: bool, dt: f32) -> Option<Look> {
         if battle && !self.battle && self.last.is_some() {
-            self.play = Some((false, 0.));
-        } else if !battle && self.battle && want.is_some() {
+            self.walked = walks_in;
+            if !walks_in {
+                self.play = Some((false, 0.));
+            }
+        } else if !battle && self.battle && want.is_some() && !self.walked {
             self.play = Some((true, 0.));
         } else if !battle && self.last.is_some() && want.is_some() && self.last.as_deref() != want {
             // The lead was changed: the old one goes in, then the new one comes out.
             self.play = Some((true, -BALL_IN_SECS));
+        }
+        if !battle {
+            self.walked = false;
         }
         self.battle = battle;
         self.last = want.map(str::to_string);
@@ -416,7 +426,7 @@ impl Pop {
             None => (!battle && want.is_some()).then_some(Look { size: 1., ball: None }),
         };
         if battle && self.play.is_none() {
-            return None;
+            return (walks_in && self.walked && want.is_some()).then_some(Look { size: 1., ball: None });
         }
         look
     }
@@ -616,29 +626,29 @@ mod tests {
         assert_eq!((BALL_IN_SECS, BALL_OUT_SECS), (20. / 60., 21. / 60.), "the battle send-out's own lengths (battle_director ABSORB_SECS, OPEN_SECS)");
         let dt = 1. / 60.;
         let mut pop = Pop::default();
-        assert_eq!(pop.step(Some("025"), false, dt), Some(Look { size: 1., ball: None }), "standing beside the player: full size, no ball");
+        assert_eq!(pop.step(Some("025"), false, false, dt), Some(Look { size: 1., ball: None }), "standing beside the player: full size, no ball");
         // A battle starts: it shrinks into the ball and is gone when the ball has it.
         let mut sizes = vec![];
         for _ in 0..40 {
-            sizes.push(pop.step(Some("025"), true, dt).map(|l| l.size));
+            sizes.push(pop.step(Some("025"), true, false, dt).map(|l| l.size));
         }
         assert!(sizes[0].unwrap() < 1. && sizes[5].unwrap() < sizes[0].unwrap(), "it shrinks: {sizes:?}");
         assert_eq!(sizes.last().copied().flatten(), None, "and then it is not drawn in the battle");
         // The battle is over: it comes out, growing to its full size and staying there.
-        let looks: Vec<Look> = (0..40).map(|_| pop.step(Some("025"), false, dt).unwrap()).collect();
+        let looks: Vec<Look> = (0..40).map(|_| pop.step(Some("025"), false, false, dt).unwrap()).collect();
         assert!(looks[0].ball.is_some_and(|(out, _)| out) && looks[39].ball.is_none(), "the ball opens while it comes out and is gone when it is out");
         let out: Vec<f32> = looks.iter().map(|l| l.size).collect();
         assert!(out[0] < 0.1 && out.windows(2).all(|w| w[1] >= w[0]) && out[39] == 1., "it grows out: {out:?}");
         // Another lead: nothing for the length of the old one going in, then the new one comes out.
-        let first = pop.step(Some("004"), false, dt).unwrap().size;
+        let first = pop.step(Some("004"), false, false, dt).unwrap().size;
         assert!(first < 0.01, "the old one is in the ball first");
-        let rest: Vec<f32> = (0..60).map(|_| pop.step(Some("004"), false, dt).unwrap().size).collect();
+        let rest: Vec<f32> = (0..60).map(|_| pop.step(Some("004"), false, false, dt).unwrap().size).collect();
         assert!(rest[0] < 0.01 && rest[59] == 1., "then the new one comes out");
         // Nobody follows: nothing is drawn, no ball.
-        assert_eq!(pop.step(None, false, dt), None);
+        assert_eq!(pop.step(None, false, false, dt), None);
         // The first look at a follower (a map loaded, a warp) is no ball.
         let mut fresh = Pop::default();
-        assert_eq!(fresh.step(Some("025"), false, dt).map(|l| l.size), Some(1.));
+        assert_eq!(fresh.step(Some("025"), false, false, dt).map(|l| l.size), Some(1.));
     }
 
     #[test]
