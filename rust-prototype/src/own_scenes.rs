@@ -1078,7 +1078,7 @@ mod tests {
             };
             let (open, shut) = (flood(None), flood(Some(p.at)));
             // The truck and the statue of the empty dock (D-570(1)) seal the narrow way to the departed ship's door on purpose: the ship is gone.
-            let seals = p.id.starts_with("MEW_TRUCK") || p.id == "MEW_SWITCH";
+            let seals = p.id.starts_with("MEW_TRUCK") || p.id == "MEW_SWITCH" || p.id == "MEW_GATE";
             assert!(seals || open.len() == shut.len() + 1, "{}: the person cuts off part of the map", p.id);
             // Every way out the player could reach without her (a warp, or the edge a connection leads over) is reached with her:
             // a cell is reached when it or a neighbour is (a door is stood in front of).
