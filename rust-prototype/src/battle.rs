@@ -2700,6 +2700,10 @@ pub struct Battle {
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
     pub end_order: Vec<usize>,
+    /// gBattlerByTurnOrder of the double turn being played (a snatch looks through it).
+    pub turn_order: Vec<usize>,
+    /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
+    pub action_number: usize,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -3142,6 +3146,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3307,6 +3313,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3459,6 +3467,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -4543,9 +4553,11 @@ impl Battle {
     /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
     /// knows (STRUGGLE never is).
     pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
-        let other = opposite(side);
-        self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
-            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
+        self.battlers().any(|other| {
+            side_of(other) != side_of(side)
+                && self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
+                && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
+        })
     }
     /// Whether slot `i` of `side` is the move DISABLE shut off.
     fn is_disabled(&self, side: usize, i: usize) -> bool {
@@ -5340,6 +5352,7 @@ impl Battle {
     }
     fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
         let all = engine_data()?;
+        self.turn_order = turn.order.clone();
         let out = self.double_turn_steps(all, &mut turn);
         let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
         if out.is_err() && stopped && self.winner.is_none() {
@@ -5379,6 +5392,7 @@ impl Battle {
             let kind = all.moves.get(&id).map(|m| m.target.clone()).unwrap_or_default();
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
+            self.action_number = turn.pos - 1;
             let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };

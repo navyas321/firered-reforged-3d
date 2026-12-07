@@ -1809,6 +1809,73 @@ mod tests {
 {lost:?}");
     }
 
+    /// 0.18.1 (BUG-e603951b, BUG-bb1e2fee): wherever a door, a stair, a lift, FLY or a heal puts the player, he can walk on from there: the cell is
+    /// inside the map, one the game's own collision lets him stand on, and he has a first step off it in some way (or it is itself a warp that
+    /// leads on). Every one of the world's warps, each lift's way out to the floor it was taken from, every heal and every FLY spot.
+    #[test]
+    fn every_arrival_has_a_way_off_it() {
+        let w = world();
+        let check = |map: &str, at: Cell| -> Option<String> {
+            let m = w.map(map);
+            if !m.in_bounds(at) {
+                return Some(format!("{map} {at:?}: outside the map"));
+            }
+            let warp = m.warps.iter().any(|x| x.at == at);
+            if !m.terrain_walkable(at) && !warp {
+                return Some(format!("{map} {at:?}: a tile nobody can stand on"));
+            }
+            let e = m.elevation(at);
+            let e = if e == 15 { 0 } else { e };
+            let way = [NORTH, SOUTH, WEST, EAST].iter().any(|d| matches!(collision(&w, map, at, e, *d), Collision::None | Collision::Ledge));
+            (!way && !warp).then(|| format!("{map} {at:?}: no way off it"))
+        };
+        let (mut seen, mut problems) = (0, Vec::new());
+        for m in &w.maps {
+            for warp in &m.warps {
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.arrive(&w);
+                seen += 1;
+                if let Some(p) = check(&g.map, g.position) {
+                    problems.push(format!("{} {:?} -> {p}", m.id, warp.at));
+                }
+            }
+        }
+        // A lift's way out goes back to the floor it was taken from, by the same arrival rule.
+        let mut lifts = 0;
+        for lift in w.maps.iter().filter(|m| !m.dynamic_warps.is_empty()) {
+            for cell in &lift.dynamic_warps {
+                for from in &w.maps {
+                    for warp in from.warps.iter().filter(|x| x.map == lift.id && x.to == *cell) {
+                        let mut g = Game::new(&w, &lift.id);
+                        g.position = *cell;
+                        g.dynamic_warp = Some((from.id.clone(), warp.at));
+                        g.arrive(&w);
+                        lifts += 1;
+                        if let Some(p) = check(&g.map, g.position) {
+                            problems.push(format!("lift {} {:?} out to {} {:?} -> {p}", lift.id, cell, from.id, warp.at));
+                        }
+                    }
+                }
+            }
+        }
+        for r in &w.respawns {
+            if let Some(map) = &r.map {
+                seen += 1;
+                problems.extend(check(map, Cell(r.x, r.y)).map(|p| format!("heal {p}")));
+            }
+            if let Some(map) = &r.fly_map {
+                seen += 1;
+                problems.extend(check(map, Cell(r.fly_x, r.fly_y)).map(|p| format!("fly {p}")));
+            }
+        }
+        eprintln!("arrivals: {seen} warps, heals and FLY spots, {lifts} lift ways out");
+        assert!(seen > 1200 && lifts > 0, "{seen} arrivals, {lifts} lift ways out");
+        assert!(problems.is_empty(), "{} arrivals with no way off them:
+{}", problems.len(), problems.join("
+"));
+    }
+
     /// BL-3015: every way through inside a building has a marker of its kind; none outdoors.
     #[test]
     fn every_indoor_way_through_has_a_marker() {
