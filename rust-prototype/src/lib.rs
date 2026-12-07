@@ -1901,6 +1901,45 @@ mod tests {
 "));
     }
 
+    /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
+    /// whiteout places), and the player put there takes a real step off it (the world's own tick, not only the collision rule).
+    #[test]
+    fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
+        let w = world();
+        let spots: Vec<&Respawn> = w.respawns.iter().filter(|r| r.fly_map.is_some()).collect();
+        assert!(spots.len() >= 19, "{} FLY spots", spots.len());
+        // The decomp's table, where the reference is checked out (the cells are the importer's input, so any difference is the importer's).
+        let table = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/heal_locations.json");
+        if let Ok(text) = std::fs::read_to_string(table) {
+            let heals = serde_json::from_str::<serde_json::Value>(&text).unwrap();
+            let heals = heals["heal_locations"].as_array().unwrap();
+            assert_eq!(heals.len(), w.respawns.len(), "one respawn per heal location");
+            for (h, r) in heals.iter().zip(&w.respawns) {
+                if r.fly_map.is_some() {
+                    let at = (h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32);
+                    assert_eq!((r.fly_x, r.fly_y), at, "{}", h["id"]);
+                }
+            }
+        }
+        let mut stuck = Vec::new();
+        for r in spots {
+            let map = r.fly_map.clone().unwrap();
+            let at = Cell(r.fly_x, r.fly_y);
+            let moved = [NORTH, SOUTH, WEST, EAST].iter().any(|d| {
+                let mut g = Game::new(&w, &map);
+                g.position = at;
+                (0..40).any(|_| {
+                    g.tick(&w, Input { direction: Some(*d), ..Default::default() });
+                    g.map != map || g.position != at
+                })
+            });
+            if !moved {
+                stuck.push(format!("{map} {at:?}"));
+            }
+        }
+        assert!(stuck.is_empty(), "FLY spots he cannot step off: {stuck:?}");
+    }
+
     /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
     /// ones FireRed has no crossing on. `only` limits it to one map's own borders.
     fn connection_census(w: &World, only: Option<&str>) -> (usize, Vec<String>, Vec<String>) {

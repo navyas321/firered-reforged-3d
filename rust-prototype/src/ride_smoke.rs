@@ -79,6 +79,8 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// The card's RIDE for the Pokemon in this party slot (D-565: the bicycle is only ever the item's, so a Pokemon is asked for by its slot).
+    RideSlot(usize),
     /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
     SetupSurf,
     /// Hold a direction until one cell is gone on the water, counting the game's ticks.
@@ -166,6 +168,9 @@ pub(super) struct RideSmoke {
     /// The game's tick count and place when a walk started.
     ticks_from: u64,
     cell_from: Option<Cell>,
+    /// The last cell a held walk stood still on, and the tick it got there (RideHold: a wall stops a held key, and the time stuck there is no part of the speed).
+    cell_last: Option<Cell>,
+    ticks_arrived: u64,
     /// The key pressed this step (released next frame), and the sub-step inside a multi-key step.
     sub: u32,
     checks: Vec<serde_json::Value>,
@@ -593,7 +598,7 @@ fn look8_script() -> Vec<Step> {
 /// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
-    v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
+    v.extend([Step::RideSlot(0), Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
@@ -704,14 +709,22 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
+                sm.cell_last = Some(s.game.position);
+                sm.ticks_arrived = s.game.ticks;
+            }
+            if s.game.motion.is_none() && sm.cell_last != Some(s.game.position) {
+                sm.cell_last = Some(s.game.position);
+                sm.ticks_arrived = s.game.ticks;
             }
             if sm.t == 40 {
                 shot(sm, &mut c, name);
             }
             if sm.t >= 90 {
+                // The time to the last cell it reached (a wall or a person ahead stops a held key, and the rest of the hold is no speed).
                 let from = sm.cell_from.unwrap_or(s.game.position);
-                let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u64;
-                sm.walked = (gone > 0).then(|| (s.game.ticks - sm.ticks_from) * 100 / gone);
+                let at = sm.cell_last.unwrap_or(s.game.position);
+                let gone = ((at.0 - from.0).abs() + (at.1 - from.1).abs()) as u64;
+                sm.walked = (gone > 0).then(|| (sm.ticks_arrived - sm.ticks_from) * 100 / gone);
                 sm.next();
             } else {
                 keys.press(k);
@@ -719,6 +732,10 @@ pub(super) fn drive(
         }
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
+            sm.next();
+        }
+        Step::RideSlot(slot) => {
+            ride.0 = Some(ride_field::Ask::Slot(slot));
             sm.next();
         }
         Step::SetupSurf => {
