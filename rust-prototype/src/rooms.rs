@@ -2011,7 +2011,8 @@ mod tests {
                     || steps.iter().any(|(s, _)| *s == c)
                     || near(&p.openings)
                     || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
-                if !shown {
+                // The robbed Cerulean house's back wall is a hole by design, not a door (is_broken_wall_warp).
+                if !shown && !is_broken_wall_warp(&w, m, c) {
                     bad.push(format!("{} warp at ({}, {}) to {}", m.id, c.0, c.1, warp.map));
                 }
             }
