@@ -105,7 +105,8 @@ for gname, number in groups.items():
         src = read(f'src/data/easy_chat/easy_chat_group_{group_files[gname]}.h')
         entries = re.findall(r'\.text = (\w+),\s*\.alphabeticalOrder = (\d+),\s*\.enabled = (\w+)', src)
         assert len(entries) == int(group_sizes[number][0]), gname
-        enabled = {int(ao): e == 'TRUE' for _, ao, e in entries}
+        # IsEasyChatWordEnabled reads words[wordIndex].enabled: the entry AT the word's index, not the entry whose own number it is.
+        enabled = {i: e == 'TRUE' for i, (_, _, e) in enumerate(entries)}
         enabled_count = int(group_sizes[number][1])
         for _, ao, _ in entries:
             if enabled[int(ao)]:

@@ -8818,6 +8818,8 @@ mod chooser_tests {
     #[test]
     fn the_questionnaire_with_the_passphrase_switches_mystery_gift_on() {
         let mut app = app_in("ViridianCity_Mart", &[("CHARMANDER", 8)], &[], &[]);
+        // The clerk's turn and the "!" are movement of the original actors, which this rig does not load: with MAP SCENES' own switch off they are left out.
+        app.world_mut().resource_mut::<Preferences>().field_scripts = false;
         let mut answers = vec![1];
         answers.extend(easy_chat_answers(["EC_WORD_LINK", "EC_WORD_TOGETHER", "EC_WORD_WITH", "EC_WORD_ALL"], false));
         answers.extend([6, 0]);
