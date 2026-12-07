@@ -17,6 +17,7 @@ import re
 import struct
 
 import bdsp_clips as bc
+import bdsp_shading as bs
 
 SKELETON_ROOT = 'Origin'     # every prefab root has a child of this name; the skeleton hangs under it (493 of 493)
 # BD-1: the kinds this importer is for (Chikorita to Deoxys). The reader itself works for any of the 493.
@@ -241,13 +242,19 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
     mat_ids = []
     for m in materials:
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
+        tex_index = {}
         if m.get('png'):
-            pbr['baseColorTexture'] = dict(index=g.texture(m['name'], m['png'], m['name'], m.get('wrap', (GL_REPEAT, GL_REPEAT))))
+            tex_index['_Col0Tex'] = g.texture(m['name'], m['png'], m['name'], m.get('wrap', (GL_REPEAT, GL_REPEAT)))
+            pbr['baseColorTexture'] = dict(index=tex_index['_Col0Tex'])
+        for prop, (png, wrap) in (m.get('shade_pngs') or {}).items():       # BD-25: the shading pictures, only when bdsp_shading asked for them
+            tex_index[prop] = g.texture((m['name'], prop), png, m['name'] + prop, wrap)
         mat = dict(name=m['name'], pbrMetallicRoughness=pbr, doubleSided=bool(m.get('double')))
         if m.get('alpha') == 'MASK':
             mat['alphaMode'], mat['alphaCutoff'] = 'MASK', 0.5
         elif m.get('alpha') == 'BLEND':
             mat['alphaMode'] = 'BLEND'
+        if m.get('png'):
+            mat['extras'] = dict(lg=bs.char_lg(m.get('shader', 'Standard'), tex_index, m.get('colours') or {}))
         g.j['materials'].append(mat)
         mat_ids.append(len(g.j['materials']) - 1)
     mesh_nodes = []

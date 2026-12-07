@@ -13,6 +13,8 @@ import zlib
 
 import bdsp_clips as bc
 import bdsp_reader as br
+import bdsp_eyes as ey
+import bdsp_shading as bs
 
 POKEMON_DIR = ('Data', 'StreamingAssets', 'AssetAssistant', 'Pokemon Database', 'pokemons')
 MASTERDATAS = ('Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'masterdatas')
@@ -118,10 +120,36 @@ def _tex_env(mat_tt, slot):
     return None
 
 
-def _material(B, owner, ref, cache, report, renderer):
-    """A glTF material from a Unity material: its _Col0Tex colour picture as it is (BD-8). A material that binds no _Col0Tex, or
-    binds the flame or smoke masks, is not read in 0.18.0 and returns None (it is listed in the report)."""
-    from PIL import Image  # noqa: F401  (a texture's .image is a PIL image)
+def _pic(tex, img):
+    """A bdsp_eyes.Pic of a decoded Texture2D (its own wrap modes, Unity's numbers)."""
+    ts = tex.m_TextureSettings
+    return ey.Pic(tex.m_Name, img.size[0], img.size[1], list(img.getdata()), (ts.m_WrapU, ts.m_WrapV))
+
+
+def _gl_wrap(tex):
+    ts = tex.m_TextureSettings
+    return (br.UNITY_WRAP_TO_GL.get(ts.m_WrapU, br.GL_REPEAT), br.UNITY_WRAP_TO_GL.get(ts.m_WrapV, br.GL_REPEAT))
+
+
+def _read_tex(B, mo, mt, slot):
+    """(Texture2D, RGBA image, tex env) of a material's picture in `slot`, or None when it binds none (or a 'dummy')."""
+    te = _tex_env(mt, slot)
+    if not te or not te['m_Texture']['m_PathID']:
+        return None
+    to = B.ref(mo, te['m_Texture'])
+    if to is None:
+        return None
+    tex = to.read()
+    if tex.m_Name.lower().startswith('dummy'):
+        return None
+    return tex, tex.image.convert('RGBA'), te
+
+
+def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
+    """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the clearness rule and the shading pictures
+    (0.20.0). ctx: dict(cn=material path id -> {property: (node hash, base)}, idle0=the idle's first-frame sample). raw_uv: the mesh's Unity UVs
+    (v up); used: the vertex indices this submesh reads; tris: its triangles (after the winding turn). Returns (material, uvs) or None for a
+    material that is left out (a flame or smoke mask, depth only, no colour picture: BD-8)."""
     mo = B.ref(owner, ref)
     if mo is None:
         return None
@@ -132,26 +160,61 @@ def _material(B, owner, ref, cache, report, renderer):
     if masks or not col or not col['m_Texture']['m_PathID']:
         report.append(dict(renderer=renderer, material=name, written='left out (flame, smoke, depth or no colour picture)'))
         return None
-    key = (cab_of(mo.assets_file.name), mo.path_id)
+    flo = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
+    colours = {k: (v['r'], v['g'], v['b'], v['a']) for k, v in mt['m_SavedProperties']['m_Colors']}
+    got = _read_tex(B, mo, mt, '_Col0Tex')
+    if got is None:
+        report.append(dict(renderer=renderer, material=name, written='left out (no colour picture)'))
+        return None
+    tex, img, te = got
+    cs = (te['m_Scale']['x'], te['m_Scale']['y'])
+    off = (te['m_Offset']['x'], te['m_Offset']['y'])
+    notes = ctx['cn'].get(mo.path_id, {})
+
+    def rest(prop):
+        e = notes.get(prop)
+        if not e:
+            return ey.rest_translate(None)
+        h, base = e
+        return ey.rest_translate(ctx['idle0'].get(h, {}).get('pos'), base)
+    rt = rest('ColorUVTranslate')
+    ct = ey.eye_translate((off[0] + rt[0], off[1] + rt[1]), cs, (flo.get('_ColorBaseU', 0.0), flo.get('_ColorBaseV', 0.0)),
+                          ((min(raw_uv[v][0] for v in used), max(raw_uv[v][0] for v in used)), (min(raw_uv[v][1] for v in used), max(raw_uv[v][1] for v in used)))) if used else [off[0] + rt[0], off[1] + rt[1]]
+    layer = None
+    if flo.get('_Layer1Enable') and 'USE_LAYER1' in (mt.get('m_ShaderKeywords') or ''):
+        layer = _read_tex(B, mo, mt, '_L1Col0Tex')
+    key = (cab_of(mo.assets_file.name), mo.path_id, renderer, tuple(sorted(used)))
     if key in cache:
         return cache[key]
-    to = B.ref(mo, col['m_Texture'])
-    tex = to.read()
-    img = tex.image.convert('RGBA')
-    ts = tex.m_TextureSettings
-    wrap = (br.UNITY_WRAP_TO_GL.get(ts.m_WrapU, br.GL_REPEAT), br.UNITY_WRAP_TO_GL.get(ts.m_WrapV, br.GL_REPEAT))
-    lo = img.getchannel('A').getextrema()[0]
-    # BD-9 (a first rule, replaced by the clearness rule in 0.20.0): a picture with a clear texel is cut out at 0.5, else solid.
-    alpha = 'MASK' if lo < 250 else 'OPAQUE'
-    scale = (col['m_Scale']['x'], col['m_Scale']['y'])
-    offset = (col['m_Offset']['x'], col['m_Offset']['y'])
-    flo = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
-    out = dict(name=name, png=_png(img), wrap=wrap, double=flo.get('_CullMode', 2.0) == 0.0 or alpha == 'MASK', alpha=alpha,
-               uv_scale=scale, uv_offset=offset)
-    report.append(dict(renderer=renderer, material=name, picture=tex.m_Name, size=list(img.size), wrap=list((ts.m_WrapU, ts.m_WrapV)),
-                       uv_scale=list(scale), uv_offset=list(offset), written=alpha))
-    cache[key] = out
-    return out
+    rec = dict(renderer=renderer, material=name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs), uv_offset=list(ct))
+    cullback = flo.get('_CullMode', 2.0) == 0.0
+    shade = {}
+    if layer is not None and used:
+        ltex, limg, lte = layer
+        lrt = rest('Layer1UVTranslate')
+        lt = (lte['m_Offset']['x'] + lrt[0], lte['m_Offset']['y'] + lrt[1])
+        tint = colours.get('_L1ConstantColor0', (1, 1, 1, 1))[:3]
+        baked, cover = ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, ct, (lte['m_Scale']['x'], lte['m_Scale']['y']), lt,
+                                     [raw_uv[v] for v in sorted(used)], bool(flo.get('_SwitchPriority')), flo.get('_Layer1OverLerpValue', 1.0), tint)
+        png, wrap, pic = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP), baked
+        uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
+        rec['baked'] = 'EY-1' if flo.get('_SwitchPriority') else 'EY-2'
+        rec['layer'] = ltex.m_Name
+    else:
+        png, wrap = _png(img), _gl_wrap(tex)
+        uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
+        pic = _pic(tex, img) if img.getchannel('A').getextrema()[0] < 250 else ey.Pic(tex.m_Name, 1, 1, [(255, 255, 255, 255)])
+    alpha, double, shares = ey.clearness(pic, wrap, uvs, tris)
+    for prop in bs.pictures_wanted()[1:]:
+        extra = _read_tex(B, mo, mt, prop)
+        if extra is not None:
+            shade[prop] = (_png(extra[1]), _gl_wrap(extra[0]))
+    rec.update(shares, written=alpha, shading=sorted(shade))
+    report.append(rec)
+    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback or double, alpha=alpha,
+               shader='Standard', colours=colours, shade_pngs=shade)
+    cache[key] = (out, uvs)
+    return cache[key]
 
 
 def read_kind(romfs, row):
@@ -177,6 +240,25 @@ def read_kind(romfs, row):
     if 'Idle' in chosen:
         clip_scale = chosen['Idle'][1].sample(chosen['Idle'][1].start).get(origin_hash, {}).get('scale')
     sk = br.Skeleton(trs, clip_scale)
+    # The material animation at the idle's first frame (BD-21, BD-24): which node moves which material property, and the visibility nodes.
+    idle0 = chosen['Idle'][1].sample(chosen['Idle'][1].start) if 'Idle' in chosen else {}
+    cn = {}
+    for o in B.of_type('MonoBehaviour'):
+        tt = B.typetree(o)
+        for e in tt.get('mCustomNodeMaterials') or []:
+            mo_ = B.ref(o, e['mp']['mat'])
+            for prop in e.get('cnProperties') or []:
+                bo = B.ref(o, prop['bone'])
+                if mo_ is None or bo is None or bo.path_id not in trs:
+                    continue
+                cn.setdefault(mo_.path_id, {})[prop['propertyName']] = (bc.crc_path(br.tpath(trs, bo.path_id)), (prop['baseUV']['x'], prop['baseUV']['y']))
+    vis = {}
+    for pid in trs:
+        path = br.tpath(trs, pid)
+        if path.startswith('CusAnimVis_'):
+            vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', (None,))[0]
+    hidden = ey.hidden_renderers(vis)
+    ctx = dict(cn=cn, idle0=idle0)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[])
     cache, materials, mat_index = {}, [], {}
     meshes = []
@@ -195,7 +277,8 @@ def read_kind(romfs, row):
         n = h.m_VertexCount
         pos = [br.convert_vertex(v) for v in h.m_Vertices]
         nrm = [br.convert_vertex(br.unit(v)) for v in (h.m_Normals or [(0.0, 1.0, 0.0)] * n)]
-        uv = [(u[0], 1.0 - u[1]) for u in (h.m_UV0 or [(0.0, 0.0)] * n)]
+        raw_uv = list(h.m_UV0 or [(0.0, 0.0)] * n)
+        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
         bw = h.m_BoneWeights or [(1.0, 0, 0, 0)] * n
         bi = h.m_BoneIndices or [(0, 0, 0, 0)] * n
         joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
@@ -205,21 +288,19 @@ def read_kind(romfs, row):
         for si, sm in enumerate(mesh.m_SubMeshes):
             first = sm.firstByte // step
             idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
-            tris = br.convert_triangles([(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)])
+            raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
+            tris = br.convert_triangles(raw_tris)
             refs = r['m_Materials']
-            m = _material(B, ro, refs[min(si, len(refs) - 1)], cache, report['materials'], rname)
-            if m is None:
+            got = _material(B, ro, refs[min(si, len(refs) - 1)], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
+            if got is None:
                 continue
+            m, own = got
             if id(m) not in mat_index:
                 mat_index[id(m)] = len(materials)
                 materials.append(m)
-            sx, sy = m['uv_scale']
-            ox, oy = m['uv_offset']
-            # BD-8: the colour picture's own tiling and offset, in Unity's V-up space, then glTF's top-down V
-            own = None if (sx, sy, ox, oy) == (1.0, 1.0, 0.0, 0.0) else [(u * sx + ox, 1.0 - (1.0 - v) * sy - oy) for u, v in uv]
             prims.append((tris, mat_index[id(m)], own))
         if not prims:
             continue
         meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
-                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=False))
+                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=rname in hidden))
     return sk, meshes, materials, chosen, report
