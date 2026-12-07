@@ -190,7 +190,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 67] = [
+pub const VM_SPECIALS: [&str; 71] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -260,6 +260,12 @@ pub const VM_SPECIALS: [&str; 67] = [
     "BedRestTarget",
     "RestAtBed",
     "JohtoStarterOpen",
+    // D-570(1): whether the pier sailor lets the player onto the empty dock (mew_truck::dock_open).
+    "MewDockOpen",
+    // D-579: the Mega Stone givers' questions (own_scenes.rs): the MEGA EVOLUTION rule, a full-friendship Pokemon, an AERODACTYL in the party.
+    "MegaRuleOn",
+    "PartyHasFullFriendship",
+    "PartyHasAerodactyl",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1315,6 +1321,24 @@ impl Vm {
                         state.give_event_tickets(core);
                         return Ok(None);
                     }
+                    // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
+                    "MewDockOpen" => {
+                        state.events.var_set(result, u16::from(crate::mew_truck::dock_open(state)))?;
+                        return Ok(None);
+                    }
+                    // D-579: Giovanni's stones and the three new givers ask these (own-scenes.json).
+                    "MegaRuleOn" => {
+                        state.events.var_set(result, u16::from(state.rules().mega_evolution()))?;
+                        return Ok(None);
+                    }
+                    "PartyHasFullFriendship" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.friendship == 255)))?;
+                        return Ok(None);
+                    }
+                    "PartyHasAerodactyl" => {
+                        state.events.var_set(result, u16::from(state.party.iter().any(|m| !m.is_egg && m.species == 142)))?;
+                        return Ok(None);
+                    }
                     // PX-10: how many Johto starters OAK can give now (own_scenes::johto_starters_open).
                     "JohtoStarterOpen" => {
                         state.events.var_set(result, crate::own_scenes::johto_starters_open(state))?;
@@ -1874,6 +1898,43 @@ pub fn hidden_item_vars(h: &crate::HiddenItem, core: &CoreData, state: &mut Stat
 mod tests {
     use super::*;
     use crate::core::State;
+
+    /// The Team Rocket man on the bridge after Nugget Bridge (Route24_EventScript_Rocket*), run whole through the script runner.
+    #[test]
+    fn route24_rocket_trace() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for label in ["Route24_EventScript_RocketTriggerRight", "Route24_EventScript_RocketTriggerLeft", "Route24_EventScript_Rocket"] {
+            let mut state = State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut trace = Vec::new();
+            for _ in 0..512 {
+                match vm.run(&field, &core, &mut state, 64) {
+                    Ok(Step::End) => {
+                        trace.push("END".to_string());
+                        break;
+                    }
+                    Ok(Step::Host(h)) => {
+                        if matches!(h, Host::Choice(_)) {
+                            state.events.var_set(0x800D, 1).unwrap();
+                        }
+                        if let Host::Special { destination, .. } = &h {
+                            state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap();
+                        }
+                        trace.push(format!("{h:?}"));
+                    }
+                    Ok(Step::Budget) => {}
+                    Err(e) => {
+                        trace.push(format!("ERROR {e}"));
+                        break;
+                    }
+                }
+            }
+            eprintln!("== {label}
+{}", trace.join("
+"));
+        }
+    }
 
     #[test]
     fn starter_choice_script_gives_mon_and_buffers_species() {

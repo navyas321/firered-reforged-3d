@@ -135,10 +135,18 @@ pub(super) fn controls(
                     close(&mut screen, &mut field, &mut hand);
                     return;
                 };
-                let target = s.game.position.offset(s.game.facing);
-                let move_id = firered_native_prototype::field_move::move_id(&session.data, fly);
-                field.fx = Some(field_screen::FieldMoveFx::flying(who.slot(), species, move_id, target));
-                field.dig = Some(dest);
+                // D-585: its line first ("{MON} used FLY!" / "A wild PIDGEOT came to help!"), then the Pokemon takes him up and away (field_move_use.rs).
+                if session.state.rules().no_hms() {
+                    if !super::field_move_use::begin(&mut field, &mut s, &session, fly, who, super::field_move_use::Then::Fly(dest)) {
+                        s.game.script_locked = false;
+                    }
+                } else {
+                    // FireRed original: no line of ours; the scene starts at once.
+                    let target = s.game.position.offset(s.game.facing);
+                    let move_id = firered_native_prototype::field_move::move_id(&session.data, fly);
+                    field.fx = Some(field_screen::FieldMoveFx::flying(who.slot(), species, move_id, target));
+                    field.dig = Some(dest);
+                }
                 close(&mut screen, &mut field, &mut hand);
             }
             Err(_) => {

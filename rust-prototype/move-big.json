@@ -1,7 +1,7 @@
 {
  "format": 1,
  "about": "Made by tools/gen_move_big.py (run by tools/gen_move_looks.py); never edited by hand. The big moves of MO-18 by rule, with the staging of design section 5 (camera style, hold in frames, wind-up and aftermath in seconds, the mark left on the ground), the marks, and the three other moments (a critical hit, a faint, the hit that ends a battle).",
- "fade_secs": 8.0,
+ "fade_secs": 1.0,
  "most_marks": 6,
  "ease_secs": 0.3,
  "moments": {
@@ -120,7 +120,8 @@
     0.5,
     0.0
    ],
-   "white": 0.4
+   "white": 0.4,
+   "ring": true
   },
   "dust": {
    "r": 0.5,
@@ -147,7 +148,8 @@
     0.35,
     0.0
    ],
-   "white": 0.5
+   "white": 0.5,
+   "ring": true
   }
  },
  "mark_of_type": {

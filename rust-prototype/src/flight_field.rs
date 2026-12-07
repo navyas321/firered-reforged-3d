@@ -3,7 +3,7 @@
 //! - The pass (flight::Pass): the technique rules and the story the sky table reads, copied into the game, so the game's own step can
 //!   ask them (FL-6, FL-8). The map he stands on is written down as stood on, on the ground (FL-8).
 //! - The ride button on a flyer (`press`): X rises where the sky is open to him, and comes down where the landing question says yes
-//!   (FL-10); holding it flies him back to the tile he rose from (FL-13); anything else the button asks while he is up is "Come down first."
+//!   (FL-10); anything else the button asks while he is up is "Come down first."
 //! - A flyer gone from under him (fainted, released, deposited) or a sky that no longer exists puts him on the ground where he rose (FL-13).
 //! - The line a closed sky turned him round with (FL-9) is said.
 //! - The cloud (FL-9): over every connected map whose sky is closed to him, a bank of white stands from the ground up past the flyer's
@@ -97,7 +97,7 @@ pub(super) fn press(sim: &mut Simulation, session: &persistence::Session, field:
     if !sim.game.sky_pass.modern || !sim.game.mount.is_some_and(|m| flight::is_flyer(m.species)) {
         return false;
     }
-    if let Some((home, moving)) = sim.game.sky.as_ref().map(|s| ((s.home_map.clone(), s.home), s.moving())) {
+    if let Some(moving) = sim.game.sky.as_ref().map(|s| s.moving()) {
         // The rise and the landing take no further word.
         if moving {
             return true;
@@ -110,11 +110,6 @@ pub(super) fn press(sim: &mut Simulation, session: &persistence::Session, field:
                 } else {
                     say(&mut sim.game, flight::CANT_LAND.to_string());
                 }
-            }
-            // Holding it: back to the tile he rose from (always a landing tile) and down there, in the same descent.
-            Ask::BicycleOnly => {
-                sim.place(&home.0, home.1, None);
-                sim.game.begin_landing();
             }
             _ => say(&mut sim.game, flight::COME_DOWN_FIRST.to_string()),
         }

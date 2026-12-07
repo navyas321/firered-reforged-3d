@@ -28,6 +28,9 @@ pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
 pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
 /// FireRed's fire-type orange (F08030).
 pub const START_ORANGE: Color = Color::srgb(0.94, 0.50, 0.19);
+/// The versus shot's dark ground (#220710) and the cream (#FFF4D6) a battle's start fills the screen with in place of pure white.
+pub const START_EMBER: Color = Color::srgb(0.133, 0.027, 0.063);
+pub const START_CREAM: Color = Color::srgb(1.0, 0.957, 0.839);
 /// The hottest part, toward the white.
 pub const START_WARM_LIGHT: Color = Color::srgb(1.00, 0.86, 0.55);
 /// Bag; the experience bar.
@@ -986,3 +989,18 @@ mod tests {
         }
     }
 }
+
+// ---- The closing card of the end credits (D-570(2), closing_card.rs) ------------------------------------
+
+/// The card's night: deep blue at the top, ember red below.
+pub const CLOSING_TOP: Color = Color::srgb_u8(0x07, 0x0B, 0x18);
+pub const CLOSING_BOTTOM: Color = Color::srgb_u8(0x2C, 0x0E, 0x0C);
+/// The glow behind the name, at its heart and at its edge.
+pub const CLOSING_GLOW: Color = Color::srgba_u8(0xF0, 0x52, 0x2B, 120);
+pub const CLOSING_GLOW_EDGE: Color = Color::srgba_u8(0xF0, 0x52, 0x2B, 0);
+/// The name's sizes (720-high window): FIRERED, then REFORGED 3D.
+pub const CLOSING_NAME: Type = Type { bold: true, size: 140. };
+pub const CLOSING_SUB: Type = Type { bold: true, size: 44. };
+/// The line under the name: its width and height.
+pub const CLOSING_LINE_W: f32 = 520.;
+pub const CLOSING_LINE_H: f32 = 6.;

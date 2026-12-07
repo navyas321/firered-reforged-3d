@@ -567,6 +567,12 @@ def walk_move(script, env, label):
     return out, unread, cmds, turn_by
 
 
+# General_TurnTrap's five scripts and the row each is stored as (the director picks the row from the trapping move).
+TURN_TRAPS = [('Status_BindWrap', 'B_ANIM_TURN_TRAP_BIND'), ('Status_FireSpin', 'B_ANIM_TURN_TRAP_FIRE_SPIN'),
+              ('Status_Whirlpool', 'B_ANIM_TURN_TRAP_WHIRLPOOL'), ('Status_Clamp', 'B_ANIM_TURN_TRAP_CLAMP'),
+              ('Status_SandTomb', 'B_ANIM_TURN_TRAP_SAND_TOMB')]
+
+
 def status_labels(text):
     """The labels of gBattleAnims_StatusConditions in order, with the `B_ANIM_STATUS_*` name each row's comment gives."""
     rows, on = [], False
@@ -630,6 +636,19 @@ def build(decomp, sounds_path, data_dir=None):
     for label, anim in status_labels(text):
         turns, unread, cmds, _by = walk_move(script, env, label)
         for turn in turns:      # a status condition is not a move that damages: no hit
+            turn['hit'] = ms.hit_for(0, turn['hit'])
+            for variant in turn.get('variants', {}).values():
+                variant['hit'] = ms.hit_for(0, variant['hit'])
+        status[anim] = {'script': label, 'turns': turns}
+        for n in unread:
+            unread_moves[n].add(anim)
+        for n in cmds:
+            cmd_moves[n].add(anim)
+    # B_ANIM_TURN_TRAP (General_TurnTrap): the trapped battler's own per-turn animation, one script by the trapping move
+    # (AnimTask_GetTrappedMoveAnimId); in each, as in a status row, the script's attacker and target are the one trapped battler.
+    for label, anim in TURN_TRAPS:
+        turns, unread, cmds, _by = walk_move(script, env, label)
+        for turn in turns:
             turn['hit'] = ms.hit_for(0, turn['hit'])
             for variant in turn.get('variants', {}).values():
                 variant['hit'] = ms.hit_for(0, variant['hit'])

@@ -4,7 +4,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
-<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="The player and a following Charizard on Route 24, with Nugget Bridge and Cerulean City behind them">
+<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="The player and a following PIDGEOTTO on Route 4 at night, between two BLACK BELTs">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -28,7 +28,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **A team that grows.** Catch Pokémon with the ball you choose (a first catch opens its POKéDEX page, and a kind you have caught shows its mark in battle), fish with a rod, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
 - **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **No HMs: CUT, FLASH and FLY are yours** (the MODERN rules; FIRERED ORIGINAL keeps FireRed's HMs exactly). Once you hold a technique's badge and have been given its HM, it works with no Pokémon that knows the move and no move slot taken: a team Pokémon that could learn it steps out to do it, and if none could, the technique's own Pokémon is lent for the moment (FARFETCH'D for CUT, STARYU for FLASH, PIDGEOT for FLY). It cuts the tree with one press and goes back, and the tree is back when you return, as in FireRed. A save that already has the badge and the HM has it at once.
-- **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off), hold it for the BICYCLE. The BICYCLE also works from the BAG.
+- **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off). The BICYCLE is used from the BAG, or from SELECT once you have registered it.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
@@ -79,7 +79,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 31 of 33 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 21 of 164 | In part |
+| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 92 of 164 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -129,7 +129,7 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
 | Team: see your Pokémon, change their order | T | X |
-| Ride your Pokémon (tap), take the Bicycle (hold), get off (tap) | X | Y |
+| Ride your Pokémon, or get off | X | Y |
 | Save | F5, or SAVE in the start menu | SAVE in the start menu |
 | Choose which save SAVE writes | Q / E | LB / RB |
 | Delete a save (LOAD GAME) | Delete | X |

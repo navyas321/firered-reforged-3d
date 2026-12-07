@@ -21,6 +21,13 @@ const COLS: usize = 6;
 const ROWS: usize = 5;
 const PARTY: usize = 6;
 
+/// What the boxes handed a trade's chooser (D-566): a party slot, or a place (box, slot) of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pick {
+    Party(usize),
+    Box(usize, usize),
+}
+
 /// A place the cursor can be: a party slot (0-5, maybe empty) or a slot of the shown box (0-29).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
@@ -141,6 +148,9 @@ pub(super) struct BoxesScreen {
     pub(super) view: Option<View>,
     /// The boxes keep HP, status and PP (opened from the menu, N-4).
     pub keep: bool,
+    /// Opened by a trade's chooser (D-566): A on a Pokémon hands it to the chooser (`picked`) and shuts the boxes.
+    pub choosing: bool,
+    pub picked: Option<Pick>,
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
@@ -148,7 +158,7 @@ pub(super) struct BoxesScreen {
 
 impl Default for BoxesScreen {
     fn default() -> Self {
-        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, later: VecDeque::new(), release: None, want_summary: false, view: None, keep: true, root: None, drawn: None, shown: Shown::default() }
+        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, later: VecDeque::new(), release: None, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
     }
 }
 
@@ -162,6 +172,10 @@ impl BoxesScreen {
     }
     pub fn open_from_menu(&mut self) {
         self.open_keeping(true);
+    }
+    /// A trade's chooser (D-566): the boxes to choose one Pokémon from; the PC's other actions are not offered.
+    pub fn open_for_choice(&mut self) {
+        *self = Self { open: true, keep: true, choosing: true, box_id: self.box_id, ..Self::default() };
     }
     /// `keep`: the boxes keep a Pokémon's condition (N-4); false is FireRed's PC, which heals.
     pub fn open_keeping(&mut self, keep: bool) {
@@ -360,6 +374,21 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         }
         return;
     }
+    if choose && screen.choosing {
+        let state = &session.state;
+        screen.picked = match screen.cursor {
+            Place::Party(i) if i < state.party.len() => Some(Pick::Party(i)),
+            Place::Box(k) if state.storage.boxes[screen.box_id][k].is_some() => Some(Pick::Box(screen.box_id, k)),
+            _ => None,
+        };
+        if screen.picked.is_some() {
+            screen.open = false;
+            screen.just_closed = true;
+        } else {
+            super::sound_device::ask("menu.refuse");
+        }
+        return;
+    }
     if choose {
         let Session { data, state, .. } = &mut *session;
         if let Err(e) = press_a(screen, data, state) {
@@ -518,7 +547,14 @@ pub(super) fn draw(
                             max_hp: m.stats[0],
                             gender: super::start_menu::gender(data, m),
                             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-                            portrait: Some(portraits.picture(i)),
+                            portrait: Some({
+                                let key = if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) };
+                                // The picture follows the Pokemon: the team's, else the boxes' kept one of its kind, else the 2D one.
+                                match portraits.picture_of(&server, i, &key) {
+                                    p @ super::ui_parts::Portrait::Model(_) => p,
+                                    p => kept.model(&key).unwrap_or(p),
+                                }
+                            }),
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),
                         };
