@@ -2507,6 +2507,74 @@ mod tests {
         assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
     }
 
+    /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
+    /// down, never both up and never both down (owner 12-07). Found from the world's warps and the drawn plan of both floors.
+    #[test]
+    fn a_pair_of_stairs_is_one_up_and_one_down() {
+        let w = world();
+        let drawn = |m: &Map, to: &str| -> Vec<bool> {
+            let p = plan(m);
+            p.pieces
+                .iter()
+                .filter(|q| q.stairs.is_some())
+                .filter(|q| m.warps.iter().any(|x| x.map == to && q.cells.iter().any(|c| (c.0 - x.at.0).abs() + (c.1 - x.at.1).abs() <= 1)))
+                .map(|q| q.stairs.unwrap().0)
+                .collect()
+        };
+        let (mut pairs, mut bad): (usize, Vec<String>) = (0, Vec::new());
+        for a in w.maps.iter().filter(|m| m.indoor) {
+            for b_id in a.warps.iter().map(|x| x.map.clone()).collect::<std::collections::BTreeSet<_>>() {
+                let b = w.map(&b_id);
+                if !b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let (up_a, up_b) = (drawn(a, &b.id), drawn(b, &a.id));
+                // A pair: each side draws one set of stairs to the other (a floor with two stairs to the same floor is its own case).
+                if up_a.len() == 1 && up_b.len() == 1 {
+                    pairs += 1;
+                    if up_a[0] == up_b[0] {
+                        bad.push(format!("{} and {}: both drawn {}", a.id, b.id, if up_a[0] { "up" } else { "down" }));
+                    }
+                }
+            }
+        }
+        assert!(pairs > 10, "the pairs were found ({pairs})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
+    /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
+    /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
+    /// above is what holds them. The count is printed (`--nocapture`).
+    #[test]
+    fn a_stairs_goes_the_way_its_warp_leads() {
+        let w = world();
+        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let up = q.stairs.unwrap().0;
+                let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
+                let Some(warp) = q.cells.iter().find_map(leads) else {
+                    undecided += 1;
+                    continue;
+                };
+                match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
+                    Some((to, here)) => {
+                        decided += 1;
+                        if (to > here) != up {
+                            bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
+                        }
+                    }
+                    None => undecided += 1,
+                }
+            }
+        }
+        eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
+        assert!(decided > 20, "the stairs were found ({decided})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// The robbed house's back wall is broken open: no framed door at the warp, the wall there low rubble, its cell floor.
     #[test]
     fn the_robbed_house_has_a_hole_in_its_back_wall() {
