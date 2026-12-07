@@ -392,6 +392,23 @@ NAMES = {
     'NavelRock_BasePath_B11F': 'navel_rock_base_path_b11f',
     'BirthIsland_Exterior': 'birth_island_exterior',
     'BirthIsland_Harbor': 'birth_island_harbor',
+    # Maps batch 3: the Pokemon Centers' 2F every Center has (a warp of each 1F leads up; these maps were left out) and Three Isle's Dunsparce Tunnel.
+    'CeruleanCity_PokemonCenter_2F': 'cerulean_center_2f',
+    'VermilionCity_PokemonCenter_2F': 'vermilion_center_2f',
+    'Route10_PokemonCenter_2F': 'route10_center_2f',
+    'LavenderTown_PokemonCenter_2F': 'lavender_center_2f',
+    'CeladonCity_PokemonCenter_2F': 'celadon_center_2f',
+    'FuchsiaCity_PokemonCenter_2F': 'fuchsia_center_2f',
+    'SaffronCity_PokemonCenter_2F': 'saffron_center_2f',
+    'CinnabarIsland_PokemonCenter_2F': 'cinnabar_center_2f',
+    'OneIsland_PokemonCenter_2F': 'one_island_center_2f',
+    'TwoIsland_PokemonCenter_2F': 'two_island_center_2f',
+    'ThreeIsland_PokemonCenter_2F': 'three_island_center_2f',
+    'FourIsland_PokemonCenter_2F': 'four_island_center_2f',
+    'FiveIsland_PokemonCenter_2F': 'five_island_center_2f',
+    'SixIsland_PokemonCenter_2F': 'six_island_center_2f',
+    'SevenIsland_PokemonCenter_2F': 'seven_island_center_2f',
+    'ThreeIsland_DunsparceTunnel': 'three_island_dunsparce_tunnel',
 }
 TILESETS = {
     'gTileset_General': 'primary/general', 'gTileset_PalletTown': 'secondary/pallet_town',

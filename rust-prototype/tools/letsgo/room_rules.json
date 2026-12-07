@@ -1,0 +1,48 @@
+{
+ "_comment": "Maps batch 3: the rules make_room_rows.py applies, first match wins (a map with a hand row in rooms.json is never touched). `towns` gives the Let's Go town number of a FireRed town prefix; a template's {t} is that number. `named` maps are matched by their whole source name; `tilesets` is the last rule: the donor by the map's secondary tileset. An indoor map on outdoor tilesets (primary/general: the nine harbours, SSAnne_Exterior) gets no row (batch 4's).",
+ "towns": {"ViridianCity": "t002", "PewterCity": "t003", "CeruleanCity": "t004", "LavenderTown": "t005", "VermilionCity": "t006", "CeladonCity": "t007", "FuchsiaCity": "t008", "CinnabarIsland": "t009", "SaffronCity": "t011", "Route4": "r003", "Route10": "r009"},
+ "rules": [
+  {"id": "center", "match": "^(?P<town>[A-Za-z0-9]+)_PokemonCenter_1F$", "needs_town": true, "letsgo": "{t}pc01/{t}pc01_00", "building": "center", "turned": true},
+  {"id": "center-up", "match": "^(?P<town>[A-Za-z0-9]+)_PokemonCenter_2F$", "like": "{town}_PokemonCenter_1F", "building": "center"},
+  {"id": "mart", "match": "^(?P<town>[A-Za-z0-9]+)_Mart$", "needs_town": true, "letsgo": "{t}fs01/{t}fs01_00", "building": "mart", "turned": true},
+  {"id": "gym", "match": "^(?P<town>[A-Za-z0-9]+)_Gym$", "needs_town": true, "letsgo": "{t}gym/{t}gym01_00", "building": "gym", "turned": true},
+  {"id": "lift", "match": "_Elevator$", "by_name": {
+    "CeladonCity_DepartmentStore_Elevator": "t007r05/t007r0501_00",
+    "RocketHideout_Elevator": "t007r08/t007r0801_00",
+    "SilphCo_Elevator": "t011r04/t011r0401_00",
+    "TrainerTower_Elevator": "t011r04/t011r0401_00"}, "building": "other", "turned": true},
+  {"id": "named", "match": "^(PowerPlant|CeladonCity_Restaurant|CeladonCity_Hotel|CeladonCity_GameCorner_PrizeRoom|FuchsiaCity_SafariZone_Entrance)$", "by_name": {
+    "PowerPlant": "r010r01/r010r0101_00",
+    "CeladonCity_Restaurant": "t007r03/t007r0301_00",
+    "CeladonCity_Hotel": "t007r04/t007r0401_00",
+    "CeladonCity_GameCorner_PrizeRoom": "t007r06/t007r0601_00",
+    "FuchsiaCity_SafariZone_Entrance": "s001r01/s001r0101_00"}, "building": "other", "turned": true}
+ ],
+ "tilesets": {
+  "secondary/pokemon_center": {"letsgo": "t009pc01/t009pc01_00", "building": "center"},
+  "secondary/mart": {"letsgo": "t009fs01/t009fs01_00", "building": "mart"},
+  "secondary/generic_building_1": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
+  "secondary/generic_building_2": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
+  "secondary/safari_zone_building": {"letsgo": "s001r01/s001r0101_00", "building": "house"},
+  "secondary/lab": {"letsgo": "t009r01/t009r0101_00", "building": "other"},
+  "secondary/fan_club_daycare": {"letsgo": "r005r01/r005r0101_00", "building": "other"},
+  "secondary/game_corner": {"letsgo": "t007r06/t007r0601_00", "building": "other"},
+  "secondary/museum": {"letsgo": "t003r01/t003r0101_00", "building": "other"},
+  "secondary/silph_co": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
+  "secondary/seafoam_islands": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
+  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"}
+ },
+ "waits": {
+  "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
+  "tilesets": {"secondary/power_plant": "129 metatiles of the Power Plant's tileset have no name yet (batch 3: names.txt)", "secondary/trainer_tower": "189 metatiles of the Trainer Tower's tileset have no name yet (batch 3: names.txt)"},
+  "maps": {
+   "CinnabarIsland_Gym": "10 cells the kind table calls unclear (batch 3: names.txt)",
+   "OneIsland_PokemonCenter_1F": "8 cells the kind table calls unclear (batch 3: names.txt)",
+   "CeladonCity_Restaurant": "2 cells the kind table calls unclear (batch 3: names.txt)",
+   "FiveIsland_ResortGorgeous_House": "2 cells the kind table calls unclear (batch 3: names.txt)",
+   "FuchsiaCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)",
+   "SaffronCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)"
+  }
+ },
+ "no_row_tilesets": ["primary/general"]
+}
