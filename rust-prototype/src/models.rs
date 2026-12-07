@@ -1359,10 +1359,12 @@ const PRELOAD_RING_WAIT_SECS: f64 = 60.;
 /// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
 /// needs) failed. Nothing waits for a file that is not coming.
 pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
+    server.is_loaded_with_dependencies(h) || load_failed(server, h)
+}
+/// Whether a scene (or something it needs) failed to load: a file that is not coming.
+pub(super) fn load_failed(server: &AssetServer, h: &Handle<Scene>) -> bool {
     use bevy::asset::{LoadState, RecursiveDependencyLoadState};
-    server.is_loaded_with_dependencies(h)
-        || matches!(server.load_state(h), LoadState::Failed(_))
-        || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
+    matches!(server.load_state(h), LoadState::Failed(_)) || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
 }
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
@@ -2180,13 +2182,13 @@ pub(super) fn update(
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
                 // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
-                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0 + field.warp_rise());
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {

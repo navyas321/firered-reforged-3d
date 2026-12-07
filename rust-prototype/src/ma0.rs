@@ -4,7 +4,7 @@
 //! it changes nothing in a battle that is not told, and nothing calls it but its own runner test.
 //!
 //! Run: set MA0_CASE=<case.json> and MA0_OUT=<out.json>, then
-//! `cargo test --lib --no-default-features ma0::tests::run_one_case -- --ignored --exact`.
+//! `cargo test --lib --no-default-features ma0::tests::run_one_case -- --exact`.
 use crate::battle::{self, Battle};
 use crate::battle_data::BattleData;
 use serde_json::{json, Map, Value};
@@ -805,11 +805,16 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
 
     /// The same under MODERN BATTLES' rules; run alone (the engine's data is the process's first): by hand.
     #[test]
-    #[ignore = "by hand, alone: the cases under Modern's rules"]
+    #[ignore = "slow: the cases under Modern's rules (run alone: the engine's data is set once per process)"]
     fn show_events_drop_no_script_command_modern() {
         let mut faults = Vec::new();
         let mut count = (0, 0);
         let dir = std::env::var("SHOW_CASES").unwrap_or_else(|_| "../../showdown-src/harness/cases".into());
+        // The cases are the harness's (showdown-src, outside this repository): where there are none there is nothing to replay.
+        if !std::path::Path::new(&dir).is_dir() {
+            eprintln!("show proof (Modern): no cases at {dir}; nothing to replay");
+            return;
+        }
         replay(std::path::Path::new(&dir), true, &mut faults, &mut count);
         eprintln!("show proof: {} cases replayed under Modern's rules, {} the engine does not play", count.0, count.1);
         assert!(count.0 > 0 && faults.is_empty(), "show commands dropped or misplaced:
@@ -817,11 +822,11 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
 "));
     }
 
-    /// The runner, by hand: MA0_CASE and MA0_OUT name the files.
+    /// The runner, by hand: MA0_CASE and MA0_OUT name the files. With MA0_CASE unset (the ordinary run) there is nothing to run.
     #[test]
-    #[ignore]
     fn run_one_case() {
-        let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("MA0_CASE").unwrap()).unwrap()).unwrap();
+        let Ok(case_file) = std::env::var("MA0_CASE") else { return };
+        let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(case_file).unwrap()).unwrap();
         let mut data = crate::battle::Data::source();
         let mut all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         // MB-2: under Modern's rules both tables take Modern's numbers before the engine is given its data.
