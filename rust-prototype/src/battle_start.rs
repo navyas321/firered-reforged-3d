@@ -27,8 +27,10 @@ const WGSL: &str = r#"
 @group(1) @binding(3) var<uniform> fire: vec4<f32>;
 @group(1) @binding(4) var<uniform> orange: vec4<f32>;
 @group(1) @binding(5) var<uniform> warm: vec4<f32>;
-@group(1) @binding(6) var scene: texture_2d<f32>;
-@group(1) @binding(7) var scene_sampler: sampler;
+// the cream the screen fills with in place of pure white
+@group(1) @binding(6) var<uniform> cream: vec4<f32>;
+@group(1) @binding(7) var scene: texture_2d<f32>;
+@group(1) @binding(8) var scene_sampler: sampler;
 
 fn hash(n: f32) -> f32 {
     return fract(sin(n * 127.1) * 43758.5453);
@@ -68,13 +70,13 @@ fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
     if (f.x < 0.5) {
-        // The stage is under it: white, drawn off to the right from its left edge when a wipe plays.
-        var a = p.z;
+        // The stage is under it: cream (never pure white), drawn off to the right from its left edge when a wipe plays (a soft edge).
+        var a = smoothstep(0.0, 1.0, p.z);
         if (p.w >= 0.0) {
-            let e = mix(-0.1, 1.1, p.w);
-            a = smoothstep(e - 0.1, e + 0.1, uv.x);
+            let e = mix(-0.15, 1.15, p.w);
+            a = smoothstep(e - 0.15, e + 0.15, uv.x);
         }
-        return vec4<f32>(1.0, 1.0, 1.0, a);
+        return vec4<f32>(cream.rgb, a);
     }
     // The smear: each row of the picture is averaged along its own stretch, so the field turns to horizontal streaks.
     let row = floor(uv.y * 64.0);
@@ -91,10 +93,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
     heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
     heat = heat * (0.55 + 0.75 * lum);
-    let streak = hash(row + floor(f.z * 24.0));
+    // (Each row has its own brightness, steady: it never re-rolls, so nothing flickers.)
+    let streak = hash(row);
     let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
-    let fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
-    return vec4<f32>(mix(fired, vec3<f32>(1.0), p.z), 1.0);
+    var fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
+    // A band of cream light grows at 0.56 of the height (the versus shot's band at the challenger's knees), then swells to fill the screen.
+    let band = exp(-pow((uv.y - 0.56) / (0.03 + 0.10 * p.y), 2.0) / 2.0);
+    fired = mix(fired, cream.rgb, band * smoothstep(0.0, 0.6, p.y) * 0.9);
+    return vec4<f32>(mix(fired, cream.rgb, smoothstep(0.0, 1.0, p.z)), 1.0);
 }
 "#;
 
@@ -113,8 +119,10 @@ pub(super) struct StartMaterial {
     orange: Vec4,
     #[uniform(5)]
     warm: Vec4,
-    #[texture(6)]
-    #[sampler(7)]
+    #[uniform(6)]
+    cream: Vec4,
+    #[texture(7)]
+    #[sampler(8)]
     scene: Handle<Image>,
 }
 
@@ -139,6 +147,7 @@ impl StartMaterial {
             fire: linear(ui_tokens::START_FIRE_RED),
             orange: linear(ui_tokens::START_ORANGE),
             warm: linear(ui_tokens::START_WARM_LIGHT),
+            cream: linear(ui_tokens::START_CREAM),
             scene,
         }
     }
