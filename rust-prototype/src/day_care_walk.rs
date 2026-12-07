@@ -9,7 +9,7 @@
 use crate::{Cell, Map};
 use std::collections::{HashMap, VecDeque};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Who {
     Man,
     Pokemon,
@@ -28,7 +28,7 @@ pub struct Walk {
 }
 
 /// The shortest way over cells one can walk on (four directions), None if there is none.
-pub fn route(map: &Map, from: Cell, to: Cell) -> Option<Vec<Cell>> {
+pub fn route(map: &Map, from: Cell, to: Cell, avoid: Option<Cell>) -> Option<Vec<Cell>> {
     let mut seen: HashMap<Cell, Cell> = HashMap::new();
     let mut queue = VecDeque::from([from]);
     seen.insert(from, from);
@@ -45,7 +45,7 @@ pub fn route(map: &Map, from: Cell, to: Cell) -> Option<Vec<Cell>> {
         }
         for d in [Cell(0, 1), Cell(1, 0), Cell(-1, 0), Cell(0, -1)] {
             let n = c.offset(d);
-            if map.in_bounds(n) && !seen.contains_key(&n) && (map.terrain_walkable(n) || n == to) && !map.npcs.iter().any(|p| p.at == n && n != from) {
+            if map.in_bounds(n) && !seen.contains_key(&n) && Some(n) != avoid && (map.terrain_walkable(n) || n == to) && !map.npcs.iter().any(|p| p.at == n && n != from) {
                 seen.insert(n, c);
                 queue.push_back(n);
             }
@@ -57,8 +57,8 @@ pub fn route(map: &Map, from: Cell, to: Cell) -> Option<Vec<Cell>> {
 /// The walks of the scene for the man at `man` and the Day Care's door cell `door`; `leaving`: a Pokemon is left (else one is taken back).
 /// The Pokemon starts on the cell beside the man that is nearest to him (`from`: where it stood, the player's cell side) and is one step
 /// behind him all the way.
-pub fn plan(map: &Map, man: Cell, door: Cell, leaving: bool) -> Option<Vec<Walk>> {
-    let there = route(map, man, door)?;
+pub fn plan(map: &Map, man: Cell, door: Cell, leaving: bool, player: Cell) -> Option<Vec<Walk>> {
+    let there = route(map, man, door, Some(player))?;
     let back: Vec<Cell> = there.iter().rev().copied().collect();
     if leaving {
         // Man and Pokemon go out together (the Pokemon one cell behind), the Pokemon through the door, the man turns round and comes back.
@@ -71,14 +71,31 @@ pub fn plan(map: &Map, man: Cell, door: Cell, leaving: bool) -> Option<Vec<Walk>
             Walk { who: Who::Man, from: there.len() as u32 + 2, path: back, gone: false, appears: false },
         ])
     } else {
-        // The man goes through the door; he comes in again with the Pokemon one step behind him and they walk to where he stood.
-        let out = there.len() as u32;
+        // The man walks to the door and waits there four steps (the Pokemon is fetched); he comes back with the Pokemon, which stands at the
+        // door as he steps off it, one step behind him all the way.
+        let n = there.len() as u32;
         Some(vec![
-            Walk { who: Who::Man, from: 0, path: there, gone: true, appears: false },
-            Walk { who: Who::Man, from: out + 1, path: back.clone(), gone: false, appears: true },
-            Walk { who: Who::Pokemon, from: out + 2, path: back, gone: false, appears: true },
+            Walk { who: Who::Man, from: 0, path: there, gone: false, appears: false },
+            Walk { who: Who::Man, from: n + 3, path: back.clone(), gone: false, appears: false },
+            Walk { who: Who::Pokemon, from: n + 4, path: back, gone: false, appears: true },
         ])
     }
+}
+
+/// The door the man takes, by where the player stands to talk to him (he faces south, so the player stands below him or beside him): with the
+/// player straight below him he goes round the player to the door cell beside the middle one; otherwise straight down to the middle one.
+pub fn door_for(man: Cell, player: Cell) -> Cell {
+    if player == man.offset(Cell(0, 1)) {
+        Cell(man.0 + 1, 7)
+    } else {
+        Cell(man.0, 7)
+    }
+}
+
+/// The own script that makes the man's side of `plan` (FireRed's own movement labels, one step each; own-scenes.json): the four variants are
+/// the two ways to the door and the two scenes. A test holds each script's steps equal to the plan's path.
+pub fn script_for(door: Cell, man: Cell, leaving: bool) -> String {
+    format!("OwnScene_DayCare_{}_{}", if leaving { "Leave" } else { "Take" }, if door.0 == man.0 { "Down" } else { "Right" })
 }
 
 /// How many steps the scene takes: control returns after the last walk's last step.
@@ -97,49 +114,76 @@ mod tests {
         (world, id)
     }
 
-    /// The Route 5 Day Care: the man stands at (4, 4); the door is the middle of the room's three doorway cells (4, 7).
-    /// Leaving: the man and the Pokemon walk to the door with the Pokemon one step behind, it goes through, the man walks back, and the scene
-    /// is over after the last step. Taking back: the same the other way round. Every cell walked is one a person can stand on, and no two
-    /// walkers are ever on one cell at one step, but at the door they go through.
+    /// The man's side as the own script makes it: FireRed's movement labels in order, one step each, as cell steps.
+    fn script_moves(label: &str) -> Vec<Cell> {
+        let script = crate::own_scenes::file().scripts.iter().find(|s| s.label == label).unwrap_or_else(|| panic!("{label} is in own-scenes.json"));
+        script
+            .commands
+            .iter()
+            .filter_map(|c| c.strip_prefix("applymovement 1, "))
+            .map(|m| match m {
+                "Route23_Movement_WalkDown" => Cell(0, 1),
+                "Common_Movement_WalkUp" => Cell(0, -1),
+                "Route16_NorthEntrance_1F_Movement_WalkRight" => Cell(1, 0),
+                "FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft" => Cell(-1, 0),
+                "Common_Movement_FaceDown" => Cell(0, 0),
+                other => panic!("{label}: a movement the test does not know: {other}"),
+            })
+            .filter(|d| *d != Cell(0, 0))
+            .collect()
+    }
+
+    /// The Route 5 Day Care: the man stands at (4, 4) and the player talks to him from below or from either side. Leaving: the man and the
+    /// Pokemon walk to the door with the Pokemon one step behind, it goes through, the man walks back; taking back: the man walks to the door,
+    /// waits, and comes back with the Pokemon one step behind him. Every cell walked is one a person can stand on, the player's cell is never
+    /// walked, no two walkers are on one cell at one step but at the door, the man's steps are exactly the own script's, and the scene is over
+    /// after the last step.
     #[test]
     fn the_man_and_the_pokemon_walk_to_the_door_and_back_over_walkable_cells() {
         let (world, id) = room();
         let map = world.map(&id);
-        let (man, door) = (Cell(4, 4), Cell(4, 7));
-        for leaving in [true, false] {
-            let walks = plan(map, man, door, leaving).expect("a way to the door");
-            let mut at: HashMap<(Who, u32), Cell> = HashMap::new();
-            for w in &walks {
-                assert!(w.path.windows(2).all(|p| (p[0].0 - p[1].0).abs() + (p[0].1 - p[1].1).abs() == 1), "one cell a step: {w:?}");
-                for (k, c) in w.path.iter().enumerate() {
-                    assert!(map.terrain_walkable(*c) || *c == door, "{c:?} is a cell one can stand on");
-                    at.insert((w.who, w.from + k as u32), *c);
+        let man = Cell(4, 4);
+        for player in [Cell(4, 5), Cell(3, 4), Cell(5, 4)] {
+            let door = door_for(man, player);
+            assert!(map.warps.iter().any(|w| w.at == door), "{door:?} is one of the room's doorway cells");
+            for leaving in [true, false] {
+                let walks = plan(map, man, door, leaving, player).expect("a way to the door");
+                let mut at: HashMap<(Who, u32), Cell> = HashMap::new();
+                for w in &walks {
+                    assert!(w.path.windows(2).all(|p| (p[0].0 - p[1].0).abs() + (p[0].1 - p[1].1).abs() == 1), "one cell a step: {w:?}");
+                    for (k, c) in w.path.iter().enumerate() {
+                        assert!(map.terrain_walkable(*c) || *c == door, "{c:?} is a cell one can stand on");
+                        assert_ne!(*c, player, "the player's cell is never walked");
+                        at.insert((w.who, w.from + k as u32), *c);
+                    }
                 }
-            }
-            // Never on one cell at one step.
-            for t in 0..steps(&walks) {
-                if let (Some(a), Some(b)) = (at.get(&(Who::Man, t)), at.get(&(Who::Pokemon, t))) {
-                    assert!(a != b || *a == door, "both on {a:?} at step {t} (leaving {leaving})");  // (the door is where one goes through)
+                for t in 0..steps(&walks) {
+                    if let (Some(a), Some(b)) = (at.get(&(Who::Man, t)), at.get(&(Who::Pokemon, t))) {
+                        assert!(a != b || *a == door, "both on {a:?} at step {t} (leaving {leaving})");
+                    }
                 }
-            }
-            if leaving {
-                // The Pokemon is one step behind the man all the way to the door and goes through it.
-                let (m, p) = (&walks[0], &walks[1]);
-                assert_eq!((m.path[0], *m.path.last().unwrap()), (man, door));
-                assert!(p.gone && *p.path.last().unwrap() == door);
-                for k in 1..m.path.len() {
-                    assert_eq!(at[&(Who::Pokemon, k as u32 + 1)], m.path[k - 1], "one step behind at step {}", k + 1);
+                let men: Vec<&Walk> = walks.iter().filter(|w| w.who == Who::Man).collect();
+                let moves: Vec<Cell> = men.iter().flat_map(|w| w.path.windows(2).map(|p| Cell(p[1].0 - p[0].0, p[1].1 - p[0].1))).collect();
+                assert_eq!(moves, script_moves(&script_for(door, man, leaving)), "the own script walks what the plan says (player {player:?}, leaving {leaving})");
+                let last = men.last().unwrap();
+                assert_eq!(*last.path.last().unwrap(), man, "the man ends where he stood");
+                let pokemon = walks.iter().find(|w| w.who == Who::Pokemon).unwrap();
+                if leaving {
+                    // One step behind the man all the way to the door, and through it.
+                    assert!(pokemon.gone && *pokemon.path.last().unwrap() == door);
+                    for k in 1..men[0].path.len() {
+                        assert_eq!(at[&(Who::Pokemon, k as u32 + 1)], men[0].path[k - 1], "one step behind at step {}", k + 1);
+                    }
+                } else {
+                    // Out of the door as the man steps off it, one step behind him, to where he stood.
+                    assert!(pokemon.appears && !pokemon.gone && pokemon.path[0] == door && *pokemon.path.last().unwrap() == man);
+                    for t in pokemon.from..pokemon.from + pokemon.path.len() as u32 {
+                        assert_eq!(at[&(Who::Pokemon, t)], at[&(Who::Man, t - 1)], "one step behind at step {t}");
+                    }
                 }
-                let last = walks.last().unwrap();
-                assert_eq!((last.who, *last.path.last().unwrap()), (Who::Man, man), "the man ends where he stood");
-            } else {
-                assert!(walks[0].gone && walks[0].who == Who::Man, "the man goes through the door first");
-                let (m, p) = (&walks[1], &walks[2]);
-                assert!(m.appears && p.appears && p.from == m.from + 1, "he comes in, the Pokemon one step behind");
-                assert_eq!(*p.path.last().unwrap(), man);
+                let n = steps(&walks);
+                assert!(n >= 6 && n < 40, "{n} steps");
             }
-            let n = steps(&walks);
-            assert!(n >= 6 && n < 40, "{n} steps");
         }
     }
 }
