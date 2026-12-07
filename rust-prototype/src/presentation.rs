@@ -352,6 +352,7 @@ pub(super) fn setup(
     server: Res<AssetServer>,
     simulation: Res<Simulation>,
 ) {
+    let from = std::time::Instant::now();
     let mut palette = [
         (111, 190, 93),
         (230, 209, 146),
@@ -666,6 +667,7 @@ pub(super) fn setup(
                 }
             });
     });
+    super::title_gate::span("presentation", from);
 }
 fn tree(c: &mut Commands, a: &Art, x: f32, z: f32) {
     block(

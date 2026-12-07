@@ -207,6 +207,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
+        super::title_gate::asked(&path.path().to_string_lossy());
         eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
@@ -1670,6 +1671,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let from = std::time::Instant::now();
     // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
     // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
     let args: Vec<String> = std::env::args().collect();
@@ -1730,6 +1732,7 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+    super::title_gate::span("models", from);
 }
 /// A kind the made files let carry RED on land (RD-1): its model's key, the ride-walk speed (metres a second at the size it is
 /// made), the factor the mount is drawn at, how high the rider's origin goes, and how high the mount's ride pose reaches at that size.
@@ -2851,6 +2854,14 @@ impl Character {
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
         if self.ready { Load::Ready } else if self.failed { Load::Failed } else { Load::Pending }
+    }
+    /// Its load is over, one way or the other (the title waits for every one, title_gate.rs).
+    pub(super) fn load_over(&self) -> bool {
+        self.ready || self.failed
+    }
+    /// A person or Pokemon of the view: not the warm-up's draw off screen nor the look report's.
+    pub(super) fn counts_for_title(&self) -> bool {
+        !matches!(self.role, Role::Warm | Role::Sheet | Role::SheetField)
     }
     /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
     pub(super) fn person_pending(&self) -> bool {
