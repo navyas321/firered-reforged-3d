@@ -5,6 +5,13 @@
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
 //!   last one). It is OPTION's AUTOSAVE (BL-2960): off, nothing is written.
+//! - THE RULE (0.18.2): a save must load in every later version. A field of a save (of `Save` or of anything it holds,
+//!   `State` and below) is only ever added with a default (`#[serde(default)]`, with `skip_serializing_if` when it is
+//!   usually empty), so an older file reads as it was. A release that cannot keep this (a field that changes meaning,
+//!   is renamed, split or removed) bumps `SAVE_FORMAT` and converts the old file in `read_save`. The fixtures
+//!   `tests/fixtures/v*-save.json` (one per released format, written by that release's own save code) must keep
+//!   loading at the tip: the test `a_save_from_every_released_format_loads_at_the_tip_and_saves_again` is the check;
+//!   a failing fixture is a loader bug to fix with a default or a conversion, never a reason to touch the fixture.
 //! - `save_format`: missing means 1 (v0.2.0); 2 added nicknames and saved_at; this version writes 3 (the game's time of
 //!   day, `State::day_time`, 0.20.0). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
@@ -923,7 +930,7 @@ mod tests {
     use super::*;
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
@@ -1121,6 +1128,77 @@ mod tests {
         }
     }
 
+    /// What a save must keep whatever version wrote it: the team, the Bag, the flags and where he stands. The fixtures
+    /// (tests/fixtures/v*-save.json) were each written by their release's own save code with these contents.
+    fn kept(session: &Session, game: &Game) -> (Vec<u16>, [bool; 4], [bool; 2], String, Cell, Cell, bool) {
+        let item = |name: &str| session.data.ids[name];
+        let bag = |name: &str, n: u16| session.state.bag.has(&session.data, item(name), n);
+        (
+            session.state.party.iter().map(|m| m.species).collect(),
+            [bag("ITEM_POTION", 3), bag("ITEM_POTION", 4), bag("ITEM_POKE_BALL", 5), bag("ITEM_POKE_BALL", 6)],
+            [session.state.events.flag_get(0x820), session.state.events.flag_get(0x230)],
+            game.map.clone(),
+            game.position,
+            game.facing,
+            game.running_shoes,
+        )
+    }
+
+    /// The expectation every fixture shares: two Pokemon, 3 Potions and 5 Poke Balls (no more), the first badge and the
+    /// Route 1 Potion flag, standing in Pallet Town at (11, 10) facing up, running shoes on.
+    fn expected() -> (Vec<u16>, [bool; 4], [bool; 2], String, Cell, Cell, bool) {
+        (vec![1, 4], [true, false, true, false], [true, true], "pallet".into(), Cell(11, 10), Cell(0, -1), true)
+    }
+
+    /// A save must load in every later version (0.18.2): a save written by each released format still loads at this tip with
+    /// its team, Bag, flags and place, loads again after the tip saves it, and a save the tip itself wrote loads too.
+    #[test]
+    fn a_save_from_every_released_format_loads_at_the_tip_and_saves_again() {
+        let world = world();
+        let fixtures = ["v0.10.0-save.json", "v0.15.0-save.json", "v0.17.0-save.json", "v0.17.4-save.json"];
+        for name in fixtures {
+            let copy = std::env::temp_dir().join(format!("fr3d-carry-{}-{name}", std::process::id()));
+            std::fs::copy(Path::new("tests/fixtures").join(name), &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            assert_eq!(kept(&session, &game), expected(), "{name}: what the old save held");
+            // The tip saves it again (written in this version's format) and the new file loads to the same.
+            session.save_now(&game).unwrap_or_else(|e| panic!("{name}: saving again: {e}"));
+            let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+            assert_eq!(written["save_format"], SAVE_FORMAT, "{name}: saved in this version's format");
+            let mut game2 = Game::new(&world, "pallet");
+            let again = Session::open_with_seed(copy.clone(), true, &mut game2, &world, 2);
+            assert!(again.error.is_empty(), "{name} (saved again): {}", again.error);
+            assert_eq!(kept(&again, &game2), expected(), "{name}: after the tip saved it");
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
+            let _ = std::fs::remove_file(copy);
+        }
+        // A save the tip wrote itself, from a game that holds the same things.
+        let own = std::env::temp_dir().join(format!("fr3d-carry-{}-tip.json", std::process::id()));
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(own.clone(), true, &mut game, &world, 3);
+        let from = std::env::temp_dir().join(format!("fr3d-carry-{}-from.json", std::process::id()));
+        std::fs::copy("tests/fixtures/v0.17.4-save.json", &from).unwrap();
+        let mut loaded_game = Game::new(&world, "pallet");
+        let loaded = Session::open_with_seed(from.clone(), true, &mut loaded_game, &world, 1);
+        session.state.party = loaded.state.party.clone();
+        session.state.bag = loaded.state.bag.clone();
+        session.state.events = loaded.state.events.clone();
+        game.map = loaded_game.map.clone();
+        game.position = loaded_game.position;
+        game.facing = loaded_game.facing;
+        game.running_shoes = loaded_game.running_shoes;
+        session.save_now(&game).unwrap();
+        let mut game3 = Game::new(&world, "pallet");
+        let reread = Session::open_with_seed(own.clone(), true, &mut game3, &world, 4);
+        assert!(reread.error.is_empty(), "the tip's own save: {}", reread.error);
+        assert_eq!(kept(&reread, &game3), expected(), "the tip's own save");
+        for f in [own, from] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
     /// V3 test 3 (V3-5): a save damaged after it was written loads from its one previous file, with the line;
     /// its card says so; the next save replaces the damaged file and keeps the good one as the previous file. A
     /// write cut off before the swap leaves the old save whole.
@@ -1192,7 +1270,7 @@ mod tests {
     #[test]
     fn story_and_free_play_begin_on_the_import_s_start() {
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let begun: Vec<_> = [Play::Story, Play::Free]
             .into_iter()
             .map(|play| {
@@ -1419,7 +1497,7 @@ mod tests {
     fn a_new_game_runs_at_once_under_modern_and_from_the_aide_under_firered_original() {
         use firered_native_prototype::{core::Rules, EAST, Input};
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let ticks = |game: &Game| {
             let mut g = Game::new(&world, "pallet");
             g.running_shoes = game.running_shoes;
@@ -1447,7 +1525,7 @@ mod tests {
     fn switching_to_firered_original_at_the_start_leaves_the_shoes_to_the_aide() {
         use firered_native_prototype::{core::{Rules, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, FLAG_SYS_B_DASH, VAR_MAP_SCENE_PEWTER_CITY}, EAST, Input};
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let ticks = |game: &Game| {
             let mut g = Game::new(&world, "pallet");
             g.running_shoes = game.running_shoes;
@@ -1490,7 +1568,7 @@ mod tests {
     fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
         use firered_native_prototype::core::Rules;
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
         session.state.rules = Some(Rules::firered());

@@ -125,7 +125,7 @@ mod tests {
     use super::*;
 
     fn intro() -> Intro {
-        Intro::load(std::path::Path::new("data/intro.json")).unwrap()
+        Intro::load(&crate::game_data("intro.json")).unwrap()
     }
 
     /// The name menu is NEW NAME and the first four of each list (PrintNameChoiceOptions), FireRed's own names.
@@ -153,7 +153,7 @@ mod tests {
     /// A new game begins in the player's room, 2F at (6, 6) (new_game.c 82-86), a cell that can be stood on.
     #[test]
     fn a_new_game_begins_in_the_player_s_room() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let (map, cell) = intro().start_in(&world).expect("the room is in the world");
         assert_eq!((map.as_str(), cell), ("bedroom", crate::Cell(6, 6)));
         assert!(world.map(&map).walkable(cell));

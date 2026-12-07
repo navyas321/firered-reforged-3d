@@ -281,7 +281,7 @@ mod tests {
     use crate::encounter::Data;
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+        World::load(&crate::game_data("world.json")).expect("world.json")
     }
 
     /// A game frame loop for one cast: the events with the frame each came on.

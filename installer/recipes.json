@@ -26,7 +26,7 @@
       {"id": "firered_music-13", "was": 13, "areas": "all", "changes": "The song of the fight with MEWTWO", "gains": "the music of the fight with MEWTWO"},
       {"id": "firered_music-14", "was": 14, "areas": "all", "changes": "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)", "gains": "sound effects that repeat (the low-HP beep)"}
     ]},
-    {"group": "letsgo_scenery", "folder": "assets/letsgo", "from": "Let's Go", "stages": ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"], "recipe": 45, "rows": [
+    {"group": "letsgo_scenery", "folder": "assets/letsgo", "from": "Let's Go", "stages": ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"], "recipe": 46, "rows": [
       {"id": "letsgo_scenery-1", "was": 1, "areas": "all"},
       {"id": "letsgo_scenery-2", "was": 2, "areas": "all", "changes": "Let's Go's signposts and fences on the routes, three kinds of Let's Go trees, and Route 1's ground following FireRed's ledges", "gains": "Let's Go's signposts, fences, trees and Route 1's new ground"},
       {"id": "letsgo_scenery-3", "was": 3, "areas": "all", "changes": "Pallet Town's houses and lab standing on their doors, Route 1 level with Pallet Town, no gap between them, and every blocked tile outdoors showing what blocks it", "gains": "doors where you walk in, and Pallet Town and Route 1 joined as one"},
@@ -72,6 +72,7 @@
       {"id": "letsgo_scenery-43", "was": 43, "areas": "all", "changes": "Route 2's buildings stand on their ground (a door's sill is never below the ground there), and nothing of Route 3 stands in the sky", "gains": "Route 2's buildings on their ground and Route 3 without the strip in the sky"},
       {"id": "letsgo_scenery-44", "was": 44, "areas": "all", "changes": "Let's Go's scenery on Saffron City and Routes 19 and 20", "gains": "Let's Go's scenery on Saffron City and Routes 19 and 20"},
       {"id": "letsgo_scenery-45", "was": 45, "areas": "all", "changes": "The S.S. ANNE drawn once, at FireRed's berth and Let's Go's own scale: the same ship sails when she leaves", "gains": "one S.S. ANNE at the dock, and she is the one that sails"},
+      {"id": "letsgo_scenery-46", "was": 46, "areas": ["ssanne_exterior", "vermilion"], "changes": "The S.S. ANNE dock stands in Vermilion's harbour: the town's waterfront behind its gangway, the dock's place read from its warps", "gains": "the S.S. ANNE dock with Vermilion's harbour behind it"},
       {"id": "setup-couplings", "areas": "all", "changes": "The trees, rocks, fences and signs that stand on the blocked cells Let's Go leaves bare come from each place's own area and the places beside it, and two places that meet stand at one height whichever was made first", "gains": "bare blocked cells filled with things of each place's own area and its neighbours, and places that meet at one height"}
     ]},
     {"group": "letsgo_people", "folder": "assets/models", "from": "Let's Go", "stages": ["import_letsgo_trainers.py"], "needs": ["letsgo_scenery"], "recipe": 9, "rows": [

@@ -1502,7 +1502,7 @@ mod tests {
     fn follow_picked_in_the_team_screen_stands_on_the_tile_red_left_after_each_step() {
         use super::super::follow_field;
         use firered_native_prototype::{Cell, Game, Input, NORTH, World, core, follower};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let d = core::Data::source();
@@ -1646,7 +1646,7 @@ mod tests {
     fn every_press_of_the_teach_remember_and_forget_flows_leads_to_a_drawn_state() {
         use super::super::pokemon_screen as ps;
         use firered_native_prototype::{Game, World, core, tm_case};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);
@@ -1887,7 +1887,7 @@ mod tests {
     #[test]
     fn select_switches_two_moves_with_their_pp_and_pp_ups() {
         use firered_native_prototype::{Game, World, core};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);

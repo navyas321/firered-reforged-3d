@@ -1262,6 +1262,7 @@
     "include/constants/help_system.h": "01d10a298364d262a01200af867d917971e52fd8493f81247fc0078b472da364",
     "include/constants/trainer_fan_club.h": "e8b4af3219eb030e09878ef73a806c32cea63a2d533c93c04c0052fba7c2008c",
     "include/constants/mystery_gift.h": "2a8ebdc7a16c7f5e3b178e16bbbacb68099590312329da0bb3ca3a5d79a9ed2e",
+    "src/data/region_map/region_map_sections.json": "82e456cbe86a57ebc4bd0d88d6e000e83e28340895ac038079c38d415bc6de5f",
     "src/script.c": "1cc4aade1f821e5f218ba7c191b1217e5a3cf942d0bfd0f32f775ce1f808437c",
     "src/scrcmd.c": "898dad5a07ce0a125731b998654d86808885a8d48163d607478a5e70c1cac553",
     "include/script.h": "75e3554545f9d5819c8c1946b9388879aafe1c397a1c64c3435cdbdf8e769ef7",

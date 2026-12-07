@@ -1337,6 +1337,12 @@ for name,id in NAMES.items():
                      # undergrowth on a blocked cell of these, never on an open one
                      tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
                      if original['map_type']!='MAP_TYPE_INDOOR' else []))
+# The maps a warp may lead to that the game does not hold, on purpose: the Union Room and the Trade Center are link-play rooms (a second
+# player by cable or wireless), and this game has no link play (owner 12-07, D-678). Their warps are deleted by name and listed in
+# world-report.json as `deleted_link_warps`; any OTHER warp to a missing map is `dropped_warps`, which test_dropped_warps.py requires empty.
+LINK_ROOM_TARGETS={'MAP_UNION_ROOM','MAP_TRADE_CENTER'}
+dropped_warps=[]
+deleted_link_warps=[]
 for m in maps:
     original=originals[m['id']]
     for warp in original['warp_events']:
@@ -1345,7 +1351,10 @@ for m in maps:
             m['dynamic_warps'].append([warp['x'],warp['y']])
             continue
         target=next((v for v in maps if originals[v['id']]['id']==warp['dest_map']),None)
-        if not target:continue
+        if not target:
+            # A warp whose target map is not imported is left out of the world, and said so in world-report.json (never silently).
+            (deleted_link_warps if warp['dest_map'] in LINK_ROOM_TARGETS else dropped_warps).append(dict(map=m['id'],at=[warp['x'],warp['y']],source_index=original['warp_events'].index(warp),dest_map=warp['dest_map']))
+            continue
         destination=originals[target['id']]['warp_events'][int(warp['dest_warp_id'])]
         m['warps'].append(dict(at=[warp['x'],warp['y']],map=target['id'],to=[destination['x'],destination['y']],source_index=original['warp_events'].index(warp)))
     for c in original.get('connections') or []:
@@ -1429,7 +1438,7 @@ assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))
         for m in maps}
-(ROOT/'data/world-report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+(ROOT/'data/world-report.json').write_text(json.dumps(dict(report,dropped_warps=dropped_warps,deleted_link_warps=deleted_link_warps),indent=2)+'\n',encoding='utf-8')
 print('Kept',sum(r['objects'] for r in report.values()),'objects (',sum(r['flagged'] for r in report.values()),'flagged),',
       sum(r['hidden_items'] for r in report.values()),'hidden items and',sum(r['coords'] for r in report.values()),'coord events')
 # BL-3157: the tracked provenance is what this import computes from the pinned sources alone (CI compares it); the

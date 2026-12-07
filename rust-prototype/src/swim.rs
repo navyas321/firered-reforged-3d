@@ -31,7 +31,7 @@ mod tests {
     /// and the Cerulean Gym's swimmers are among them.
     #[test]
     fn every_person_on_a_water_cell_swims_and_is_sunk() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let data = Data::source();
         let (mut on_water, mut gym) = (Vec::new(), 0);
         for m in &world.maps {

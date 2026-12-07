@@ -296,6 +296,9 @@ pub enum State {
     /// The rows the import lacks, in the table's order.
     CanBeImproved(Vec<Row>),
     MadeByNewer,
+    /// The note says it was made and is current, but files its own manifest names are not there (an install that lost some, a Setup that did not finish):
+    /// the group is made again.
+    Damaged,
 }
 
 impl State {
@@ -313,6 +316,7 @@ impl State {
             State::UpToDate => "up to date",
             State::CanBeImproved(_) => "can be improved",
             State::MadeByNewer => "made by a newer version",
+            State::Damaged => "files missing",
         }
     }
 }
@@ -358,6 +362,39 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     }
 }
 
+/// Whether the group's files are not all there although its note says it was made: a file its manifest names is not on disk.
+/// The Let's Go scenery's manifest (`assets/letsgo/scenery.json`) names scene files and the height file of a map whose ground the
+/// game draws itself (the same rule the game draws by, rust-prototype models.rs `entry_left_out`, so what Setup repairs is what the
+/// game's start-up line says is missing); the rooms' (`assets/letsgo/rooms/rooms.json`) names each room's scene, rail and
+/// textures; the models' (`assets/models/slice-models.json`) names each model's file and its shiny file, the Pokémon's
+/// being the entries with a `dex`, the people's and things' the rest.
+fn files_missing(dir: &Path, r: &Recipe) -> bool {
+    let assets = dir.join("assets");
+    let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let gone = |p: Option<&str>| p.is_some_and(|p| !assets.join(p).is_file());
+    match r.group.as_str() {
+        "letsgo_scenery" => manifest("letsgo/scenery.json").is_some_and(|m| {
+            m.as_object().into_iter().flatten().any(|(_, e)| {
+                let scenes = e["scenes"].as_array().into_iter().flatten().any(|s| gone(s["path"].as_str()));
+                let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
+                scenes || ground
+            })
+        }),
+        "letsgo_rooms" => manifest("letsgo/rooms/rooms.json").is_some_and(|m| {
+            m["rooms"].as_object().into_iter().flatten().any(|(_, room)| {
+                let mut paths = vec![room["scene"]["path"].as_str(), room["scene"]["rail"]["path"].as_str(), room["scene"]["rail_cap"]["path"].as_str()];
+                paths.extend(room.as_object().into_iter().flatten().map(|(_, part)| part["texture"].as_str()));
+                paths.into_iter().any(|p| gone(p))
+            })
+        }),
+        "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
+            let pokemon = r.group == "letsgo_pokemon";
+            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        }),
+        _ => false,
+    }
+}
+
 /// The state of every group in the install folder: its note's rows against the table's, or what its
 /// files show when it has no note. The number is the note's (frozen) recipe number, 0 without one.
 pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
@@ -375,6 +412,7 @@ fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
                 None => State::NotAdded,
                 Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
                 Some(n) => match r.missing(n) {
+                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
                     rows if rows.is_empty() => State::UpToDate,
                     rows => State::CanBeImproved(rows),
                 },
@@ -407,7 +445,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
     // A group that reads what another makes is made with it (`needs`), however long the chain.
     loop {
@@ -441,6 +479,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
             State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
             State::CanBeImproved(_) => Some(s.adds()),
+            State::Damaged => Some(vec![format!("the {} files this install is missing", match r.group.as_str() {
+                "letsgo_scenery" => "scenery",
+                "letsgo_rooms" => "room",
+                "letsgo_pokemon" => "Pokémon",
+                "letsgo_people" => "people",
+                _ => "game",
+            })]),
             _ => None,
         })
         .flatten()
@@ -642,6 +687,78 @@ mod tests {
         }
     }
 
+    /// A group whose note says it is current but whose manifest names files that are gone is made again (the flat-world repair): through the files an
+    /// install holds, Setup's status says so, its plan lists the scenery (and the people that read it), and once the file is back nothing is made.
+    #[test]
+    fn a_current_group_with_a_scene_file_gone_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows: Vec<String> = r.rows.iter().map(|row| format!("\"{}\"", row.id)).collect();
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","rows":[{}],"sources":{sources}}}"#, r.group, r.recipe, rows.join(",")));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
+        std::fs::remove_file(dir.join("assets/letsgo/a_0.glb")).unwrap();
+        assert_eq!(scenery(&dir), State::Damaged);
+        assert!(names(to_make(&dir, "Let's Go", &both, false)).contains(&"letsgo_scenery".to_string()), "the plan lists the scenery");
+        assert!(stale_line(&status(&dir), "Let's Go").is_some_and(|l| l.contains("scenery files")));
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The rooms, the Pokémon and the people hold up to the same rule as the scenery: a note that says made, a manifest that names a file
+    /// that is not there, and the group is made again; each group by its own manifest (the models' file holds both the Pokémon, with a `dex`,
+    /// and the people).
+    #[test]
+    fn a_group_whose_manifest_names_a_missing_file_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","rows":[{rows}],"version":"0.18.1","date":"2026-12-07","counts":"","sources":{sources}}}"#, r.group));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        put("letsgo/rooms/rooms.json", r#"{"rooms": {"a": {"scene": {"path": "letsgo/rooms/a.glb"}}, "b": {"floor": {"texture": "letsgo/rooms/b.png"}}}}"#);
+        put("models/slice-models.json", r#"[{"key": "pika", "file": "models/pika.glb", "dex": 25, "shiny_file": "models/pika_s.glb"}, {"key": "red", "file": "models/red.glb"}]"#);
+        let all_files = ["letsgo/rooms/a.glb", "letsgo/rooms/b.png", "models/pika.glb", "models/pika_s.glb", "models/red.glb"];
+        for f in all_files {
+            put(f, "x");
+        }
+        let states = |dir: &Path| status(dir).into_iter().filter(|(r, _, _)| r.from == "Let's Go").map(|(r, s, _)| (r.group, s)).collect::<Vec<_>>();
+        let damaged = |dir: &Path| states(dir).into_iter().filter(|(_, s)| *s == State::Damaged).map(|(g, _)| g).collect::<Vec<_>>();
+        assert!(!damaged(&dir).iter().any(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())), "every file is there: none is damaged");
+        for (gone, group) in [("letsgo/rooms/a.glb", "letsgo_rooms"), ("letsgo/rooms/b.png", "letsgo_rooms"), ("models/pika.glb", "letsgo_pokemon"), ("models/pika_s.glb", "letsgo_pokemon"), ("models/red.glb", "letsgo_people")] {
+            std::fs::remove_file(dir.join("assets").join(gone)).unwrap();
+            let d = damaged(&dir);
+            assert_eq!(d.iter().filter(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())).collect::<Vec<_>>(), [&group.to_string()], "{gone}");
+            assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
+            put(gone, "x");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
     fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
         let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
@@ -756,7 +873,7 @@ mod tests {
         // The numbers as they stood when rows replaced them (0.18.1): a number raised or lowered here changes what every
         // note on a player's disk holds. A change to an import is a new row, never a number.
         let frozen: Vec<(String, u64)> = table["recipes"].as_array().unwrap().iter().map(|r| (r["group"].as_str().unwrap().to_string(), r["recipe"].as_u64().unwrap())).collect();
-        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 45), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("bdsp_pokemon", 1)];
+        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("bdsp_pokemon", 1)];
         assert_eq!(frozen, expected.map(|(g, n)| (g.to_string(), n)), "the recipe numbers are frozen");
         let mut seen = std::collections::BTreeSet::new();
         for r in table["recipes"].as_array().unwrap() {

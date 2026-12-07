@@ -17,6 +17,10 @@
 //! - `flags`: optional, a list of flag numbers set before the shot (a story state a picture needs: the National POKeDEX, a switch pressed).
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
+//! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
+//!   picture holds it against `must`. A design that names stills ships them as a shots file in `shots/` (one per design: name, map, the cell
+//!   in `x` and `z`, the facing in `look`, `must`), taken by this same `--capture --shots`: no tour is compiled into the game per look.
+//!
 //! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
 //! colour; the sky dome hidden; no fog, bloom or edge smoothing to blend it), so tools/sky_probe.py can count the
 //! pixels below the horizon one sees through the world, telling them from water and light things exactly.
@@ -166,7 +170,8 @@ pub(super) fn drive(
         if w.since >= 0. {
             println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
             w.since = -1.;
-            exit.write(AppExit::Success);
+            // A flat picture among them is a failed capture (flat_check): the exit code says so.
+            exit.write(super::flat_check::exit_code());
         }
         return;
     };
@@ -219,9 +224,9 @@ pub(super) fn drive(
     if !w.taken && ready {
         let file = dir.join(format!("{}.png", shot.name));
         if shot.window {
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            crate::flat_check::shoot(&mut c, file);
         } else {
-            c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(file));
+            crate::flat_check::shoot_image(&mut c, target.0.clone(), file);
         }
         w.taken = true;
         w.since = 0.;
@@ -237,12 +242,41 @@ mod tests {
 
     #[test]
     fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         // Route 24 is 40 tiles tall and Cerulean City joins its south edge 12 tiles to the west: (11, 45) is Cerulean's (23, 5).
         assert_eq!(resolve(&world, "route24", 11., 45.), ("cerulean".to_string(), 23., 5.));
         assert_eq!(resolve(&world, "route24", 11., 20.), ("route24".to_string(), 11., 20.));
         // Past an edge nothing joins: as given.
         assert_eq!(resolve(&world, "route24", -3., 20.), ("route24".to_string(), -3., 20.));
+    }
+
+    /// The shots files of the looks (`shots/*.json`, the stills of a design as data): each goes through the game's own parser, names a map the
+    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another.
+    #[test]
+    fn the_shots_files_of_the_looks_are_data_the_game_takes() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut names = std::collections::HashSet::new();
+        let mut files = 0;
+        for entry in std::fs::read_dir("shots").expect("shots/ holds the looks' shots files") {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            let shots = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert!(!shots.is_empty(), "{} has no shot", path.display());
+            for (shot, r) in shots.iter().zip(raw.as_array().unwrap()) {
+                let at = format!("{} in {}", shot.name, path.display());
+                assert!(names.insert(shot.name.clone()), "{at}: the name is used twice");
+                let map = world.maps.iter().find(|m| m.id == shot.map).unwrap_or_else(|| panic!("{at}: the game has no map {}", shot.map));
+                assert!(map.in_bounds(Cell(shot.x.round() as i32, shot.z.round() as i32)), "{at}: ({}, {}) is outside {}", shot.x, shot.z, shot.map);
+                assert!([0., 90., 180., 270.].contains(&shot.look), "{at}: the facing is not a compass direction");
+                assert!(r["must"].as_str().is_some_and(|m| m.trim().len() > 10), "{at}: it does not say what must be seen");
+            }
+        }
+        assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
     }
 
     #[test]

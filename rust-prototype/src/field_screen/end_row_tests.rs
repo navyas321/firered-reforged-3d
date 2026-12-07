@@ -1,6 +1,6 @@
-//! The story's end row after the RAINBOWBADGE and the POKe FLUTE (0.15.0 R-11) through the field's own path: the player walks off
-//! the south edge of Route 12 and of Route 16 (the roads past the two sleeping SNORLAX) and the field says the line; Saffron
-//! City's gates (0.19.0) refuse without the TEA and open to it.
+//! The story has no end line any more (the code runs to the Hall of Fame and beyond): the player walks off the south edge of Route 12
+//! and of Route 16 (the roads past the two sleeping SNORLAX) after the RAINBOWBADGE and the field says nothing; Saffron City's gates
+//! (0.19.0) refuse without the TEA and open to it.
 use super::tower_tests::{at, flag, frame, rig, settle, start, var};
 use super::*;
 use firered_native_prototype::{Cell, Input};
@@ -67,10 +67,11 @@ fn cross(app: &mut App, from: &str, to: &str, said: &mut Vec<String>) {
     panic!("nobody walked from {from} to {to}: {:?}", app.world().resource::<Session>().error);
 }
 
-/// R-11: after both SNORLAX are gone and the RAINBOWBADGE is held, walking past each far end says the line, once; before the badge
-/// the field says nothing there. (The earlier rows are the table's tests; this is the walk.)
+/// Story-ends-line-removed: after both SNORLAX are gone and the RAINBOWBADGE is held, walking past each far end onto Route 13 and Route 17
+/// says nothing (it said "This is as far as the story goes for now" once); the retired FLAG_GAME_STORY_END_SAID_* flags are never set
+/// now, and stay in game-flags.json so an old save that has them loads.
 #[test]
-fn walking_past_each_sleeper_says_where_the_story_ends_once() {
+fn walking_past_each_sleeper_after_the_fourth_badge_says_no_end_line() {
     for (from, to, sleeper, said_flag) in [
         ("route12", "route13", FLAG_HIDE_ROUTE_12_SNORLAX, "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"),
         ("route16", "route17", FLAG_HIDE_ROUTE_16_SNORLAX, "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"),
@@ -90,15 +91,11 @@ fn walking_past_each_sleeper_says_where_the_story_ends_once() {
         }
         cross(&mut app, from, to, &mut said);
         assert!(said.is_empty(), "{to} before the RAINBOWBADGE: {said:?}");
-        assert!(!flag(&app, said_flag), "{to}: not said before the badge");
         // The RAINBOWBADGE is held: the line, once.
         app.world_mut().resource_mut::<Session>().state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
         cross(&mut app, from, to, &mut said);
-        assert_eq!(said, [STORY_END_LINE], "{to} after the RAINBOWBADGE: {:?}", app.world().resource::<Session>().error);
-        assert!(flag(&app, said_flag), "{to}: the game remembers it was said");
-        let mut again = Vec::new();
-        cross(&mut app, from, to, &mut again);
-        assert!(again.is_empty(), "{to}: said once, not again: {again:?}");
+        assert!(said.is_empty(), "{to} after the RAINBOWBADGE: {said:?} {:?}", app.world().resource::<Session>().error);
+        assert!(!flag(&app, said_flag), "{to}: the retired flag is not set");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

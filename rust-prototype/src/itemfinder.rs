@@ -133,7 +133,7 @@ mod tests {
     /// VIRIDIAN GYM's underfoot one answers only on its own cell.
     #[test]
     fn the_itemfinder_answers_on_the_real_maps_by_distance_and_by_flag() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let actors = Data::source();
         let forest = &actors.maps["viridian_forest"];
         let h = forest.hidden.iter().find(|h| !h.underfoot).cloned().expect("the forest hides items");

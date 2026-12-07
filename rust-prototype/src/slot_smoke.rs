@@ -96,7 +96,7 @@ pub(super) fn drive(
         }
     }
     let shot = |sm: &mut SlotSmoke, c: &mut Commands, name: &str| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
     };
     if sm.frames > 20_000 {

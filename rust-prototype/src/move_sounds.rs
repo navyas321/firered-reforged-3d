@@ -15,7 +15,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const FILE: &str = include_str!("../data/move-sounds.json");
+const FILE: &str = include_str!(concat!(env!("FR3D_DATA_DIR"), "/move-sounds.json"));
 /// Frames a second of the move scripts and of the data's frames.
 pub const FRAMES_PER_SEC: f32 = 60.0;
 /// The generic hit sounds the battle plays itself (sound_hooks.rs `hit.normal`, `hit.super`, `hit.weak`).
