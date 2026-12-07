@@ -1173,6 +1173,17 @@ pub(super) struct LogBox;
 pub(super) fn log_box_height(lines: usize) -> f32 {
     lines.max(2) as f32 * super::ui_tokens::BATTLE_LINE.size * super::ui_tokens::DIALOGUE_LINE
 }
+/// The padding the battle text box has over the stage (the flat panel has none): it is outside the box's `log_box_height` (the box is
+/// content-sized), so the box is two lines of text high inside its padding, never the padding's share less (a second line that did not fit was
+/// drawn under the command bar and lost).
+pub(super) fn log_box_padding(on: bool) -> UiRect {
+    if on {
+        let (across, down) = super::ui_tokens::BATTLE_TEXT_PAD;
+        UiRect::axes(px(across), px(down))
+    } else {
+        UiRect::ZERO
+    }
+}
 /// Seconds the box takes to grow for a third line and to ease back.
 const LOG_BOX_EASE: f32 = 0.12;
 /// Eases the box's height to the lines the message really has (never under two): the text is laid out at its own line height, so its
@@ -1576,8 +1587,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
-        panel.spawn((LogBox,Node{height:px(log_box_height(2)),flex_shrink:0.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
-            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()}.with_line_height(bevy::text::LineHeight::RelativeToFont(super::ui_tokens::DIALOGUE_LINE)),TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+        panel.spawn((LogBox,Node{height:px(log_box_height(2)),flex_shrink:0.,box_sizing:bevy::ui::BoxSizing::ContentBox,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
+            b.spawn((Log,Node{align_self:AlignSelf::FlexStart,..default()},Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()}.with_line_height(bevy::text::LineHeight::RelativeToFont(super::ui_tokens::DIALOGUE_LINE)),TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
         // "Forget which move?"'s compare panel (BL-3290): FORGET and LEARN, two columns of the same parts, the words filled by `forget_panel`.
         panel
@@ -3148,6 +3159,37 @@ mod tests {
         let back = super::card_slide(share, false, 1. / 60.);
         assert!(back < 1. && back > 0.8, "the next send-out brings it back by an ease: {back}");
         assert_eq!(super::card_slide(back, false, 5.), 0.);
+    }
+
+    /// The owner's find (0.17.2 on): a message of two lines ("PIDGEOTTO grew to" / "LV. 32!", "Foe GOLDEEN" / "used SPLASH!") showed only its first.
+    /// The box was sized to two lines INCLUDING the padding the stage gives it, so it had room for one. Through the real `setup`'s box and the
+    /// padding `hud_style` gives it: the room inside the padding holds two lines (and a third line's grown box three), for the text node as
+    /// it is spawned, which takes its own height (never stretched to the room).
+    #[test]
+    fn the_battle_text_box_holds_two_lines_inside_its_padding() {
+        use super::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let line = super::super::ui_tokens::BATTLE_LINE.size * super::super::ui_tokens::DIALOGUE_LINE;
+        let world = app.world_mut();
+        let mut boxes = world.query_filtered::<&Node, With<LogBox>>();
+        let node = boxes.single(world).unwrap().clone();
+        let mut texts = world.query_filtered::<&Node, With<Log>>();
+        let text = texts.single(world).unwrap().clone();
+        for on in [true, false] {
+            let pad = super::log_box_padding(on);
+            let (Val::Px(top), Val::Px(bottom), Val::Px(height)) = (pad.top, pad.bottom, node.height) else { panic!("px sizes") };
+            let room = match node.box_sizing {
+                bevy::ui::BoxSizing::ContentBox => height,
+                bevy::ui::BoxSizing::BorderBox => height - top - bottom,
+            };
+            assert!(room >= 2. * line - 0.01, "on the stage {on}: {room} px inside the padding for two lines of {line}");
+        }
+        assert_eq!(text.align_self, AlignSelf::FlexStart, "the text takes its own height, so a third line is measured");
     }
 
     /// The owner's find (0.17.3 on, SAILOR's MACHOP): the foe's name stood lower than the player's. Both single-battle cards fill their half
