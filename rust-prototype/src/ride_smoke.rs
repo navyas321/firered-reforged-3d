@@ -130,6 +130,8 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
+    /// `FR3D_RIDE_SMOKE=scent`: SWEET SCENT's red at its full (8 of 16), on or off (the field's own `sweet_use`).
+    Scent(bool),
     /// 0.18.0 (`FR3D_RIDE_SMOKE=tourall`): the map tour. Every map reachable from the player's bedroom by warps and connections (read from the map
     /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
     /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
@@ -254,6 +256,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("scent") {
+            return Self { result: enabled.then_some(result), script: scent_script(), min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
             return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
@@ -586,6 +591,13 @@ fn look8_script() -> Vec<Step> {
 /// 0.18.0, FL-1 to FL-13 played with real key events from Pallet's shore: the CHARIZARD carries him (the ride button), flies low and is
 /// stopped by the pond as a walker is; X rises into the sky over the pond; X over the water is refused ("You can't land here yet.", no
 /// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
+/// SWEET SCENT's red (0.19.0): the world drawn plain, then at the full tint (the field shader fades every material but a person's or a
+/// Pokemon's, FireRed's background palettes), then plain again. The player stands in the middle and is not faded.
+fn scent_script() -> Vec<Step> {
+    vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-scent-0-plain"),
+        Step::Scent(true), Step::Wait(20), Step::Check("scent: the red is on"), Step::Shot("ride-scent-1-red"), Step::Scent(false), Step::Wait(20), Step::Shot("ride-scent-2-plain-again")]
+}
+
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
     v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
@@ -612,7 +624,7 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut p: ResMut<Preferences>,
     mut session: ResMut<persistence::Session>,
-    field: Res<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
     (team, bag, menu, loaded): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>),
     mut exit: MessageWriter<AppExit>,
@@ -1052,6 +1064,14 @@ pub(super) fn drive(
                 }
                 _ => sm.next(),
             }
+        }
+        Step::Scent(on) => {
+            field.sweet_use = on.then(|| field_move::Scent { t: field_move::SCENT_FADE, failing: None });
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("scent: ") => {
+            sm.check(name, field.sweet_use.is_some_and(|k| k.y() == 8), format!("{:?}", field.sweet_use));
+            sm.next();
         }
         Step::SetupFlight => {
             session.state.play = Some(Play::Story);

@@ -3106,32 +3106,13 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
     }
 }
 
-/// The red of SWEET SCENT over the field (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): one translucent layer over the scene,
-/// under the menus, removed with the scent. FireRed keeps the player's own sprite out of the fade (its palette is masked); a layer cannot,
-/// so the player is tinted with the rest.
-pub(super) fn sweet_tint(mut c: Commands, field: Res<Field>, mut layer: Local<Option<Entity>>, mut fills: Query<&mut BackgroundColor>) {
+/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades the background palettes and leaves the sprites'
+/// (the player's) alone, so the world's materials read one shared value (`FadeParams::e`, read by the field shader for every material but a
+/// person's or a Pokemon's) and no layer is drawn over the picture. Other people and Pokemon on the screen are not faded either.
+pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
     let red = field.sweet_use.map_or(0., |s| s.red());
-    match (*layer, field.sweet_use.is_some()) {
-        (None, true) => {
-            *layer = Some(
-                c.spawn((
-                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
-                    BackgroundColor(Color::srgba(1., 0., 0., red)),
-                    GlobalZIndex(super::ui_tokens::MENU_Z - 1),
-                ))
-                .id(),
-            );
-        }
-        (Some(e), false) => {
-            c.entity(e).despawn();
-            *layer = None;
-        }
-        (Some(e), true) => {
-            if let Ok(mut fill) = fills.get_mut(e) {
-                fill.0 = Color::srgba(1., 0., 0., red);
-            }
-        }
-        (None, false) => {}
+    if line.0.e.x != red {
+        line.0.e = Vec4::new(red, 0., 0., 0.);
     }
 }
 
