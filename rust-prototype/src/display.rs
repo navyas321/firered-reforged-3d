@@ -109,6 +109,15 @@ pub(super) fn pointer(pad: Res<gamepad::Pad>, mut window: Single<&mut CursorOpti
     *hiding = now;
 }
 
+/// Where the window goes when fullscreen is left: where the player had it (the window keeps its place), or the middle of the monitor when it
+/// has none (a game started in fullscreen has no earlier place).
+pub(super) fn back_from_fullscreen(was_at: Option<IVec2>) -> WindowPosition {
+    match was_at {
+        Some(at) => WindowPosition::At(at),
+        None => WindowPosition::Centered(MonitorSelection::Current),
+    }
+}
+
 /// Applies the fullscreen setting to the window, sizes the scene render target to the window and
 /// scales the HUD. Only touches the window, image and scale when something actually changed.
 pub(super) fn apply(
@@ -119,11 +128,16 @@ pub(super) fn apply(
     mut ui: ResMut<UiScale>,
     mut logged: Local<Option<(UVec2, UVec2, bool)>>,
     mut windowed_size: Local<Option<Vec2>>,
+    mut windowed_at: Local<Option<IVec2>>,
 ) {
     let fullscreen = !matches!(window.mode, WindowMode::Windowed);
     if !fullscreen {
         // Remember the player's window size, to come back to it after fullscreen.
         *windowed_size = Some(Vec2::new(window.width(), window.height()));
+        // And where it stood, so leaving fullscreen puts it back there (BL-2894).
+        if let WindowPosition::At(at) = window.position {
+            *windowed_at = Some(at);
+        }
     }
     // Hidden test windows (captures, smokes) never change mode; the setting itself still flips.
     if fullscreen != p.fullscreen && window.visible {
@@ -136,7 +150,7 @@ pub(super) fn apply(
             window.mode = WindowMode::Windowed;
             let size = windowed_size.unwrap_or(BASE);
             window.resolution.set(size.x, size.y);
-            window.position = WindowPosition::Centered(MonitorSelection::Current);
+            window.position = back_from_fullscreen(*windowed_at);
         }
     }
     let scale = ui_scale(window.width(), window.height());
@@ -218,6 +232,12 @@ mod tests {
         assert_eq!(ui_scale(1280., 1024.), 1.);
         assert_eq!(ui_scale(0., 0.), 1.);
         assert_eq!(ui_scale(100., 100.), 0.5);
+    }
+
+    #[test]
+    fn leaving_fullscreen_puts_the_window_back_where_it_was() {
+        assert_eq!(back_from_fullscreen(Some(IVec2::new(-1500, 120))), WindowPosition::At(IVec2::new(-1500, 120)));
+        assert_eq!(back_from_fullscreen(None), WindowPosition::Centered(MonitorSelection::Current));
     }
 
     #[test]

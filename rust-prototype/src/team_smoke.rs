@@ -1248,7 +1248,7 @@ pub(super) fn drive(
         323 => {
             let b = &bag_shown.shown;
             let names: Vec<&str> = b.rows.iter().map(|r| r.0.as_str()).collect();
-            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["No.1 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
+            sm.check("USE on the TM CASE opens its list: the HM first, then the TMs, each as FireRed writes it", b.pocket == "TM CASE" && names == ["HM No.01 CUT", "No.06 TOXIC"], format!("{} {names:?}", b.pocket));
             let wide = overflow(bag_shown.root);
             sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-case-list");
@@ -1415,7 +1415,7 @@ pub(super) fn drive(
         348 => {
             let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
             let kept = session.state.rules().tms_kept();
-            let want: Vec<&str> = if kept { vec!["No.1 CUT", "No.06 TOXIC"] } else { vec!["No.1 CUT"] };
+            let want: Vec<&str> = if kept { vec!["HM No.01 CUT", "No.06 TOXIC"] } else { vec!["HM No.01 CUT"] };
             sm.check("back on the TM CASE: the HM, and the TM too when the rules keep it", !team.open && bag_shown.shown.pocket == "TM CASE" && names == want, format!("{} {names:?}", bag_shown.shown.pocket));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 349;
@@ -1906,7 +1906,18 @@ pub(super) fn drive(
             sm.step = 124;
             sm.wait = 20;
         }
+        124 if evo.run.is_some() => {
+            // The press came while the cry or the fanfare still sounded: the scene stays until the fanfare ends, then the next press ends it.
+            eprintln!("evolution order: scene open at frame {}, fanfare playing {}", sound.sounds.frames60, sound.sounds.fanfare_waiting());
+            if !sound.sounds.fanfare_waiting() {
+                keys.press(KeyCode::Space);
+            }
+            sm.wait = 20;
+        }
         124 => {
+            let fanfare = sound.sounds.waits.last().copied();
+            eprintln!("evolution order: scene closed at frame {}, fanfare {:?}", sound.sounds.frames60, fanfare);
+            sm.check("the scene closed after the fanfare ended", !sound.sounds.fanfare_waiting() && fanfare.is_some_and(|f| f.ended <= sound.sounds.frames60), format!("{fanfare:?}"));
             sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
             // FireRed's sounds, in its order: the old kind's cry, the intro (263), the new kind's cry, the fanfare (259).
             use firered_native_prototype::sound::{CryMode, Request, song_number};

@@ -222,7 +222,7 @@ pub(super) struct Pad {
     sticks: HashMap<Entity, [bool; 4]>,
     /// Keys the physical keyboard currently holds (from real KeyboardInput messages only).
     physical: HashSet<KeyCode>,
-    /// Outside battle View is a gesture: tap = F1 (text box), hold = F12 (fullscreen).
+    /// Outside battle View is a gesture: tap = SELECT (N), hold = F12 (fullscreen); LT is the text box (F1).
     /// When the current press started (seconds), and whether its hold already fired.
     view_since: Option<f32>,
     view_fired: bool,
@@ -468,8 +468,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightThumb => vec![KeyCode::KeyR],
             // RT: NICKNAME on the POKéMON screen's list (team_screen.rs NICKNAME_KEY).
             B::RightTrigger2 if ctx == Ctx::Field => vec![super::team_screen::NICKNAME_KEY],
-            // SELECT as FireRed has it: the key item on SELECT (ride_field.rs).
-            B::LeftTrigger2 if ctx == Ctx::Field => vec![KeyCode::KeyN],
+            // LT hides or shows the field's text box (F1). SELECT is the pad's View button (a tap, `view_gesture`), as FireRed has it.
+            B::LeftTrigger2 if ctx == Ctx::Field => vec![KeyCode::F1],
             // L3 changes game speed only when held (hold gesture in translate(), D-24): pushing the
             // stick in while walking clicks it.
             // View is the tap/hold gesture handled in translate(): nothing on press.
@@ -518,7 +518,7 @@ pub(super) const VIEW_HOLD_SECS: f32 = 0.7;
 
 /// The View gesture outside battle. `pressed_now` is true on the frame View goes down; `held` while
 /// it stays down. Returns the key to tap this frame: F12 once the hold passes VIEW_HOLD_SECS,
-/// or F1 on a release before that. A press that began in battle (where View leaves the battle)
+/// or SELECT's key (the party switch, the BAG's move, the key item on SELECT) on a release before that. A press that began in battle (where View leaves the battle)
 /// arms nothing.
 fn view_gesture(since: &mut Option<f32>, fired: &mut bool, pressed_now: bool, held: bool, in_battle: bool, now: f32) -> Option<KeyCode> {
     if pressed_now && !in_battle {
@@ -532,7 +532,7 @@ fn view_gesture(since: &mut Option<f32>, fired: &mut bool, pressed_now: bool, he
         }
         (Some(_), false) => {
             *since = None;
-            (!*fired).then_some(KeyCode::F1)
+            (!*fired).then_some(super::team_screen::SELECT_KEY)
         }
         _ => None,
     }
@@ -802,7 +802,7 @@ pub(super) fn translate(
         keys.clear_just_pressed(key);
         keys.clear_just_released(key);
     }
-    // View outside battle: tap hides/shows the text box (F1), hold switches fullscreen (F12).
+    // View outside battle: a tap is SELECT (N), a hold switches fullscreen (F12). LT hides/shows the text box.
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
@@ -1347,19 +1347,19 @@ pub(super) fn pad_smoke(
             out.push(b(button, 1.0));
             t.wait = 4;
         }
-        // SELECT (LT) on the cards picks the highlighted card up; B puts it back (the team's SWITCH, FireRed's party menu).
+        // SELECT (View, a tap) on the cards picks the highlighted card up; B puts it back (the team's SWITCH, FireRed's party menu).
         182 => {
             t.check("B on the row of choices goes back to the team's cards", team.open && team.mode == super::team_screen::Mode::List, format!("open {}, mode {:?}", team.open, team.mode));
             t.check("the row of choices has no SWITCH, CANCEL or NICKNAME", !team.list().iter().any(|a| matches!(a.label(), "SWITCH" | "CANCEL" | "NICKNAME")), format!("{:?}", team.list().iter().map(|a| a.label()).collect::<Vec<_>>()));
-            out.push(b(B::LeftTrigger2, 1.0));
+            out.push(b(B::Select, 1.0));
             t.wait = 4;
         }
         183 => {
-            out.push(b(B::LeftTrigger2, 0.0));
+            out.push(b(B::Select, 0.0));
             t.wait = 15;
         }
         184 => {
-            t.check("LT (SELECT) on the cards picks the highlighted card up", team.open && team.mode == super::team_screen::Mode::List && team.picked == Some(team.cursor), format!("open {}, mode {:?}, picked {:?}, cursor {}", team.open, team.mode, team.picked, team.cursor));
+            t.check("View (SELECT) on the cards picks the highlighted card up", team.open && team.mode == super::team_screen::Mode::List && team.picked == Some(team.cursor), format!("open {}, mode {:?}, picked {:?}, cursor {}", team.open, team.mode, team.picked, team.cursor));
             out.push(b(B::East, 1.0));
             t.wait = 4;
             t.step = 191;
@@ -1679,25 +1679,25 @@ pub(super) fn pad_smoke(
             t.wait = 10;
         }
         43 => {
-            // Exploring again: View is F1, which hides the text box.
-            out.push(b(B::Select, 1.0));
+            // Exploring again: LT is F1, which hides the text box.
+            out.push(b(B::LeftTrigger2, 1.0));
             t.wait = 3;
         }
         44 => {
-            out.push(b(B::Select, 0.0));
+            out.push(b(B::LeftTrigger2, 0.0));
             t.wait = 5;
         }
         45 => {
-            t.check("View hides the place chip and the prompt bar while exploring", p.hud_hidden && !bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
-            out.push(b(B::Select, 1.0));
+            t.check("LT hides the place chip and the prompt bar while exploring", p.hud_hidden && !bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
+            out.push(b(B::LeftTrigger2, 1.0));
             t.wait = 3;
         }
         46 => {
-            out.push(b(B::Select, 0.0));
+            out.push(b(B::LeftTrigger2, 0.0));
             t.wait = 5;
         }
         47 => {
-            t.check("View shows the chip and the bar again", !p.hud_hidden && bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
+            t.check("LT shows the chip and the bar again", !p.hud_hidden && bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
             // Hold View: fullscreen switches (the hidden smoke window itself never changes mode).
             t.mark = p.fullscreen.to_string();
             t.mark_f = time.elapsed_secs();
@@ -2171,7 +2171,7 @@ mod tests {
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
         // RT is NICKNAME on the POKéMON screen's list (Y stays BOXES, X closes).
         assert_eq!(map(Ctx::Field, B::RightTrigger2), [crate::team_screen::NICKNAME_KEY]);
-        assert_eq!(map(Ctx::Field, B::LeftTrigger2), [crate::team_screen::SELECT_KEY], "SELECT starts a switch on the cards");
+        assert_eq!(map(Ctx::Field, B::LeftTrigger2), [K::F1], "LT hides the text box; SELECT is View's tap");
         assert_eq!(map(Ctx::Field, B::West), [K::KeyT]);
         assert_eq!(map(Ctx::Field, B::DPadLeft), [K::ArrowLeft]);
         assert_eq!(keys_for(Ctx::Field, Source::Stick(Dir::Down), true, &mut 0), [K::ArrowDown]);
@@ -2286,7 +2286,7 @@ mod tests {
         assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
         // BL-3218: the rows are sorted under BATTLES, CATCHING, TEAM, THE FIELD, SAVING, BREEDING; each row's three buttons give its key.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("MASTER TRAINERS", KeyCode::F6), ("DAY AND NIGHT", KeyCode::F9), ("WILD POKEMON", KeyCode::IntlYen), ("TRAINERS", KeyCode::KanaMode), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BATTLE SCENES", KeyCode::Convert), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
+        for (label, key) in [("EGG CYCLES", KeyCode::Lang5), ("EGG ABILITY", KeyCode::Lang4), ("EGG BALL", KeyCode::Lang3), ("EGG MOVES FROM THE MOTHER", KeyCode::Lang2), ("EGG IVS", KeyCode::Lang1), ("EGG NATURE", KeyCode::F35), ("AUTOSAVE", KeyCode::F17), ("MASTER TRAINERS", KeyCode::F6), ("DAY AND NIGHT", KeyCode::F9), ("WILD POKEMON", KeyCode::IntlYen), ("TRAINERS", KeyCode::KanaMode), ("WILD SIZE AND AURA", KeyCode::F10), ("POISON IN THE FIELD", KeyCode::F28), ("REGIONAL FORMS", KeyCode::F32), ("MOVE MEMORY", KeyCode::F15), ("BOXES FROM THE MENU", KeyCode::F14), ("REPEL: USE ANOTHER", KeyCode::F4), ("NO BAG LIMIT", KeyCode::F3), ("TMS NOT USED UP", KeyCode::F2), ("FREE PREMIER BALL", KeyCode::F31), ("NICKNAME AFTER A CATCH", KeyCode::F30), ("CATCH FORMULA", KeyCode::F27), ("BATTLE CAMERA", KeyCode::NonConvert), ("BATTLE SCENES", KeyCode::Convert), ("BADGE STAT BOOSTS", KeyCode::F7), ("MEGA EVOLUTION", KeyCode::F33), ("ABILITIES", KeyCode::F26), ("EXP. SHARE", KeyCode::F25)] {
             assert_eq!(at(row).label, label);
             let table: serde_json::Value = serde_json::from_str(include_str!("../option-keys.json")).unwrap();
             assert_eq!(table["rows"][label].as_str(), Some(format!("{key:?}").as_str()), "{label}: option-keys.json");
@@ -2310,7 +2310,7 @@ mod tests {
         // Tap: press, release before the hold time -> F1 once, on release.
         assert_eq!(view_gesture(&mut since, &mut fired, true, true, false, 10.0), None);
         assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 10.3), None);
-        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 10.4), Some(KeyCode::F1));
+        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 10.4), Some(crate::team_screen::SELECT_KEY));
         assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 10.5), None);
         // Hold: F12 once when the hold time passes, nothing on release.
         assert_eq!(view_gesture(&mut since, &mut fired, true, true, false, 20.0), None);

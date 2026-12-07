@@ -94,6 +94,10 @@ pub fn offer(data: &Data, item: u16) -> Offer {
     if is_mail(data, item) {
         return Offer::Mail;
     }
+    // tm_case.c Action_Give: an HM cannot be held (PrintError_ItemCantBeHeld).
+    if crate::tm_case::is_hm_item(data, item) {
+        return Offer::CantBeHeld;
+    }
     let importance = data.items.get(&item).and_then(|i| i.fields.get("importance")).and_then(serde_json::Value::as_u64).unwrap_or(0);
     if importance != 0 || data.pocket(item) == Some(1) { Offer::CantBeHeld } else { Offer::Hold }
 }
@@ -174,6 +178,15 @@ pub fn switch(data: &Data, state: &mut State, slot: usize, item: u16) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An HM cannot be given (tm_case.c Action_Give); a TM can.
+    #[test]
+    fn an_hm_cannot_be_given_but_a_tm_can() {
+        let (data, _) = game();
+        assert_eq!(offer(&data, data.ids["ITEM_HM01"]), Offer::CantBeHeld);
+        assert_eq!(offer(&data, data.ids["ITEM_HM08"]), Offer::CantBeHeld);
+        assert_eq!(offer(&data, data.ids["ITEM_TM39"]), Offer::Hold);
+    }
 
     fn game() -> (Data, State) {
         let data = Data::source();

@@ -671,8 +671,8 @@
       "title": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
       "start": "K17",
       "after": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
-      "end": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
-      "written": false,
+      "end": "The METEORITE handed to the Joyful Game Corner's owner",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
         {
@@ -701,9 +701,9 @@
       "id": "S02",
       "title": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
       "start": "S01",
-      "after": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
-      "end": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
-      "written": false,
+      "after": "The METEORITE handed to the Joyful Game Corner's owner",
+      "end": "The MOON STONE from the Joyful Game Corner's owner",
+      "written": true,
       "proofs": [
         {
           "kind": "var",
@@ -734,9 +734,9 @@
       "id": "S03",
       "title": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "start": "S02",
-      "after": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
-      "end": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
-      "written": false,
+      "after": "The MOON STONE from the Joyful Game Corner's owner",
+      "end": "The ferry home to Vermilion City",
+      "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
         {"kind": "flag", "name": "FLAG_GOT_HM06", "number": "0x2EF"},
@@ -766,7 +766,7 @@
       "id": "K18",
       "title": "GIOVANNI's EARTHBADGE and TM26",
       "start": "S03",
-      "after": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
+      "after": "The ferry home to Vermilion City",
       "end": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
       "written": true,
       "proofs": [

@@ -253,7 +253,6 @@ struct Parts {
     camera: Entity,
     /// The sky all round the cameras' whole path (the backdrop models end at an edge the cameras of the pipes' part can see over).
     dome: Entity,
-    light: Entity,
     pieces: Vec<Piece>,
     old: Actor,
     new: Actor,
@@ -305,7 +304,7 @@ pub(super) fn update(
     let run = evo.run.as_ref().filter(|r| r.trade.as_ref().is_some_and(|t| t.mode == Mode::Lets));
     let (Some(run), Some((manifest, _)), Some(image)) = (run, manifest(), stage.image()) else {
         if let Some(p) = scene.parts.take() {
-            for e in [p.camera, p.dome, p.light, p.old.entity, p.new.entity, p.balls[0].entity, p.balls[1].entity].into_iter().chain(p.pieces.iter().map(|x| x.entity)) {
+            for e in [p.camera, p.dome, p.old.entity, p.new.entity, p.balls[0].entity, p.balls[1].entity].into_iter().chain(p.pieces.iter().map(|x| x.entity)) {
                 c.entity(e).despawn();
             }
         }
@@ -332,7 +331,6 @@ pub(super) fn update(
                 layers.clone(),
             ))
             .id();
-        let light = c.spawn((DirectionalLight { illuminance: 3200., shadows_enabled: false, ..default() }, Transform::from_translation(AT + Vec3::new(-3., 6., 5.)).looking_at(AT, Vec3::Y), layers.clone())).id();
         let pieces = manifest
             .models
             .iter()
@@ -345,7 +343,7 @@ pub(super) fn update(
             .collect();
         let looks = looks(&mut images, &mut mats);
         let dome = c.spawn((Mesh3d(meshes.add(Sphere::new(120.))), MeshMaterial3d(looks.dome.clone()), Transform::from_translation(AT), Visibility::Hidden, layers.clone())).id();
-        scene.parts = Some(Parts { looks, camera, dome, light, pieces, old, new, balls });
+        scene.parts = Some(Parts { looks, camera, dome, pieces, old, new, balls });
         return;
     }
     let Some(p) = scene.parts.as_mut() else { return };

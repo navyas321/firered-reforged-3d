@@ -49,7 +49,7 @@ fn icon_for(data: &Data, id: u16) -> Icon {
     match data.pocket(id) {
         Some(1) => Icon::KeyItem,
         Some(2) => Icon::Ball,
-        Some(3) => Icon::Tm,
+        Some(3) => super::ui_icons::machine_icon(data, id),
         Some(4) => Icon::Berry,
         _ => match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
             Some("FieldUseFunc_Medicine") => Icon::Potion,

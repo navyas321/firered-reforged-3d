@@ -340,7 +340,7 @@ mod tests {
 
     /// The real path: the route file as the game reads it, against the real chain of the story smoke's beats, FireRed's own names and numbers
     /// (the decomp's flags.h, vars.h, items.h, opponents.h, species.h) and the game's own maps. Every leg's beats exist and the chain has no gap
-    /// (K18's start leg, S03, has no beats yet, so its `after` is only the design's words); a made state carries its proofs.
+    /// a made state carries its proofs.
     #[test]
     fn the_route_file_is_the_story_s_own_beats_and_firered_s_own_names() {
         let route = route();
@@ -358,7 +358,7 @@ mod tests {
         let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(spans.len(), route.legs.iter().filter(|l| l.written).count());
         assert!(spans.iter().all(|s| route.legs[s.leg].written), "only written legs have beats");
-        assert_eq!(route.legs.iter().filter(|l| l.written).count(), 35, "the twenty Kanto legs and the fifteen after the credits are played by beats that exist");
+        assert_eq!(route.legs.iter().filter(|l| l.written).count(), 38, "the twenty Kanto legs, the three of the first Sevii visit and the fifteen after the credits are played by beats that exist");
         assert_eq!(spans.last().map(|s| s.last), Some(names.len() - 1), "P15 ends at the chain's last beat");
 
         // FireRed's own names and numbers.

@@ -1,0 +1,91 @@
+//! D-570(1): the truck of the S.S. ANNE's empty dock and the small statue under it (own-scenes.json MEW_TRUCK, MEW_SWITCH). They are things the
+//! people's update draws nothing for (people-models.json: drawn "with their area"), so they are drawn here from solid shapes, each standing on
+//! its object's own cell as the people's movement has it now: a pushed truck slides across the tile with STRENGTH's own 32 frames.
+use super::{field_screen::Field, Simulation};
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub(super) struct DockPart {
+    id: u16,
+}
+
+/// One part of a drawn thing: its middle (the thing's own frame, +z the way it faces), its size and its colour.
+type Part = (Vec3, Vec3, [f32; 3]);
+
+/// The truck: a white box on a blue cab with a windscreen, four dark wheels, a grey chassis; a cell wide, a little under it long.
+const TRUCK: [Part; 8] = [
+    (Vec3::new(0., 0.20, 0.0), Vec3::new(0.80, 0.10, 0.94), [0.30, 0.30, 0.32]),
+    (Vec3::new(0., 0.68, -0.20), Vec3::new(0.86, 0.80, 0.52), [0.92, 0.92, 0.90]),
+    (Vec3::new(0., 0.48, 0.30), Vec3::new(0.86, 0.50, 0.34), [0.20, 0.36, 0.72]),
+    (Vec3::new(0., 0.60, 0.48), Vec3::new(0.70, 0.20, 0.03), [0.12, 0.16, 0.22]),
+    (Vec3::new(-0.45, 0.13, 0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
+    (Vec3::new(0.45, 0.13, 0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
+    (Vec3::new(-0.45, 0.13, -0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
+    (Vec3::new(0.45, 0.13, -0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
+];
+/// The statue: a stone step with a small figure and a round red switch on its front.
+const STATUE: [Part; 3] = [
+    (Vec3::new(0., 0.12, 0.), Vec3::new(0.56, 0.24, 0.56), [0.55, 0.56, 0.58]),
+    (Vec3::new(0., 0.42, 0.), Vec3::new(0.28, 0.36, 0.28), [0.62, 0.63, 0.66]),
+    (Vec3::new(0., 0.18, 0.30), Vec3::new(0.12, 0.12, 0.05), [0.85, 0.15, 0.12]),
+];
+
+pub(super) fn update(
+    mut c: Commands,
+    s: Res<Simulation>,
+    field: Res<Field>,
+    session: Res<crate::persistence::Session>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut parts: Query<(Entity, &DockPart, &mut Transform)>,
+) {
+    let table = firered_native_prototype::people_models::table();
+    // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
+    let mut wanted: Vec<(u16, &'static [Part], Vec3, f32)> = Vec::new();
+    if field.actors.map == s.game.map && s.game.map == firered_native_prototype::mew_truck::DOCK {
+        for a in field.actors.actors.iter().filter(|a| a.present && a.visible) {
+            let shapes: &'static [Part] = match table.kind(&a.object.graphics) {
+                "MEW_TRUCK" => &TRUCK,
+                "MEW_SWITCH" => &STATUE,
+                _ => continue,
+            };
+            let Some((at, facing)) = field.actors.displayed(a.object.local_id) else { continue };
+            wanted.push((a.object.local_id, shapes, Vec3::new(at[0], 0.0, at[1]), (facing.0 as f32).atan2(facing.1 as f32)));
+        }
+    }
+    // Without map scenes (a still, a fixture) the people are not loaded from the own table; the same rows stand by their conditions.
+    if field.actors.fixture && s.game.map == firered_native_prototype::mew_truck::DOCK {
+        for p in firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.map == s.game.map) {
+            let shapes: &'static [Part] = match table.kind(&p.kind) {
+                "MEW_TRUCK" => &TRUCK,
+                "MEW_SWITCH" => &STATUE,
+                _ => continue,
+            };
+            if !firered_native_prototype::own_scenes::conditions(p).map(|c| c.iter().all(|c| c.holds(&session.state))).unwrap_or(false) {
+                continue;
+            }
+            let facing = match p.facing.as_str() { "south" => 0.0, "north" => std::f32::consts::PI, "east" => std::f32::consts::FRAC_PI_2, _ => -std::f32::consts::FRAC_PI_2 };
+            wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
+        }
+    }
+    for (entity, part, mut transform) in &mut parts {
+        match wanted.iter().find(|w| w.0 == part.id) {
+            Some(w) => *transform = Transform::from_translation(w.2).with_rotation(Quat::from_rotation_y(w.3)),
+            None => c.entity(entity).despawn(),
+        }
+    }
+    let mut cube: Option<Handle<Mesh>> = None;
+    for (id, shapes, at, yaw) in wanted {
+        if parts.iter().any(|p| p.1.id == id) {
+            continue;
+        }
+        let cube = cube.get_or_insert_with(|| meshes.add(Cuboid::new(1., 1., 1.))).clone();
+        c.spawn((DockPart { id }, Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)), Visibility::default())).with_children(|p| {
+            for (middle, size, colour) in shapes {
+                let material = materials.add(StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.7, ..default() });
+                p.spawn((NotShadowCaster, Mesh3d(cube.clone()), MeshMaterial3d(material), Transform::from_translation(*middle).with_scale(*size)));
+            }
+        });
+    }
+}

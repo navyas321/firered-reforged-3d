@@ -188,7 +188,7 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_MEGA_REACT",
-        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1} is\\nreacting to {B_BUFF2}'s\\nKEY STONE!",
+        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1} is\\nreacting to\\p{B_BUFF2}'s\\nKEY STONE!",
         "A Mega Evolution begins (MG-11, G2): FireRed has no Mega Evolution; the later games' line in FireRed's letter case",
     ),
     (
@@ -212,6 +212,14 @@ impl BattleData {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = crate::made(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
         let mut data: Self = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Where "Player" enters the table: FireRed's own battle_message.c writes the word in the two link-battle lines that end a trainer
+        // battle (sText_PlayerDefeatedLinkTrainerTrainer1, sText_PlayerWhiteoutAgainstTrainer), and the import copies the C strings as
+        // written. Here, once, the word becomes the placeholder every expansion fills with the save's name (`engine::name_the_player`).
+        for text in data.strings.values_mut() {
+            if text.contains("Player defeated") || text.contains("Player lost") {
+                *text = text.replace("Player defeated", "{B_PLAYER_NAME} defeated").replace("Player lost", "{B_PLAYER_NAME} lost");
+            }
+        }
         data.add_forms()?;
         Ok(data)
     }

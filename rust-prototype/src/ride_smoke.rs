@@ -124,6 +124,8 @@ enum Step {
     SetupDayCare,
     /// Stand beside the person whose script this is, facing him, and press A.
     TalkTo(&'static str),
+    /// Run a script by its label, as the field starts one.
+    RunScript(&'static str),
     /// A pressed every few frames until the script has ended and the field is free (the questions are answered by their first row, the
     /// chooser by its first Pokemon).
     Mash,
@@ -251,6 +253,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("gym") {
+            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: 0, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
         }
@@ -359,6 +364,17 @@ fn seeker_script() -> Vec<Step> {
 
 /// 0.17.0, Route 5's Day Care and the Move Deleter from the player's own A press on the person: FireRed's scripts, the party chooser,
 /// the steps walked, the fee. Pictures ride-daycare-*.png.
+/// PR #580 (the owner's 0.17.3 bug: the first switch in LT. SURGE's gym removed the Let's Go room): the gym just after entry, beams full,
+/// then after the script that the first trash-can switch runs (half the beams). Pictures ride-gym-*.png.
+fn gym_script() -> Vec<Step> {
+    vec![
+        Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn,
+        Step::Place("vermilion_gym", 5, 17, Cell(0, -1)), Step::Scenery, Step::RunScript("VermilionCity_Gym_EventScript_SetBeamsOn"), Step::Wait(240), Step::Shot("ride-gym-01-entry"),
+        Step::RunScript("VermilionCity_Gym_EventScript_SetOneBeamOff"), Step::Wait(240), Step::Shot("ride-gym-02-first-switch"),
+        Step::Wait(10),
+    ]
+}
+
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
@@ -795,6 +811,13 @@ pub(super) fn drive(
                 m.pp = [30, 35, 40, 25];
             }
             sm.next();
+        }
+        Step::RunScript(label) => {
+            if sm.t == 1 {
+                s.game.pending_script = Some((label.to_string(), String::new()));
+            } else if sm.t > 20 && s.game.pending_script.is_none() && !field.active() {
+                sm.next();
+            }
         }
         Step::TalkTo(script) => {
             let person = field.actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);

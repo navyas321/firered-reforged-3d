@@ -551,6 +551,11 @@ impl Mon {
     pub fn kind_key(&self) -> String {
         kind_key_of(&self.species)
     }
+    /// The name a line says for this Pokemon, in capitals: its own name, and the kind's when that is blank, so a "sent out" line never has a
+    /// blank where the name goes (the owner's find, 0.17.3: "SAILOR sent out ").
+    pub fn shown_name(&self) -> String {
+        if self.name.trim().is_empty() { self.species.replace('_', " ").to_uppercase() } else { self.name.to_uppercase() }
+    }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
@@ -2074,6 +2079,11 @@ impl FoeItem {
         };
         Some(FoeItem { name: constant.trim_start_matches("ITEM_").replace('_', " "), heal, cure })
     }
+    /// An item by its number in the game's names table, which holds every kind of constant (id 19 is RATTATA, FLY and FULL RESTORE alike):
+    /// only the ITEM_ names count.
+    pub fn from_id(ids: &std::collections::HashMap<String, u16>, id: u16) -> Option<FoeItem> {
+        ids.iter().find(|(k, v)| k.starts_with("ITEM_") && **v == id).and_then(|(k, _)| FoeItem::from_constant(k))
+    }
 }
 /// TA-8: a wild Pokemon under SENSIBLE chooses at random among the moves FireRed's BAD MOVE script lets stand (never a turn wasted while a
 /// move works); with none left, any it can use. The draw is the battle's own.
@@ -3028,6 +3038,18 @@ impl Battle {
     /// Why the player's Pokémon cannot be switched out, in FireRed's words, or None
     /// (HandleTurnActionSelectionState: a foe's Shadow Tag, Arena Trap or Magnet Pull; wrapped, under
     /// Mean Look or rooted by Ingrain). The same tests as running away, without Run Away or a Smoke Ball.
+    /// Whether the Pokemon of `side` cannot leave: wrapped, under MEAN LOOK, rooted by INGRAIN, or held by the other side's SHADOW TAG, ARENA
+    /// TRAP or MAGNET PULL (the tests of `switch_blocked`, for either side; FireRed's ShouldSwitch reads the same ones).
+    pub fn is_trapped(&self, side: usize) -> bool {
+        let (own, foe) = (&self.mons[side], &self.mons[side ^ 1]);
+        let ability = match foe.ability {
+            23 => crate::engine::shadow_tag_holds(self.modern_abilities, foe, own),
+            71 => own.ability != 26 && !own.types.contains(&2),
+            42 => own.types.contains(&8),
+            _ => false,
+        };
+        ability || own.status2 & ((0b111 << 13) | (1 << 26)) != 0 || own.status3 & (1 << 10) != 0
+    }
     pub fn switch_blocked(&self) -> Option<String> {
         let (own, foe) = (&self.mons[0], &self.mons[1]);
         let ability = match foe.ability {
@@ -4037,6 +4059,11 @@ impl Battle {
                 }
             }
         }
+    }
+    /// Whether the side's whole choice is skipped this turn (battle_main.c 3118-3124): a locked move or a recharge. ENCORE and STRUGGLE (3125-3160)
+    /// only force the FIGHT choice: the menu is still asked (POKEMON, BAG and RUN stay).
+    pub fn menu_skipped(&self, side: usize) -> bool {
+        self.locked_slot(side).is_some()
     }
     /// The slot of the move a side is locked into this turn (STATUS2_MULTIPLETURNS or STATUS2_RECHARGE): FireRed
     /// skips that side's choice, the AI's included, and uses the locked move.
@@ -5404,6 +5431,10 @@ impl Battle {
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 || (self.foe_bench.is_empty() && self.foe_items.is_empty()) {
             return Ok(false);
         }
+        // A locked move (a charge, a rampage, a rollout) is played out: no switch and no item (the choice is made before FireRed's AI runs).
+        if self.locked_slot(1).is_some() {
+            return Ok(false);
+        }
         let (me, foe) = (self.mons[0].clone(), self.mons[1].clone());
         // what its own moves do to the player (the low roll)
         let (mut touches, mut ko) = (false, false);
@@ -5429,6 +5460,7 @@ impl Battle {
             !self.seen.moves_of(&me.species).is_empty() && taken * 4 < c.hp as u32 && mate_score.unwrap_or(i32::MIN) > 0
         });
         let encored_useless = self.encore_slot(1).and_then(|s| foe.moves.get(s)).and_then(|id| ai_move(data, id)).is_some_and(|mv| mv.power < 2);
+        let trapped = self.is_trapped(1);
         let case = SwitchCase {
             no_move_touches: !touches,
             can_ko_now: ko,
@@ -5439,14 +5471,14 @@ impl Battle {
             mates_all_worse: mate_score.is_none_or(|s| s <= current),
             switched_last_turn: last,
         };
-        if let (true, Some(pick)) = (crate::ai_smart::should_switch(level, case), best_mate) {
-            let (out, label) = (foe.name.to_uppercase(), self.foe_label.clone());
+        if let (true, Some(pick)) = (!trapped && crate::ai_smart::should_switch(level, case), best_mate) {
+            let (out, label) = (foe.shown_name(), self.foe_label.clone());
             self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
             let old = self.mons[1].clone();
             let new = std::mem::replace(&mut self.foe_bench[pick], old);
-            let line = format!("{label} sent out {}!", new.name.to_uppercase());
+            let line = format!("{label} sent out {}!", new.shown_name());
             self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
             self.foe_swap = Some(pick);
             self.foe_switched_last = true;
@@ -5472,7 +5504,10 @@ impl Battle {
                 ItemUse::Heal => i.heal > 0,
                 ItemUse::Cure => i.cure,
             };
-            if let Some(at) = self.foe_items.iter().position(want) {
+            // A cure the bag does not have is not the end of it: the same turn may still call for a potion.
+            let heal_wanted = u32::from(foe.hp) * 3 < max && next_hit < u32::from(foe.hp);
+            let at = self.foe_items.iter().position(want).or_else(|| if act == ItemUse::Cure && heal_wanted { self.foe_items.iter().position(|i| i.heal > 0) } else { None });
+            if let Some(at) = at {
                 let item = self.foe_items.remove(at);
                 let label = self.foe_label.clone();
                 self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
@@ -5480,10 +5515,14 @@ impl Battle {
                 if item.heal > 0 {
                     let to = if item.heal == 0xFFFF { max as u16 } else { (u32::from(from) + u32::from(item.heal)).min(max) as u16 };
                     self.mons[1].hp = to;
+                    // The bar runs up at FireRed's pace (healthbarupdate), then the number is written (datahpupdate).
+                    self.show(crate::show::ShowEvent::HealthBarUpdate { side: 1, from, to, max: max as u16, plays: to != from });
                     self.show(crate::show::ShowEvent::DataHpUpdate { side: 1, from, to, max: max as u16, substitute: false });
                 }
                 if item.cure {
+                    // FULL RESTORE and FULL HEAL end the status, the confusion (status2 bits 0-2) and the NIGHTMARE (bit 27).
                     self.mons[1].status = 0;
+                    self.mons[1].status2 &= !(7 | (1 << 27));
                 }
                 return Ok(true);
             }
@@ -5555,6 +5594,10 @@ impl Battle {
         if self.roamer_flees() {
             return Ok(());
         }
+        // The turn's log and events start here, before the foe's switch or item: its lines belong to this turn.
+        self.log.clear();
+        self.clear_show();
+        self.log_starts = self.log_starts.wrapping_add(1);
         // TA-10, TA-13: a SMART trainer may spend the turn on a switch or an item; it comes before the moves and the foe does not move.
         let acted = self.foe_acts(data)?;
         let enemy_slot = match self.locked_slot(1) {
@@ -5574,12 +5617,10 @@ impl Battle {
             let (kind, mv) = (self.mons[0].species.clone(), self.mons[0].moves[player_slot].clone());
             self.seen.see_move(&kind, &mv);
         }
-        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone()), None, None];
+        // A foe that switched or used an item chose no move this turn.
+        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), if acted { None } else { Some(self.mons[1].moves[enemy_slot].clone()) }, None, None];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
-        self.log.clear();
-        self.clear_show();
-        self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
             self.say(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()), Some("STRINGID_PKMNHASNOMOVESLEFT"));
@@ -6844,6 +6885,44 @@ mod tests {
             }
         }
         assert!(errs <= 400 / 3, "a beginner errs at most about one time in four: {errs}");
+    }
+
+    /// A SMART foe's switch is said in the turn's own log (the lines are not wiped by the turn's start), it chose no move that turn, the item
+    /// lookup takes ITEM_ names only (id 19 is also RATTATA and FLY), and a trainer with no cure in the bag still heals.
+    #[test]
+    fn a_smart_foes_switch_is_said_and_its_items_are_looked_up_by_item_names() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let player = kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]);
+        let foe = kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]);
+        let mut b = Battle::from_matchup(&data, player, foe, 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.foe_label = "LEADER TEST".into();
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        b.play(&data, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("withdrew PIKACHU")) && b.log.iter().any(|l| l.contains("sent out SQUIRTLE")), "{:?}", b.log);
+        assert_eq!(b.chosen_move[1], None, "a foe that switched chose no move");
+        for _ in 0..40 {
+            let ids: std::collections::HashMap<String, u16> = [("SPECIES_RATTATA", 19), ("MOVE_FLY", 19), ("ITEM_FULL_RESTORE", 19), ("ITEM_POTION", 13)].iter().map(|(k, v)| (k.to_string(), *v)).collect();
+            assert_eq!(FoeItem::from_id(&ids, 19).map(|i| i.name), Some("FULL RESTORE".to_string()));
+        }
+        // With only potions in the bag, a status the bag cannot cure does not stop the heal.
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.mons[1].status = 2; // asleep
+        b.mons[1].hp = b.mons[1].stats[0] / 5;
+        let before = b.mons[1].hp;
+        b.foe_items = vec![FoeItem::from_constant("ITEM_HYPER_POTION").unwrap()];
+        assert!(b.foe_acts(&data).unwrap() && b.mons[1].hp > before);
+        // A trapped Pokemon does not switch.
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        b.mons[1].status2 |= 1 << 26; // MEAN LOOK
+        assert!(!b.foe_acts(&data).unwrap());
     }
 
     /// TA-10, TA-13 (comparison cases for FireRed's AI_TrySwitchOrUseItem): an expert whose only move cannot touch the foe leaves for the team
