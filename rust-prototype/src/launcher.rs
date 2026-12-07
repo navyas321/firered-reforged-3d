@@ -298,6 +298,16 @@ impl Launcher {
         self.crash_dir = Some(game_folder);
         self.line = Some(CLOSED_LINE.to_string());
     }
+    /// The report smoke: the cursor on REPORT A PROBLEM; false when the entry is not shown.
+    pub(super) fn select_report(&mut self) -> bool {
+        match shown(self).iter().position(|e| *e == Entry::ReportProblem) {
+            Some(i) => {
+                self.cursor = i;
+                true
+            }
+            None => false,
+        }
+    }
     /// Reads every card again (after DELETE).
     fn refresh(&mut self, world: &firered_native_prototype::World) {
         self.cards = Slot::ALL.iter().map(|s| files::card(&self.base, *s, world)).collect();
