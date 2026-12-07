@@ -1428,6 +1428,11 @@ pub(super) struct PathWho {
 /// battlers it must show whole (in a double also breaking none of the side view's conditions: `others` are the bodies in the way), else
 /// key 0, so the camera holds the view it had. Stream and Field try their whole amount, then half, then none.
 /// How fast a move's camera path eases in and out (per second): a turn of the eased path never goes over 140 degrees a second (it did at 7).
+/// `battle_camera::swung` (plain numbers: the logic side has no bevy) on vectors.
+fn swung_v(from_eye: Vec3, from_look: Vec3, to_eye: Vec3, to_look: Vec3, k: f32, aim: Vec3) -> (Vec3, Vec3) {
+    let (e, l) = battle_camera::swung(from_eye.to_array(), from_look.to_array(), to_eye.to_array(), to_look.to_array(), k, aim.to_array());
+    (Vec3::from_array(e), Vec3::from_array(l))
+}
 const PATH_EASE: f32 = 1.4;
 pub(super) fn path_keys(class: battle_camera::Class, layout: Layout, heights: &[f32], who: PathWho, main: (Vec3, Vec3), side_pose: (Vec3, Vec3), others: &[Body], cards: Option<&CardColumns>) -> [(Vec3, Vec3); 2] {
     use battle_camera::Class;
@@ -1709,7 +1714,7 @@ pub(super) fn camera(
         if let (true, Some((pe, pl))) = (state.path.move_k > 0.001, state.path.last) {
             let m = state.path.move_k;
             let k = m * m * m * (m * (m * 6. - 15.) + 10.);
-            (eye, look) = battle_camera::swung(eye, look, pe, pl, k, layout.aim());
+            (eye, look) = swung_v(eye, look, pe, pl, k, layout.aim());
         }
     }
     // MO-20, MO-28 (step O2): a big move's three shots (close and low on the user, wide, the target) or a moment's one, blended by the
@@ -2673,7 +2678,7 @@ mod tests {
                     let look_t = (t - 0.5).max(0.);
                     let wgt = battle_camera::weight(class, look_t, 1., 3.).unwrap_or_else(|| super::super::move_look::lunge_k(look_t / 3., 0.33, false));
                     let k = path_k * path_k * path_k * (path_k * (path_k * 6. - 15.) + 10.);
-                    let (e, l) = battle_camera::swung(main.0, main.1, keys[0].0.lerp(keys[1].0, wgt), keys[0].1.lerp(keys[1].1, wgt), k, layout.aim());
+                    let (e, l) = swung_v(main.0, main.1, keys[0].0.lerp(keys[1].0, wgt), keys[0].1.lerp(keys[1].1, wgt), k, layout.aim());
                     let y = yaw(e, l);
                     if let Some(y0) = last {
                         let step = (y - y0 + 180.).rem_euclid(360.) - 180.;
