@@ -844,6 +844,9 @@ fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
 /// (0x69, a blocked cell stepped into from the open cell beside it) is a full-height door on the edge between the two, facing the open
 /// cell; an arrow (0x62-0x65, an open cell pushed toward a side) is a door on the wall edge of that side, or, where that wall is the low
 /// near wall, an opening with the mat on the warp cell. Stairs are S5's, dead warps (nothing reaches them) draw nothing.
+/// How far along a wall (in cells) a way through makes the wall a partition for the portholes beside it (S4).
+const PORTHOLE_REACH: i32 = 3;
+
 fn ship_doors(map: &Map, out: &mut Plan) {
     let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
     let reach = reachable_floor(map, out);
@@ -894,6 +897,21 @@ fn ship_doors(map: &Map, out: &mut Plan) {
     }
     out.pieces.retain(|p| !(p.kind == "cabin door" && p.cells.iter().any(|c| hung_away.iter().any(|h| (h.0 - c.0).abs() + (h.1 - c.1).abs() <= 1))));
     out.pieces.extend(made);
+    // S4: a porthole hangs only on the hull. A wall that holds a way through to another room (a door or an opening on the same plane, side
+    // by side with no floor between) is a partition: the porthole is not drawn there.
+    // (the wall's own line: the row of its cells for a wall facing north or south, the column for east or west)
+    let line = |q: &Piece| {
+        let c = q.cells[0];
+        if matches!(q.front, Side::North | Side::South) { (c.1, c.0) } else { (c.0, c.1) }
+    };
+    let ways: Vec<(Side, i32, i32)> = out.pieces.iter().filter(|q| q.kind == "cabin door").map(|q| (q.front, line(q).0, line(q).1)).collect();
+    out.pieces.retain(|q| {
+        if q.kind != "porthole" {
+            return true;
+        }
+        let (row, along) = line(q);
+        !ways.iter().any(|(front, r, a)| *front == q.front && *r == row && (*a - along).abs() <= PORTHOLE_REACH)
+    });
     for (wall, room, toward) in open {
         out.walls.retain(|b| b.rect != Rect::of_cell(wall));
         out.openings.push(wall);
@@ -1786,6 +1804,28 @@ mod tests {
             let stair = p.pieces.iter().find(|q| q.stairs.is_some() && q.cells.iter().any(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs() == 1)).unwrap_or_else(|| panic!("{source}: no stairs beside {at:?}"));
             assert_eq!(stair.stairs.map(|(_, entry)| entry), Some(side), "{source}");
         }
+    }
+
+    /// S4: a porthole hangs only on the hull: none stands within reach of a door on the same wall; the count kept is printed.
+    #[test]
+    fn a_porthole_is_never_on_a_wall_that_holds_a_door() {
+        let w = world();
+        let (mut kept, mut bad) = (0, Vec::new());
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
+            let p = plan(m);
+            let line = |q: &Piece| {
+                let c = q.cells[0];
+                if matches!(q.front, Side::North | Side::South) { (c.1, c.0) } else { (c.0, c.1) }
+            };
+            for q in p.pieces.iter().filter(|q| q.kind == "porthole") {
+                kept += 1;
+                if p.pieces.iter().any(|d| d.kind == "cabin door" && d.front == q.front && line(d).0 == line(q).0 && (line(d).1 - line(q).1).abs() <= PORTHOLE_REACH) {
+                    bad.push(format!("{} {:?}", m.source, q.cells));
+                }
+            }
+        }
+        println!("rooms: ship portholes kept {kept}");
+        assert!(bad.is_empty(), "portholes on a wall with a door: {bad:?}");
     }
 
     /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row
