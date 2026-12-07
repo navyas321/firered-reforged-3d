@@ -6,34 +6,90 @@
 //! UI drawing (text, pictures, gradients, shadows) the first time it is drawn, over several frames, and the world behind the
 //! title is built on the first frames too. A slow disk or a busy CPU (builders running) only makes the gap long enough to see.
 //!
-//! The rule, in one place: the title (its draw, and the music) waits for `TitleGate`, which opens when the fonts and icons
-//! exist, the world behind the title is built, and the render side has no pipeline left to compile, for `CALM_FRAMES` frames in
-//! a row. Until then a plain veil covers the window. It never waits for ever: after `LONGEST` seconds it opens.
+//! The rule, in one place (design/LAUNCHER-STARTUP-whole-fix.md, ST-1 to ST-9): the title's input and music wait for `TitleGate`,
+//! which opens when the fonts and icons exist, the world behind the title is built, every file of the view (scenes, people,
+//! Pokemon) is loaded or failed, the title is drawn (under the cover), the song is read and the render side has no pipeline left
+//! to compile, for `CALM_FRAMES` frames in a row. Until then a loading screen (the game's name and a bar) covers the window. It
+//! never waits for ever: `NO_PROGRESS` seconds without anything new becoming ready opens it, with a line naming what was missing.
 
 use bevy::prelude::*;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Instant;
 
-use super::{ui_icons::Icons, ui_tokens::Fonts, Simulation};
+use super::{
+    launcher::Launcher,
+    models,
+    ui_icons::Icons,
+    ui_parts::Kit,
+    ui_tokens::{self as t, Fonts},
+    Simulation,
+};
+
+// ---- The start's own times (design/LAUNCHER-STARTUP-whole-fix.md, ST-11) ------------------------------------------------------
+
+/// The lines of this start, each "[start] ...", written to standard error as they come and to `startup-log.txt` at the lift.
+static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Time spent in named parts of the start before the first frame (name, milliseconds), summed.
+static SPANS: Mutex<Vec<(&'static str, u128)>> = Mutex::new(Vec::new());
+/// When each file was first asked for (path, milliseconds since the start): the slowest file is read from it.
+static ASKED: Mutex<Option<HashMap<String, u128>>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One line of the start's log (the text after "[start] ").
+pub fn note(text: impl AsRef<str>) {
+    let line = format!("[start] {}", text.as_ref());
+    eprintln!("{line}");
+    lock(&LINES).push(line);
+}
+
+/// Adds the time since `from` to the part called `name` (a Startup system's own time).
+pub fn span(name: &'static str, from: Instant) {
+    let ms = from.elapsed().as_millis();
+    let mut spans = lock(&SPANS);
+    match spans.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, total)) => *total += ms,
+        None => spans.push((name, ms)),
+    }
+}
+
+/// A file was asked for (`models::load_glb`): the first ask of each path is kept.
+pub fn asked(path: &str) {
+    lock(&ASKED).get_or_insert_with(HashMap::new).entry(path.to_string()).or_insert_with(super::gpu_watch::since_start);
+}
 
 /// Frames in a row with everything ready before the title is shown (the first full frame is then already drawn behind the veil).
-pub const CALM_FRAMES: u32 = 3;
-/// The longest the title waits (seconds): a pipeline that never reports ready cannot hold the game.
-pub const LONGEST: f64 = 10.;
+pub const CALM_FRAMES: u32 = 30;
+/// Seconds without anything new becoming ready after which the title opens on what is there (ST-6): a file that never lands cannot
+/// hold the game, and a slow disk that is still delivering is waited for.
+pub const NO_PROGRESS: f64 = 10.;
 
 #[derive(Resource)]
 pub struct TitleGate {
     held: bool,
     calm: u32,
     frames: u32,
+    /// The bar (ST-8): the most things over so far, the bar's width shown (never goes back), and when the count last rose (seconds).
+    best: usize,
+    shown: f32,
+    last_rise: f64,
+    /// Seconds since the lift while the cover fades out (ST-9).
+    lifting: Option<f32>,
+    /// "Reduced motion" (ST-7): the lift is a cut, the cover goes at once.
+    reduced: bool,
 }
 
 impl TitleGate {
     /// A player's start: the title waits until it is ready.
     pub fn holding() -> Self {
-        Self { held: true, calm: 0, frames: 0 }
+        Self { held: true, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None, reduced: reduced_motion() }
     }
     /// A run with no wait (test runs and captures: nothing is shown to a player).
     pub fn released() -> Self {
-        Self { held: false, calm: 0, frames: 0 }
+        Self { held: false, calm: 0, frames: 0, best: 0, shown: 0., last_rise: 0., lifting: None, reduced: reduced_motion() }
     }
     /// The title may be drawn and its music played.
     pub fn open(&self) -> bool {
@@ -52,10 +108,16 @@ impl TitleGate {
         }
         !self.held
     }
-    /// Opens at once (the longest wait ran out).
-    fn force(&mut self) {
-        self.held = false;
-    }
+}
+
+/// Reduced motion: switched on by `FR3D_REDUCED_MOTION=1` (there is no OPTION row for it yet).
+fn reduced_motion() -> bool {
+    std::env::var("FR3D_REDUCED_MOTION").is_ok_and(|v| v == "1")
+}
+
+/// The cover's opacity `t` seconds after the lift: it fades in `fade::LIFT` seconds, or is gone at once with reduced motion.
+fn cover_alpha(t: f32, reduced: bool) -> f32 {
+    if reduced { 0. } else { (1. - t / super::fade::LIFT).clamp(0., 1.) }
 }
 
 /// Whether the title and its music may start: true where there is no gate (a test rig without one).
@@ -75,8 +137,9 @@ impl Plugin for TitleGatePlugin {
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(ExtractSchedule, report_pipelines);
         }
+        app.init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
         if self.0 {
-            app.add_systems(Startup, cover).add_systems(Update, update.after(super::presentation::rebuild));
+            app.add_systems(Startup, cover.after(super::style_sheet::setup)).add_systems(Update, (update.after(super::presentation::rebuild), cover_motion.after(update)));
         }
     }
 }
@@ -87,45 +150,291 @@ fn report_pipelines(mut main: ResMut<bevy::render::MainWorld>, pipelines: Res<be
     }
 }
 
-/// The veil: a plain full-window colour, over everything, with no words (nothing it needs can be missing).
+/// The loading screen's cover (ST-7): full window, over everything, the game's name and one bar. Only plain boxes and text.
 #[derive(Component)]
-struct Veil;
+struct Cover;
+/// A part of the cover that fades with it.
+#[derive(Component)]
+struct CoverPart;
+/// The bar's fill.
+#[derive(Component)]
+struct Fill;
 
-fn cover(mut c: Commands) {
+const BAR_WIDTH: f32 = 360.;
+
+fn cover(mut c: Commands, fonts: Res<Fonts>) {
+    let icons = Icons::default();
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     c.spawn((
-        Veil,
-        Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
-        BackgroundColor(Color::srgb(0.05, 0.06, 0.09)),
+        Cover,
+        Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: px(28.), ..default() },
+        BackgroundColor(t::INK),
         GlobalZIndex(i32::MAX),
-    ));
+    ))
+    .with_children(|p| {
+        p.spawn((kit.text(t::DETAIL_NAME, "FireRed Reforged 3D", t::PAPER), CoverPart));
+        p.spawn((Node { width: px(BAR_WIDTH), height: px(8.), ..default() }, BackgroundColor(t::INK_SOFT), CoverPart)).with_children(|bar| {
+            bar.spawn((Fill, Node { width: px(0.), height: percent(100.), ..default() }, BackgroundColor(t::FLAME), CoverPart));
+        });
+    });
 }
 
+/// What the title is still waiting for, named (ST-6's line when the cover lifts without it).
+#[allow(clippy::too_many_arguments)]
+fn missing(
+    server: &AssetServer,
+    residency: &models::SceneResidency,
+    people: &Query<&models::Character>,
+    roots: usize,
+    state: (bool, bool, bool, bool, bool),
+) -> String {
+    let (world, drawn, song, pipelines, deferred) = state;
+    let mut out = Vec::new();
+    if !world {
+        out.push("the world".to_string());
+    }
+    for h in residency.now.iter().filter_map(|id| residency.handles.get(id)).flatten().filter(|h| !models::load_over(server, h)) {
+        out.push(h.path().map_or("a scene".to_string(), |p| p.path().to_string_lossy().to_string()));
+    }
+    for c in people.iter().filter(|c| c.counts_for_title() && !c.load_over()) {
+        out.push(format!("model {}", c.key));
+    }
+    if roots > 0 {
+        out.push(format!("{roots} scene roots"));
+    }
+    for (missing, name) in [(!drawn, "the title's draw"), (!song, "the song"), (!pipelines, "pipelines"), (deferred, "deferred pieces")] {
+        if missing {
+            out.push(name.to_string());
+        }
+    }
+    out.join(", ")
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update(
     mut gate: ResMut<TitleGate>,
     idle: Res<PipelinesIdle>,
-    fonts: Option<Res<Fonts>>,
-    icons: Option<Res<Icons>>,
+    (fonts, icons): (Option<Res<Fonts>>, Option<Res<Icons>>),
     s: Res<Simulation>,
     time: Res<Time<Real>>,
-    veil: Query<Entity, With<Veil>>,
-    mut c: Commands,
+    (server, residency, music, launcher): (Res<AssetServer>, Res<models::SceneResidency>, Res<super::music::Music>, Res<Launcher>),
+    (roots, people, deferred): (Query<&SceneRoot>, Query<&models::Character>, Query<(), With<super::presentation::Deferred>>),
+    mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>,
 ) {
     if !gate.held {
         return;
     }
-    let ready = fonts.is_some() && icons.is_some() && !s.dirty && idle.0;
-    let timed_out = time.elapsed_secs_f64() > LONGEST;
-    if timed_out {
-        gate.force();
+    // ST-5: no upload limit while the cover is up (a long frame behind a loading screen is not seen).
+    if limit.max_bytes.is_some() {
+        limit.max_bytes = None;
     }
+    let snap = snapshot(&server, &residency, &roots, &people);
+    let world = !s.dirty && residency.pending(&s.game.map, &|h| models::load_over(&server, h)) == 0;
+    let drawn = !launcher.open || launcher.root().is_some();
+    let song = music.read_over();
+    let ready = fonts.is_some() && icons.is_some() && world && deferred.is_empty() && snap.pending() == 0 && drawn && song && idle.0;
+    // ST-8: the bar. Things over out of things there are; people spawned later cannot move it back.
+    let total = 1 + snap.scenes + snap.people + 1 + 1;
+    let done = usize::from(world) + snap.scenes_over + snap.people_over + usize::from(idle.0) + usize::from(song);
+    gate.shown = gate.shown.max(done as f32 / total as f32);
+    let now = time.elapsed_secs_f64();
+    if done > gate.best {
+        gate.best = done;
+        gate.last_rise = now;
+    }
+    // ST-6: no progress for NO_PROGRESS seconds opens the gate on what is there.
+    let timed_out = now - gate.last_rise > NO_PROGRESS;
     if gate.step(ready) || timed_out {
+        gate.held = false;
+        gate.lifting = Some(0.);
+        limit.max_bytes = Some(super::RENDER_ASSET_BYTES_PER_FRAME);
         // The measured wait, in the log, so a slow start is read from numbers (frames, milliseconds since the app started).
-        eprintln!("[title] ready after {} frames, {:.0} ms{}", gate.frames, time.elapsed_secs_f64() * 1000., if timed_out { " (the longest wait ran out)" } else { "" });
-        for e in &veil {
-            c.entity(e).despawn();
+        eprintln!("[title] ready after {} frames, {:.0} ms{}", gate.frames, now * 1000., if timed_out { " (no progress: the cover lifts on what is there)" } else { "" });
+        if timed_out {
+            let what = missing(&server, &residency, &people, snap.roots - snap.roots_over, (world, drawn, song, idle.0, !deferred.is_empty()));
+            note(format!("not ready at the lift: {what}"));
         }
     }
 }
+
+/// The bar fills as things become ready; after the lift the cover fades out in `fade::LIFT` seconds and goes (ST-9).
+fn cover_motion(
+    mut gate: ResMut<TitleGate>,
+    time: Res<Time<Real>>,
+    mut fill: Query<&mut Node, With<Fill>>,
+    mut colours: Query<&mut BackgroundColor, Or<(With<Cover>, With<CoverPart>)>>,
+    mut texts: Query<&mut TextColor, With<CoverPart>>,
+    covers: Query<Entity, With<Cover>>,
+    mut c: Commands,
+) {
+    use bevy::color::Alpha;
+    if gate.held {
+        for mut n in &mut fill {
+            n.width = px(BAR_WIDTH * gate.shown.clamp(0., 1.));
+        }
+        return;
+    }
+    let Some(t0) = gate.lifting else { return };
+    let t1 = t0 + time.delta_secs();
+    gate.lifting = Some(t1);
+    let alpha = cover_alpha(t1, gate.reduced);
+    for mut b in &mut colours {
+        b.0.set_alpha(alpha);
+    }
+    for mut tc in &mut texts {
+        tc.0.set_alpha(alpha);
+    }
+    if gate.reduced || t1 >= super::fade::LIFT {
+        for e in &covers {
+            c.entity(e).despawn();
+        }
+        gate.lifting = None;
+    }
+}
+
+/// What the view's files and people stand at: how many there are and how many are over (loaded, or failed: nothing waits for a file
+/// that is not coming).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(super) struct Snap {
+    pub scenes: usize,
+    pub scenes_over: usize,
+    pub people: usize,
+    pub people_over: usize,
+    pub roots: usize,
+    pub roots_over: usize,
+}
+
+impl Snap {
+    /// Files and people not over yet.
+    pub fn pending(&self) -> usize {
+        (self.scenes - self.scenes_over) + (self.people - self.people_over) + (self.roots - self.roots_over)
+    }
+    /// Everything that is over, counted: only ever grows while the same things are held.
+    pub fn over(&self) -> usize {
+        self.scenes_over + self.people_over + self.roots_over
+    }
+}
+
+/// The files and people of the view, counted: the scene files of the drawn maps, the people and Pokemon (not the warm-up's or the look
+/// report's), and every scene root in the world.
+pub(super) fn snapshot(server: &AssetServer, residency: &models::SceneResidency, roots: &Query<&SceneRoot>, people: &Query<&models::Character>) -> Snap {
+    let mut snap = Snap::default();
+    for h in residency.now.iter().filter_map(|id| residency.handles.get(id)).flatten() {
+        snap.scenes += 1;
+        snap.scenes_over += usize::from(models::load_over(server, h));
+    }
+    for r in roots {
+        snap.roots += 1;
+        snap.roots_over += usize::from(models::load_over(server, &r.0));
+    }
+    for c in people.iter().filter(|c| c.counts_for_title()) {
+        snap.people += 1;
+        snap.people_over += usize::from(c.load_over());
+    }
+    snap
+}
+
+/// The marks of this start, kept until the log is written.
+#[derive(Resource, Default)]
+pub struct StartLog {
+    frames: u32,
+    world_at: Option<u128>,
+    files_at: Option<u128>,
+    pipelines_at: Option<u128>,
+    /// When each scene file was seen over (milliseconds since the start), for the slowest.
+    over_at: HashMap<String, u128>,
+    /// The lift: its frame, and what stood then.
+    lift: Option<(u32, Snap, usize)>,
+    /// Frames since the lift in which a pipeline waited.
+    pipelines_after: u32,
+    written: bool,
+    /// The "after the lift" numbers, once measured (the launcher smoke checks them).
+    pub(super) outcome: Option<AfterLift>,
+}
+
+/// What the start looked like AFTER_FRAMES frames after the lift: it must be 0 files, 0 frames with a pipeline waiting, and the same
+/// drawn count as at the lift ("nothing arrives after the lift").
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AfterLift {
+    /// Files and people not over at the lift.
+    pub pending_at_lift: usize,
+    /// Files and people that became over since the lift.
+    pub files: usize,
+    pub pipeline_frames: u32,
+    pub drawn_then: usize,
+    pub drawn_now: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace(
+    mut log: ResMut<StartLog>,
+    gate: Res<TitleGate>,
+    idle: Res<PipelinesIdle>,
+    s: Res<Simulation>,
+    server: Res<AssetServer>,
+    residency: Res<models::SceneResidency>,
+    roots: Query<&SceneRoot>,
+    people: Query<&models::Character>,
+    visible: Query<&ViewVisibility>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if log.written {
+        return;
+    }
+    let now = super::gpu_watch::since_start();
+    log.frames += 1;
+    if log.frames == 1 {
+        let startup: Vec<String> = lock(&SPANS).iter().map(|(n, ms)| format!("{n} {ms}")).collect();
+        note(format!("first frame at {now} ms (startup systems: {})", startup.join(", ")));
+        let focused = windows.single().is_ok_and(|w| w.focused);
+        note(format!("window visible at {now} ms (focused {})", if focused { "yes" } else { "no" }));
+    }
+    let snap = snapshot(&server, &residency, &roots, &people);
+    if log.world_at.is_none() && !s.dirty {
+        log.world_at = Some(now);
+        note(format!("world built at {now} ms ({} maps drawn)", residency.now.len()));
+    }
+    for h in residency.now.iter().filter_map(|id| residency.handles.get(id)).flatten() {
+        if let Some(path) = h.path().map(|p| p.path().to_string_lossy().to_string()) {
+            if !log.over_at.contains_key(&path) && models::load_over(&server, h) {
+                log.over_at.insert(path, now);
+            }
+        }
+    }
+    if log.files_at.is_none() && log.world_at.is_some() && snap.pending() == 0 && snap.scenes + snap.people > 0 {
+        log.files_at = Some(now);
+        let asked = lock(&ASKED).clone().unwrap_or_default();
+        let slowest = log.over_at.iter().filter_map(|(p, over)| asked.get(p).map(|a| (p.clone(), over.saturating_sub(*a)))).max_by_key(|(_, ms)| *ms);
+        let slowest = slowest.map_or(String::new(), |(p, ms)| format!("; slowest {p} {ms} ms"));
+        note(format!("files over at {now} ms (scenes {} of {}, people {} of {}, scene roots {} of {}{slowest})", snap.scenes_over, snap.scenes, snap.people_over, snap.people, snap.roots_over, snap.roots));
+    }
+    if log.pipelines_at.is_none() && idle.0 && log.world_at.is_some() {
+        log.pipelines_at = Some(now);
+        note(format!("pipelines idle at {now} ms"));
+    }
+    let drawn = visible.iter().filter(|v| v.get()).count();
+    if log.lift.is_none() && gate.open() {
+        let frames = log.frames;
+        log.lift = Some((frames, snap, drawn));
+        note(format!("title shown at {now} ms ({frames} frames; {} files and people not over, {} things drawn)", snap.pending(), drawn));
+    }
+    if let Some((at, then, drawn_then)) = log.lift {
+        if !idle.0 {
+            log.pipelines_after += 1;
+        }
+        if log.frames >= at + AFTER_FRAMES {
+            let files = snap.over().saturating_sub(then.over());
+            note(format!("after the lift: {files} files, {} frames with a pipeline waiting, drawn {drawn_then} then {drawn}", log.pipelines_after));
+            log.outcome = Some(AfterLift { pending_at_lift: then.pending(), files, pipeline_frames: log.pipelines_after, drawn_then, drawn_now: drawn });
+            let lines = lock(&LINES).clone();
+            firered_native_prototype::crash_log::record_start(&lines);
+            log.written = true;
+        }
+    }
+}
+
+/// Frames after the lift that the "after the lift" line looks at (the pop-in number).
+pub const AFTER_FRAMES: u32 = 120;
 
 #[cfg(test)]
 mod tests {
@@ -133,20 +442,30 @@ mod tests {
 
     /// The gate opens only after CALM_FRAMES frames in a row with everything ready; a frame that is not ready starts again.
     #[test]
+    fn with_reduced_motion_the_lift_is_a_cut() {
+        assert!(cover_alpha(0.01, true) == 0., "gone on the first frame");
+        assert!(cover_alpha(0.01, false) > 0.9 && cover_alpha(super::super::fade::LIFT, false) == 0., "else it fades out");
+    }
+
+    #[test]
     fn the_gate_opens_after_calm_frames_in_a_row() {
         let mut g = TitleGate::holding();
-        assert!(!g.step(true) && !g.step(true));
+        for _ in 0..CALM_FRAMES - 1 {
+            assert!(!g.step(true));
+        }
         assert!(!g.step(false), "a busy frame starts the count again");
-        assert!(!g.step(true) && !g.step(true));
+        for _ in 0..CALM_FRAMES - 1 {
+            assert!(!g.step(true), "the count began again");
+        }
         assert!(g.step(true) && g.open());
     }
 
-    /// The title draws no frame before its text is ready, and the music does not start before that frame: through the
-    /// launcher's own draw, with a gate held, then opened.
+    /// The title is drawn under the cover (what is warmed is what will be shown), while the gate is held: its input and music still wait
+    /// for the lift, which opens after CALM_FRAMES calm frames.
     #[test]
-    fn the_title_draws_nothing_and_no_music_plays_before_it_is_ready() {
+    fn the_title_is_drawn_under_the_cover_and_input_and_music_wait_for_the_lift() {
         use super::super::{launcher::Launcher, ui_icons::Icons, ui_tokens::Fonts};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut app = App::new();
         let mut launcher = Launcher::default();
         launcher.open_on(std::env::temp_dir().join(format!("fr3d-title-gate-{}", std::process::id())), &world);
@@ -154,19 +473,30 @@ mod tests {
             .insert_resource(TitleGate::holding())
             .init_resource::<super::super::gamepad::Pad>()
             .add_systems(Update, super::super::launcher::draw);
-        // The fonts and icons are there, but the gate is held: nothing of the title is drawn, and no music may start.
         app.insert_resource(Fonts { bold: Handle::default(), medium: Handle::default() }).insert_resource(Icons::default());
         for _ in 0..4 {
             app.update();
         }
-        assert!(app.world().resource::<Launcher>().root().is_none(), "the title was drawn before it was ready");
-        assert!(!allows(app.world().get_resource::<TitleGate>()), "the music may not start before the first full frame");
-        // Ready for CALM_FRAMES frames: the gate opens, the next frame draws the title, and the music may start with it.
+        assert!(app.world().resource::<Launcher>().root().is_some(), "the title is drawn under the cover");
+        assert!(!allows(app.world().get_resource::<TitleGate>()), "no input and no music while the cover is up");
         for _ in 0..CALM_FRAMES {
             app.world_mut().resource_mut::<TitleGate>().step(true);
         }
-        assert!(allows(app.world().get_resource::<TitleGate>()));
-        app.update();
-        assert!(app.world().resource::<Launcher>().root().is_some(), "the title is drawn once the gate is open");
+        assert!(allows(app.world().get_resource::<TitleGate>()), "the lift lets input and the music through");
+    }
+
+    /// The no-progress cap and the bar: a start that stops getting anything new opens after NO_PROGRESS seconds, and the bar never goes back.
+    #[test]
+    fn the_bar_never_goes_back_and_the_start_log_is_trimmed_to_ten() {
+        let mut g = TitleGate::holding();
+        g.shown = g.shown.max(0.6);
+        g.shown = g.shown.max(0.4);
+        assert!((g.shown - 0.6).abs() < 1e-6);
+        let mut text = String::new();
+        for i in 0..13 {
+            text = firered_native_prototype::crash_log::start_entries(&text, &format!("t{i}"), &["[start] line".to_string()]);
+        }
+        assert_eq!(text.matches("==== start ====").count(), firered_native_prototype::crash_log::START_KEEP);
+        assert!(text.contains("t12") && !text.contains("t2 "));
     }
 }

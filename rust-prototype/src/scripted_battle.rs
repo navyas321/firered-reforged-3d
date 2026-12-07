@@ -292,7 +292,7 @@ mod tests {
     /// no window, to the TEACHY TV, on a save with `full` team and boxes or empty ones, playing `row` when one is named. The save after is
     /// compared with the save before plus what the script itself sets (the scene variable 0x4051 = 2, the TEACHY TV).
     fn play(full: bool, row: Option<&'static Row>) -> Played {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let first = world.maps.first().expect("the world holds a map").id.clone();
         let mut game = Game::new(&world, &first);
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
@@ -351,6 +351,8 @@ mod tests {
         .insert_resource(Time::<()>::default())
         .init_resource::<super::super::battle_director::Director>()
         .init_resource::<super::super::battle_stage::Stages>()
+        .init_resource::<super::super::follow_field::Follow>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, drive, super::super::battle_director::run).chain());
         let mut played = Played { saw_battle: false, lines: Vec::new(), bags: (false, false), ended: false, diffs: Vec::new() };

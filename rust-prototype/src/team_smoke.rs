@@ -301,7 +301,7 @@ pub(super) fn drive(
     }
     let shot = |sm: &mut TeamSmoke, c: &mut Commands, name: &str| {
         let name = format!("{name}{}.png", sm.suffix);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+        crate::flat_check::shoot_screen(c, path.with_file_name(&name));
         sm.shots.push(name);
     };
     let fits = |sm: &mut TeamSmoke, what: &str, text: &str, layout: &TextLayoutInfo| {
@@ -835,24 +835,14 @@ pub(super) fn drive(
             let pick = sm.step_frames as u16;
             let learned = session.state.party[team.cursor].moves.contains(&pick);
             sm.check("A remembers it into the free slot", learned && shown.help.contains(" learned "), format!("learned {learned}, {}", shown.help));
+            // A move learned closes MOVE MEMORY: the screen is on the MOVES page with the learned line (the owner's 0.17.4 report); B closes the
+            // line (c06-remember-move-b-key: this step once expected two screens back, through the small menu, which the learned line replaced).
             keys.press(KeyCode::ShiftLeft);
             sm.step = 153;
             sm.wait = 10;
         }
         153 => {
-            keys.press(KeyCode::ShiftLeft);
-            sm.step = 154;
-            sm.wait = 20;
-        }
-        154 => {
-            sm.check("B leaves REMEMBER A MOVE for the small menu", team.mode == team_screen::Mode::MovesMenu(0), format!("{:?}", team.mode));
-            keys.press(KeyCode::ShiftLeft);
-            sm.step = 155;
-            sm.wait = 20;
-        }
-        // SU-4: FORGET A MOVE. A, down, A: which move; down, A: FireRed's question about the second move.
-        155 => {
-            sm.check("B again goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
+            sm.check("B closes the learned line and the screen stays on the MOVES page", team.mode == team_screen::Mode::Summary(2) && team.note.is_none(), format!("{:?} {:?}", team.mode, team.note));
             keys.press(KeyCode::Space);
             sm.step = 156;
             sm.wait = 20;

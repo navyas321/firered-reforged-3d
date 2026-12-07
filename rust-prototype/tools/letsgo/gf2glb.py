@@ -503,6 +503,12 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     for comp in comps:
         key = (gi, min(comp))
         d = shift.get(key)
+        if d and len(d) == 6 and (d[2] != 1.0 or d[3] != 1.0):
+            # SF-14: (dx, dz, kx, kz, cx, cz): the building's footprint fit also scales it along an axis about (cx, cz) (model units)
+            for v in comp:
+                x, y, z = moved[v]
+                moved[v] = (d[4] + d[2] * (x - d[4]) + d[0], y, d[5] + d[3] * (z - d[5]) + d[1])
+            continue
         if not (d and (d[0] or d[1])):
             continue
         dy = 0.0
@@ -527,6 +533,53 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
             y = bend_fn(x, z, y, v in floor_v)
         out.append((x, y, z))
     return out
+
+
+def fence_units(pos, idx, margin=30.0):
+    """C44 (the broken fences of Cerulean): a model keeps every fence of its area in ONE mesh (one primitive a material), and the game fits
+    each fence primitive onto FireRed's fence run as one piece (scenery_fit): a whole area's fences squeezed into one run left posts
+    scattered and one rail a huge tube. A fence is its posts and its rails: the triangles `idx` (vertex numbers, three a triangle) split into
+    the pieces that share a vertex, and the pieces whose boxes on the floor lie within `margin` model units of each other (a post by its
+    rail, the next rail by the post between) are ONE fence. Returns one list of vertex numbers per fence, in the order of its first triangle."""
+    n = len(idx) // 3
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    owner = {}
+    for t in range(n):
+        for v in idx[3 * t:3 * t + 3]:
+            if v in owner:
+                parent[find(t)] = find(owner[v])
+            else:
+                owner[v] = t
+    boxes = {}
+    for t in range(n):
+        r = find(t)
+        xs = [pos[v][0] for v in idx[3 * t:3 * t + 3]]
+        zs = [pos[v][2] for v in idx[3 * t:3 * t + 3]]
+        b = boxes.setdefault(r, [min(xs), max(xs), min(zs), max(zs)])
+        b[0], b[1], b[2], b[3] = min(b[0], min(xs)), max(b[1], max(xs)), min(b[2], min(zs)), max(b[3], max(zs))
+    roots = sorted(boxes)
+    unit = {r: r for r in roots}
+
+    def top(r):
+        while unit[r] != r:
+            unit[r] = unit[unit[r]]
+            r = unit[r]
+        return r
+    for i, a in enumerate(roots):
+        for b in roots[i + 1:]:
+            ba, bb = boxes[a], boxes[b]
+            if ba[0] - margin <= bb[1] and bb[0] - margin <= ba[1] and ba[2] - margin <= bb[3] and bb[2] - margin <= ba[3]:
+                unit[top(b)] = top(a)
+    out = {}
+    for t in range(n):
+        out.setdefault(top(find(t)), []).extend(idx[3 * t:3 * t + 3])
+    return list(out.values())
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
@@ -835,7 +888,14 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
                 prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
+        # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
+        pieces = []
         for (mi, s, uvt), idx in prims.items():
+            if 'fence' in (m['materials'][mi]['name'] or '').lower() or 'fance' in (m['materials'][mi]['name'] or '').lower():
+                pieces.extend(((mi, s, uvt), unit) for unit in fence_units(pos, idx))
+            else:
+                pieces.append(((mi, s, uvt), idx))
+        for (mi, s, uvt), idx in pieces:
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
             decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture

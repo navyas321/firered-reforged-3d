@@ -262,7 +262,7 @@ pub(super) fn run(
     }
     let shot = |c: &mut Commands, sheet: &Sheet, name: &str| {
         let path = sheet.dir.as_ref().map(|d| d.join(format!("{name}.png"))).unwrap_or_default();
-        c.spawn(Screenshot::image(sheet.image.clone())).observe(save_to_disk(path));
+        crate::flat_check::shoot_image(c, sheet.image.clone(), path);
     };
     // Ready, and for a Pokémon playing its clips (the pictures measure its posed shape).
     let ready = |roots: &Query<&mut models::Character>, e: Option<Entity>| e.and_then(|e| roots.get(e).ok()).is_some_and(|r| r.animated());
@@ -517,7 +517,7 @@ fn ride_step(
                 return;
             }
             let path = dir.join(format!("{key}_{name}.png"));
-            c.spawn(Screenshot::image(sheet.image.clone())).observe(save_to_disk(path));
+            crate::flat_check::shoot_image(c, sheet.image.clone(), path);
             sheet.step = Step::RideAfter(n);
             sheet.since = 0.;
         }

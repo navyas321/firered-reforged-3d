@@ -1,4 +1,10 @@
 {
  "_comment": "Known and counted (design WORLD-reads-as-it-plays): what the world gaps report still finds on each imported outdoor map. tools/test_world_gaps_assets.py fails when a count grows or a map not named here has any; lower a number when a fix brings it down. Since W2 the kit maps show every blocked tile and have every door on its entry tile; since 0.9.0 C-4 every ledge cell, whichever way it drops, has its lip on its drop side and its drop: the real step where the map's own ground has the heights, else the ledge cell's own ridge (D-360).",
- "maps": {}
+ "maps": {},
+ "ship_rooms": {
+  "_comment": "S12 (SSANNE-whole-fix): the S.S. ANNE's rooms as room-plans.json draws them (letsgo/harbour_census.py ship_rooms): doors drawn on their warps and stairs may only grow, portholes kept (none on a wall that holds a door) may only shrink. tools/letsgo/test_harbour_census.py fails on a count that gets worse.",
+  "doors_at_least": 22,
+  "stairs_at_least": 8,
+  "portholes_at_most": 39
+ }
 }

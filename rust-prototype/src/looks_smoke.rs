@@ -102,6 +102,9 @@ pub(super) struct LooksSmoke {
     made_now: u32,
     move_worst: f32,
     real_look: Option<String>,
+    /// `--battle-looks-modern` with `--battle-looks-only MOVE_X`: the lead's one move is that added move, MODERN BATTLES on, BATTLE SCENES FULL (the owner's
+    /// own rules): the REAL turn (the key, the engine, the director) must show that move's look (the SEED BOMB find, 2026-12-07).
+    modern: Option<String>,
     failures: Vec<String>,
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
     recipes: BTreeMap<String, u32>,
@@ -183,6 +186,7 @@ impl LooksSmoke {
             pictures: named.is_some() || sheet,
             sheet,
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
+            modern: args.iter().any(|a| a == "--battle-looks-modern").then(|| only.clone().unwrap_or_default().split(',').next().unwrap_or_default().trim().to_string()).filter(|m| !m.is_empty()),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
@@ -283,6 +287,11 @@ pub(super) fn drive(
         if !sm.pictures && !sm.shiny && !sm.size_proof && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
+        if let Some(id) = sm.modern.clone() {
+            if sm.real_look.as_deref() != Some(id.as_str()) {
+                failures.push(format!("the real turn of {id} under MODERN BATTLES showed {:?}, not its look", sm.real_look));
+            }
+        }
         let passed = failures.is_empty();
         let frame_stats = {
             let mut v = sm.frame_ms.clone();
@@ -349,7 +358,7 @@ pub(super) fn drive(
                 return;
             }
             {
-                let mut rules = firered_native_prototype::core::Rules::firered();
+                let mut rules = if sm.modern.is_some() { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() };
                 // `--battle-looks-scenes full|plain|off`: the O2 strips (MO-26); without it the run is FireRed's own (PLAIN).
                 let args: Vec<String> = std::env::args().collect();
                 if let Some(v) = args.iter().position(|a| a == "--battle-looks-scenes").and_then(|i| args.get(i + 1)) {
@@ -360,6 +369,12 @@ pub(super) fn drive(
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {
                     m.set_moves(data, data.initial_moves(m.species, m.level));
+                    if let Some(id) = sm.modern.clone() {
+                        match data.ids.get(&id) {
+                            Some(n) => m.set_moves(data, [*n, 0, 0, 0]),
+                            None => sm.failures.push(format!("{id} is not a move of the game's data")),
+                        }
+                    }
                 }
             }
             // `--battle-looks-at MAP:X:Y`: where the battle is fought (a place with no clear strip of ground gets the far stage).
@@ -394,7 +409,7 @@ pub(super) fn drive(
                 1 => keys.press(KeyCode::KeyT),
                 140 => {
                     let name = "shiny-team.png".to_string();
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                    crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                     sm.shots.push(name);
                 }
                 200 => keys.press(KeyCode::Escape),
@@ -521,7 +536,7 @@ pub(super) fn drive(
                 if director.player.choosing() && battle.active {
                     if sm.shiny_stills == 0 {
                         let name = "size-battle.png".to_string();
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.shiny_stills = 1;
                         sm.phase_frames = 0;
@@ -545,7 +560,7 @@ pub(super) fn drive(
                     for (i, at) in [10.0f32, 22.0, 34.0].into_iter().enumerate() {
                         if sm.shiny_stills as usize == i && frame >= at {
                             let name = format!("shiny-sparkle-{}.png", i + 1);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.shiny_stills += 1;
                         }
@@ -635,7 +650,7 @@ pub(super) fn drive(
                         director.player.view = Some(battle_director::View::Main);
                         if sm.stills == 0 && st.t >= 0.45 * st.length {
                             let name = format!("looks-{}-{}-{}-1-1.png", id.to_lowercase(), sm.foe.to_lowercase(), side);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.stills = 1;
                         }
@@ -800,7 +815,7 @@ pub(super) fn drive(
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
                     while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
@@ -817,7 +832,7 @@ pub(super) fn drive(
                     };
                     if !sm.when.is_empty() && sm.when != "hit" && sm.stills == 0 && (fx_on || u >= 0.93) {
                         let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
@@ -829,7 +844,7 @@ pub(super) fn drive(
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         let mut shot = c.spawn(Screenshot::primary_window());
-                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        shot.observe(save_to_disk(path.with_file_name(&name))).observe(super::flat_check::on_captured(path.with_file_name(&name)));
                         // The box is written when the still is taken (a failed still leaves none).
                         if let Some(b) = pair {
                             let boxed = path.with_file_name(format!("{name}.box"));

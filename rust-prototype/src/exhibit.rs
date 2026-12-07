@@ -290,7 +290,7 @@ mod tests {
     use firered_native_prototype::{Cell, World};
 
     fn game_facing(position: Cell, facing: Cell) -> Game {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pewter_museum");
         game.position = position;
         game.facing = facing;

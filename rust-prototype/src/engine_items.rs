@@ -669,7 +669,7 @@ mod tests {
     /// LEFTOVERS holder is not built yet, no item is.
     #[test]
     fn the_gate_lists_real_effects_once() {
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         for e in BUILT {
             assert!(all.hold_effects.iter().any(|x| x == e), "{e}");
         }

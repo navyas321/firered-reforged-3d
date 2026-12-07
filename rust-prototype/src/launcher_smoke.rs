@@ -69,6 +69,12 @@ pub(super) struct LauncherSmoke {
     songs_checked: bool,
     /// The welcome's own page with the longest line (Y-16's picture), found when the welcome opens.
     longest: String,
+    /// Started as a player starts (ST-12): the title drawn under the cover, the launcher's selection when a key was pressed under it, and
+    /// whether the numbers of the lift have been checked.
+    under_cover: Option<(bool, String)>,
+    /// The sounds asked for when the key went down under the cover (a press there must make none).
+    sounds_then: usize,
+    lift_checked: bool,
 }
 
 impl LauncherSmoke {
@@ -172,7 +178,7 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
         if should > 0 {
             sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
         sm.hold = 10;
         return;
@@ -202,12 +208,13 @@ pub(super) fn drive(
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
     (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
-    (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>),
+    (residency, server, gate, start, sound): (Res<super::models::SceneResidency>, Res<AssetServer>, Option<Res<super::title_gate::TitleGate>>, Res<super::title_gate::StartLog>, Res<super::sound_device::SoundPlayer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
+
     // The first screen is pictured once its place is drawn: the step's clock stays ten frames short of the picture
     // until the map's Let's Go scenery has loaded (a picture in the run's first second showed the buildings' shadows
     // only), ten seconds at most.
@@ -222,8 +229,34 @@ pub(super) fn drive(
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
+    // Started as a player starts (ST-12): nothing is chosen or pictured while the title's gate is held, but the title is drawn under the cover
+    // and a key pressed then must do nothing. The first step's clock starts once the numbers after the lift are in.
+    if !super::title_gate::allows(gate.as_deref()) {
+        if title.root().is_some() && sm.under_cover.is_none() {
+            sm.under_cover = Some((true, title.selection()));
+            sm.sounds_then = sound.sounds.requests().len();
+            keys.press(KeyCode::Enter);
+            keys.press(KeyCode::ArrowDown);
+        }
+        sm.t = 0;
+        return;
+    }
+    if !sm.lift_checked {
+        let Some(o) = start.outcome else {
+            sm.t = 0;
+            return;
+        };
+        sm.lift_checked = true;
+        let (drawn, before) = sm.under_cover.clone().unwrap_or((false, String::new()));
+        sm.check("the title is drawn under the cover, before the lift", drawn, "the launcher had a root while the gate was held".into());
+        sm.check("a key pressed under the cover does nothing", title.open && title.pending.is_none() && title.selection() == before, format!("{} (was {before}), pending {:?}", title.selection(), title.pending.is_some()));
+        let heard = sound.sounds.requests().len().saturating_sub(sm.sounds_then);
+        sm.check("a key pressed under the cover makes no sound", heard == 0, format!("{heard} sound(s) asked for before the lift"));
+        sm.check("at the lift no file or person is still loading", o.pending_at_lift == 0, format!("{} not over", o.pending_at_lift));
+        sm.check("nothing arrives after the lift: 0 files, 0 pipelines, the same drawn count", o.files == 0 && o.pipeline_frames == 0 && o.drawn_then == o.drawn_now, format!("{o:?}"));
+    }
     let shot = |sm: &mut LauncherSmoke, c: &mut Commands, name: &str| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        crate::flat_check::shoot_screen(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
     };
     let saves = sm.saves.clone();

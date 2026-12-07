@@ -177,7 +177,7 @@ mod tests {
     /// heal location whose map and cell exist.
     #[test]
     fn the_imported_map_is_firered_s() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let t = world.town_map.as_ref().expect("the import wrote the town map");
         assert_eq!((t.width(), t.height()), (22, 15));
         assert_eq!(t.section(4, 11), "MAPSEC_PALLET_TOWN");
@@ -200,7 +200,7 @@ mod tests {
     /// FLY lands at the heal location's own cell (heal_locations.json: Pallet Town (6, 8)); a town not visited is refused.
     #[test]
     fn fly_lands_on_the_heal_location_and_refuses_an_unvisited_town() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let visited = |f: u16| f == 0x890;
         let to = fly_destination(&world, "MAPSEC_PALLET_TOWN", visited).unwrap();
         assert_eq!((to.map.as_str(), to.cell), ("pallet", Cell(6, 8)));

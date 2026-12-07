@@ -1,63 +1,100 @@
-//! What each import made (BL-2928 step A1, design SETUP-what-to-add-again.md 3.1-3.2).
+//! What each import made (BL-2928 step A1, design SETUP-what-to-add-again.md 3.1-3.2; rows: SETUP-BY-AREA 2.1 and R4).
 //!
 //! Every group of imported files gets a note beside it (`import.json` in its folder, a list because
-//! the people and the Pokémon share `assets/models`): the group, its recipe number, the Setup version
-//! that made it, the date, the name, size and fingerprint of the file it came from (never the file,
-//! never a key) and the counts. Comparing a note with the recipe table gives the group's state.
+//! the people and the Pokémon share `assets/models`): the group, the rows of the recipe table it holds
+//! (and the frozen recipe number older versions read), the Setup version that made it, the date, the
+//! name, size and fingerprint of the file it came from (never the file, never a key) and the counts.
+//! Comparing a note's rows with the table's gives the group's state.
 use std::path::{Path, PathBuf};
 
-/// The current recipe of every group, shared with the game (recipes.json beside this crate).
+/// The rows of every group, shared with the game (recipes.json beside this crate).
 pub const RECIPES_JSON: &str = include_str!("../recipes.json");
+
+/// One change to what a group's import makes. Its id is the board piece's id, so two branches never pick the
+/// same one; the rows that were recipe numbers are `<group>-<n>` and carry the number in `was`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub id: String,
+    /// The recipe number this row was, for the rows made from the numbers; None for every row added since.
+    pub was: Option<u32>,
+    /// What the change touches: map ids, "kit", "battle", "spawns", or "all".
+    pub areas: Vec<String>,
+    /// One plain line: what the row added.
+    pub changes: Option<String>,
+    /// What adding the files again gets ("all 151 Pokémon").
+    pub gains: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recipe {
     pub group: String,
     pub folder: String,
     pub from: String,
+    /// The last recipe number, frozen: written into notes so an older version still reads them. Never compared
+    /// by this version beyond the rows that carry a number (`Row::was`).
     pub recipe: u32,
     /// The import scripts that make this group and nothing else, in the order they run.
     pub stages: Vec<String>,
     /// The groups whose files this group's scripts read: when one of them is made, this one is made too.
     pub needs: Vec<String>,
-    /// One plain line per recipe number above 1: what that recipe added.
-    pub changes: Vec<(u32, String)>,
-    /// Per recipe number above 1: what adding the files again gets ("all 151 Pokémon").
-    pub gains: Vec<(u32, String)>,
+    /// Every change to what the import makes, oldest first.
+    pub rows: Vec<Row>,
+}
+
+impl Recipe {
+    /// The rows of the table this note lacks, in the table's order.
+    pub fn missing(&self, note: &Note) -> Vec<Row> {
+        self.rows.iter().filter(|row| !note.holds(row)).cloned().collect()
+    }
+
+    /// The note holds a row this table lacks (a number past the last one, or an id the table does not list):
+    /// it was made by a newer version.
+    pub fn lacks_a_row_of(&self, note: &Note) -> bool {
+        let last = self.rows.iter().filter_map(|r| r.was).max().unwrap_or(0);
+        note.recipe > last.max(self.recipe) || note.rows.iter().any(|id| !self.rows.iter().any(|r| &r.id == id))
+    }
 }
 
 pub fn recipes() -> Vec<Recipe> {
-    let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).expect("recipes.json");
+    recipes_of(RECIPES_JSON)
+}
+
+/// The groups of a recipe table's text that are switched on.
+pub fn recipes_of(text: &str) -> Vec<Recipe> {
+    let v: serde_json::Value = serde_json::from_str(text).expect("recipes.json");
+    let words = |v: &serde_json::Value| -> Vec<String> {
+        match v {
+            serde_json::Value::String(s) => vec![s.clone()],
+            _ => v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
+        }
+    };
     v["recipes"]
         .as_array()
         .into_iter()
         .flatten()
         // A group with "enabled": false is only described (`optional_row`): never made, never given a note.
         .filter(|r| r["enabled"].as_bool().unwrap_or(true))
-        .map(|r| {
-            let mut r = Recipe {
+        .map(|r| Recipe {
             group: r["group"].as_str().unwrap_or_default().into(),
             folder: r["folder"].as_str().unwrap_or_default().into(),
             from: r["from"].as_str().unwrap_or_default().into(),
             recipe: r["recipe"].as_u64().unwrap_or(1) as u32,
-            stages: r["stages"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
-            needs: r["needs"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
-            changes: r["changes"]
-                .as_object()
+            stages: words(&r["stages"]),
+            needs: words(&r["needs"]),
+            rows: r["rows"]
+                .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                .filter_map(|row| {
+                    Some(Row {
+                        id: row["id"].as_str()?.into(),
+                        was: row["was"].as_u64().map(|n| n as u32),
+                        areas: words(&row["areas"]),
+                        changes: row["changes"].as_str().map(String::from),
+                        gains: row["gains"].as_str().map(String::from),
+                    })
+                })
                 .collect(),
-            gains: r["gains"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
-                .collect(),
-            };
-            // The table's keys come back in text order ("10" before "2"): the recipes are in number order.
-            r.changes.sort_by_key(|(n, _)| *n);
-            r.gains.sort_by_key(|(n, _)| *n);
-            r
         })
         .collect()
 }
@@ -87,7 +124,10 @@ pub struct Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub group: String,
+    /// The frozen recipe number (older versions read it). A note with recipe R holds every row with `was` up to R.
     pub recipe: u32,
+    /// The ids of the rows this import was made by.
+    pub rows: Vec<String>,
     pub version: String,
     pub date: String,
     pub sources: Vec<Source>,
@@ -117,17 +157,41 @@ pub fn fingerprint(path: &Path) -> std::io::Result<Source> {
     })
 }
 
+impl Note {
+    /// The import this note describes was made with this row.
+    pub fn holds(&self, row: &Row) -> bool {
+        row.was.is_some_and(|n| n <= self.recipe) || self.rows.iter().any(|id| id == &row.id)
+    }
+
+    /// A note that says a recipe number alone, as the versions before the rows wrote it (and as an install without
+    /// notes is read from its files).
+    pub fn numbered(group: &str, recipe: u32) -> Note {
+        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new() }
+    }
+
+    /// This note as a version before the rows wrote it at `recipe`: the number alone, the rest kept.
+    #[cfg(test)]
+    pub fn made_before_rows(mut self, recipe: u32) -> Note {
+        self.recipe = recipe;
+        self.rows.clear();
+        self
+    }
+}
+
 fn note_json(n: &Note) -> serde_json::Value {
     serde_json::json!({
-        "group": n.group, "recipe": n.recipe, "version": n.version, "date": n.date, "counts": n.counts,
+        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts,
         "sources": n.sources.iter().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})).collect::<Vec<_>>(),
     })
 }
 
+/// A note needs only its group's name: one without a number or without rows is still that group's note (it
+/// holds what it names, so the group is made again), never a note to drop.
 fn note_from(v: &serde_json::Value) -> Option<Note> {
     Some(Note {
         group: v["group"].as_str()?.into(),
-        recipe: v["recipe"].as_u64()? as u32,
+        recipe: v["recipe"].as_u64().unwrap_or(0) as u32,
+        rows: v["rows"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
         version: v["version"].as_str().unwrap_or_default().into(),
         date: v["date"].as_str().unwrap_or_default().into(),
         counts: v["counts"].as_str().unwrap_or_default().into(),
@@ -152,7 +216,11 @@ fn note_path(dir: &Path, folder: &str) -> PathBuf {
 
 /// Every note in the install folder.
 pub fn read(dir: &Path) -> Vec<Note> {
-    let mut folders: Vec<String> = recipes().into_iter().map(|r| r.folder).collect();
+    read_of(&recipes(), dir)
+}
+
+fn read_of(table: &[Recipe], dir: &Path) -> Vec<Note> {
+    let mut folders: Vec<String> = table.iter().map(|r| r.folder.clone()).collect();
     // Groups that share a folder are not always side by side in the table: each folder read once.
     folders.sort();
     folders.dedup();
@@ -165,20 +233,22 @@ pub fn read(dir: &Path) -> Vec<Note> {
     out
 }
 
-/// Writes (or replaces) the notes for these groups, keeping the other groups' notes in a shared folder.
+/// Writes (or replaces) the notes for these groups, keeping the other groups' notes in a shared folder as they
+/// are in the file: a note this version cannot read whole (no number, fields it does not know) is another group's
+/// to keep, never rewritten and never dropped.
 pub fn write(dir: &Path, notes: &[Note]) -> std::io::Result<()> {
     let table = recipes();
     for note in notes {
         let Some(r) = table.iter().find(|r| r.group == note.group) else { continue };
         let path = note_path(dir, &r.folder);
-        let mut list: Vec<Note> = std::fs::read_to_string(&path)
+        let mut list: Vec<serde_json::Value> = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .map(|v| v.as_array().into_iter().flatten().filter_map(note_from).collect())
+            .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
-        list.retain(|n| n.group != note.group);
-        list.push(note.clone());
-        let text = serde_json::to_string_pretty(&list.iter().map(note_json).collect::<Vec<_>>()).unwrap_or_default();
+        list.retain(|v| v["group"].as_str() != Some(note.group.as_str()));
+        list.push(note_json(note));
+        let text = serde_json::to_string_pretty(&list).unwrap_or_default();
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -189,12 +259,13 @@ pub fn write(dir: &Path, notes: &[Note]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A note for `group` at its current recipe.
+/// A note for `group` made by every row the table has for it.
 pub fn note(group: &str, sources: Vec<Source>, counts: &str) -> Note {
-    let recipe = recipes().into_iter().find(|r| r.group == group).map_or(1, |r| r.recipe);
+    let r = recipes().into_iter().find(|r| r.group == group);
     Note {
         group: group.into(),
-        recipe,
+        recipe: r.as_ref().map_or(1, |r| r.recipe),
+        rows: r.map(|r| r.rows.into_iter().map(|row| row.id).collect()).unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION").into(),
         date: today(),
         sources,
@@ -222,18 +293,30 @@ fn today() -> String {
 pub enum State {
     NotAdded,
     UpToDate,
-    /// What the newer recipes add, in plain words.
-    CanBeImproved(Vec<String>),
+    /// The rows the import lacks, in the table's order.
+    CanBeImproved(Vec<Row>),
     MadeByNewer,
+    /// The note says it was made and is current, but files its own manifest names are not there (an install that lost some, a Setup that did not finish):
+    /// the group is made again.
+    Damaged,
 }
 
 impl State {
+    /// What the rows the import lacks add, in plain words.
+    pub fn adds(&self) -> Vec<String> {
+        match self {
+            State::CanBeImproved(rows) => rows.iter().filter_map(|r| r.changes.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             State::NotAdded => "not added",
             State::UpToDate => "up to date",
             State::CanBeImproved(_) => "can be improved",
             State::MadeByNewer => "made by a newer version",
+            State::Damaged => "files missing",
         }
     }
 }
@@ -279,21 +362,62 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     }
 }
 
-/// The state of every group in the install folder: its note against the recipe table, or what its
-/// files show when it has no note.
+/// Whether the group's files are not all there although its note says it was made: a file its manifest names is not on disk.
+/// The Let's Go scenery's manifest (`assets/letsgo/scenery.json`) names scene files and the height file of a map whose ground the
+/// game draws itself (the same rule the game draws by, rust-prototype models.rs `entry_left_out`, so what Setup repairs is what the
+/// game's start-up line says is missing); the rooms' (`assets/letsgo/rooms/rooms.json`) names each room's scene, rail and
+/// textures; the models' (`assets/models/slice-models.json`) names each model's file and its shiny file, the Pokémon's
+/// being the entries with a `dex`, the people's and things' the rest.
+fn files_missing(dir: &Path, r: &Recipe) -> bool {
+    let assets = dir.join("assets");
+    let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let gone = |p: Option<&str>| p.is_some_and(|p| !assets.join(p).is_file());
+    match r.group.as_str() {
+        "letsgo_scenery" => manifest("letsgo/scenery.json").is_some_and(|m| {
+            m.as_object().into_iter().flatten().any(|(_, e)| {
+                let scenes = e["scenes"].as_array().into_iter().flatten().any(|s| gone(s["path"].as_str()));
+                let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
+                scenes || ground
+            })
+        }),
+        "letsgo_rooms" => manifest("letsgo/rooms/rooms.json").is_some_and(|m| {
+            m["rooms"].as_object().into_iter().flatten().any(|(_, room)| {
+                let mut paths = vec![room["scene"]["path"].as_str(), room["scene"]["rail"]["path"].as_str(), room["scene"]["rail_cap"]["path"].as_str()];
+                paths.extend(room.as_object().into_iter().flatten().map(|(_, part)| part["texture"].as_str()));
+                paths.into_iter().any(|p| gone(p))
+            })
+        }),
+        "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
+            let pokemon = r.group == "letsgo_pokemon";
+            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        }),
+        _ => false,
+    }
+}
+
+/// The state of every group in the install folder: its note's rows against the table's, or what its
+/// files show when it has no note. The number is the note's (frozen) recipe number, 0 without one.
 pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
-    let notes = read(dir);
-    recipes()
+    status_of(recipes(), dir)
+}
+
+fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
+    let notes = read_of(&table, dir);
+    table
         .into_iter()
         .map(|r| {
-            let have = notes.iter().find(|n| n.group == r.group).map(|n| n.recipe).or_else(|| inferred(dir, &r));
-            let state = match have {
+            // An install without a note holds the rows up to the number its files show.
+            let have = notes.iter().find(|n| n.group == r.group).cloned().or_else(|| inferred(dir, &r).map(|n| Note::numbered(&r.group, n)));
+            let state = match &have {
                 None => State::NotAdded,
-                Some(h) if h == r.recipe => State::UpToDate,
-                Some(h) if h > r.recipe => State::MadeByNewer,
-                Some(h) => State::CanBeImproved(r.changes.iter().filter(|(n, _)| *n > h).map(|(_, t)| t.clone()).collect()),
+                Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
+                Some(n) => match r.missing(n) {
+                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
+                    rows if rows.is_empty() => State::UpToDate,
+                    rows => State::CanBeImproved(rows),
+                },
             };
-            let recipe = have.unwrap_or(0);
+            let recipe = have.map_or(0, |n| n.recipe);
             (r, state, recipe)
         })
         .collect()
@@ -301,12 +425,16 @@ pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
 
 /// The groups an import from `from` ("FireRed", "Let's Go") has to make, given the files it is handed (D-424, the
 /// owner 2026-12-01: an update that was handed the same files made all of Let's Go again, 16 minutes for nothing).
-/// One rule for every case: a group is left alone when its note says it was made by the current recipe (or a newer
-/// one) from these same files; every other group is made: not added yet, made by an older recipe, made from other
-/// files, or without a note. `again`: the player asked for the whole import once more (a file chosen in the window,
+/// One rule for every case: a group is left alone when its note holds every row the table has for it (a newer
+/// version's note holds more) and was made from these same files; every other group is made: not added yet, the
+/// table has a row its note lacks, made from other files, or without a note. `again`: the player asked for the whole import once more (a file chosen in the window,
 /// or `--again`), so every group is made.
 pub fn to_make(dir: &Path, from: &str, sources: &[Source], again: bool) -> Vec<Recipe> {
-    let notes = read(dir);
+    to_make_of(recipes(), dir, from, sources, again)
+}
+
+fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], again: bool) -> Vec<Recipe> {
+    let notes = read_of(&table, dir);
     // The same files: the same sizes and fingerprints, whatever they are called now and in whatever order.
     let key = |list: &[Source]| {
         let mut k: Vec<(u64, String)> = list.iter().map(|s| (s.size, s.fingerprint.clone())).collect();
@@ -314,10 +442,10 @@ pub fn to_make(dir: &Path, from: &str, sources: &[Source], again: bool) -> Vec<R
         k
     };
     let given = key(sources);
-    let all: Vec<Recipe> = recipes().into_iter().filter(|r| r.from == from).collect();
+    let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || !notes.iter().any(|n| n.group == r.group && n.recipe >= r.recipe && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
     // A group that reads what another makes is made with it (`needs`), however long the chain.
     loop {
@@ -347,12 +475,17 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
     let gains: Vec<String> = states
         .iter()
         .filter(|(r, _, _)| r.from == from)
-        .filter_map(|(r, s, have)| match s {
-            State::CanBeImproved(lines) => Some(if r.gains.is_empty() {
-                lines.clone()
-            } else {
-                r.gains.iter().filter(|(n, _)| n > have).map(|(_, g)| g.clone()).collect()
-            }),
+        .filter_map(|(r, s, _)| match s {
+            // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
+            State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
+            State::CanBeImproved(_) => Some(s.adds()),
+            State::Damaged => Some(vec![format!("the {} files this install is missing", match r.group.as_str() {
+                "letsgo_scenery" => "scenery",
+                "letsgo_rooms" => "room",
+                "letsgo_pokemon" => "Pokémon",
+                "letsgo_people" => "people",
+                _ => "game",
+            })]),
             _ => None,
         })
         .flatten()
@@ -379,13 +512,12 @@ mod tests {
             recipe,
             stages: Vec::new(),
             needs: Vec::new(),
-            changes: vec![(recipe, gain.into())],
-            gains: vec![(recipe, gain.into())],
+            rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()) }],
         };
         let pokemon = r("letsgo_pokemon", "Let's Go", 2, "all 151 Pokémon");
         let music = r("firered_music", "FireRed", 2, "the missing music");
         let scenery = r("letsgo_scenery", "Let's Go", 1, "");
-        let old = State::CanBeImproved(vec!["All 151 Pokémon, not 5".into()]);
+        let old = State::CanBeImproved(pokemon.rows.clone());
         let states = vec![
             (pokemon.clone(), old.clone(), 1),
             (music.clone(), State::UpToDate, 2),
@@ -395,7 +527,7 @@ mod tests {
         assert_eq!(stale_line(&states, "FireRed"), None);
         // Two gains from one source are joined with "and".
         let sprites = r("firered_battle", "FireRed", 2, "the new battle sprites");
-        let both = vec![(music.clone(), State::CanBeImproved(vec![]), 1), (sprites, State::CanBeImproved(vec![]), 1)];
+        let both = vec![(music.clone(), State::CanBeImproved(music.rows.clone()), 1), (sprites.clone(), State::CanBeImproved(sprites.rows.clone()), 1)];
         assert_eq!(
             stale_line(&both, "FireRed").as_deref(),
             Some("Added by an older version. Choose your files again to get the missing music and the new battle sprites.")
@@ -405,8 +537,8 @@ mod tests {
         assert_eq!(stale_line(&[(pokemon, State::NotAdded, 0)], "Let's Go"), None);
         // The shipped table has a gain for every change, so no row falls back to the list wording.
         for r in recipes() {
-            for (n, _) in &r.changes {
-                assert!(r.gains.iter().any(|(g, _)| g == n), "{} recipe {n} has no gain", r.group);
+            for row in &r.rows {
+                assert!(row.changes.is_none() || row.gains.is_some(), "{} row {} has no gain", r.group, row.id);
             }
         }
     }
@@ -426,16 +558,18 @@ mod tests {
             std::fs::write(dir.join("assets/music").join(t), b"x").unwrap();
         }
         let st = status(&dir);
-        let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into()]));
-        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into()]));
+        let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.adds()).unwrap();
+        assert_eq!(of("letsgo_pokemon"), Vec::<String>::from(["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into(), "sleeping Pokémon in battle that look asleep".into()]));
+        assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into()]));
+        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into()]));
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
-        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center".into(), "Six more rooms with Let's Go's furniture, floor and walls (your rival's house, Viridian City's school, Pewter City's two houses, Route 2's house and the Route 22 gate), and your first four put right: the PC with its screen, floor cushions on the floor, a low TV, plants against their wall, a mat as wide as its door".into(), "Three more rooms with Let's Go's furniture, floor and walls: Pewter City's Gym (a sand floor and its two statues whole) and the Marts of Viridian City and Pewter City (Let's Go's own shelves). A way up keeps its full height, and the ten rooms you already have keep their look".into(), "Seven more rooms with Let's Go's furniture, floor and walls: the Museum's upper floor, the three Route 2 gates and the upper floors of the Pokémon Centers. A piece goes with what it stands on, and a way up stays clear; the thirteen rooms you already have keep their look".into(), "Professor Oak's lab with Let's Go's furniture, floor and walls, its bookcases whole; the twenty rooms you already have keep their look".into(), "Viridian City's Gym with Let's Go's floor, walls and arrows (its tiles, not stripes); the twenty-one rooms you already have keep their look".into(), "Pewter City's Museum ground floor with Let's Go's counter, shelves, fossil cases and stairs, and the ground-floor Pokémon Centers' PC drawn as a real computer; the rooms you already have keep their look".into(), "Things lying on furniture rest on its real surface: the Pokémon Center's balls sit on the healing machine's tray while it heals, and Professor Oak's balls and POKéDEXes lie on his table and desk; the rooms you already have keep their look".into(), "Cerulean City's rooms with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, Misty's Gym with its pool and walkways, the Bike Shop and the five houses (the burgled one with its broken wall); the rooms you already have keep their look".into(), "Professor Oak's lab without the pile of books that hung in the air above his desk; the other rooms you already have keep their look".into(), "Let's Go's own Sea Cottage (Bill's house on Route 25) with its two machines and cable, lit and opening as the scene runs; the rooms you already have keep their look".into(), "Vermilion City's rooms and the S.S. ANNE with Let's Go's furniture on FireRed's floor plans: the Pokémon Center, the Mart, the Gym (its beams and cans where FireRed has them), the Fan Club and three houses, the gates of Routes 5, 6 and 11, the Day Care, the Underground entrances and tunnel, and all of the ship's cabins, corridors, kitchen, deck and captain's office; the rooms you already have keep their look".into(), "the S.S. ANNE's deck as one whole scene and its cabins' walls with their wood frames, the Pokemon Tower's seven floors and the Rocket Hideout's four; the rooms you already have keep their look".into(), "the Indigo Plateau's Pokémon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame; the rooms you already have keep their look".into(), "the Pokemon Tower's seven floors and the Rocket Hideout's four floors drawn in Let's Go's own rooms (gravestones one by one, the vents), where they had kept FireRed's look; the rooms you already have keep their look".into(), "every Pokémon Center with Cerulean's healing machine and PC terminal (Let's Go's own) at FireRed's cells, the balls resting in the tray, and every Mart's counter running unbroken around the clerk; the rooms you already have keep their look".into(), "no invisible walls in rooms: a cell that blocks you is never open floor (the Pewter Museum's reception counter and every counter, desk or computer a room draws shorter than FireRed's), the Pewter Museum's stairs are real, lit stairs from the floor up, and every door's mat is as wide as its door and lies on the floor; the rooms you already have keep their look elsewhere".into(), "Saffron City's rooms (Silph Co. on all eleven floors, the Dojo, the Copycat's house, the Fan Club and the houses), Lavender Town's, Fuchsia City's and Cinnabar Island's rooms (the lab and the Pokémon Mansion's four floors), Celadon City's (the department store and its roof, the Game Corner, the condominiums and their roof, the hotel and the restaurant), the Safari Zone's office and the gates of Routes 7, 8, 12, 15, 16 and 18, with Let's Go's furniture on FireRed's floor plans; the rooms you already have keep their look".into()]));
+        // The rooms are at recipe 0: every change of the table is offered, in the table's order (built from the table, so a recipe another branch adds does not break this).
+        let rooms = recipes().into_iter().find(|r| r.group == "letsgo_rooms").unwrap();
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(rooms.rows.clone()));
         std::fs::remove_file(dir.join("assets/letsgo/scenery.json")).unwrap();
         assert_eq!(of_after(&dir, "letsgo_rooms"), State::NotAdded);
         // An import at the current recipe writes notes; two groups share assets/models.
@@ -476,9 +610,7 @@ mod tests {
         // The player asked for it again: everything.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, true)), all);
         // One group made by an older recipe: that group alone.
-        let mut rooms = note("letsgo_rooms", both.clone(), "");
-        rooms.recipe -= 1;
-        write(&dir, &[rooms]).unwrap();
+        write(&dir, &[older("letsgo_rooms", &both)]).unwrap();
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_rooms"]);
         // Other files (here: without the update): everything from that source.
         assert_eq!(names(to_make(&dir, "Let's Go", &[game.clone()], false)), all);
@@ -490,9 +622,7 @@ mod tests {
         // The people's script reads what the scenery makes (`needs`): the scenery made again makes the people
         // again; the people alone do not make the scenery, and neither touches the rooms or the Pokémon.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
-        let mut scenery = note("letsgo_scenery", both.clone(), "");
-        scenery.recipe -= 1;
-        write(&dir, &[scenery]).unwrap();
+        write(&dir, &[older("letsgo_scenery", &both)]).unwrap();
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
         // A real file, from its fingerprint to its note and back: the import that made it finds nothing to make.
         let file = dir.join("firered.gba");
@@ -502,9 +632,7 @@ mod tests {
         write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), "")]).unwrap();
         assert!(to_make(&dir, "FireRed", &[fingerprint(&file).unwrap()], false).is_empty());
         // The music made by an older recipe: its two scripts, and not the battle pictures'.
-        let mut music = note("firered_music", rom.clone(), "");
-        music.recipe -= 1;
-        write(&dir, &[music]).unwrap();
+        write(&dir, &[older("firered_music", &rom)]).unwrap();
         assert_eq!(stages_of(&to_make(&dir, "FireRed", &rom, false), &crate::install::FIRERED_STAGES), ["import_music.py", "import_sound.py"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -557,6 +685,201 @@ mod tests {
         for text in [&row.takes, &row.adds, &row.without] {
             assert!(readme.contains(text.as_str()), "the README must say: {text}");
         }
+    }
+
+    /// A group whose note says it is current but whose manifest names files that are gone is made again (the flat-world repair): through the files an
+    /// install holds, Setup's status says so, its plan lists the scenery (and the people that read it), and once the file is back nothing is made.
+    #[test]
+    fn a_current_group_with_a_scene_file_gone_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows: Vec<String> = r.rows.iter().map(|row| format!("\"{}\"", row.id)).collect();
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","rows":[{}],"sources":{sources}}}"#, r.group, r.recipe, rows.join(",")));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
+        std::fs::remove_file(dir.join("assets/letsgo/a_0.glb")).unwrap();
+        assert_eq!(scenery(&dir), State::Damaged);
+        assert!(names(to_make(&dir, "Let's Go", &both, false)).contains(&"letsgo_scenery".to_string()), "the plan lists the scenery");
+        assert!(stale_line(&status(&dir), "Let's Go").is_some_and(|l| l.contains("scenery files")));
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The rooms, the Pokémon and the people hold up to the same rule as the scenery: a note that says made, a manifest that names a file
+    /// that is not there, and the group is made again; each group by its own manifest (the models' file holds both the Pokémon, with a `dex`,
+    /// and the people).
+    #[test]
+    fn a_group_whose_manifest_names_a_missing_file_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","rows":[{rows}],"version":"0.18.1","date":"2026-12-07","counts":"","sources":{sources}}}"#, r.group));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        put("letsgo/rooms/rooms.json", r#"{"rooms": {"a": {"scene": {"path": "letsgo/rooms/a.glb"}}, "b": {"floor": {"texture": "letsgo/rooms/b.png"}}}}"#);
+        put("models/slice-models.json", r#"[{"key": "pika", "file": "models/pika.glb", "dex": 25, "shiny_file": "models/pika_s.glb"}, {"key": "red", "file": "models/red.glb"}]"#);
+        let all_files = ["letsgo/rooms/a.glb", "letsgo/rooms/b.png", "models/pika.glb", "models/pika_s.glb", "models/red.glb"];
+        for f in all_files {
+            put(f, "x");
+        }
+        let states = |dir: &Path| status(dir).into_iter().filter(|(r, _, _)| r.from == "Let's Go").map(|(r, s, _)| (r.group, s)).collect::<Vec<_>>();
+        let damaged = |dir: &Path| states(dir).into_iter().filter(|(_, s)| *s == State::Damaged).map(|(g, _)| g).collect::<Vec<_>>();
+        assert!(!damaged(&dir).iter().any(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())), "every file is there: none is damaged");
+        for (gone, group) in [("letsgo/rooms/a.glb", "letsgo_rooms"), ("letsgo/rooms/b.png", "letsgo_rooms"), ("models/pika.glb", "letsgo_pokemon"), ("models/pika_s.glb", "letsgo_pokemon"), ("models/red.glb", "letsgo_people")] {
+            std::fs::remove_file(dir.join("assets").join(gone)).unwrap();
+            let d = damaged(&dir);
+            assert_eq!(d.iter().filter(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())).collect::<Vec<_>>(), [&group.to_string()], "{gone}");
+            assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
+            put(gone, "x");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
+    fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
+        let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+        let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == group).unwrap();
+        g["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": id, "areas": ["route24"], "changes": gain, "gains": gain}));
+        recipes_of(&v.to_string())
+    }
+
+    /// Rows instead of numbers (SETUP-BY-AREA 2.1, R4), through the files an install holds: the notes a version before
+    /// the rows wrote (the last number, no rows), read against a table that has since gained one row.
+    #[test]
+    fn a_new_row_makes_its_group_and_an_unknown_row_is_a_newer_versions() {
+        let dir = std::env::temp_dir().join(format!("fr3d-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
+        // Every Let's Go group's note as the last version before the rows wrote it: its last number, its files, no rows.
+        let old_notes = |dir: &Path| {
+            let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+                by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","sources":{sources}}}"#, r.group, r.recipe));
+            }
+            for (folder, notes) in by_folder {
+                std::fs::create_dir_all(dir.join(&folder)).unwrap();
+                std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+            }
+        };
+        old_notes(&dir);
+        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
+        // The table those notes were made by: every number became a row the note holds, so nothing is made.
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        assert!(status(&dir).iter().filter(|(r, _, _)| r.from == "Let's Go").all(|(_, s, _)| *s == State::UpToDate));
+        // One new row for the rooms (its id a board piece's, no number): the rooms are made, and nothing else.
+        let table = table_with_a_row("letsgo_rooms", "look-route-24-ledges", "Route 24's ledges");
+        assert_eq!(names(to_make_of(table.clone(), &dir, "Let's Go", &both, false)), ["letsgo_rooms"]);
+        let lacks = state(table.clone(), "letsgo_rooms");
+        assert!(matches!(&lacks, State::CanBeImproved(rows) if rows.len() == 1 && rows[0].id == "look-route-24-ledges" && rows[0].was.is_none() && rows[0].areas == ["route24"]), "{lacks:?}");
+        assert_eq!(stale_line(&status_of(table.clone(), &dir), "Let's Go").as_deref(), Some("Added by an older version. Choose your files again to get Route 24's ledges."));
+        // A row for the scenery makes the people too (`needs`), as a raised number did.
+        let scenery = table_with_a_row("letsgo_scenery", "look-route-24-ledges", "Route 24's ledges");
+        assert_eq!(names(to_make_of(scenery, &dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
+        // Two rows from two branches: the order they were merged in does not matter, and a note that holds one lacks the other.
+        let mut one = note("letsgo_rooms", both.to_vec(), "");
+        one.rows.push("look-route-24-ledges".into());
+        write(&dir, &[one]).unwrap();
+        assert!(to_make_of(table.clone(), &dir, "Let's Go", &both, false).is_empty());
+        assert_eq!(state(table.clone(), "letsgo_rooms"), State::UpToDate);
+        // That note holds a row the shipped table lacks: made by a newer version, and left alone.
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::MadeByNewer);
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        assert_eq!(stale_line(&status(&dir), "Let's Go"), None);
+        // The note this version writes says the frozen number (older versions read it) and every row by its id.
+        let text = std::fs::read_to_string(dir.join("assets/letsgo/rooms/import.json")).unwrap();
+        let rooms = recipes().into_iter().find(|r| r.group == "letsgo_rooms").unwrap();
+        let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(written[0]["recipe"], rooms.recipe);
+        assert_eq!(written[0]["rows"].as_array().unwrap().len(), rooms.rows.len() + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The people and the Pokémon share assets/models/import.json. Writing one group's note keeps the other's as
+    /// it is in the file, also when this version cannot read it whole (no number; a field it does not know): before,
+    /// such a note was dropped on the next write and its group was made again or taken for never added.
+    #[test]
+    fn a_shared_folder_write_keeps_the_other_groups_note() {
+        let dir = std::env::temp_dir().join(format!("fr3d-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets/models")).unwrap();
+        let path = dir.join("assets/models/import.json");
+        let people = r#"{"group":"letsgo_people","rows":["letsgo_people-1","from-a-later-setup"],"made":{"key":"k1"},"sources":[{"name":"game.nsp","size":7,"fingerprint":"abc"}]}"#;
+        std::fs::write(&path, format!("[{people}]")).unwrap();
+        // Read: a note without the number is still its group's note.
+        let notes = read(&dir);
+        assert_eq!(notes.len(), 1);
+        assert_eq!((notes[0].group.as_str(), notes[0].recipe, notes[0].rows.len()), ("letsgo_people", 0, 2));
+        // Write the Pokémon's note beside it: the people's note is there, byte for byte what it said.
+        let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
+        write(&dir, &[note("letsgo_pokemon", vec![src.clone()], "151 of 151 Pokémon")]).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let kept = list.as_array().unwrap().iter().find(|n| n["group"] == "letsgo_people").expect("the people's note is kept");
+        assert_eq!(kept, &serde_json::from_str::<serde_json::Value>(people).unwrap());
+        assert_eq!(read(&dir).iter().map(|n| n.group.as_str()).collect::<Vec<_>>(), ["letsgo_people", "letsgo_pokemon"]);
+        // The other way round, and a second write of the same group replaces its own note only.
+        write(&dir, &[note("letsgo_pokemon", vec![src], "again")]).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 2);
+        assert_eq!(list[0], serde_json::from_str::<serde_json::Value>(people).unwrap());
+        assert_eq!(list[1]["counts"], "again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The table itself: a row's id is unique in the whole table, a row is `<group>-<n>` exactly when it was the
+    /// number n, the numbers are every one up to the frozen `recipe` with no gap, and every row says what it touches.
+    #[test]
+    fn row_ids_are_unique_and_the_numbers_are_frozen_whole() {
+        let table: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for r in table["recipes"].as_array().unwrap() {
+            let (group, recipe) = (r["group"].as_str().unwrap(), r["recipe"].as_u64().unwrap());
+            assert!(r.get("changes").is_none() && r.get("gains").is_none(), "{group}: what a change adds is said in its row");
+            let rows = r["rows"].as_array().unwrap();
+            let numbers: Vec<u64> = rows.iter().filter_map(|row| row["was"].as_u64()).collect();
+            assert_eq!(numbers, (1..=recipe).collect::<Vec<_>>(), "{group}: one row for every number up to the frozen one, in order");
+            for row in rows {
+                let id = row["id"].as_str().unwrap();
+                assert!(seen.insert(id.to_string()), "row id {id} is in the table twice");
+                match row["was"].as_u64() {
+                    Some(n) => assert_eq!(id, format!("{group}-{n}")),
+                    None => assert!(!id.starts_with(&format!("{group}-")) || id[group.len() + 1..].parse::<u64>().is_err(), "{id}: a new row's id is its board piece's, never a number"),
+                }
+                assert!(row["areas"] == "all" || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\" or a list of names");
+            }
+        }
+    }
+
+    /// The note an older version wrote for `group`: the number before the last, and no rows.
+    fn older(group: &str, sources: &[Source]) -> Note {
+        let n = note(group, sources.to_vec(), "");
+        let before = n.recipe - 1;
+        n.made_before_rows(before)
     }
 
     fn of_after(dir: &Path, g: &str) -> State {

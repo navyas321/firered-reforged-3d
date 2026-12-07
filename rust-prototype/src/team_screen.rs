@@ -656,6 +656,12 @@ pub(super) fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput])
     out
 }
 
+/// Whether the BOXES key (X, Y on a controller) opens the boxes from the POKéMON screen: on its list, with nothing picked up, and the rule on. The
+/// screen's order mode (opened from the field by X) does not stop it: its bar says Y BOXES.
+pub(super) fn boxes_key_opens(mode: &Mode, picked: Option<usize>, pressed: bool, rule: bool) -> bool {
+    pressed && rule && matches!(mode, Mode::List) && picked.is_none()
+}
+
 /// Before the input system: opens and closes the screen, moves the cursor, swaps slots and renames.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
@@ -796,8 +802,9 @@ That is a truly impeccable name!"));
         boxes.open_for_choice();
         return;
     }
-    // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) && session.state.rules().boxes_from_menu {
+    // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up. (Also on the screen X opens from the field, which
+    // is the party-order screen: its bar shows Y BOXES; gating on `order` made the owner's Y do nothing there, receipts 2026-12-06 #4.)
+    if boxes_key_opens(&team.mode, team.picked, keys.just_pressed(KeyCode::KeyX), session.state.rules().boxes_from_menu) {
         boxes.open_from_menu();
         return;
     }
@@ -1349,6 +1356,16 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
 
 #[cfg(test)]
 mod tests {
+    /// receipts 2026-12-06 #4: Y (the BOXES key) opens the boxes on the screen X opens from the field (party-order mode), not only from the start menu.
+    #[test]
+    fn the_boxes_key_opens_the_boxes_also_in_order_mode() {
+        assert!(boxes_key_opens(&Mode::List, None, true, true));
+        assert!(!boxes_key_opens(&Mode::List, Some(1), true, true), "a card picked up: the key is not BOXES");
+        assert!(!boxes_key_opens(&Mode::List, None, true, false), "the rule off");
+        assert!(!boxes_key_opens(&Mode::List, None, false, true));
+        assert!(!boxes_key_opens(&Mode::Summary(0), None, true, true));
+    }
+
     use super::*;
 
     #[test]
@@ -1485,7 +1502,7 @@ mod tests {
     fn follow_picked_in_the_team_screen_stands_on_the_tile_red_left_after_each_step() {
         use super::super::follow_field;
         use firered_native_prototype::{Cell, Game, Input, NORTH, World, core, follower};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let d = core::Data::source();
@@ -1629,7 +1646,7 @@ mod tests {
     fn every_press_of_the_teach_remember_and_forget_flows_leads_to_a_drawn_state() {
         use super::super::pokemon_screen as ps;
         use firered_native_prototype::{Game, World, core, tm_case};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);
@@ -1870,7 +1887,7 @@ mod tests {
     #[test]
     fn select_switches_two_moves_with_their_pp_and_pp_ups() {
         use firered_native_prototype::{Game, World, core};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);

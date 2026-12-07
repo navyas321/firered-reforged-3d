@@ -37,7 +37,11 @@ impl Game {
         let Some(boulder) = m.npcs.iter().find(|n| n.at == at && n.leaving.is_none() && !n.invisible && n.pushable()) else { return false };
         // The boulder never leaves its map and never goes onto a door of a cave; its own collision (height, terrain, objects) decides the rest.
         let to = at.offset(d);
-        if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR || collision(world, &id, at, boulder.elevation, d) != Collision::None {
+        if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR {
+            return false;
+        }
+        let truck = crate::mew_truck::push_overrides_collision(&boulder.script, &id, d, to);
+        if !truck && collision(world, &id, at, boulder.elevation, d) != Collision::None {
             return false;
         }
         self.facing = d;
@@ -57,7 +61,7 @@ mod tests {
     /// the push begins (he walks in place for PUSH_FRAMES, the field takes the boulder's cell and the way); with it off nothing happens.
     #[test]
     fn walking_at_a_boulder_pushes_it_only_with_strength_on() {
-        let w = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let w = World::load(&crate::game_data("world.json")).unwrap();
         let mut g = Game::new(&w, "safari_wardens_house");
         g.position = Cell(12, 6);
         g.facing = WEST;
@@ -83,7 +87,7 @@ mod tests {
     fn under_firered_original_the_boulder_script_sets_the_flag_that_moves_boulders_and_modern_needs_none() {
         use crate::core::{Data as Core, OtId, Pokemon, Rules, State};
         use crate::field::{Data as Scripts, Host, Step, Vm};
-        let (w, d, scripts) = (World::load(std::path::Path::new("data/world.json")).unwrap(), Core::source(), Scripts::source());
+        let (w, d, scripts) = (World::load(&crate::game_data("world.json")).unwrap(), Core::source(), Scripts::source());
         let state_of = |rules: Rules, badge: bool, knows: bool| {
             let mut state = State::new(&d, 1, 2);
             state.rules = Some(rules);

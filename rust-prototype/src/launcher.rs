@@ -24,6 +24,9 @@ pub(super) enum Entry {
     FreePlay,
     Option,
     Quit,
+    /// Shown only when the last run did not end by itself (crash_log's running marker): saves nothing new, sends nothing by itself; it puts the crash
+    /// log's newest entries on the clipboard and opens the project's report form, as the report screen's SEND IT does.
+    ReportProblem,
 }
 
 impl Entry {
@@ -35,6 +38,7 @@ impl Entry {
             Entry::FreePlay => "FREE PLAY",
             Entry::Option => "OPTION",
             Entry::Quit => "QUIT",
+            Entry::ReportProblem => "REPORT A PROBLEM",
         }
     }
     fn icon(self) -> Icon {
@@ -45,6 +49,7 @@ impl Entry {
             Entry::FreePlay => Icon::Pokemon,
             Entry::Option => Icon::Options,
             Entry::Quit => Icon::Exit,
+            Entry::ReportProblem => Icon::Save,
         }
     }
     pub fn help(self) -> &'static str {
@@ -55,6 +60,7 @@ impl Entry {
             Entry::FreePlay => "Start a game without the story: choose a team and go anywhere. Your saves are kept.",
             Entry::Option => "Settings for the whole game.",
             Entry::Quit => "Close the game.",
+            Entry::ReportProblem => "The game closed unexpectedly last time. Copies what it kept to the clipboard and opens the report page, where you send it.",
         }
     }
 }
@@ -195,6 +201,19 @@ fn key(k: KeyCode) -> Option<Press> {
 /// How much wider the picker's column is than the entries' (px at 1280x720).
 const PICKER_EXTRA: f32 = 110.;
 
+/// The one line the launcher says after a run that did not end by itself.
+pub(super) const CLOSED_LINE: &str = "The game closed unexpectedly last time. REPORT A PROBLEM copies what it kept.";
+
+/// The entries on show: those that apply, and REPORT A PROBLEM before OPTION after a run that did not end by itself.
+fn shown(l: &Launcher) -> Vec<Entry> {
+    let mut list = entries(l.newest, l.any_file);
+    if l.crash_dir.is_some() {
+        let at = list.iter().position(|e| *e == Entry::Option).unwrap_or(list.len());
+        list.insert(at, Entry::ReportProblem);
+    }
+    list
+}
+
 /// NEW GAME's one question when any save exists (section 3).
 pub(super) const NEW_GAME_QUESTION: &str = "Start a new game? Your saves are kept.";
 
@@ -244,6 +263,10 @@ pub(super) struct Launcher {
     drawn: Option<String>,
     /// Which new game the entry chosen asks for (NEW GAME: Story; FREE PLAY: Free play), kept through its question.
     new_play: Play,
+    /// The game's folder, when the last run did not end by itself: REPORT A PROBLEM is offered until it is pressed.
+    crash_dir: Option<PathBuf>,
+    /// The addresses REPORT A PROBLEM opened in a test run, where no browser is ever opened.
+    pub sent: Vec<String>,
 }
 
 impl Launcher {
@@ -268,6 +291,21 @@ impl Launcher {
             Ok(0) => {}
             Ok(n) => eprintln!("deleted old saves deleted ({n} old copies)"),
             Err(e) => eprintln!("{e}"),
+        }
+    }
+    /// The last run did not end by itself (a stack overflow, an abort, a kill, a power loss): one line says so, and REPORT A PROBLEM is offered.
+    pub fn closed_unexpectedly(&mut self, game_folder: PathBuf) {
+        self.crash_dir = Some(game_folder);
+        self.line = Some(CLOSED_LINE.to_string());
+    }
+    /// The report smoke: the cursor on REPORT A PROBLEM; false when the entry is not shown.
+    pub(super) fn select_report(&mut self) -> bool {
+        match shown(self).iter().position(|e| *e == Entry::ReportProblem) {
+            Some(i) => {
+                self.cursor = i;
+                true
+            }
+            None => false,
         }
     }
     /// Reads every card again (after DELETE).
@@ -324,9 +362,15 @@ pub(super) fn mouse(
     answers: Query<(&Interaction, &DialogAnswer), Changed<Interaction>>,
     mut moved: MessageReader<bevy::window::CursorMoved>,
     mut launcher: ResMut<Launcher>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
     let l = &mut *launcher;
     let moving = moved.read().count() > 0;
+    // Nothing is chosen, or kept, while the loading screen is up (title_gate.rs, ST-3).
+    if !super::title_gate::allows(gate.as_deref()) {
+        l.click = false;
+        return;
+    }
     for (interaction, answer) in &answers {
         if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
             continue;
@@ -375,9 +419,14 @@ pub(super) fn controls(
     mut launcher: ResMut<Launcher>,
     mut p: ResMut<Preferences>,
     s: Res<Simulation>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
     let l = &mut *launcher;
     let clicked = std::mem::take(&mut l.click);
+    // A key pressed while the loading screen is up does nothing and is not kept (title_gate.rs, ST-3).
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     let right = buttons.just_pressed(MouseButton::Right);
     let fresh = l.just_changed;
     l.just_changed = false;
@@ -475,7 +524,7 @@ pub(super) fn controls(
             }
         }
         Page::Entries => {
-            let list = entries(l.newest, l.any_file);
+            let list = shown(l);
             match pr {
                 Press::Choose => match list.get(l.cursor.min(list.len() - 1)) {
                     Some(Entry::Continue) => l.pending = l.newest.map(Act::Load),
@@ -501,6 +550,14 @@ pub(super) fn controls(
                         p.reset_pending = false;
                     }
                     Some(Entry::Quit) => l.pending = Some(Act::Quit),
+                    Some(Entry::ReportProblem) => {
+                        if let Some(dir) = l.crash_dir.take() {
+                            if let Some(address) = super::report::send_crash(&dir) {
+                                l.sent.push(address);
+                            }
+                            l.line = Some("IN YOUR BROWSER: PASTE THE REPORT, THEN SEND IT. NOTHING WAS SENT BY ITSELF.".to_string());
+                        }
+                    }
                     None => {}
                 },
                 Press::Back | Press::PartyOrder => {}
@@ -574,7 +631,7 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
 
 
 /// Draws the launcher while it is open, and RETURN TO TITLE's question over the game.
-pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>, gate: Option<Res<super::title_gate::TitleGate>>) {
+pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>) {
     let l = &mut *launcher;
     if !l.open && l.question.is_none() {
         if let Some(root) = l.root.take() {
@@ -584,11 +641,8 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    // Nothing of the title is drawn until the first full frame is ready (title_gate.rs).
-    if !super::title_gate::allows(gate.as_deref()) {
-        return;
-    }
-    let list = entries(l.newest, l.any_file);
+    // The title is drawn under the cover while the gate is held (title_gate.rs, ST-2): what is warmed is what will be shown.
+    let list = shown(&l);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!("{} {cursor} {list:?} {:?} {} {:?} {:?} {pad_ui} {:?}", l.open, l.page, l.card_cursor, l.question, l.line, l.cards);
@@ -729,7 +783,7 @@ mod tests {
     #[test]
     fn choices_and_states_are_in_capitals() {
         let caps = |s: &str| !s.chars().any(|c| c.is_ascii_lowercase());
-        let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::FreePlay, Entry::Option, Entry::Quit].iter().map(|e| e.label().to_string()).collect();
+        let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::FreePlay, Entry::Option, Entry::Quit, Entry::ReportProblem].iter().map(|e| e.label().to_string()).collect();
         labels.extend([CardButton::Load, CardButton::Remove, CardButton::Cancel].iter().map(|b| b.label().to_string()));
         labels.extend([Card::Empty, Card::Unreadable, Card::Newer].iter().map(|c| card_row(Slot::Autosave, c).1));
         labels.extend(super::super::start_menu::LEAVE_CHOICES.iter().map(|s| s.to_string()));
@@ -740,6 +794,18 @@ mod tests {
     use super::super::files::Summary;
     use super::*;
 
+    /// After a run that did not end by itself the launcher says so once and offers REPORT A PROBLEM before OPTION; the entry is gone once pressed.
+    #[test]
+    fn a_run_that_did_not_end_by_itself_offers_report_a_problem() {
+        let mut l = Launcher::default();
+        assert!(!shown(&l).contains(&Entry::ReportProblem), "a clean last run shows no such entry");
+        l.closed_unexpectedly(std::env::temp_dir());
+        assert_eq!(l.line.as_deref(), Some(CLOSED_LINE));
+        assert_eq!(shown(&l), [Entry::New, Entry::FreePlay, Entry::ReportProblem, Entry::Option, Entry::Quit]);
+        l.crash_dir = None;
+        assert!(!shown(&l).contains(&Entry::ReportProblem));
+    }
+
     /// Every picker row is one line (Fable's review): a long place ends in "..." at a word, within PLACE_MAX.
     #[test]
     fn long_places_are_cut_at_a_word() {
@@ -748,7 +814,7 @@ mod tests {
         assert_eq!(short_place("Safari Zone Center Rest House"), "SAFARI ZONE...");
         assert_eq!(short_place("Diglett's Cave South Entrance"), "DIGLETT'S CAVE...");
         assert_eq!(short_place("Abcdefghijklmnopqrstuvwxyz"), "ABCDEFGHIJKLMN...");
-        let world: serde_json::Value = serde_json::from_str(include_str!("../data/world.json")).unwrap();
+        let world: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/world.json"))).unwrap();
         let maps = world["maps"].as_array().cloned().unwrap_or_else(|| world["maps"].as_object().unwrap().values().cloned().collect());
         for m in maps {
             let place = short_place(m["name"].as_str().unwrap());

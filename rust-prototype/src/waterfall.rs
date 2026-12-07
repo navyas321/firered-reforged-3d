@@ -71,7 +71,7 @@ mod tests {
     use crate::{Input, SOUTH};
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     /// A surfer at Cape Brink's waterfall (three cells tall at 11 to 13, 23 to 25), on the water below it.
     fn at_the_foot(w: &World) -> Game {

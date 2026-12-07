@@ -225,7 +225,7 @@ mod tests {
     use crate::core::Rules;
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     /// A save that holds SURF's badge and HM.
     fn holding(data: &Data, rules: Rules) -> State {

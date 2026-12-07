@@ -1,0 +1,42 @@
+[
+ {
+  "name": "ride-look19-r24-1-shelf",
+  "map": "route24",
+  "x": 8,
+  "z": 9,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the middle ledge (row 6) ahead as one low grassy cliff, about half a tile; soil and blended grass on the ground, not flat green; the walk-round gap at x 7-8"
+ },
+ {
+  "name": "ride-look19-r24-2-lane",
+  "map": "route24",
+  "x": 15,
+  "z": 8,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the sunken lane x 14-16 running north between the two side ledges (x 13 and 17), their faces to the lane; no striped wedge"
+ },
+ {
+  "name": "ride-look19-r24-3-east",
+  "map": "route24",
+  "x": 20,
+  "z": 9,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the east ledge run (x 18-23) and Route 25's edge beyond; no step in the ground colour at the seam"
+ },
+ {
+  "name": "ride-look19-r24-4-bridge",
+  "map": "route24",
+  "x": 11,
+  "z": 17,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the bridge's north end meeting the ground (C37 must stay whole: one bridge, no pit at its end)"
+ }
+]

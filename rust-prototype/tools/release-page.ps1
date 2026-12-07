@@ -85,10 +85,11 @@ try {
     if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe' }
     if (!$Assets) { $Assets = Join-Path $root 'output' }
     $Exe = (Resolve-Path $Exe).Path
-    $commit = & $run -Mode check -PrintCommit
+    . (Join-Path $PSScriptRoot 'exe-stamp.ps1')
+    $commit = Get-ExeStamp $Exe
+    if (-not $commit) { throw "release-page.ps1: the exe $Exe carries no build stamp (built before FR3D-BUILD-STAMP); build it again" }
     if ($commit -match '-dirty-' -and !$Quick) { throw "release-page.ps1: build $commit has uncommitted changes; a release page needs a commit (or use -Quick)" }
-    $buildName = $commit.Substring(0, [Math]::Min(12, $commit.Length))
-    if ($commit -match '-dirty-(\w+)$') { $buildName += '-' + $Matches[1] }
+    $buildName = Get-StampFolder $commit
     function Get-RunDir([string]$name) { Join-Path (Join-Path (Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })) $buildName) ($name -replace '[^\w-]+', '_') }
     $exeHash = (Get-FileHash $Exe -Algorithm SHA256).Hash.ToLower().Substring(0, 12)
     $importId = $ImportId
@@ -108,7 +109,7 @@ try {
         function Invoke-Pictures([string]$Name, [string]$Mode, [string[]]$Arguments, [int]$Timeout, [string[]]$Clean, [switch]$NoResult) {
             $dir = Get-RunDir $Name
             foreach ($sub in $Clean) { $old = Join-Path $dir $sub; if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
-            $how = @{ Mode = $Mode; Name = $Name; Arguments = $Arguments; TimeoutSeconds = $Timeout; Exe = $Exe; Assets = $Assets; Commit = $commit }
+            $how = @{ Mode = $Mode; Name = $Name; Arguments = $Arguments; TimeoutSeconds = $Timeout; Exe = $Exe; Assets = $Assets }
             if ($Quick) { $how.Quick = $true }
             if ($NoResult) { $how.NoResult = $true }
             try {

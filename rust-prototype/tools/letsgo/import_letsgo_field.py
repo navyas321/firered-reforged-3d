@@ -42,7 +42,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules  # noqa: E402
 
 # Setup's scenery speed (0.17.2): a PLAN pass (FR3D_FIELD_PLAN) makes every decision of a run of maps in their order (heights, what each keeps
 # standing for the next, which fills are drawn) but converts none of a map's scenes: an empty file stands in each, and what each map keeps
@@ -98,6 +98,11 @@ MAPS = {
     'route12': dict(north=True),
     'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
     'rock_tunnel_b1f': dict(),
+    # Maps batch 1 (recipe 35): the Kanto rows Let's Go has and the table lacked. Their rows are `pending` in letsgo_roots.json until register_areas.py places them.
+    'saffron': dict(north=True),
+    'saffron_connection': dict(north=True),
+    'route19': dict(north=True),
+    'route20': dict(north=True),
     'safari_zone_center': dict(north=True),
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
@@ -1113,11 +1118,15 @@ def fence_off(parts, keep, src, dst, k, ground, fm, free):
     return out
 
 
-def place_building(models, cands, entry, fm, ground, log=print):
+def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
-    dropped (SF-5a). Returns dict(rec, door, keep, scale, dy, src, dst, cells, shrunk) or None."""
+    dropped (SF-5a). Returns dict(rec, door, keep, scale, dy, src, dst, cells, shrunk) or None.
+
+    `pinned` (D-595, maps batch 1): when no uniform scale clears every cell one walks on, the building is also scaled down along ONE axis by up to
+    15% about its door face (the door and its face never move: area_rules.pinned_axes), and a building that still covers such a cell is NOT kept:
+    None, the kind's stand-in for that building alone (never cut). The cells of a door or warp are never counted. Each outcome is logged."""
     own = bool(cands) and cands[0][2:3] == ('own',)
     if landmark(entry) and own:
         cands = cands[:1]
@@ -1128,7 +1137,10 @@ def place_building(models, cands, entry, fm, ground, log=print):
             yield from sorted(cands[1:], key=lambda c: building_area(models, c[0], c[1]))
         else:
             yield from cands[1:]
-    tried, best = [], None
+    tried, best, pin_best = [], None, None
+    if pinned:
+        free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
+        entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
     for cand in order():
         rec, d = cand[0], cand[1]
         keep = building_of(models, rec, d)
@@ -1144,7 +1156,7 @@ def place_building(models, cands, entry, fm, ground, log=print):
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
                 return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
-            if own and cand is cands[0]:
+            if own and cand is cands[0] and not pinned:
                 # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
                 # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
                 # and fits where the whole did not. Each part is judged alone, as a fence is (`fence_off`), and only the parts that cover a cell one walks on go.
@@ -1155,6 +1167,26 @@ def place_building(models, cands, entry, fm, ground, log=print):
                         return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)
             if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
                 best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
+        if pinned:
+            fitted = None
+            for k in area_rules.BUILDING_SCALES:
+                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+                kept = [p for p in parts if p['key'] in keep_k]
+                for kx, kz in area_rules.pinned_axes():
+                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz)
+                    if cells and (pin_best is None or len(cells) < len(pin_best['cells'])):
+                        pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
+                    if not cells:
+                        fitted = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False, axis=(kx, kz))
+                        break
+                if fitted:
+                    break
+            if fitted:
+                log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its door face: scale {fitted["scale"]}, width x {fitted["axis"][0]:.2f} depth z {fitted["axis"][1]:.2f} (D-595)')
+                return fitted
+            log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
+                f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
+            continue
         if own and cand is cands[0] and best is not None:
             log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at best scale {best["scale"]}: {best["cells"][:8]}')
         if best is not None and len(best['cells']) <= 1 and not landmark(entry):
@@ -1165,11 +1197,80 @@ def place_building(models, cands, entry, fm, ground, log=print):
     # own building at the scale of a quarter or more that leaves the fewest cells one walks on under its walls (the larger on a tie),
     # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
     # keeps the kind's stand-in, the game's own door.
+    if pinned:
+        if pin_best is not None:
+            # D-617: no entry is ever "not drawn" (the owner's missing-door fault; a missing building is worse than eaves over a path): the building
+            # of the kind that covers the fewest cells at its best pinned fit, the cells it still covers listed.
+            log(f'entry {entry["at"]} ({entry["kind"]}): keeps the building of {pin_best["rec"]["name"]} {pin_best["door"]["node"]} at its best pinned fit '
+                f'(scale {pin_best["scale"]}, axes {pin_best["axis"]}): {len(pin_best["cells"])} cell(s) one walks on stay under its walls: {pin_best["cells"][:6]}')
+            return pin_best
+        return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
     if landmark(entry) and best is not None:
         return best
     return None
+
+
+def tree_fits(md, aparts, fm, ground, log, mid):
+    """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
+    centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
+    for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    moved = {}
+    for t in area_rules.things(aparts):
+        if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
+            continue
+        parts = [p for p in t['parts'] if p['kind'] == 'tree']
+        if not parts:
+            continue
+        tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
+        if area_rules.walkable(fm, round(tx), round(tz)):
+            continue            # SF-5 takes a tree whose middle stands on a cell one walks on
+        f = area_rules.tree_fit(t['parts'], fm, ground, free, strict=map_generation(mid) == 4)
+        if f is None:
+            continue
+        where = f'tree at ({tx:.1f}, {tz:.1f})'
+        if f['after'] > 0:
+            log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
+                f'(best leaves {f["after"]}): left as it is, for a decision (SF-15)')
+            continue
+        tx0, tz0 = md['root'][0], md['root'][1]
+        for p in t['parts']:
+            moved[p['key']] = area_rules.moved_part(p, f)
+            md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+        log(f'{mid}: {where} centred on its cell and scaled to {f["kx"]:.2f}: cells one walks on under its crown {f["before"]} -> 0 (SF-15)')
+    return [moved.get(p['key'], p) for p in aparts]
+
+
+def footprint_fits(md, aparts, placed, fm, ground, log, mid):
+    """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
+    walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
+    each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
+    (it is never cut). Returns the parts with the fitted ones moved (md['shift'] carries the move to the scene)."""
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    moved = {}
+    free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
+    for cluster in area_rules.building_clusters(free_parts, strict=map_generation(mid) == 4):
+        f = area_rules.footprint_fit(cluster, fm, ground, free, strict=map_generation(mid) == 4)
+        if f is None:
+            continue
+        box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
+        if f['after'] > 0:
+            log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
+                f'(best leaves {f["after"]}): left as it is, for a stand-in decision (SF-14)')
+            continue
+        tx, tz = md['root'][0], md['root'][1]
+        for p in cluster:
+            moved[p['key']] = area_rules.moved_part(p, f)
+            md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx) / SCALE, (f['cz'] - tz) / SCALE)
+        log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} fitted to its footprint: moved ({f["dx"]:+.1f}, {f["dz"]:+.1f}) '
+            f'scale x {f["kx"]:.2f} z {f["kz"]:.2f}; cells one walks on under its walls {f["before"]} -> 0 (SF-14)')
+    return [moved.get(p['key'], p) for p in aparts]
 
 
 def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, later=()):
@@ -1292,7 +1393,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         i, j = int(math.floor((x + 0.5) * res)), int(math.floor((z + 0.5) * res))
         return 0 <= j < len(reshaped) and 0 <= i < len(reshaped[0]) and reshaped[j][i]
     # Entries: each to the model whose band holds it.
-    all_entries = world_fit.entries(fm, maps)
+    # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
+    # warp at Vermilion's pier got a Pallet house on the pier).
+    all_entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
     for md in md_list:
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
@@ -1313,6 +1416,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     under_bridge = bridge_cells - model_wet
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
+    harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -1373,6 +1477,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    area_rules.STRICT_PLACED = map_generation(mid) == 4
+    standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
@@ -1387,7 +1493,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue
         cands = candidates(models, md_list, e, own, fm, owned_doors)
-        pl = place_building(models, cands, e, fm, ground_final, log) if cands else None
+        pl = place_building(models, cands, e, fm, ground_final, log, pinned=north) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
@@ -1398,8 +1504,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
         skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+        axis = pl.get('axis') or (1.0, 1.0)
+        pin = {key: (0.0, 0.0, axis[0], axis[1], ux, uz) for key in pl['keep']} if axis != (1.0, 1.0) else None
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
-                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True)
+                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
@@ -1415,10 +1523,47 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
+            standin_tiles.append((tuple(e['at']), e['kind']))
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+    # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
+    # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
+    # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
+    if map_generation(mid) == 4:
+        for md in md_list:
+            taken_here = taken.get(md['rec']['name'], set())
+            by_group = {}
+            for p in md['rec']['wparts']:
+                if p['verts']:
+                    by_group.setdefault(p['group'], []).append(p)
+            log(f'{mid}: D-614 looks at {len(by_group)} part groups for {len(standin_tiles)} stand-in entries ({sum(1 for ps in by_group.values() if any(chr(99) + "ombldg_gate" in q["path"].lower() or "labo" in q["path"].lower() for q in ps))} gate or lab groups)')
+            for (tx_, tz_), kind_ in standin_tiles:
+                for g_, ps in sorted(by_group.items()):
+                    keys = {(p['group'], p['first']) for p in ps}
+                    if keys & taken_here or keys & md['gone']:
+                        continue
+                    is_gate = any('combldg_gate' in q['path'].lower() for q in ps)
+                    is_lab = any('labo' in q['path'].lower() for q in ps)
+                    if not (is_gate and kind_ == 'gate') and not is_lab:
+                        continue      # only a gate (for a gate's entry) or the lab: a landmark (Silph Co.) keeps its own model
+                    x0, x1, z0, z1 = world_fit._bbox([v for p in ps for v in p['verts']])
+                    # its door may be too far from the entry to pair (a gate drawn up to PAIR_REACH+ cells from FireRed's): the nearest such entry
+                    near = math.hypot(max(x0 - tx_, 0.0, tx_ - x1), max(z0 - tz_, 0.0, tz_ - z1))
+                    if near <= 9.0 and (x1 - x0) <= 10 and (z1 - z0) <= 10:
+                        md['gone'] |= keys
+                        log(f'{mid}: the model own building at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) stands at the entry {(tx_, tz_)} '
+                            f'({kind_}) a stand-in takes: hidden whole (D-614)')
+            # (the same rule for a gate no entry reaches at all: FireRed has no way in there, so the model's gate there has no place; whole too)
+            for g_, ps in sorted(by_group.items()):
+                keys = {(p['group'], p['first']) for p in ps}
+                if keys & taken_here or keys & md['gone'] or not any('combldg_gate' in q['path'].lower() for q in ps):
+                    continue
+                x0, x1, z0, z1 = world_fit._bbox([v for p in ps for v in p['verts']])
+                if (x1 - x0) <= 10 and (z1 - z0) <= 10:
+                    md['gone'] |= keys
+                    log(f'{mid}: the model own gate at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) has no way in of FireRed: hidden whole (D-614)')
     # S-7: one grass for every patch. A patch of FireRed's tall grass (cells side by side) is drawn with the area's own
     # Let's Go grass when its models cover every cell of it, else with the kit's grass on every cell of it: never two
     # kinds in one patch.
@@ -1450,12 +1595,15 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
+        if not md['cave'] and north:
+            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid)
+            aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
             # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
-            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
+            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, anchors=area_rules.hole_anchors(md['holes'], md['res']))
             for i, (cell, (dx, dz)) in sorted(moves.items()):
                 for p in lads[i]['parts']:
                     md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
@@ -1541,12 +1689,15 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 if target is None or t[1](xt, zt) < 0.999 or y * s > target + 0.03:
                     return False
             return True
+        sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
             if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
                 return True
             kind = scenery_kinds.kind(name)
             cell = area_rules.cell_of(x, z)
+            if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
+                return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
                 return True                                                  # SF-8, S-7
             if kind == 'water' and (cell in bridge_cells or any(b[0] <= x <= b[1] and b[2] <= z <= b[3] for b in fountain_boxes)):
@@ -1557,6 +1708,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
+            if harbour_drop is not None and harbour_drop(name, cell):
+                return True                                                  # R3: land ends where walking ends
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
@@ -1583,6 +1736,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+    sea_levels = []      # R1b: the flat plane of each water file written for this map
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
@@ -1597,6 +1751,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', name, info)
+                lvl = _sea_level(dst, mid)
+                if lvl is not None:
+                    sea_levels.append(lvl)
     # Holes (BL-3103) and the water's bed, over every model.
     holes = None
     if not firered:
@@ -1633,7 +1790,14 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered
              else area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z), pond_cells) if pond_cells
              else [])        # (a model-ground map keeps its model's water; CE-5: the cells it leaves dry are ponds)
-    for pond in ponds:
+    # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
+    # was the "two types of water"): the cells' ground goes down to a bed under the sea's level, the same half unit under it a pond's bed is.
+    has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
+    pond_count = len(ponds)
+    ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
+    if has_sea and pond_count:
+        log(f'{mid}: the area has a water file: {pond_count} pond(s) not written, their cells are a bed under the one sea (R1b)')
+    for pond in beds:
         for j in range(h * res):
             for i in range(w * res):
                 if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
@@ -1674,6 +1838,20 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
+    if holes is not None and mid in HARBOUR_MAPS and not PLAN_MODE:
+        # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+        walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+        if info:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
+                                    sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
+            for (cx, cz), _ in quads:
+                for dj in range(res):
+                    for di in range(res):
+                        holes[cz * res + dj][cx * res + di] = False
+        log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     heights['ramps'] = ramps
@@ -1748,7 +1926,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     things_by_model += [(n, v[1]) for n, v in others]
     rocks_by_model += [(n, v[2]) for n, v in others]
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
-                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0)
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) == 4)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
@@ -1836,7 +2014,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     if mid in SHIPS:
-        extra, ship = make_ship(mid, rows, models, out, models.work)
+        extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
@@ -1874,17 +2052,21 @@ S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rou
             'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
 S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
+K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by maps batch 1 (recipe 35)
 
 
 def map_generation(mid):
-    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's: a map's building stand-ins (candidates) come from its own models
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's, 4 for maps batch 1's: a map's building stand-ins (candidates) come from its own models
     and from older generations only, so a file made earlier never changes when a later piece is added."""
-    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 0
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 4 if mid in K1_MAPS else 0
 
 
 SHIPS = {
-    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
-                      yaw=math.pi / 2, leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
+    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl',
+                      # S9 (SSANNE-whole-fix): FireRed's berth in this map's cells: the hull's middle on x 21, its north side on z 43.5 (Vermilion's
+                      # frame; the dock's own is the same moved by (+9, -29): x 30, z 14.5, the north side on the gangway's last cell (32, 14)),
+                      # bow west (yaw 0: the model's bow is its -x end), at Let's Go's own scale: one ship, the one that sails.
+                      berth=(21.0, 43.5), leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
 }
 
 
@@ -1903,17 +2085,12 @@ def glb_extent(path):
     return lo, hi
 
 
-def make_ship(mid, rows, models, out, work):
-    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on."""
+def make_ship(mid, rows, models, out, work, wet=None):
+    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on. R1 (0.18.0): `wet` (SF-9's cells) are
+    the cells the map's own water file already draws: the harbour sea leaves them out, so one sea lies over a cell, never two."""
     spec = SHIPS[mid]
     row = rows[0]
     root = (row['root'][0], row['root'][1], SCALE)
-    pier = models.get(spec['pier'][0], spec['pier'][1], root)
-    pier_dst = os.path.join(out, '%s_pier.glb' % mid)
-    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root)
-    sea = models.get(spec['sea'][0], spec['sea'][1], root)
-    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
-    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root)
     romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
     folder = os.path.join(romfs, 'bin', *spec['demo'])
     texdir = os.path.join(work, 'tex', 'ship')
@@ -1923,13 +2100,29 @@ def make_ship(mid, rows, models, out, work):
                 bntx.export(open(os.path.join(folder, f), 'rb').read(), texdir)
     tmp = os.path.join(work, 'ship.gfbmdl')
     open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
-    dst = os.path.join(out, '%s_ship.glb' % mid)
-    gf2glb.convert(tmp, texdir, dst, root=root, place=(spec['at'], spec['yaw']))
-    # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
-    # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
+    # The ship's own frame (model units): its extent about its own origin, bow (-x) west.
     free = os.path.join(work, 'ship_free.glb')
     gf2glb.convert(tmp, texdir, free, root=(0.0, 0.0, SCALE), place=((0.0, 0.0, 0.0), 0.0))
     lo, hi = glb_extent(free)
+    # S9: the place that puts the hull's middle on the berth's x and its north side on the berth's z, in this map's root.
+    at = ((spec['berth'][0] - root[0]) / SCALE - (lo[0] + hi[0]) / 2, 0.0, (spec['berth'][1] - root[1]) / SCALE - lo[2])
+    length, depth, top = (hi[0] - lo[0]) * SCALE, (hi[2] - lo[2]) * SCALE, hi[1] * SCALE
+    pier = models.get(spec['pier'][0], spec['pier'][1], root)
+    pier_dst = os.path.join(out, '%s_pier.glb' % mid)
+    # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
+    # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
+    # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
+    pier_far = harbour_rules.drop_far_land(world()[mid])
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root,
+                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz)))
+    sea = models.get(spec['sea'][0], spec['sea'][1], root)
+    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
+    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
+                   drop=(lambda n, c, tx=root[0], tz=root[1]: water_on(c, tx, tz, wet)) if wet else None)
+    dst = os.path.join(out, '%s_ship.glb' % mid)
+    gf2glb.convert(tmp, texdir, dst, root=root, place=(at, 0.0))
+    # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
+    # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
     k = spec['leaving_tiles'] / ((hi[0] - lo[0]) * SCALE)
     leave_dst = os.path.join(out, '%s_ship_leaving.glb' % mid)
     gf2glb.convert(tmp, texdir, leave_dst, root=(0.0, 0.0, SCALE * k), place=((-(lo[0] + hi[0]) / 2, 0.0, -(lo[2] + hi[2]) / 2), 0.0))
@@ -1938,6 +2131,7 @@ def make_ship(mid, rows, models, out, work):
             dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
                  sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
                 gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
+                berth=dict(at=[spec['berth'][0], spec['berth'][1]], length=round(length, 3), depth=round(depth, 3), top=round(top, 3)),
                 leaving=dict(path='letsgo/%s' % os.path.basename(leave_dst), sha256=hashlib.sha256(open(leave_dst, 'rb').read()).hexdigest()),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
@@ -1947,7 +2141,9 @@ def make_ship(mid, rows, models, out, work):
 # sea, the ship) are made again at the root moved by that offset, and the ship's leaving picture stays the one Vermilion's scene names
 # (ss_anne_screen.LETS_GO_SHIP). The pier's ground is the height map (with its holes): where a cell has no Let's Go ground under it the game
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
-HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
+# R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
+HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
+HARBOURS = {'ssanne_exterior': dict(like='vermilion')}      # E2: the dock's place (its shift from the town) is read from its warps (harbour_rules.place_from_warps)
 
 
 def _sea_level(path, mid):
@@ -1955,6 +2151,8 @@ def _sea_level(path, mid):
     # dock is made without sea quads (None), never a crash that stops the whole field import.
     with open(path, 'rb') as fh:
         data = fh.read()
+    if len(data) < 20:
+        return None      # a plan pass (FR3D_FIELD_TWO_PASS) leaves an empty file for each scene: no sea level to read
     doc = json.loads(data[20:20 + int.from_bytes(data[12:16], 'little')])
     flat = [a['min'][1] for a in doc['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]]
     if not flat:
@@ -1962,11 +2160,43 @@ def _sea_level(path, mid):
         return None
     return max(flat) * SCALE
 
+def wrap_glb(src, dst, translation, yaw):
+    """The glb at `src` with a node over its scene that turns it by `yaw` about the vertical and moves it to `translation` (cells)."""
+    import struct
+    data = open(src, 'rb').read()
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    rest = data[20 + n:]
+    j['nodes'].append(dict(name='dock_door', translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+                           children=list(j['scenes'][0]['nodes'])))
+    j['scenes'][0]['nodes'] = [len(j['nodes']) - 1]
+    body = json.dumps(j, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest
+    open(dst, 'wb').write(out)
+
+
+def dock_door(out, mid, y, hull_north):
+    """S3: the dock's made door (import_letsgo_rooms.door_piece, the one of every cabin) on the edge between the gangway's last cell (32, 14) and
+    the hull (north side at z `hull_north`), facing north to the gangway, standing at height `y`."""
+    import import_letsgo_rooms as rooms
+    raw = os.path.join(out, '%s_door_raw.glb' % mid)
+    rooms.door_piece(raw, 1.0, 1.0)
+    dst = os.path.join(out, '%s_door.glb' % mid)
+    wrap_glb(raw, dst, (32.0, float(y), hull_north - 0.01), math.pi)
+    os.remove(raw)
+    return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (import_letsgo_rooms.door_piece): the dock door on the hull at the gangway',
+                rides_ship=True, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
 def make_exterior(mid, models, out):
-    spec = HARBOURS[mid]
+    spec = dict(HARBOURS[mid])
+    spec['shift'] = tuple(float(v) for v in harbour_rules.place_from_warps(world()[mid], spec['like']))
+    nwarps = sum(1 for wp in world()[mid]['warps'] if wp['map'] == spec['like'])
+    print(f"{mid}: place from {nwarps} warps to {spec['like']}: shift ({spec['shift'][0]:g}, {spec['shift'][1]:g})", flush=True)
     base = plan()[spec['like']][0]['root']
     row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
-    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[])
+    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[], berth=(SHIPS[spec['like']]['berth'][0] + spec['shift'][0], SHIPS[spec['like']]['berth'][1] + spec['shift'][1]))
     extra, ship = make_ship(mid, [row], models, out, models.work)
     leaving = ship.pop('leaving')
     os.remove(os.path.join(out, os.path.basename(leaving['path'])))
@@ -2008,10 +2238,24 @@ def make_exterior(mid, models, out):
     s = SCALE
 
     drawn_cells = set()
+    # E1 (LOOK-ssanne-exterior.md): the town is the dock's backdrop on the side its warps lead to; E3: nothing of the town that stands (a fence, a
+    # lamp) stays on a cell one walks.
+    side = harbour_rules.town_side(fm, spec['like'])
+    backdrop = harbour_rules.town_backdrop(fm, side)
+    walking = harbour_rules.walk_cells(fm)
+    census = dict(kept=0, off_walk=0)
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
             return True
+        mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
+        if harbour_rules.stands_on_walk(name, (mx, mz), walking):
+            census['off_walk'] += 1
+            return True
+        if backdrop(mx, mz):
+            census['kept'] += 1
+            drawn_cells.add((mx, mz))
+            return False
         # A triangle stays only if its middle and its three corners (pulled a tenth in) lie over dry cells the pier leaves bare: its
         # edge then ends on the cell's edge, never in a long wedge over the water.
         points = [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]]
@@ -2033,10 +2277,32 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
+    files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+    walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+    if winfo:
+        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the walkable cells with no ground or with water over it (R2)",
+                          sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
+        for (cx, cz), _ in quads:
+            for dj in range(res):
+                for di in range(res):
+                    holes[cz * res + dj][cx * res + di] = False
+        heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
+    print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
+    # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
+    # with the ship and sails with her (`rides_ship`).
+    door = dock_door(out, mid, grid[sample_of(32, 14)[0]][sample_of(32, 14)[1]], SHIPS[mid]['berth'][1])
+    if door:
+        door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
+        extra.append(door)
+    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea edges 4", flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
+    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
 
 

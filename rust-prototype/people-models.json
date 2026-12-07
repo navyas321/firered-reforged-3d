@@ -217,6 +217,8 @@
     "CELEBI": {"kind": "pokemon", "pokemon": "SPECIES_CELEBI"},
     "DEOXYS_N": {"kind": "pokemon", "pokemon": "SPECIES_DEOXYS", "id": 150},
     "MEW_TRUCK": {"kind": "thing", "with": "area", "why": "The truck of the S.S. ANNE's empty dock (D-570(1)) is drawn by truck_draw.rs from the object's own cell, so it slides when it is pushed; a thing, never a person."},
+    "MEW_TRUCK_TAIL": {"kind": "thing", "with": "area", "why": "The one cell the pushed truck covers past its own cells (D-570(1)); the truck is drawn by truck_draw.rs, nothing here."},
+    "MEW_GATE": {"kind": "thing", "with": "area", "why": "The chain across the departed ship's gangway on the empty dock (D-570(1)); drawn by truck_draw.rs."},
     "MEW_SWITCH": {"kind": "thing", "with": "area", "why": "The small statue under that truck (D-570(1)) is drawn by truck_draw.rs on its cell."},
     "REMAKER_DESK": {"kind": "thing", "with": "area", "why": "The fifth desk of the GAME FREAK room (D-570(2)) with a POKeMON EGG on it is drawn by desk_egg.rs, not by the people's update; it blocks its cell as an object does."},
     "METEORITE": {"kind": "thing", "with": "area", "why": "The triangle of stones DEOXYS waits in on Birth Island is an upright three-sided stone in the colours SetDeoxysTrianglePalette loads, drawn with its slide and its burst by legend_look.rs, not a thing the people's update draws (0.24.0)."}

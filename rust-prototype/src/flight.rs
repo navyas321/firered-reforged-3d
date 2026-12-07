@@ -443,10 +443,6 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
                 _ => {}
             }
         }
-        // A door or a warp tile he stands on is a way too.
-        if let Some(w) = here.warps.iter().find(|w| w.at == at) {
-            next.push((w.map.clone(), crate::arrival_cell(world, &w.map, w.to).0));
-        }
         for (m, q) in next {
             if blocked(&m, q) {
                 continue;
@@ -454,6 +450,22 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
             if m == to.0 && q == to.1 {
                 return true;
             }
+            // A step onto a door or warp tile is the warp (the field's own step takes it): he is not left standing on the tile to walk
+            // on over it, he is where the warp puts him (and where a warp puts him he does not warp again until he steps).
+            let (m, q) = match world.map(&m).warps.iter().find(|w| w.at == q) {
+                Some(w) => {
+                    let to_map = w.map.clone();
+                    let arrive = crate::arrival_cell(world, &to_map, w.to).0;
+                    if blocked(&to_map, arrive) {
+                        continue;
+                    }
+                    if to_map == to.0 && arrive == to.1 {
+                        return true;
+                    }
+                    (to_map, arrive)
+                }
+                None => (m, q),
+            };
             let e = world.map(&m).elevation(q);
             let e = if e != 0 && e != 15 { e } else { elevation };
             if seen.insert((m.clone(), q, e)) {
@@ -486,7 +498,7 @@ mod tests {
     use crate::{Game, Input};
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     fn pass(w: &World, fly: bool, surf: bool, badges: &[u8], stood: &[&str]) -> Pass {
         let mut p = Pass { modern: true, fly, surf, ..Pass::default() };
@@ -695,7 +707,7 @@ mod tests {
     /// blocked: a story tile or a trainer's line) the tiles the landing question allows are exactly the tiles a walk played through the
     /// field's own step (`Game::tick`) reaches, door and ledge and water included; none it refuses has such a walk.
     #[test]
-    #[ignore = "0.17.0 known failing since 0.17.0, cause not found: can_land reaches Cerulean (34, 5) (SURF, home (19, 31)) and the walk reaches none of its neighbours; the walk keyed by elevation and the 20,000 cap were tried and are not it"]
+
     fn landing_is_walking_in_general() {
         let w = world();
         let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -772,6 +784,39 @@ mod tests {
                 assert!(checked > 3, "{map}: {checked}");
             }
         }
+    }
+
+    /// BUG-bb1e2fee: the walk the landing question counts into the robbed Cerulean house's back yard (the house door, the hole in its back
+    /// wall) is a walk the field's own step takes: from the street, north through the door and on to the hole, out into the yard.
+    #[test]
+    fn the_hole_in_the_robbed_house_is_walked_through() {
+        let w = world();
+        let mut g = Game::new(&w, "cerulean");
+        g.position = Cell(30, 12);
+        g.elevation = w.map("cerulean").elevation(g.position);
+        let mut log = Vec::new();
+        let walk = |g: &mut Game, d: Cell, steps: usize, log: &mut Vec<String>| {
+            for _ in 0..steps {
+                let before = (g.map.clone(), g.position);
+                for _ in 0..80 {
+                    g.tick(&w, Input { direction: Some(d), ..Input::default() });
+                    if g.motion.is_none() && g.turn_ticks == 0 && (g.map != before.0 || g.position != before.1) {
+                        break;
+                    }
+                }
+                log.push(format!("{d:?}: {:?} {:?} -> {} {:?} (elevation {}, collision {:?})", before.0, before.1, g.map, g.position, g.elevation, g.last_collision));
+            }
+        };
+        walk(&mut g, NORTH, 1, &mut log);
+        let into = (g.map.clone(), g.position);
+        // Inside: the way up the room to the hole, as the landing question's walk goes it (west 1, north 5, east 2, north 1).
+        walk(&mut g, WEST, 1, &mut log);
+        walk(&mut g, NORTH, 4, &mut log);
+        walk(&mut g, EAST, 2, &mut log);
+        walk(&mut g, NORTH, 1, &mut log);
+        assert_eq!((g.map.as_str(), g.position), ("cerulean", Cell(31, 7)), "in {into:?}:
+{}", log.join("
+"));
     }
 
     /// FL-13: a flyer that is gone from under him puts him on the ground where he rose, never in the air or in a wall.

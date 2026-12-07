@@ -554,14 +554,17 @@ def area_cover(tris, heights, overhead=False):
     (world_fit.WALK_THROUGH); with `overhead`, not the parts wholly above world_fit.OVERHEAD either (for open cells)."""
     samples = set()
     for path, tri in tris:
-        if world_fit.walk_through(path):
-            continue
+        if world_fit.walk_through(path) or 'fence' in path.lower():
+            continue        # a fence is fitted onto FireRed's run by the game: line_pieces counts it where it stands
         top = max(v[1] for v in tri)
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         ground = heights.at(cx, cz) if heights else 0.0
         if top - ground > HIGH and not (overhead and min(v[1] for v in tri) - ground > world_fit.OVERHEAD):
             samples |= tri_samples(tri)
     return samples
+
+
+DOOR_BEHAVIOURS = (96, 98, 99, 101)     # a door or warp cell a building's face covers is not a fault
 
 
 def blocked_lists(m, samples, open_samples=None):
@@ -575,7 +578,7 @@ def blocked_lists(m, samples, open_samples=None):
             if ch == 'X' and s < 0.5:
                 blocked.append(dict(tile=[x, z], covered=s, metatile=m['cells'][z * w + x] & 0x3ff,
                                     behaviour=m['behaviors'][z * w + x], collision=(m['cells'][z * w + x] >> 10) & 3))
-            elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5:
+            elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5 and m['behaviors'][z * w + x] not in DOOR_BEHAVIOURS:
                 looks.append(dict(tile=[x, z], covered=round(open_share.get((x, z), 0.0), 2), behaviour=m['behaviors'][z * w + x]))
     return blocked, looks
 
@@ -603,6 +606,105 @@ def door_parts(tris):
     return [(sum(a for a, _ in p) / len(p), sum(b for _, b in p) / len(p)) for p in parts]
 
 
+# ---------------------------------------------------------------- the census (design VERMILION-harbour-fix, "The census as a standing check")
+CENSUS_SUB = 8        # samples per cell side
+THING_HIGH = 0.35     # a standing thing counts as the top surface when it rises more than this above the ground
+CENSUS_CLASSES = 'ADEF'
+
+
+def _census_samples(tri, sub):
+    """(sample, y) for every sample of `sub` per cell side whose centre falls inside the triangle's footprint."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        return
+    for sx in range(math.floor((min(ax, bx, cx) + 0.5) * sub), math.ceil((max(ax, bx, cx) + 0.5) * sub) + 1):
+        for sz in range(math.floor((min(az, bz, cz) + 0.5) * sub), math.ceil((max(az, bz, cz) + 0.5) * sub) + 1):
+            px, pz = (sx + 0.5) / sub - 0.5, (sz + 0.5) / sub - 0.5
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            if l1 >= 0 and l2 >= 0 and l1 + l2 <= 1:
+                yield (sx, sz), l1 * ay + l2 * by + (1 - l1 - l2) * cy
+
+
+def census(m, mats, heights=None, sub=CENSUS_SUB):
+    """The top-down census of one outdoor map drawn from a Let's Go area, per FireRed cell (8 x 8 samples each):
+    A walkable, water is the top surface; D FireRed water drawn as land (ground, planks, pier, ship: a walk surface or a thing on top);
+    E FireRed water under two or more water surfaces; F walkable with no Let's Go surface at all (the game lays its fall-back green ground).
+    `mats` is [(scene, node path, material, triangle)]. Returns {class: [{first: [x, z], cells: n, tiles: [[x, z], ...]}]}: one group per
+    set of touching cells of a class (4-neighbours)."""
+    top = {}
+    layers = {}
+    for scene, path, material, tri in mats:
+        k = scenery_kinds.kind(material)
+        if k == 'water':
+            kind = 'water'
+        elif k in ('ground', 'paving', 'bridge', 'rock'):
+            kind = 'ground'
+        elif k in scenery_kinds.STANDING:
+            kind = 'thing'
+        else:
+            continue
+        for smp, y in _census_samples(tri, sub):
+            if kind == 'thing':
+                ground = heights.at((smp[0] + 0.5) / sub - 0.5, (smp[1] + 0.5) / sub - 0.5) if heights else 0.0
+                if y - ground <= THING_HIGH:
+                    continue
+            if kind == 'water':
+                layers.setdefault(smp, set()).add((scene, path, round(y, 1)))
+            if smp not in top or y > top[smp][0]:
+                top[smp] = (y, kind)
+    h, w = len(m['tiles']), len(m['tiles'][0])
+    cls = {c: set() for c in CENSUS_CLASSES}
+    n = sub * sub
+    for z in range(h):
+        for x in range(w):
+            ch = m['tiles'][z][x]
+            walk = ch not in 'XW'
+            water_top = ground_top = thing_top = none = two = 0
+            for sx in range(x * sub, (x + 1) * sub):
+                for sz in range(z * sub, (z + 1) * sub):
+                    t = top.get((sx, sz))
+                    if t is None:
+                        none += 1
+                    elif t[1] == 'water':
+                        water_top += 1
+                    elif t[1] == 'ground':
+                        ground_top += 1
+                    else:
+                        thing_top += 1
+                    if len(layers.get((sx, sz), ())) >= 2:
+                        two += 1
+            if walk and water_top * 2 > n:
+                cls['A'].add((x, z))
+            if ch == 'W' and (ground_top + thing_top) * 2 > n:
+                cls['D'].add((x, z))
+            if ch == 'W' and two * 2 > n:
+                cls['E'].add((x, z))
+            if walk and none * 2 > n:
+                cls['F'].add((x, z))
+    out = {}
+    for c, cells in cls.items():
+        groups, left = [], set(cells)
+        while left:
+            start = min(left, key=lambda t: (t[1], t[0]))
+            part, stack = [], [start]
+            left.discard(start)
+            while stack:
+                t = stack.pop()
+                part.append(t)
+                for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nb = (t[0] + d[0], t[1] + d[1])
+                    if nb in left:
+                        left.discard(nb)
+                        stack.append(nb)
+            part.sort(key=lambda t: (t[1], t[0]))
+            groups.append(dict(first=list(part[0]), cells=len(part), tiles=[list(t) for t in part]))
+        groups.sort(key=lambda g: (g['first'][1], g['first'][0]))
+        out[c] = groups
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--world', required=True)
@@ -626,10 +728,12 @@ def main(argv=None):
         order = [i for i in order if i in a.maps.split(',')]
     lg = [i for i in order if i in scenery]
     report = dict(letsgo_areas=lg, kit_maps=[i for i in order if i not in scenery], maps={})
-    tris_of, heights_of, boxes_of = {}, {}, {}
+    tris_of, heights_of, boxes_of, mats_of = {}, {}, {}, {}
     for i in lg:
         heights_of[i] = Heights(json.load(open(os.path.join(a.assets, scenery[i]['heights']), encoding='utf-8'))) if scenery[i].get('heights') else None
-        mats = [t for s in scenery[i]['scenes'] for t in world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True)]
+        per_scene = [world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True) for s in scenery[i]['scenes']]
+        mats = [t for scene in per_scene for t in scene]
+        mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
         tris_of[i] = [(p, t) for p, _, t in mats]
         boxes_of[i] = world_fit.building_boxes(mats)
     bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
@@ -746,7 +850,7 @@ def main(argv=None):
         buildings = [list(b) for b in boxes_of[i]] if i in lg else [
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-        report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled, buildings=buildings,
+        report['maps'][i] = dict(census=(census(m, mats_of[i], heights_of[i]) if i in lg else {}), blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled, buildings=buildings,
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.

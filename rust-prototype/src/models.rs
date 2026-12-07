@@ -105,6 +105,8 @@ pub(super) struct Character {
     ride_rate: f32,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
+    /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
+    pub(super) asleep: bool,
 }
 pub(super) struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -205,6 +207,7 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     use bevy::asset::LoadState;
     let reads = server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))));
     if reads {
+        super::title_gate::asked(&path.path().to_string_lossy());
         eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
@@ -653,6 +656,9 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
+    /// Maps the manifest lists that the install cannot draw (a scene file is not there, or a map whose ground the game draws has no height file): they
+    /// are left out of `scenes`, so the game draws FireRed's blocks there. It says which, for the line that tells the player Setup needs to run.
+    pub left_out: Vec<String>,
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
@@ -681,6 +687,14 @@ pub(super) struct Scenery {
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
+    /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
+    pub berths: HashMap<String, Berth>,
+    /// Set each frame by ss_anne_screen: the berth's ship is not drawn (her hide flag is set after she sails, or the scenery is off), so
+    /// her hull stops the camera's boom no more (presentation::clear_boom_up_to).
+    pub hull_gone: std::sync::atomic::AtomicBool,
+    /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
+    pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
@@ -785,6 +799,22 @@ impl Heights {
     }
 }
 impl Scenery {
+    /// The water's surface at a map-local position (C36: where a swimmer's water line is): the pond or sea level where the map has one,
+    /// else the pool of a room, which lies below its walkways.
+    pub fn surface(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
+        let cell = (x.round() as i32, z.round() as i32);
+        if enabled {
+            if let Some(h) = self.heights.get(map) {
+                if let Some((level, _)) = h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
+                    return level + self.level(map);
+                }
+                if let Some(w) = h.water {
+                    return w + self.level(map);
+                }
+            }
+        }
+        self.ground(enabled, map, x, z) - firered_native_prototype::swim::POOL_DEPTH
+    }
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
@@ -820,11 +850,23 @@ pub(super) struct RoomArt {
     /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
     /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
+    /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
+    pub rails: HashMap<String, DeckRail>,
+}
+/// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
+/// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
+/// 2 south, 3 west of the walkable cell (x, z).
+pub(super) struct DeckRail {
+    pub bar: Handle<Scene>,
+    pub cap: Option<Handle<Scene>>,
+    pub edges: Vec<(i32, i32, u8)>,
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// Cells one repeat of the wall picture covers up the wall (Let's Go maps a wall picture on its own span along and up); the cells along when absent.
+    pub wall_rows: f32,
     /// The wall's second picture (a cabin's wood frame), when the room import found one.
     pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
@@ -886,7 +928,27 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
+/// The ship of a map's scenery at its berth (the manifest's `berth`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Berth {
+    pub scene: usize,
+    /// The hull's middle (x) and its north side (z), in the map's cells.
+    pub at: [f32; 2],
+    pub length: f32,
+    pub depth: f32,
+    pub top: f32,
+}
+impl Berth {
+    /// The hull's box (x0, z0, x1, z1) in the map's cells.
+    pub fn footprint(&self) -> [f32; 4] {
+        [self.at[0] - self.length / 2., self.at[1], self.at[0] + self.length / 2., self.at[1] + self.depth]
+    }
+}
 impl Scenery {
+    /// S9: whether map `map`'s scenery holds the ship that sails (an install from before has the berthed ship and the small one of the leaving).
+    pub fn sails(&self, map: &str) -> bool {
+        self.berths.contains_key(map)
+    }
     /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
@@ -945,7 +1007,18 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            // A scene that stands under too little of its map is not drawn: the stand-in's blocks are (rooms::scene_covers).
+            if let Some(c) = r["scene"]["covers"].as_array().filter(|c| c.len() == 2) {
+                if !firered_native_prototype::rooms::scene_covers(c[0].as_u64().unwrap_or(0), c[1].as_u64().unwrap_or(0)) {
+                    continue;
+                }
+            }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
+                let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
+                let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
+                out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
             continue;
         }
         let mut surface = |key: &str| {
@@ -1032,7 +1105,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
+        let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, fill });
     }
     out
 }
@@ -1285,10 +1359,12 @@ const PRELOAD_RING_WAIT_SECS: f64 = 60.;
 /// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
 /// needs) failed. Nothing waits for a file that is not coming.
 pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
+    server.is_loaded_with_dependencies(h) || load_failed(server, h)
+}
+/// Whether a scene (or something it needs) failed to load: a file that is not coming.
+pub(super) fn load_failed(server: &AssetServer, h: &Handle<Scene>) -> bool {
     use bevy::asset::{LoadState, RecursiveDependencyLoadState};
-    server.is_loaded_with_dependencies(h)
-        || matches!(server.load_state(h), LoadState::Failed(_))
-        || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
+    matches!(server.load_state(h), LoadState::Failed(_)) || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
 }
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
@@ -1427,6 +1503,19 @@ fn load_scenery() -> Scenery {
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
     scenery_from(&path)
 }
+/// Whether the install cannot draw a manifest entry: a scene file is not there, or the map's ground is the game's own (drawn from the height map)
+/// and its height file is not. The one rule `scenery_from` and the start-up line about a stale install both ask.
+fn entry_left_out(entry: &serde_json::Value, root: &std::path::Path) -> bool {
+    let files_missing = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str()).any(|p| !root.join(p).is_file());
+    let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
+    files_missing || ground_missing
+}
+/// The maps the manifest in the assets folder lists that the install cannot draw (none without a manifest: FireRed alone has no Let's Go scenery).
+pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
+}
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
@@ -1437,12 +1526,25 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
     for (map, entry) in manifest.as_object().into_iter().flatten() {
+        // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
+        // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
+        // if every scene file is there, and (when the game draws its ground from the height map) the height file too; any other map is FireRed's blocks.
+        if entry_left_out(entry, &root) {
+            out.left_out.push(map.clone());
+            continue;
+        }
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
             .enumerate()
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if e["rides_ship"].as_bool() == Some(true) {
+                    out.rides_ship.entry(map.clone()).or_default().push(i);
+                }
+                if let (Some(x), Some(z), Some(length), Some(depth)) = (e["berth"]["at"][0].as_f64(), e["berth"]["at"][1].as_f64(), e["berth"]["length"].as_f64(), e["berth"]["depth"].as_f64()) {
+                    out.berths.insert(map.clone(), Berth { scene: i, at: [x as f32, z as f32], length: length as f32, depth: depth as f32, top: e["berth"]["top"].as_f64().unwrap_or(0.) as f32 });
                 }
                 p.to_owned()
             })
@@ -1557,7 +1659,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 13],
+    clips: [AnimationNodeIndex; 14],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -1565,7 +1667,10 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
-const MOTIONS: [&str; 13] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow"];
+const MOTIONS: [&str; 14] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep"];
+/// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
+/// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
+const SLEEP: usize = 13;
 /// A person's bow (Let's Go's ev9999_bow01, 25 frames), played once for each bow a script's movement makes them take
 /// (MOVEMENT_ACTION_NURSE_JOY_BOW_DOWN); a pack without one stands.
 const BOW: usize = 12;
@@ -1649,6 +1754,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let from = std::time::Instant::now();
     // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
     // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
     let args: Vec<String> = std::env::args().collect();
@@ -1709,6 +1815,7 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+    super::title_gate::span("models", from);
 }
 /// A kind the made files let carry RED on land (RD-1): its model's key, the ride-walk speed (metres a second at the size it is
 /// made), the factor the mount is drawn at, how high the rider's origin goes, and how high the mount's ride pose reaches at that size.
@@ -1866,6 +1973,13 @@ fn portrait_moment(entry: &serde_json::Value) -> f32 {
     let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
     if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
+/// Whether a battle's person is drawn. RED (side 0) stands in the foreground behind the player's Pokemon for the opening's throw only; once the buttons come up
+/// his back and shoes fill the lower left and show under the move menu (owner photos battle-shoes-in-view), so he is put away for the rest of the battle.
+/// The foe's people stay. A battle not directed (no opening to play) keeps him as it always did.
+fn person_shown(side: usize, directed: bool, in_opening: bool) -> bool {
+    !(side == 0 && directed && !in_opening)
+}
+
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
 }
@@ -1913,7 +2027,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 13], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 14], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -1965,6 +2079,7 @@ fn attach_clips(
                 named("BattlePose").unwrap_or_else(|| base[0].clone()),
                 named("Talk").unwrap_or_else(|| base[0].clone()),
                 named("Bow").unwrap_or_else(|| base[0].clone()),
+                named("Sleep").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
@@ -2067,13 +2182,13 @@ pub(super) fn update(
                 let yaw = if s.free_active && !s.game.script_locked { s.free.yaw }
                     else { (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32) };
                 // Lifted off the ground while the ESCAPE ROPE's effect has him up (escape_scene.rs); the camera stays where he was.
-                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0);
+                transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0 + field.warp_rise());
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -2107,7 +2222,7 @@ pub(super) fn update(
                 // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
                 // longer decides whether people move).
                 if id != 0 && !field.actors.map.is_empty() {
-                    if let Some((at, facing)) = field.actors.displayed(id) {
+                    if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
                         // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
                         let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
@@ -2118,6 +2233,13 @@ pub(super) fn update(
                             _ => (at, facing),
                         };
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
+                        if thing.is_none() {
+                            let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
+                            if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
+                                transform.translation.y = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]) - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                            }
+                        }
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
@@ -2144,6 +2266,10 @@ pub(super) fn update(
                 // A battle on the world draws the foe's person as its own (the stage's person stands where the strip puts it): the one
                 // the field draws is not drawn twice.
                 shown &= !(battle.active && battle_stage::world_battle() && battle.trainer_graphics.is_some() && field.selected_person() == id);
+                // The person who walked up to the player is the foe of the battle: his field model is not drawn beside the stage's, whichever
+                // object the script was about (C9: his shoes showed at the camera). Another person of his kind standing close to the player
+                // is the one: a person of the foe's own model within three cells of the player (`foe_is_here`).
+                shown &= !(battle.active && battle_stage::world_battle() && foe_is_here(foe_trainer, &root.key, transform.translation, s.displayed));
                 // A tree being cut (MOVEMENT_ACTION_CUT_TREE): it splits and falls over the animation's frames, then blinks away.
                 if let Some(f) = field.actors.cut_frames(id) {
                     let split = (f as f32 / firered_native_prototype::actors::CUT_TREE_ANIMATION as f32).min(1.);
@@ -2174,8 +2300,9 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y((r.facing.0 as f32).atan2(r.facing.1 as f32));
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
-                transform.scale = Vec3::splat(r.scale().max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
-                p.pokemon_models && !battle.active
+                let shown = roamers.shown(id);
+                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
+                p.pokemon_models && shown >= 0.02
             }
             Role::Follower => {
                 // Where the trail of the player's way has it, turned the way it walks; a kind that hops (no walking clip) lifts at the
@@ -2197,6 +2324,7 @@ pub(super) fn update(
                 transform.translation = Vec3::new(d.at[0], 0.025 + hop + d.lift + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
                 let goal = Quat::from_rotation_y(d.face[0].atan2(d.face[1]));
                 transform.rotation = if root.previous.is_none() { goal } else { transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp()) };
+
                 transform.scale = Vec3::splat(catalog.0.get(&root.key).map_or(1., |m| m.scale) * d.pop);
                 // D-589: the follower is the one doing the move: the same model steps up beside him, works on the cell and goes back to
                 // following, no second model (the scene's own is not spawned for it).
@@ -2239,6 +2367,7 @@ pub(super) fn update(
                     continue;
                 }
                 previews[i] = true;
+                root.asleep = firered_native_prototype::sleep_look::asleep(director.player.box_of(i).filter(|_| directed).map_or(battle.battle.mons[i].status, |b| b.status));
                 match &ask {
                     Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
@@ -2266,6 +2395,10 @@ pub(super) fn update(
                 }
                 if directed && director.player.gone[i] && !root.acting {
                     root.action = None;
+                }
+                // The follower walking in to its place at a battle's start: its walking clip plays (no ball).
+                if directed && director.player.walking[i] && !root.acting {
+                    root.action = Some((1, now + 0.2));
                 }
                 // A new Pokemon on this side stands up again.
                 if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
@@ -2344,7 +2477,7 @@ pub(super) fn update(
                         root.action = Some((LOSE_START, f32::MAX));
                     }
                 }
-                true
+                person_shown(side, directed, director.player.in_opening())
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
@@ -2508,6 +2641,8 @@ pub(super) fn update(
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
+        let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
+        let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
         if want != playback.current {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
@@ -2517,7 +2652,7 @@ pub(super) fn update(
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -2526,7 +2661,8 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[want]);
         }
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
-        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
+            else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
@@ -2803,11 +2939,19 @@ pub(super) fn follower_ball(
 
 impl Character {
     fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
         if self.ready { Load::Ready } else if self.failed { Load::Failed } else { Load::Pending }
+    }
+    /// Its load is over, one way or the other (the title waits for every one, title_gate.rs).
+    pub(super) fn load_over(&self) -> bool {
+        self.ready || self.failed
+    }
+    /// A person or Pokemon of the view: not the warm-up's draw off screen nor the look report's.
+    pub(super) fn counts_for_title(&self) -> bool {
+        !matches!(self.role, Role::Warm | Role::Sheet | Role::SheetField)
     }
     /// A person whose model is still loading: the arrival fade waits for it (fade.rs).
     pub(super) fn person_pending(&self) -> bool {
@@ -2969,9 +3113,226 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
+/// The sleeping battler's resting motion: its own sleep motion where the pack has one, else 0 (its idle, played slowly). `has` says
+/// whether a motion's place holds a clip of its own (not the idle standing in).
+fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
+    if has(SLEEP) { SLEEP } else { 0 }
+}
+
+/// An eye part of a Pokemon with a closed step (the importer's `eye_closed` in its material's extras, tools/letsgo/eye_steps.py): the
+/// part's own mesh while the eyes are open, and a copy with its picture's cells moved to the closed one while it sleeps.
+#[derive(Component)]
+pub(super) struct EyeStep {
+    by: Vec2,
+    open: Handle<Mesh>,
+    shut: Option<Handle<Mesh>>,
+}
+/// A mesh part looked at once for an `eye_closed`.
+#[derive(Component)]
+pub(super) struct EyeScanned;
+impl EyeStep {
+    fn new(by: Vec2, open: Handle<Mesh>) -> Self {
+        EyeStep { by, open, shut: None }
+    }
+}
+
+/// `eye_closed` of a material's extras text (`{"lg":{... "eye_closed":[du,dv] ...}}`).
+fn eye_closed_of(extras: &str) -> Option<Vec2> {
+    let v: serde_json::Value = serde_json::from_str(extras).ok()?;
+    let a = v["lg"]["eye_closed"].as_array()?;
+    Some(Vec2::new(a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32))
+}
+
+/// The mesh with every picture coordinate moved by `by`.
+fn shifted(mesh: &Mesh, by: Vec2) -> Option<Mesh> {
+    use bevy::mesh::VertexAttributeValues;
+    let mut m = mesh.clone();
+    let Some(VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) else { return None };
+    for p in uv.iter_mut() {
+        p[0] += by.x;
+        p[1] += by.y;
+    }
+    Some(m)
+}
+
+/// Opens or closes one eye part: the shut copy of its mesh is made the first time, and the open mesh comes back on waking.
+fn set_eyes(step: &mut EyeStep, mesh: &mut Mesh3d, meshes: &mut Assets<Mesh>, shut: bool) {
+    if shut {
+        if step.shut.is_none() {
+            step.shut = meshes.get(&step.open).and_then(|m| shifted(m, step.by)).map(|m| meshes.add(m));
+        }
+        if let Some(h) = &step.shut {
+            if mesh.0 != *h {
+                mesh.0 = h.clone();
+            }
+        }
+    } else if mesh.0 != step.open {
+        mesh.0 = step.open.clone();
+    }
+}
+
+/// Finds the eye parts of every model once (a part whose material extras name an `eye_closed`).
+pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfMaterialExtras, &Mesh3d), (Without<EyeStep>, Without<EyeScanned>)>) {
+    for (e, extras, mesh) in &parts {
+        match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
+            Some(by) => {
+                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+            }
+            None => {
+                c.entity(e).insert(EyeScanned);
+            }
+        }
+    }
+}
+
+/// A sleeping battler's eyes are shut and open again the moment it wakes.
+pub(super) fn sleep_eyes(roots: Query<(Entity, &Character)>, children: Query<&Children>, mut eyes: Query<(&mut EyeStep, &mut Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+    for (e, root) in &roots {
+        if !matches!(root.role, Role::Battle(_)) || !root.ready {
+            continue;
+        }
+        for d in children.iter_descendants(e) {
+            if let Ok((mut step, mut mesh)) = eyes.get_mut(d) {
+                set_eyes(&mut step, &mut mesh, &mut meshes, root.asleep);
+            }
+        }
+    }
+}
+
+/// One of the Zs rising over a sleeping battler.
+#[derive(Component)]
+pub(super) struct SleepZ {
+    owner: Entity,
+    n: usize,
+}
+
+/// Let's Go's Z (the picture of its sleep status effect) rising softly over a sleeping battler, a few at once, each fading in and out;
+/// gone the moment it wakes or leaves the stage.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sleep_zzz(
+    mut c: Commands,
+    time: Res<Time>,
+    server: Res<AssetServer>,
+    catalog: Res<Catalog>,
+    roots: Query<(Entity, &Character, &Transform, &Visibility)>,
+    mut zs: Query<(Entity, &SleepZ, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), Without<Character>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<Image>)>>,
+    mut there: Local<Option<bool>>,
+) {
+    use firered_native_prototype::sleep_look as z;
+    if !*there.get_or_insert_with(|| asset_root().join("models/sleep_z.png").is_file()) {
+        return;
+    }
+    let t = time.elapsed_secs();
+    // Who sleeps on the stage now: where its feet are, and how tall it stands.
+    let sleepers: Vec<(Entity, usize, Vec3, f32, bool)> = roots
+        .iter()
+        .filter_map(|(e, r, tf, v)| match r.role {
+            Role::Battle(i) if r.asleep && r.ready => Some((e, i, tf.translation, catalog.0.get(&r.key).map_or(1., |m| m.height) * tf.scale.y.max(0.01), *v != Visibility::Hidden)),
+            _ => None,
+        })
+        .collect();
+    for (e, zn, mut tf, mut vis, material) in &mut zs {
+        let Some(&(_, _, feet, height, shown)) = sleepers.iter().find(|s| s.0 == zn.owner) else {
+            c.entity(e).despawn();
+            continue;
+        };
+        let (rise, alpha, size) = z::z_at(t, zn.n);
+        tf.translation = feet + Vec3::new((0.15 + 0.2 * rise) * height, height * (0.5 + 0.7 * rise), 0.) + Vec3::X * (0.07 * height * (rise * 7. + zn.n as f32 * 2.).sin());
+        tf.scale = Vec3::new(size * height, size * height, 1.);
+        let visible = if shown && alpha > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != visible {
+            *vis = visible;
+        }
+        if let Some(m) = materials.get_mut(&material.0) {
+            m.base_color = Color::srgba(0.86, 0.93, 1.0, alpha * 0.9);
+        }
+    }
+    let (mesh, image) = shared.get_or_insert_with(|| (meshes.add(Rectangle::new(1., 1.)), server.load("models/sleep_z.png"))).clone();
+    for &(owner, i, feet, height, _) in &sleepers {
+        if zs.iter().any(|(_, zn, ..)| zn.owner == owner) {
+            continue;
+        }
+        for n in 0..z::ZS {
+            let material = materials.add(StandardMaterial { base_color: Color::srgba(0.86, 0.93, 1.0, 0.), base_color_texture: Some(image.clone()), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
+            c.spawn((
+                SleepZ { owner, n },
+                super::billboard::Billboard,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::from_translation(feet + Vec3::Y * height).with_scale(Vec3::splat(0.1)),
+                Visibility::Hidden,
+                RenderLayers::from_layers(&[0, i + 1]),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn red_is_put_away_once_the_buttons_are_up_and_the_foes_people_stay() {
+        assert!(super::person_shown(0, true, true), "RED throws in the opening");
+        assert!(!super::person_shown(0, true, false), "his shoes must not show under the move menu");
+        assert!(super::person_shown(0, false, false), "an undirected battle keeps him");
+        assert!(super::person_shown(1, true, false) && super::person_shown(2, true, false), "the foe's people stay");
+    }
     use super::bow_clip_frame;
+
+    /// A sleeping battler's eye state is closed, and it is open again the moment it wakes: through the system that runs in the game,
+    /// on a model whose eye part carries the importer's closed step. Closed, the eye's picture coordinates sit the step along (the
+    /// eye01 clip's cell of the lowered lid); open, the part's own mesh is back, untouched.
+    #[test]
+    fn a_sleeping_battlers_eyes_close_and_open_again_on_waking() {
+        use super::{sleep_eyes, Character, EyeStep, Role};
+        use bevy::prelude::*;
+        use bevy::mesh::VertexAttributeValues;
+        let uv_of = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uv)) => uv.clone(),
+            _ => panic!("no uv"),
+        };
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(Update, sleep_eyes);
+        let eye = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[1.0f32, 0.9], [1.25, 0.9], [1.0, 1.0]]);
+        let open = app.world_mut().resource_mut::<Assets<Mesh>>().add(eye);
+        let mut character = Character::new("pikachu", Role::Battle(0));
+        character.ready = true;
+        let part = app.world_mut().spawn((EyeStep::new(Vec2::new(0., -0.5), open.clone()), Mesh3d(open.clone()))).id();
+        let root = app.world_mut().spawn(character).id();
+        app.world_mut().entity_mut(root).add_child(part);
+        let shown = |app: &mut App| app.world().get::<Mesh3d>(part).unwrap().0.clone();
+        let uv = |app: &App, h: &Handle<Mesh>| uv_of(app.world().resource::<Assets<Mesh>>().get(h).unwrap());
+        // Awake: its own mesh.
+        app.update();
+        assert_eq!(shown(&mut app), open);
+        // Asleep: a copy whose cells moved down the sheet by the step; the original's coordinates stay as they were.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
+        app.update();
+        let shut = shown(&mut app);
+        assert_ne!(shut, open, "the eyes are shut while it sleeps");
+        let moved = uv(&app, &shut);
+        for (got, want) in moved.iter().zip([[1.0f32, 0.4], [1.25, 0.4], [1.0, 0.5]]) {
+            assert!((got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5, "{moved:?}");
+        }
+        assert_eq!(uv(&app, &open), vec![[1.0, 0.9], [1.25, 0.9], [1.0, 1.0]]);
+        // It wakes: the open mesh at once.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
+        app.update();
+        assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // And sleeps again: the same shut copy.
+        app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
+        app.update();
+        assert_eq!(shown(&mut app), shut);
+        // The importer's extras text names the step; a motion of its own beats a slowed idle.
+        assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3,"eye_closed":[0.0,-0.5]}}"#), Some(Vec2::new(0., -0.5)));
+        assert_eq!(super::eye_closed_of(r#"{"lg":{"kind":3}}"#), None);
+        assert_eq!(super::sleep_motion(|m| m == super::SLEEP), super::SLEEP);
+        assert_eq!(super::sleep_motion(|_| false), 0);
+    }
 
     /// Maps batch 2: a room the plan completes is built whatever the import lacks. With no piece at all in the manifest the room still has a
     /// look (floor and walls, the rest drawn as blocks) and `missing` names every kind of its plan, so the log says what was left out.
@@ -2980,12 +3341,12 @@ mod tests {
         use super::{RoomArt, RoomLook};
         use bevy::prelude::*;
         use std::collections::HashMap;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).expect("data/world.json");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
         let map = world.maps.iter().find(|m| firered_native_prototype::rooms::built(m) && !firered_native_prototype::rooms::plan(m).pieces.is_empty()).expect("a built room with pieces");
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -3225,6 +3586,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The flat world's cause (playtest-bugs-0.18.0 flat-world-fresh-install, stale-assets-flat-world): a map the manifest lists whose scene file is not in the
+    /// install, or whose own ground has no height file, is not "a map with Let's Go scenery": it is left out (and named), so FireRed's blocks are drawn
+    /// there. A map whose files are all there keeps its scenery. The same loader the game reads at start.
+    #[test]
+    fn a_map_whose_files_are_not_installed_is_left_to_the_blocks_not_to_an_empty_sky() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/good_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/own_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/half_0.glb"), b"glb").unwrap();
+        let manifest = serde_json::json!({
+            "good": {"scenes": [{"path": "letsgo/good_0.glb"}]},
+            "gone": {"scenes": [{"path": "letsgo/gone_0.glb"}]},
+            "half": {"scenes": [{"path": "letsgo/half_0.glb"}, {"path": "letsgo/half_1.glb"}]},
+            "own": {"scenes": [{"path": "letsgo/own_0.glb"}], "ground": "firered", "heights": "letsgo/own_height.json"}
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert!(sc.scenes.contains_key("good"), "a map with its files keeps its scenery");
+        for m in ["gone", "half", "own"] {
+            assert!(!sc.scenes.contains_key(m) && !sc.own_ground.contains(m), "{m} is drawn as FireRed's blocks");
+        }
+        let mut left = sc.left_out.clone();
+        left.sort();
+        assert_eq!(left, ["gone", "half", "own"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
     /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
     #[test]
@@ -3258,10 +3648,22 @@ mod tests {
             "ssanne_exterior": {"scenes": [{"path": "letsgo/p.glb"}, {"path": "letsgo/ship.glb", "gone_with": gone}]},
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]}
         });
+        for f in ["p", "ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.berths_ship("ssanne_exterior") && !sc.berths_ship("town"));
         assert!(!super::Scenery::default().berths_ship("ssanne_exterior"), "no manifest: the model draws the berthed ship");
+        // S9: a manifest that names her berth says she is the one that sails; her hull is a box on the berth (the camera's solid, S11).
+        assert!(!sc.sails("ssanne_exterior"), "an install from before has no berth: the pair of ships stays");
+        let manifest = serde_json::json!({"ssanne_exterior": {"scenes": [{"path": "letsgo/ship.glb", "gone_with": gone, "berth": {"at": [30.0, 14.5], "length": 26.3, "depth": 8.5, "top": 10.0}}]}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let b = sc.berths["ssanne_exterior"];
+        assert!(sc.sails("ssanne_exterior") && b.scene == 0);
+        let f = b.footprint();
+        assert!((f[0] - 16.85).abs() < 0.01 && (f[2] - 43.15).abs() < 0.01 && f[1] == 14.5 && (f[3] - 23.0).abs() < 0.01, "{f:?}: x 16.8 to 43.2, z 14.5 to 23.0 (the design's berth)");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3278,6 +3680,9 @@ mod tests {
             "town": {"scenes": [{"path": "letsgo/t_0.glb"}]},
             "empty": {"scenes": [], "sea_edges": []}
         });
+        for f in ["h_0", "h_ship", "t_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         assert_eq!(sc.sea_edges.get("harbour"), Some(&vec!["down".to_string(), "left".to_string()]));
@@ -3297,7 +3702,7 @@ mod tests {
     /// a room and a cave with scenes, and every map with none, keep their flag.
     #[test]
     fn the_dock_with_a_scene_is_outdoors_in_the_world_and_nothing_else_changes() {
-        let mut world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let before: Vec<(String, bool)> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         assert!(world.map("ssanne_exterior").indoor, "FireRed marks the dock indoor");
         let mut sc = super::Scenery::default();
@@ -3327,6 +3732,9 @@ mod tests {
             "cave": {"scenes": [{"path": "letsgo/c_0.glb"}], "cave": true},
             "empty": {"scenes": []}
         });
+        for f in ["d_pier", "c_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = super::scenery_from(&dir.join("letsgo/scenery.json"));
         assert!(sc.draws_outdoors("dock") && !sc.draws_outdoors("cave") && !sc.draws_outdoors("empty") && !sc.draws_outdoors("none"));
@@ -3473,7 +3881,7 @@ mod tests {
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
     #[test]
     fn a_map_without_terrain_stands_level_with_its_neighbour() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let r1 = world.map("route1");
         let (w, h) = (r1.width(), r1.height());
         let res = 4usize;
@@ -3518,7 +3926,7 @@ mod tests {
     #[test]
     fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
         use super::Scenery;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut scenery = Scenery::default();
         let shape_of = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
             let h = world.map(id).height() as f32;
@@ -3636,6 +4044,67 @@ mod tests {
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
     }
+
+    /// C32 (map-seam-lines): across every border of two connected outdoor maps, the ground meets without a step over 0.02 and the grass wears one
+    /// tint. Read from the import's own files: `FR3D_ASSETS` names the folder that holds letsgo/scenery.json (the checks of GitHub have none, so
+    /// it passes there). The list of failing places is printed whole; the list of borders known and left is empty (seam-height-steps).
+    #[test]
+    fn every_outdoor_border_meets_without_a_step_or_a_change_of_shade() {
+        use super::scenery_from;
+        let Some(dir) = std::env::var_os("FR3D_ASSETS").map(std::path::PathBuf::from) else { return };
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        // The levels and ramps the game fits once the world is there (`fill_bases`): what the player stands on.
+        let fit = {
+            let (caves, heights) = (&sc.caves, &sc.heights);
+            fit_levels(&world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
+        };
+        sc.bases = fit.levels;
+        for (id, slope) in &fit.slopes {
+            if let Some(h) = sc.heights.get_mut(id) {
+                h.tilt(*slope);
+            }
+        }
+        let mut bad: Vec<String> = Vec::new();
+        let mut looked = 0;
+        for a in world.maps.iter().filter(|m| !m.indoor) {
+            let ta = super::super::presentation::ground_tint(&world, &sc, &a.id);
+            for c in &a.connections {
+                let b = world.map(&c.map);
+                if b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let tb = super::super::presentation::ground_tint(&world, &sc, &b.id);
+                // The shared edge: the line along it in a's own frame, and where b's frame begins.
+                let (w, h, wb, hb, o) = (a.width() as f32, a.height() as f32, b.width() as f32, b.height() as f32, c.offset as f32);
+                // (position along the edge in a, a's point, b's point), every eighth of a tile.
+                let samples: Vec<(f32, [f32; 2], [f32; 2])> = match c.direction.as_str() {
+                    "right" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [w - 0.5, z], [-0.5, z - o])).collect(),
+                    "left" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [-0.5, z], [wb - 0.5, z - o])).collect(),
+                    "down" => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, h - 0.5], [x - o, -0.5])).collect(),
+                    _ => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, -0.5], [x - o, hb - 0.5])).collect(),
+                };
+                looked += 1;
+                let (mut worst_step, mut at, mut worst_tint) = (0f32, 0f32, 0f32);
+                for (along, pa, pb) in &samples {
+                    let step = (sc.ground(true, &a.id, pa[0], pa[1]) - sc.ground(true, &b.id, pb[0], pb[1])).abs();
+                    if step > worst_step {
+                        (worst_step, at) = (step, *along);
+                    }
+                    let (ca, cb) = (ta(pa[0], pa[1]), tb(pb[0], pb[1]));
+                    worst_tint = worst_tint.max((0..3).map(|i| (ca[i] - cb[i]).abs()).fold(0., f32::max));
+                }
+                // Under 0.05 is the half-tile corner sample (rounding), not a seam. No border is known and left: a step over it is a bug.
+                let name = format!("{} {} {}", a.id, c.direction, b.id);
+                if worst_step > 0.05 || worst_tint > 0.05 {
+                    bad.push(format!("{} {} {}: step {worst_step:.3} at {at} along the edge, tint differs by {worst_tint:.3}", a.id, c.direction, b.id));
+                }
+            }
+        }
+        eprintln!("seam census: {looked} borders looked at, {} over the limit", bad.len());
+        assert!(looked > 0, "no border was looked at");
+        assert!(bad.is_empty(), "{} of {looked} borders: {bad:#?}", bad.len());
+    }
 }
 
 #[cfg(test)]
@@ -3708,3 +4177,66 @@ mod mount_draw_tests {
         assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
     }
 }
+
+/// A person of the foe's own model standing within three cells of the player in a battle on the world is the foe who walked up to him.
+fn foe_is_here(foe: Option<&str>, key: &str, at: Vec3, player: Vec3) -> bool {
+    foe == Some(key) && Vec2::new(at.x - player.x, at.z - player.z).length() <= 3.
+}
+
+#[cfg(test)]
+mod foe_hiding_tests {
+    use super::*;
+
+    /// C9, a census: of the people standing round the player in a battle on the world, exactly the foe's own model within three cells is
+    /// not drawn (his shoes at the camera); a person of another model, or of his model far away, stays.
+    #[test]
+    fn the_foe_who_walked_up_is_not_drawn_beside_the_stage_person() {
+        let player = Vec3::new(10., 0., 6.);
+        let crowd = [
+            ("tr0083_00_bugcatcher", Vec3::new(10., 0., 7.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(12., 0., 8.), true),
+            ("tr0083_00_bugcatcher", Vec3::new(21., 0., -14.), false),
+            ("tr0071_00_clerkm", Vec3::new(10., 0., 7.), false),
+        ];
+        for (key, at, hidden) in crowd {
+            assert_eq!(foe_is_here(Some("tr0083_00_bugcatcher"), key, at, player), hidden, "{key} at {at:?}");
+            assert!(!foe_is_here(None, key, at, player), "no foe, nobody is hidden");
+        }
+    }
+
+    /// C9, through the world: the root of the foe who walked up is set hidden the way `update` sets it (`foe_is_here`), and every mesh under it, the
+    /// shoes, a prop in his hand and a part under that, is not drawn: a mesh is drawn only while no ancestor is hidden, and none of them sets itself
+    /// visible (a child that did would show his shoes at the camera beside the stage's person).
+    #[test]
+    fn hiding_the_foe_hides_every_mesh_of_his_tree_shoes_and_props_included() {
+        let mut world = bevy::ecs::world::World::new();
+        let player = Vec3::new(10., 0., 6.);
+        let foe = "tr0083_00_bugcatcher";
+        let person = |world: &mut bevy::ecs::world::World, key: &str, at: Vec3| {
+            let hidden = foe_is_here(Some(foe), key, at, player);
+            let root = world.spawn((Character::new(key, Role::Npc(1)), if hidden { Visibility::Hidden } else { Visibility::Inherited })).id();
+            let body = world.spawn((Name::new("body"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(root))).id();
+            let shoes = world.spawn((Name::new("shoes"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(body))).id();
+            let prop = world.spawn((Name::new("ball in hand"), Visibility::Inherited, ChildOf(body))).id();
+            let part = world.spawn((Name::new("ball part"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(prop))).id();
+            (hidden, [body, shoes, part])
+        };
+        let drawn = |world: &bevy::ecs::world::World, mut e: Entity| loop {
+            if *world.entity(e).get::<Visibility>().unwrap() == Visibility::Hidden {
+                return false;
+            }
+            match world.entity(e).get::<ChildOf>() {
+                Some(p) => e = p.parent(),
+                None => return true,
+            }
+        };
+        for (key, at) in [(foe, Vec3::new(10., 0., 7.)), (foe, Vec3::new(21., 0., -14.)), ("tr0071_00_clerkm", Vec3::new(10., 0., 7.))] {
+            let (hidden, meshes) = person(&mut world, key, at);
+            for m in meshes {
+                assert_eq!(drawn(&world, m), !hidden, "{key} at {at:?}: {:?}", world.entity(m).get::<Name>());
+                assert_ne!(*world.entity(m).get::<Visibility>().unwrap(), Visibility::Visible, "a mesh that sets itself visible would show through a hidden root");
+            }
+        }
+    }
+}
+

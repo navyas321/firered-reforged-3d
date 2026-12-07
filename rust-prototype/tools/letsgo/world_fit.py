@@ -27,7 +27,7 @@ SUB = 4
 WALK_THROUGH = ('_grass', 'grass_s', 'flower')
 # WR-4 is about what stands in the way: a part wholly above this (tiles over the ground: higher than RED and every
 # door's top) hangs overhead, as a lab's emblem over its door, and does not make the cell under it look blocked.
-OVERHEAD = 2.0
+# OVERHEAD is CLEARANCE (below, after HEAD): the one height the placement check and the gap report both use (D-617).
 
 
 def walk_through(path):
@@ -377,6 +377,11 @@ def tri_samples(tri):
 # ground there (and more than HIGH above it: not the ground itself). A crown overhanging a path above head height
 # stands on nothing.
 HEAD = 1.5
+# D-617: the ONE clearance: the player's height (HEAD) plus a margin. A part wholly above it over a walkable cell is eaves and both the placement
+# check and the gap report allow it; a part below it blocks, so the stand-in is shrunk or shifted (refused only if neither works).
+CLEARANCE_MARGIN = 0.5
+CLEARANCE = HEAD + CLEARANCE_MARGIN
+OVERHEAD = CLEARANCE
 _lattice = {}
 
 

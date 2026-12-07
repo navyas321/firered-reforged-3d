@@ -769,7 +769,7 @@ mod tests {
     fn summary_steps_through_the_box_and_release_asks_first() {
         use super::super::team_screen::{Press, Team};
         use firered_native_prototype::{core::OtId, Game};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "viridian_center");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let data = Data::source();

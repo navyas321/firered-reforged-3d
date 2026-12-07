@@ -699,7 +699,7 @@
    "how": "chain from vermilion, settled",
    "band": [
     0,
-    70,
+    72,
     0,
     20
    ],
@@ -1611,6 +1611,161 @@
     -3.75
    ],
    "sharpness": 0.164
+  },
+  {
+   "map": "saffron",
+   "area": "area07",
+   "model": "town011_00",
+   "root": [
+    -0.75,
+    -14.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    66,
+    0,
+    55
+   ],
+   "cave": false,
+   "score": 0.354,
+   "registration": [
+    -0.75,
+    -14.75
+   ],
+   "sharpness": 0.016
+  },
+  {
+   "map": "saffron_connection",
+   "area": "area07",
+   "model": "town011_00",
+   "root": [
+    -5.25,
+    -19.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.177,
+   "registration": [
+    -5.25,
+    -19.75
+   ],
+   "sharpness": 0.016
+  },
+  {
+   "map": "route19",
+   "area": "area02",
+   "model": "road019_00",
+   "root": [
+    -151.75,
+    -82.25
+   ],
+   "how": "chain from fuchsia, settled",
+   "band": [
+    0,
+    24,
+    0,
+    60
+   ],
+   "cave": false,
+   "score": 0.895,
+   "registration": [
+    -151.75,
+    -82.25
+   ],
+   "sharpness": 0.106,
+   "chain_start": [
+    -152.0,
+    -80.5
+   ]
+  },
+  {
+   "map": "route20",
+   "area": "area02",
+   "model": "road020_00",
+   "root": [
+    -31.25,
+    -123.5
+   ],
+   "how": "chain from route19, settled",
+   "band": [
+    20,
+    120,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.385,
+   "registration": [
+    -31.25,
+    -123.5
+   ],
+   "sharpness": 0.051,
+   "chain_start": [
+    -31.75,
+    -122.25
+   ],
+   "strip_scores": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.722,
+    0.495,
+    0.081,
+    0.005,
+    0.01,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route20",
+   "area": "area02",
+   "model": "road020_2_00",
+   "root": [
+    -31.25,
+    -123.5
+   ],
+   "how": "chain from route19, shared with road020_00",
+   "band": [
+    0,
+    90,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.29,
+   "registration": [
+    -33.0,
+    -122.0
+   ],
+   "sharpness": 0.027,
+   "chain_start": [
+    -31.75,
+    -122.25
+   ],
+   "strip_scores": [
+    0.095,
+    0.032,
+    0.0,
+    0.005,
+    0.012,
+    0.054,
+    0.111,
+    0.645,
+    0.045,
+    0.0,
+    0.0,
+    0.0
+   ]
   }
  ],
  "pending": [],

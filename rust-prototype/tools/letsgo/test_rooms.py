@@ -3,6 +3,7 @@ No game files needed. usage: python tools/letsgo/test_rooms.py"""
 import json
 import math
 import os
+import struct
 import sys
 import unittest
 
@@ -105,6 +106,57 @@ class KindTable(unittest.TestCase):
         g.save(path)
         self.assertEqual(R.glb_box(path), ([1.0, 2.0, 3.0], [4.0, 6.0, 9.0]))
 
+    def test_the_decks_loose_furniture_is_left_out_of_the_scene(self):
+        """S8.3: the scene's table, ship chairs, cafe juice, dish and glass nodes draw no mesh once left out, the deck itself and its handrail stay, and the
+        box read back (glb_box) no longer holds the left-out parts."""
+        import tempfile
+        import gf2glb
+        import import_letsgo_rooms as R
+        g = gf2glb.GLB()
+        shapes = {"deck": [(0.0, 0.0, 0.0), (1000.0, 0.0, 500.0), (500.0, 0.0, 250.0)], "handrail": [(0.0, 0.0, 0.0), (1000.0, 90.0, 0.0), (500.0, 40.0, 0.0)],
+                  "table_01": [(2000.0, 0.0, 0.0), (2100.0, 80.0, 100.0), (2050.0, 40.0, 50.0)], "shipchair_a": [(3000.0, 0.0, 0.0), (3050.0, 60.0, 50.0), (3025.0, 30.0, 25.0)]}
+        for k, (name, pos) in enumerate(shapes.items()):
+            g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)))]))
+            g.j["nodes"].append(dict(name=name, mesh=k))
+        g.j["scenes"][0]["nodes"] = [0, 1, 2, 3]
+        for key in ("textures", "images"):
+            if not g.j[key]:
+                del g.j[key]
+        path = os.path.join(tempfile.mkdtemp(), "deck.glb")
+        g.save(path)
+        self.assertEqual(R.glb_box(path)[1][0], 3050.0)
+        self.assertEqual(sorted(R.leave_out_nodes(path)), ["shipchair_a", "table_01"])
+        data = open(path, "rb").read()
+        j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+        self.assertEqual([n["name"] for n in j["nodes"] if "mesh" in n], ["deck", "handrail"])
+        self.assertEqual(struct.unpack_from("<I", data, 8)[0], len(data), "the header's length is the file's")
+        self.assertEqual(R.glb_box(path)[1][0], 1000.0, "the left-out parts are not in the box")
+        self.assertEqual(R.leave_out_nodes(path), [], "a second pass finds nothing")
+
+    def test_the_ships_door_and_porthole_are_made_by_rule(self):
+        """S1: a cabin door is about a cell wide and two high with its feet on the floor, a porthole is a small round window (under
+        0.7 of a cell across) hung at eye height; both are glbs the importer reads back (glb_box) at the size it says; and the kind
+        table names them as made kinds of the wall class, with the ship's door cells off the stairs."""
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        folder = tempfile.mkdtemp()
+        for make, kind in ((R.door_piece, "cabin door"), (R.porthole_piece, "porthole")):
+            path = os.path.join(folder, kind.replace(" ", "_") + ".glb")
+            size, ys = make(path, 1.0, 1.0)
+            lo, hi = R.glb_box(path)
+            self.assertAlmostEqual(hi[0] - lo[0], size[0], places=2)
+            self.assertAlmostEqual(hi[1] - lo[1], size[1], places=2)
+            self.assertAlmostEqual(lo[1], ys[0], places=2)
+            info = load("room-kinds.json")["kinds"][kind]
+            self.assertEqual(info["class"], "wall")
+            self.assertEqual(info["made"], "door" if kind == "cabin door" else "porthole")
+            if kind == "cabin door":
+                self.assertTrue(0.8 < size[0] < 1.1 and 1.8 < size[1] < 2.2 and ys[0] == 0.0, size)
+            else:
+                self.assertTrue(size[0] < 0.7 and size[1] < 0.7 and 1.2 < ys[0], (size, ys))
+        rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/ss_anne" for i in r["ids"]}
+        self.assertEqual((rows["395"], rows["2ad"], rows["3bf"]), ("floor", "cabin door", "cabin door"))
+
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
         share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
@@ -142,6 +194,43 @@ class KindTable(unittest.TestCase):
             self.assertIsNone(R.wall_trim(Fake(40.0), tex), "under a fifth of the area: no trim key, the rooms' files do not change")
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
+    def test_a_wall_picture_takes_the_span_lets_go_maps_it_on_along_and_up_apart(self):
+        """0.18.0 (the Vermilion Center's striped wall): a wall picture mapped once over a 6-cell wall and 2.5 cells up is
+        6 cells to a repeat along and 2.5 up, not one rate for both (the plumb edges' rate read as the along rate showed
+        the picture once to the cell: stripes)."""
+        import tempfile
+        import import_letsgo_rooms as R
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}]}
+
+            def triangles(self, roots):
+                w, h = 600.0, 250.0
+                v = [(0.0, 0.0, 0.0), (w, 0.0, 0.0), (w, h, 0.0), (0.0, h, 0.0)]
+                uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                for f in ((0, 1, 2), (0, 2, 3)):
+                    yield 0, f, {0: v, 3: uv}, None
+        tex = tempfile.mkdtemp()
+        open(os.path.join(tex, "paint.png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 600.0), (0.0, 600.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            t, cells, _ = R.wall_texture(Fake(), tex)
+            self.assertEqual(t, "paint")
+            self.assertAlmostEqual(cells, 6.0, places=2)
+            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5, places=2)
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
+    def test_no_centre_or_mart_wall_repeats_its_picture_to_the_cell(self):
+        """Census over the last room import: every Pokemon Center and Mart wall covers more than two cells to a repeat along
+        (Let's Go's own span is 4 to 6), so none shows as a stripe a cell wide."""
+        bad = [(n, r["wall"].get("cells")) for n, r in last_import().items()
+               if ("PokemonCenter" in n or n.endswith("_Mart")) and r.get("wall") and (r["wall"].get("cells") or 1.0) <= 2.0]
+        self.assertEqual(bad, [])
 
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]

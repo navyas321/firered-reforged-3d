@@ -105,6 +105,10 @@ enum Case {
     /// stage with its two foe people, the player's pair level 80 (the `wide` run: ONIX beside SNORLAX). Pictures: the opening's pose and
     /// versus shots with both people, the two balls in the air, the main view and the side view of each of the four battlers.
     Dstage,
+    /// 0.17.2's sleep look (only by name: `--battle-flow-cases sleep`): at the first command both battlers are put to sleep, a picture of the
+    /// two asleep (eyes shut, the Z over each), then the foe wakes (a picture the moment it does, and one a moment later: its eyes open, the
+    /// other still asleep). No turn is played; the battle is left by running.
+    Sleep,
     /// 0.18.0 (only by name: `--battle-flow-cases intimidate`): the lead is an EKANS with INTIMIDATE, so the battle's start runs it: the
     /// foe's ATTACK stat-down look and sound, then FireRed's line, before the first buttons. One picture, in the look.
     Intimidate,
@@ -114,7 +118,7 @@ enum Case {
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
 // Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
-const NAMED_ONLY: [Case; 6] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Contact, Case::Intimidate];
+const NAMED_ONLY: [Case; 7] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate];
 
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
@@ -479,7 +483,7 @@ pub(super) fn drive(
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
             let file = path.with_file_name(format!("battle-flow-{name}.png"));
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            crate::flat_check::shoot(c, file);
             sm.shots.push(name);
         }
     };
@@ -507,7 +511,7 @@ pub(super) fn drive(
                 sm.ball_shots += 1;
                 let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
                 let file = path.with_file_name(format!("battle-flow-{name}.png"));
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                crate::flat_check::shoot(&mut c, file);
                 sm.shots.push(name);
             }
         }
@@ -1135,7 +1139,7 @@ pub(super) fn drive(
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
                 // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
-                Case::Film => {
+                Case::Film | Case::Sleep => {
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                     b.mons[1].stats[1] = 1;
@@ -1515,6 +1519,44 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
+            // 0.17.2: both battlers asleep; the pictures: the main view, then close from the front each resting motion on the foe and on the
+            // Bulbasaur, the foe waking, and the foe awake; then the battle is left by running. A step sets its view and motion, waits for
+            // them to settle, and takes its picture (which is of a later frame: the next step is set only after it).
+            if case == Case::Sleep && sm.sub < 40 {
+                let front = |b: usize| Some(battle_director::View::Front(b));
+                if sm.sub == 0 {
+                    sm.sub = 1;
+                    sm.sub_since = sm.stage_frames;
+                    battle.battle.mons[0].status = 3;
+                    battle.battle.mons[1].status = 3;
+                }
+                let t = sm.stage_frames.saturating_sub(sm.sub_since);
+                // (name, view)
+                let steps: [(&str, Option<battle_director::View>); 5] = [
+                    ("sleep-main", None),
+                    ("sleep-foe", front(1)),
+                    ("sleep-bulbasaur", front(0)),
+                    ("sleep-waking-foe", front(1)),
+                    ("sleep-woke-foe", front(1)),
+                ];
+                let n = ((sm.sub - 1) / 2) as usize;
+                if n >= steps.len() {
+                    sm.sub = 40;
+                    sm.then_run = true;
+                } else if sm.sub % 2 == 1 && t > 20 {
+                    director.player.view = steps[n].1;
+                    if steps[n].0 == "sleep-waking-foe" {
+                        battle.battle.mons[1].status = 0;
+                    }
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
+                } else if sm.sub % 2 == 0 && t > if steps[n].0 == "sleep-waking-foe" { 4 } else { 80 } {
+                    shot(&mut c, sm, steps[n].0.into());
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
+                }
+                return;
+            }
             // The film: one scene a turn, a move key every ten frames the buttons are up.
             if case == Case::Film {
                 if sm.stage_frames % 10 != 0 {
@@ -1658,7 +1700,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer | Case::Intimidate | Case::Contact, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage | Case::Sleep, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
@@ -1889,6 +1931,8 @@ pub(super) fn drive(
                     }
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
+                    // 0.17.2: the three pictures were taken and the battle was left by running.
+                    Case::Sleep => ["sleep-main", "sleep-foe", "sleep-bulbasaur", "sleep-waking-foe", "sleep-woke-foe"].iter().all(|n| sm.shots.iter().any(|s| s == n)),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
                     // R-2 D-8: the four pictures were taken and the battle was played to its end.

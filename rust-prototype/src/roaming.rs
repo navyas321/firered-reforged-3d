@@ -9,6 +9,20 @@ use std::collections::HashMap;
 
 /// Seconds the touched Pokémon turns to the player before the battle starts.
 const TURN_BEFORE_BATTLE: f32 = 0.25;
+/// Seconds a Pokemon takes to fade out of a battle's picture (and back).
+const FADE_SECS: f32 = 0.4;
+/// Below this share it is not drawn at all.
+pub(super) const MIN_SHOWN: f32 = 0.02;
+
+/// Whether a touched Pokemon's battle starts now (C26): it has turned (`wait` is over), no battle runs and no menu or screen is up.
+fn contact_may_start(wait: f32, battle_active: bool, screens_up: bool) -> bool {
+    wait <= 0. && !battle_active && !screens_up
+}
+
+/// One step of `step` (a share of the whole fade) from `now` toward `target`, never past it.
+pub(super) fn ease_to(now: f32, target: f32, step: f32) -> f32 {
+    if now < target { (now + step).min(target) } else { (now - step).max(target) }
+}
 
 #[derive(Resource)]
 pub(super) struct Roamers {
@@ -31,6 +45,9 @@ pub(super) struct Roamers {
     /// SH-1, SH-5: each roaming Pokemon as it was made when it appeared (its personality, so whether it is shiny, is known before its
     /// battle, which starts with this very Pokemon). A kind the made Pokemon cannot be built for has none: its battle makes it.
     pub made: HashMap<u32, firered_native_prototype::core::Pokemon>,
+    /// How much of each roaming Pokemon is shown (1 whole, 0 gone): the ones standing in a battle's picture fade out as it starts and back as it
+    /// ends, the foe of the running battle is not drawn at all (C23). Only what is drawn: nothing here is read by the roaming rules.
+    fade: HashMap<u32, f32>,
     /// `roam::roamable` for the current map, worked out once per map.
     roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
@@ -39,6 +56,11 @@ pub(super) struct Roamers {
 }
 
 impl Roamers {
+    /// A touch of roaming Pokemon `id` begins (the hidden proof's: the Pokemon it put beside RED has no model of its own to be ready, so the touch
+    /// the rules would send is sent by hand; everything after it is the rules' own).
+    pub fn touch(&mut self, id: u32) {
+        self.contact = Some((id, TURN_BEFORE_BATTLE));
+    }
     /// A touch that has begun (the Pokemon turning to the player) or its battle: nothing else may start over it.
     pub fn touched(&self) -> bool {
         self.contact.is_some() || self.in_battle.is_some()
@@ -55,6 +77,7 @@ impl Roamers {
             battles: 0,
             cost_us: 0.,
             made: HashMap::new(),
+            fade: HashMap::new(),
             roamable: None,
             marker: None,
             rules: {
@@ -75,6 +98,21 @@ impl Roamers {
     /// SZ-4: the roaming Pokemon that carry an aura (XL red, XS blue), by number.
     pub fn auras(&self) -> Vec<(u32, firered_native_prototype::size::Aura)> {
         self.made.iter().filter_map(|(id, m)| firered_native_prototype::size::aura_of(m.size).map(|a| (*id, a))).collect()
+    }
+    /// How much of roaming Pokemon `id` is shown now: 0 for the foe of the running battle (its battle's own model stands there, and after the
+    /// battle it is the one that was caught or beaten, never drawn again), the eased amount for the others.
+    pub fn shown(&self, id: u32) -> f32 {
+        if self.in_battle == Some(id) { 0. } else { self.fade.get(&id).copied().unwrap_or(1.) }
+    }
+    /// The battle with roaming Pokemon `id` is over: that one is gone (the grace time starts), and everything of the others is left as it was.
+    /// Gives the entity that drew it, to despawn.
+    pub fn end_battle(&mut self, id: u32) -> Option<Entity> {
+        self.state.battle_finished(id);
+        self.made.remove(&id);
+        self.prev.remove(&id);
+        self.fade.remove(&id);
+        self.in_battle = None;
+        self.entities.remove(&id)
     }
     /// The entity drawing roaming Pokémon `id` (its model or marker).
     pub fn entity(&self, id: u32) -> Option<Entity> {
@@ -115,7 +153,7 @@ pub(super) fn update(
     scenery: Res<models::Scenery>,
     mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility, Option<&billboard::BoardSize>)>,
     characters: Query<&models::Character>,
-    team: Res<super::team_screen::Team>,
+    up: Res<super::screens_up::ScreensUp>,
     server: Res<AssetServer>,
 ) {
     let started = std::time::Instant::now();
@@ -123,13 +161,9 @@ pub(super) fn update(
     // A battle started by a touch has ended: that Pokémon is gone, the grace time starts.
     if let Some(id) = roamers.in_battle {
         if !battle.active && !field.waiting_on_host() {
-            roamers.state.battle_finished(id);
-            roamers.made.remove(&id);
-            if let Some(e) = roamers.entities.remove(&id) {
+            if let Some(e) = roamers.end_battle(id) {
                 c.entity(e).despawn();
             }
-            roamers.prev.remove(&id);
-            roamers.in_battle = None;
         }
     }
     let map_id = s.game.map.clone();
@@ -177,8 +211,7 @@ pub(super) fn update(
             roamable,
             both: session.state.rules().beyond_kanto(),
             enabled,
-            frozen: p.menu
-                || team.open
+            frozen: up.0
                 || battle.active
                 || roamers.in_battle.is_some()
                 || roamers.contact.is_some()
@@ -220,15 +253,20 @@ pub(super) fn update(
                     let persistence::Session { data, state, .. } = &mut *session;
                     firered_native_prototype::encounter::create_land_mon(data, state, &species, level).ok()
                 };
-                let shiny = made.as_ref().is_some_and(|m| m.is_shiny());
                 // `--roam-force-size` (the hidden proof of SZ-4 only): every other Pokemon that appears is made XL, the rest XS, as the
                 // spawner's roll can make them, so a picture of the aura does not wait for a 1-in-120 roll. Nothing else is set by hand.
                 let made = made.map(|mut m| {
                     if std::env::args().any(|a| a == "--roam-force-size") {
                         m.size = if id % 2 == 1 { 250 } else { 3 };
                     }
+                    // `--roam-force-shiny` (the hidden proof of C23 only): every Pokemon that appears is shiny, so a picture of one in view
+                    // does not wait for a 1-in-8,192 roll.
+                    if std::env::args().any(|a| a == "--roam-force-shiny") {
+                        (m.ot_id, m.personality) = (0, 0);
+                    }
                     m
                 });
+                let shiny = made.as_ref().is_some_and(|m| m.is_shiny());
                 if let Some(m) = made {
                     roamers.made.insert(id, m);
                 }
@@ -269,7 +307,8 @@ pub(super) fn update(
     if let Some((id, wait)) = roamers.contact {
         let wait = wait - time.delta_secs();
         roamers.contact = Some((id, wait));
-        if wait <= 0. && !battle.active {
+        // No battle starts while a menu or screen is up: the turned Pokemon waits for it to close (C26).
+        if contact_may_start(wait, battle.active, up.0) {
             roamers.contact = None;
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level, r.legend));
             match (picked, party_slot) {
@@ -298,6 +337,26 @@ pub(super) fn update(
             }
         }
     }
+    // C23: in a battle on the world, the ones standing in its picture fade out; everyone else stays, standing still (the rules are frozen); after
+    // it they fade back. Nothing pops.
+    {
+        let frame = battle_strip::current();
+        // On the far stage the camera is thousands of metres from the field, so none of it is seen: all fade (nothing pops there either).
+        let in_picture = battle.active;
+        let step = time.delta_secs() / FADE_SECS;
+        let ids: Vec<u32> = roamers.state.roamers.iter().map(|r| r.id).collect();
+        roamers.fade.retain(|id, _| ids.contains(id));
+        for r in &roamers.state.roamers {
+            let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
+            let in_strip = !battle_strip::in_world() || battle_strip::in_strip(frame, Vec3::new(at.x, frame.origin.y, at.z), battle.battle.double);
+            let target = if in_picture && in_strip { 0. } else { 1. };
+            let now = roamers.fade.get(&r.id).copied().unwrap_or(1.);
+            let next = ease_to(now, target, step);
+            if next != now || !roamers.fade.contains_key(&r.id) {
+                roamers.fade.insert(r.id, next);
+            }
+        }
+    }
     roamers.cost_us = started.elapsed().as_secs_f32() * 1e6;
     // Markers follow their roaming Pokémon and shake.
     let t = time.elapsed_secs();
@@ -313,13 +372,16 @@ pub(super) fn update(
             let grown = size * r.scale();
             transform.translation = Vec3::new(pos[0], ground + grown * 0.5, pos[1]);
             transform.scale = Vec3::new(grown, grown, 1.);
-            *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+            let shown = roamers.shown(*id);
+            transform.scale = Vec3::new(grown * shown, grown * shown, 1.);
+            *visibility = if shown < MIN_SHOWN { Visibility::Hidden } else { Visibility::Inherited };
             continue;
         }
         let shake = if r.moving() { 0.25 } else { 0.08 + 0.06 * (t * 1.7 + *id as f32).sin().max(0.) };
         transform.rotation = Quat::from_rotation_z((t * 22. + *id as f32).sin() * shake);
-        transform.scale = Vec3::splat(r.scale());
-        *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+        let shown = roamers.shown(*id);
+        transform.scale = Vec3::splat(r.scale() * shown);
+        *visibility = if shown < MIN_SHOWN { Visibility::Hidden } else { Visibility::Inherited };
     }
 }
 
@@ -358,6 +420,111 @@ fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_nat
 mod tests {
     use super::*;
 
+    /// A touched Pokemon's battle starts only once it has turned, with no battle running and no screen up: with the BAG (or any menu) open the
+    /// turned Pokemon waits, and the battle starts on the frame the screen closes (the wild hand-over, C26).
+    #[test]
+    fn a_touch_with_a_screen_up_starts_no_battle_until_it_closes() {
+        let mut open = true;
+        for turn_done in [true] {
+            assert!(!contact_may_start(0., false, open), "the BAG is open: no battle under it");
+            assert!(!contact_may_start(0.5, false, false), "it has not turned yet");
+            assert!(!contact_may_start(0., true, false), "a battle is already running");
+            open = false;
+            assert!(contact_may_start(0., false, open) == turn_done, "the screen closed: the battle starts");
+        }
+    }
+
+    /// C23: the picture's fade eases (one step at a time, never past its target, never a jump), and the foe of the running battle is not drawn.
+    #[test]
+    fn the_fade_eases_and_the_foe_is_not_drawn() {
+        let (mut f, mut frames) = (1., 0);
+        while f > 0. {
+            let next = ease_to(f, 0., 0.1);
+            assert!(f - next <= 0.1 + 1e-6 && next >= 0., "{f} -> {next}");
+            f = next;
+            frames += 1;
+        }
+        assert_eq!(frames, 10);
+        assert_eq!(ease_to(0., 1., 0.4), 0.4);
+        assert_eq!(ease_to(0.9, 1., 0.4), 1.);
+        let mut roamers = Roamers::new(1);
+        roamers.fade.insert(7, 0.5);
+        assert_eq!((roamers.shown(7), roamers.shown(8)), (0.5, 1.));
+        roamers.in_battle = Some(7);
+        assert_eq!((roamers.shown(7), roamers.shown(8)), (0., 1.), "the foe stays undrawn until its battle is over, as the field goes on after a catch");
+    }
+
+    /// C23, C26, through the real path: a roamer touches him, its battle runs (every tick frozen for it), it ends. The one that fought is gone with
+    /// its entity and the quiet time and the spot nothing spawns near start; the other roamer keeps its place, its Pokemon (shiny), its entity,
+    /// and the refill clock stands where the battle found it.
+    #[test]
+    fn a_battle_with_one_roamer_leaves_the_other_and_the_clocks_as_they_were() {
+        use firered_native_prototype::roam::{RoamCtx, RoamEvent};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let enc = firered_native_prototype::encounter::Data::source();
+        let data = firered_native_prototype::core::Data::source();
+        let mut game = firered_native_prototype::core::State::new(&data, 42, 1234);
+        let map_id = "route1";
+        let table = enc.encounters.get(map_id).and_then(|m| m.land.as_ref());
+        let player = Cell(17, 10);
+        let movement = |_: &str| roam::Movement::Walk(1.5);
+        let nobody = |_: Cell| false;
+        let ctx = |frozen: bool| RoamCtx {
+            map_id,
+            map: world.map(map_id),
+            table,
+            roamable: roam::roamable(map_id, table, |_, _, _| true),
+            both: false,
+            enabled: true,
+            frozen,
+            player_pos: [player.0 as f32, player.1 as f32],
+            player_cell: player,
+            can_battle: true,
+            repel_lead_level: None,
+            rate_factor: 1.,
+            spawn: None,
+            movement_of: &movement,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        let mut bevy_world = bevy::ecs::world::World::new();
+        let mut roamers = Roamers::new(7);
+        roamers.state.tick(1. / 60., &ctx(false));
+        let (fought, other) = (roamers.state.place("Pidgey", 5, Cell(17, 9), roam::Movement::Walk(1.5)), roamers.state.place("Rattata", 5, Cell(21, 4), roam::Movement::Walk(1.5)));
+        for id in [fought, other] {
+            let mut mon = firered_native_prototype::encounter::create_land_mon(&data, &mut game, "Pidgey", 5).unwrap();
+            if id == other {
+                (mon.ot_id, mon.personality) = (0, 0);
+            }
+            roamers.made.insert(id, mon);
+            roamers.entities.insert(id, bevy_world.spawn_empty().id());
+        }
+        // It touches him.
+        let mut touched = false;
+        for _ in 0..600 {
+            if roamers.state.tick(1. / 60., &ctx(false)).contains(&RoamEvent::Contact(fought)) {
+                touched = true;
+                break;
+            }
+        }
+        assert!(touched, "the roamer next to him touches him");
+        // Its battle: nothing moves (the game's ticks stop while it runs).
+        roamers.in_battle = Some(fought);
+        let (cell_of, refill) = (roamers.state.get(other).map(|r| r.cell), roamers.state.refill);
+        for _ in 0..600 {
+            assert!(roamers.state.tick(1. / 60., &ctx(true)).is_empty());
+        }
+        assert_eq!((roamers.state.get(other).map(|r| r.cell), roamers.state.refill), (cell_of, refill), "the battle holds the others and the refill clock");
+        // Its end.
+        let drawn = roamers.entities[&fought];
+        assert_eq!(roamers.end_battle(fought), Some(drawn), "its own entity goes");
+        assert!(roamers.state.get(fought).is_none() && roamers.state.get(other).map(|r| r.cell) == cell_of);
+        assert_eq!(roamers.state.grace, roam::GRACE, "the quiet time starts");
+        assert!(roamers.state.no_spawn.is_some_and(|(_, t)| t == roam::NO_SPAWN_SECS), "nothing spawns near that spot for a while");
+        assert_eq!(roamers.shiny_ids(), vec![other], "the other one is still shiny");
+        assert!(roamers.entities.contains_key(&other) && roamers.shown(other) == 1., "and still drawn, whole");
+    }
+
     /// SZ-4, SZ-8: a wild Pokemon the spawner made XL (scalar 250) is drawn 1.19 times and carries the red aura, an XS the blue one, an average
     /// one neither; with the rule off the spawner makes none of them. Starts where the field does: the Pokemon `create_land_mon` makes as it appears.
     #[test]
@@ -382,7 +549,7 @@ mod tests {
     /// clear of wild Pokemon, and ordinary grass is not.
     #[test]
     fn a_trainer_s_line_and_a_script_trigger_are_kept_clear() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut field = field_screen::Field::new(0);

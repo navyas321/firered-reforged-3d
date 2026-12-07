@@ -786,6 +786,27 @@ mod tests {
         }
     }
 
+    /// The DOUBLE run (and the double floors of the MIXED one): every battle has exactly two foes, one Pokemon from each of two trainers, so
+    /// a double battle's foe side never has a third to send in (the board's `doubles-foe-replacements`: the counts are of the data).
+    #[test]
+    fn every_double_floor_has_two_foes_and_no_reserve() {
+        let w = World::new();
+        let mut state = w.state(&[20, 25]);
+        w.call(&mut state, func::START_CHALLENGE, 1, 0);
+        for floor in 1..=8u16 {
+            let b = call(&w.env(), &mut state, Call { func: func::DO_BATTLE, layout_offset: floor, temp1: 0, ..Call::default() }).unwrap().battle.unwrap();
+            assert!(b.double && b.foes.len() == 2 && b.speeches.len() == 2, "DOUBLE floor {floor}");
+        }
+        let mut mixed = w.state(&[20, 25]);
+        w.call(&mut mixed, func::START_CHALLENGE, 3, 0);
+        for floor in 1..=8u16 {
+            if w.call(&mut mixed, func::GET_CHALLENGE_TYPE, 0, floor).result == Some(1) {
+                let b = call(&w.env(), &mut mixed, Call { func: func::DO_BATTLE, layout_offset: floor, temp1: 0, ..Call::default() }).unwrap().battle.unwrap();
+                assert!(b.double && b.foes.len() == 2, "MIXED floor {floor}");
+            }
+        }
+    }
+
     /// TT-7: the Pokemon keep their stored personality (nature), EVs, IVs, ability number and moves; the level is the party's.
     #[test]
     fn a_tower_pokemon_keeps_its_stored_fields() {

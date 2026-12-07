@@ -62,12 +62,7 @@ SEVII = re.compile(r'^(OneIsland_PokemonCenter_1F|MtEmber_Exterior|MtEmber_RubyP
 # Maps of the patterns above that are NOT in the game (data/world.json has no map with that source): not walked. The test fails
 # when a map is missing from the game and not named here, and when a map named here is in the game after all.
 NOT_IN_THE_GAME = {
-    'CeruleanCity_PokemonCenter_2F': "the Center's second floor (Cable Club): Cerulean has no 2F in the game (three Centers have one: Viridian, Pewter, Route 4)",
-    'VermilionCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
-    'SaffronCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
-    'FuchsiaCity_PokemonCenter_2F': "the Center's second floor (Cable Club)",
-    'CinnabarIsland_PokemonCenter_2F': "the Center's second floor (Cable Club)",
     'Route19_UnusedHouse': 'the unused house of Route 19 (FireRed never links a door to it)',
     'Route23_UnusedHouse': 'the unused house of Route 23 (FireRed never links a door to it)',
 }
@@ -87,10 +82,7 @@ NOT_YET_GROUPS = {
     'move tutors': {
     },
     'Cable Club': {
-        'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
-        'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
         'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
         'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
@@ -99,14 +91,10 @@ NOT_YET_GROUPS = {
         'TryTradeLinkup': "the Centers' Cable Club rooms (link play)",
         'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
         'HasAtLeastOneBerry': "the Centers' DIRECT CORNER attendant (Common_EventScript_DirectCornerAttendant, link play)",
-        'IsBadEggInParty': "the Centers' Union Room and Direct Corner attendants (link play)",
-        'IsWirelessAdapterConnected': "the Centers' Union Room and Direct Corner attendants (link play)",
         'RunUnionRoom': 'Common_EventScript_UnionRoomAttendant (link play)',
         'Script_ResetUnionRoomTrade': 'Common_EventScript_UnionRoomAttendant (link play)',
         'TryBecomeLinkLeader': 'Common_EventScript_DirectCornerAttendant (link play)',
         'TryJoinLinkGroup': 'Common_EventScript_DirectCornerAttendant (link play)',
-        'warpspinenter': 'Common_EventScript_UnionRoomAttendant (link play): the spin into the Union Room',
-        'trywondercardscript': "CableClub_EventScript_MysteryGiftMan (the Centers' Mystery Gift)",
         'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
         'ChooseMonForWirelessMinigame': "TwoIsland_JoyfulGameCorner's wireless minigames (link play)",
@@ -116,8 +104,6 @@ NOT_YET_GROUPS = {
         'ShowPokemonJumpRecords': "TwoIsland_JoyfulGameCorner's records of Pokemon Jump (link play)",
     },
     'Braille (the dot-letter signs)': {
-        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the dotted font and its window are not built",
-        'getbraillestringwidth': "the Ruby Path's B5F and the Sapphire Room's braille signs (the window's width)",
         'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },
     "Bill's teleporter": {
@@ -153,10 +139,12 @@ STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for nam
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
+    'trywondercardscript': "no Mystery Gift: FireRed runs the wonder card's saved script when the save holds a valid one; this game's saves hold none, so the script goes on as FireRed's does with none",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
@@ -519,12 +507,12 @@ class Coverage(unittest.TestCase):
         league = [m for m in self.maps if LEAGUE.match(m)]
         isles = [m for m in self.maps if ISLES.match(m)]
         sevii = [m for m in self.maps if SEVII.match(m)]
-        self.assertEqual(len(first), 50, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
-        self.assertEqual(len(stretch), 51, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
+        self.assertEqual(len(first), 51, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
+        self.assertEqual(len(stretch), 52, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
         self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
-        self.assertEqual(len(soul), 36, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(marsh), 23, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(volcano), 21, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
+        self.assertEqual(len(soul), 37, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(marsh), 24, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
+        self.assertEqual(len(volcano), 22, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")
         self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
         self.assertEqual(len(sevii), 22, "the Sevii story's maps in the game: Celio's Center, Mt. Ember's exterior and the Ruby Path (8), the Sapphire Room, Five Isle Meadow, the Warehouse, the Lost Cave room, Resort Gorgeous (2), the Game Corner, the Berry Forest, Three Island's house, Four Island (2), the Water Labyrinth")

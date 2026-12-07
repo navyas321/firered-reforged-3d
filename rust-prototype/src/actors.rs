@@ -93,7 +93,7 @@ impl Data {
         !m.changed_on_entry(o) && (o.flag == 0 || !flag(o.flag))
     }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/actors.json")).expect("Original actor data");
+        let mut data: Self = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
         crate::own_scenes::merge_people(&mut data);
         data
     }
@@ -980,6 +980,22 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
+    /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
+    pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
+        let (at, facing) = self.displayed(id)?;
+        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
+            return Some((at, facing));
+        }
+        let people: Vec<(u16, [f32; 2])> = self
+            .actors
+            .iter()
+            .filter(|a| standing(a))
+            .map(|a| (a.object.local_id, [a.at.0 as f32, a.at.1 as f32]))
+            .collect();
+        Some((crate::people_spacing::eased_apart(&people).get(&id).copied().unwrap_or(at), facing))
+    }
     /// The pace (tiles a second) of the step this person is taking, from its own step's length and ticks (FireRed's
     /// movement: 16 ticks a tile walking, 32 slowly, 8 and 4 quickly, a far jump two tiles in 32), None when it takes no
     /// step between two cells (it stands, or walks in place).
@@ -1340,7 +1356,7 @@ mod tests {
     #[test]
     fn ten_thousand_steps_per_movement_type_stay_in_range_and_on_free_ground() {
         let data = Data::source();
-        let base = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let base = World::load(&crate::game_data("world.json")).unwrap();
         let object = |map: &str, n: &Npc| data.maps[map].objects.iter().find(|o| o.at == n.at && o.script == n.script).cloned();
         let mut types: Vec<u8> = Vec::new();
         for m in &base.maps {
@@ -1413,7 +1429,7 @@ mod tests {
     #[test]
     fn a_boulder_at_rest_on_a_hole_falls_through_and_names_its_reveal_flag() {
         let data = Data::source();
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
         assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
         let mut actors = Actors::default();
@@ -1438,7 +1454,7 @@ mod tests {
     #[test]
     fn a_boulder_at_rest_on_a_floor_switch_runs_its_cells_script_once() {
         let data = Data::source();
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         for (map, switches) in [("victory_road_1f", 1), ("victory_road_2f", 2), ("victory_road_3f", 1)] {
             let m = &data.maps[map];
             let found: Vec<&Coord> = m.coords.iter().filter(|c| c.script.contains("_FloorSwitch")).collect();
@@ -1472,7 +1488,7 @@ mod tests {
     fn a_person_spoken_to_turns_to_the_player_and_stays_until_the_talk_ends() {
         let data = Data::source();
         let scripts = Scripts::source();
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut actors = Actors::default();
         actors.load_fixture(&data, "pallet", &mut world);
         let mut game = Game::new(&world, "pallet");
@@ -1532,7 +1548,7 @@ mod tests {
     fn lockall_holds_a_person_mid_step_and_release_lets_go_at_once() {
         let data = Data::source();
         let scripts = Scripts::source();
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut actors = Actors::default();
         actors.load_fixture(&data, "pallet", &mut world);
         let mut game = Game::new(&world, "pallet");
@@ -1582,7 +1598,7 @@ mod tests {
         let data = Data::source();
         let scripts = Scripts::source();
         for hold in [Hold { all: true, released: false }, Hold { all: false, released: false }] {
-            let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+            let mut world = World::load(&crate::game_data("world.json")).unwrap();
             let mut actors = Actors::default();
             actors.load_fixture(&data, "pallet", &mut world);
             let mut game = Game::new(&world, "pallet");
@@ -1604,7 +1620,7 @@ mod tests {
     fn a_movement_with_a_bow_counts_one_bow_and_lasts_the_frames_of_the_bow() {
         let data = Data::source();
         let scripts = Scripts::source();
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut actors = Actors::default();
         actors.load_fixture(&data, "pallet", &mut world);
         let mut game = Game::new(&world, "pallet");
@@ -1630,7 +1646,7 @@ mod tests {
     fn the_player_shows_the_exclamation_mark_a_script_gives() {
         let data = Data::source();
         let scripts = Scripts::source();
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let mut actors = Actors::default();
         actors.load_fixture(&data, "pallet", &mut world);
         let mut game = Game::new(&world, "pallet");
@@ -1670,7 +1686,7 @@ mod tests {
     /// on, until its step ends.
     #[test]
     fn the_cell_a_person_leaves_stays_taken_until_its_step_ends() {
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let game = Game::new(&world, "pallet");
         let p = game.position;
         let d = [SOUTH, NORTH, WEST, EAST]
@@ -1691,7 +1707,7 @@ mod tests {
     #[test]
     fn every_movement_type_from_pallet_town_to_route_4_has_its_rule() {
         let data = Data::source();
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let end = world.maps.iter().position(|m| m.id == "cerulean").expect("Cerulean City in the world data");
         let mut met: Vec<u8> = world.maps[..end].iter().flat_map(|m| data.maps[&m.id].objects.iter().map(|o| o.movement)).collect();
         met.sort();
@@ -1732,7 +1748,7 @@ mod tests {
     #[test]
     fn a_picture_a_script_sets_is_the_one_drawn() {
         let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         for (scene, picture) in [(0, "OBJ_EVENT_GFX_OLD_MAN_LYING_DOWN"), (2, "OBJ_EVENT_GFX_OLD_MAN_1")] {
             let mut state = State::new(&core, 42, 1234);
             let scene_var = 0x4051; // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN (include/constants/vars.h)
@@ -1857,7 +1873,7 @@ mod tests {
     fn every_scene_walks_to_firered_s_cell_and_entry_scripts_place_people_first() {
         use crate::field::{Host, Step, Vm};
         let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let movements = firered_movements();
         assert!(movements.len() > 500, "the decompilation's scripts are read ({})", movements.len());
         let new_state = || {
@@ -2033,7 +2049,7 @@ mod tests {
     #[test]
     fn cut_on_a_tree_runs_the_script_removes_the_tree_for_the_visit_and_the_map_brings_it_back() {
         use crate::field::{Host, Step};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let data = Data::source();
         let scripts = Scripts::source();
         let core = crate::core::Data::source();
@@ -2201,7 +2217,7 @@ mod tests {
     #[test]
     fn rock_smash_runs_the_script_breaks_the_rock_and_asks_for_the_encounter_under_both_presets() {
         use crate::field::{Host, Step};
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let data = Data::source();
         let scripts = Scripts::source();
         let core = crate::core::Data::source();
