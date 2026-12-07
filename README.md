@@ -56,6 +56,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
 | ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
 | *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
+| ![Riding a Pokémon](docs/pics/ride-pokemon.png) | ![A big follower](docs/pics/follower-pokemon.png) |
+| *Riding a Pokémon across Route 1, Let's Go style.* | *A big Pokémon follows close behind RED.* |
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 
