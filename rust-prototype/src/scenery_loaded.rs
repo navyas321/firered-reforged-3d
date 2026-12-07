@@ -81,6 +81,10 @@ pub(super) fn track(
     if s.went_through {
         waiting.push("the way through is not taken up by the fade yet".to_string());
     }
+    // The field has not loaded this map's people and layout yet: its next update does, and rebuilds the place once more.
+    if field.taken_in != map {
+        waiting.push("the field has not taken the map in yet".to_string());
+    }
     if field.in_transition() {
         waiting.push("the field is still taking the map in".to_string());
     }
@@ -265,6 +269,13 @@ mod tests {
         for (what, map) in places {
             let spawn = app.world().resource::<Simulation>().world.map(&map).spawn;
             app.world_mut().resource_mut::<Simulation>().place(&map, spawn, Some(Cell(0, 1)));
+            // The place is built and drawn, but the field has not taken the map in (it does in its own update, and rebuilds once more): the signal waits.
+            for _ in 0..300 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+            assert!(!app.world().resource::<SceneryLoaded>().is(&map), "{what} {map}: true before the field took the map in: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+            app.world_mut().resource_mut::<field_screen::Field>().take_in(&map);
             let want = app.world().resource::<models::Scenery>().scenes.get(&map).map_or(0, |f| f.len());
             let lg = want > 0;
             let tag = presentation::map_tag(&map);
@@ -291,8 +302,8 @@ mod tests {
                 assert!(w.resource::<SceneryLoaded>().failed.is_empty(), "{what} {map}: a fixture file failed: {:?}", w.resource::<SceneryLoaded>().failed);
             }
             let at = turned_true_at.unwrap_or_else(|| panic!("{what} {map}: the signal never turned true; it waits for {:?}", app.world().resource::<SceneryLoaded>().waiting));
-            // Scenery made by the rebuild itself (blocks, no scene files) is drawn in that frame; one with scene files takes frames to load.
-            assert!(!lg || at > 0, "{what} {map}: scene files take frames to load, the signal cannot be true at once");
+            // (The scenery was given its frames to load before the field took the map in, so it may be true at once now.)
+            let _ = (lg, at);
         }
         // A warp through the real path (`warp_to`, as the game's doors and scripts make it): the place is built and its scenery drawn under the
         // dark, yet the signal stays false while the way through is not taken up by the fade, while the fade is dark or just started, and while
@@ -323,6 +334,7 @@ mod tests {
         app.world_mut().resource_mut::<fade::Fade>().fresh = false;
         settle(&mut app);
         assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the field is taking the map in: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().resource_mut::<field_screen::Field>().take_in(route);
         app.world_mut().resource_mut::<field_screen::Field>().entering_over();
         // And while a render pipeline waits to be compiled (the meshes that need it are not drawn).
         app.world_mut().insert_resource(title_gate::PipelinesIdle(false));
