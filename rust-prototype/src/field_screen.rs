@@ -8230,6 +8230,7 @@ mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8355,16 +8356,16 @@ mod chooser_tests {
             sim.game.interact(&world);
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
-        play(app, answers, pick)
+        play(app, script, answers, pick)
     }
 
     /// A script by its label, started as an attendant's or a sign's would be (no person needed), played as `talk` plays one.
     pub(super) fn run_script(app: &mut App, label: &str, answers: &[u16], pick: Pick) -> Talk {
         app.world_mut().resource_mut::<Simulation>().game.pending_script = Some((label.to_string(), String::new()));
-        play(app, answers, pick)
+        play(app, label, answers, pick)
     }
 
-    fn play(app: &mut App, answers: &[u16], pick: Pick) -> Talk {
+    fn play(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
         let mut dark = Vec::new();
         for frame in 0..6000 {
@@ -8508,7 +8509,7 @@ mod chooser_tests {
         for first in [1, 0] {
             let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[], &[]);
             let said = run_script(&mut app, "CableClub_EventScript_ChooseLinkLeaderFrom2", &[first, 2], Pick::Cancel).said.join("\n");
-            assert!(said.contains("group leader") && said.contains("Please do visit again") && !said.contains(closed), "{said}");
+            assert!(said.contains("LEADER") && said.contains("Please do visit again") && !said.contains(closed), "{said}");
         }
     }
 
@@ -9332,7 +9333,7 @@ mod no_save_tests {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
                 Case::Free => n >= 4,
-                Case::Save => app.world().resource::<super::super::start_menu::StartMenu>().script_save,
+                Case::Save | Case::SaveTrade => app.world().resource::<super::super::start_menu::StartMenu>().script_save,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
