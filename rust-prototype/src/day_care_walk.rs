@@ -62,12 +62,11 @@ pub fn plan(map: &Map, man: Cell, door: Cell, leaving: bool, player: Cell) -> Op
     let back: Vec<Cell> = there.iter().rev().copied().collect();
     if leaving {
         // Man and Pokemon go out together (the Pokemon one cell behind), the Pokemon through the door, the man turns round and comes back.
-        let mut behind = vec![man];
-        behind.extend(there.iter().copied());
-        behind.truncate(there.len());
+        // The way starts on the man's own cell, so the Pokemon, a step late, walks that same way: his cell first, the door last.
+        let behind = there.clone();
         Some(vec![
             Walk { who: Who::Man, from: 0, path: there.clone(), gone: false, appears: false },
-            Walk { who: Who::Pokemon, from: 1, path: behind.into_iter().chain([door]).collect(), gone: true, appears: false },
+            Walk { who: Who::Pokemon, from: 1, path: behind, gone: true, appears: false },
             Walk { who: Who::Man, from: there.len() as u32 + 2, path: back, gone: false, appears: false },
         ])
     } else {
@@ -254,8 +253,9 @@ mod tests {
                 if leaving {
                     // One step behind the man all the way to the door, and through it.
                     assert!(pokemon.gone && *pokemon.path.last().unwrap() == door);
-                    for k in 1..men[0].path.len() {
-                        assert_eq!(at[&(Who::Pokemon, k as u32 + 1)], men[0].path[k - 1], "one step behind at step {}", k + 1);
+                    // The man is on cell k at step k, the Pokemon starts a step late: on cell k at step k + 1.
+                    for k in 0..men[0].path.len() {
+                        assert_eq!(at[&(Who::Pokemon, k as u32 + 1)], men[0].path[k], "one step behind at step {}", k + 1);
                     }
                 } else {
                     // Out of the door as the man steps off it, one step behind him, to where he stood.
