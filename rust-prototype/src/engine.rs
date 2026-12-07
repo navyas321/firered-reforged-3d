@@ -11306,7 +11306,7 @@ mod tests {
         assert!(full, "no five-hit ROLLOUT in 40 seeds");
         // The second hit's power is double the first's (Cmd_rolloutdamagecalculation).
         let base = all.moves["MOVE_ROLLOUT"].power;
-        assert_eq!(rollout_power(base, 3, false), 2 * rollout_power(base, 4, false));
+        assert_eq!(rollout_power(base as u16, 3, false), 2 * rollout_power(base as u16, 4, false));
         // A flinch on the second turn: the timer and the lock go (the canceller's CancelMultiTurnMoves).
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
