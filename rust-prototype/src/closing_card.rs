@@ -58,7 +58,8 @@ pub(super) fn draw(
             p.spawn(centre).with_children(|p| {
                 p.spawn((Text::new("FIRERED"), fonts.font(t::CLOSING_NAME), TextColor(t::FLAME_2), TextShadow { offset: Vec2::new(0., 7.), color: t::FLAME_DARK }));
                 p.spawn((
-                    Node { width: px(t::CLOSING_LINE_W), height: px(t::CLOSING_LINE_H), border_radius: BorderRadius::all(px(t::CLOSING_LINE_H / 2.)), ..default() },
+                    Node { width: px(t::CLOSING_LINE_W), height: px(t::CLOSING_LINE_H), ..default() },
+                    BorderRadius::all(px(t::CLOSING_LINE_H / 2.)),
                     BackgroundGradient::from(LinearGradient::to_right(vec![ColorStop::new(t::CLOSING_GLOW_EDGE, percent(0.)), ColorStop::new(t::FLAME, percent(30.)), ColorStop::new(t::PAPER, percent(50.)), ColorStop::new(t::FLAME, percent(70.)), ColorStop::new(t::CLOSING_GLOW_EDGE, percent(100.))])),
                 ));
                 p.spawn((Text::new("R E F O R G E D   3 D"), fonts.font(t::CLOSING_SUB), TextColor(t::PAPER)));
