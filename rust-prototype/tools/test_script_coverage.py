@@ -138,10 +138,6 @@ STUB_GROUPS = {
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
-    'Braille (the dot-letter signs)': {
-        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the arm reads the text and draws nothing (the dotted font and its window are not built: braille-signs)",
-        'getbraillestringwidth': "the braille signs' window width: the arm answers 0 (braille-signs)",
-    },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
