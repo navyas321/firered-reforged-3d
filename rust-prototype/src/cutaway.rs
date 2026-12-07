@@ -72,7 +72,9 @@ mod tests {
         assert!(roof(0.5, 0.9) < hiding * 0.4, "the strip's edge thins little: {}", roof(0.5, 0.9));
         // Behind him (past his head) and between the camera and nothing (at the eye): not touched.
         assert_eq!(roof(1.1, 0.), 0., "behind RED");
-        assert_eq!(roof(0.0, 0.), 0., "at the camera's own place");
+        assert_eq!(amount(EYE, HEAD, EYE, 1., true), 0., "at the camera's own place");
+        // (a roof piece 0.6 under the eye on the line is 0.06 of the way to him: the ramp is half up there, so it thins, rightly)
+        assert!(roof(0.0, 0.) > 0. && roof(0.0, 0.) < BUILDING_MOST, "just under the lens on the line: partly thinned");
         // A wall's foot at the ground (the fade starts 1.2 under his head) is nearly untouched.
         assert!(amount(EYE, HEAD, on_line(0.5, 0., 0.0), 1., true) < 0.05);
         assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., -0.5), 1., true), 0.);
