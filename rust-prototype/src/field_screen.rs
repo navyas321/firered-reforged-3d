@@ -2983,7 +2983,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, ResMut<super::start_menu::StartMenu>),
+    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3004,8 +3004,9 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open.
-    if prefs.menu || team.open || start_menu.script_save || start_menu.just_changed || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
+    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open (a screen with
+    // no start menu has no prompt to wait for).
+    if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
@@ -5350,8 +5351,12 @@ pub(super) fn update(
                         // The save prompt before a link (start_menu.c Field_AskSaveTheGame, task50_save_game): FireRed's own SAVE dialog opens over the
                         // field, the script waits (`waitstate`), and VAR_RESULT says TRUE when a game was saved, FALSE when the player said no.
                         "Field_AskSaveTheGame" => {
-                            start_menu.open_save_for_script(&mut session);
-                            return Ok(());
+                            // A screen with no start menu (a test rig, a headless run) has no dialog to save in: the answer is NO.
+                            if let Some(menu) = start_menu.as_mut() {
+                                menu.open_save_for_script(&mut session);
+                                return Ok(());
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
                         }
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
