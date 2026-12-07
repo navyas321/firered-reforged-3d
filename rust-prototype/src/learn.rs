@@ -305,6 +305,9 @@ mod tests {
                 assert_eq!(b.moves, before, "{hm} stays");
                 let other = (slot + 1) % 4;
                 assert_eq!(forget_refusal(&d, &b, other), None);
+                // An explicit DELETE MOVE (the party's move menu, the Move Deleter) may take an HM's move.
+                let mut c = b.clone();
+                assert!(forget(&mut c, slot).is_ok() && !c.moves.contains(&id(hm)), "{hm} deleted from slot {slot}");
                 assert!(answer(&d, &mut b, id("MOVE_SLEEP_POWDER"), Some(other)).is_ok());
             }
         }
