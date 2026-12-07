@@ -835,6 +835,11 @@ impl Map {
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
+    /// Whether the cell has no collision as the map SHIPPED (a script's setmetatile does not change it): what the room's plan reads, so a
+    /// gate a script opens or shuts is still the room's same piece.
+    pub fn shipped_walkable(&self, p: Cell) -> bool {
+        self.in_bounds(p) && ((self.shipped_cell(p) >> 10) & 3) == 0
+    }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
     }

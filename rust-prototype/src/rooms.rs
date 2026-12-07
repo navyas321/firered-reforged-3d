@@ -567,7 +567,7 @@ pub fn plan(map: &Map) -> Plan {
             _ => {}
         }
     }
-    let blocked = |c: Cell| !map.terrain_walkable(c);
+    let blocked = |c: Cell| !map.shipped_walkable(c);
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
     let base_band = |c: Cell| {
         !map.in_bounds(c)
@@ -935,7 +935,7 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
         for x in (outline.lo[0] + 0.5).floor() as i32..=(outline.hi[0] + 0.5).floor() as i32 {
             let c = Cell(x, z);
             let share = outline.covers(c);
-            if map.in_bounds(c) && map.terrain_walkable(c) && share > 0.02 {
+            if map.in_bounds(c) && map.shipped_walkable(c) && share > 0.02 {
                 out.push((c, share));
             }
         }
@@ -990,7 +990,7 @@ pub fn complete_stair_warps(map: &mut Map) {
                 || map.signs.iter().any(|s| s.at == c)
                 || map.npcs.iter().any(|n| n.at == c)
                 || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
-            if !taken && map.in_bounds(c) && map.terrain_walkable(c) {
+            if !taken && map.in_bounds(c) && map.shipped_walkable(c) {
                 add.push((c, to, dest.clone()));
             }
         }
