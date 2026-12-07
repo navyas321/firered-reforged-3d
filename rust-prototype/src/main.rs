@@ -1607,6 +1607,7 @@ fn main() {
             }
         })
         .init_resource::<follow_field::Follow>()
+        .init_resource::<follow_field::DayCareScene>()
         .init_resource::<field_fx_draw::FxState>()
         .add_systems(Update, field_fx_draw::update.after(field_screen::update))
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))

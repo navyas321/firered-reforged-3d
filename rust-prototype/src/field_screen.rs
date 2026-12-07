@@ -288,6 +288,12 @@ pub(super) struct Field {
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
+    /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
+    /// FadeInFromBlack (FieldCB_ContinueScript), so the room fades in before the script's next line (the Day Care's cry).
+    fade_in_after_choice: bool,
+    /// D-582: the Route 5 Day Care's hand-over is over and the scene around it starts: the Pokemon's kind, leaving or taking back, the man's
+    /// cell, the cell the Pokemon stands on and the door (day_care_walk.rs); follow_field takes it and draws the Pokemon.
+    pub(super) day_care_walk: Option<(u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell)>,
     /// Bill's teleporter scene (Route 25's Sea Cottage): the machines' lamps, the cable's ball and the sliding doors, drawn
     /// by teleporter_screen.rs.
     pub(super) teleporter: firered_native_prototype::teleporter_scene::Scene,
@@ -460,6 +466,8 @@ impl Field {
             pc: Default::default(),
             item_pc: None,
             fade: Default::default(),
+            fade_in_after_choice: false,
+            day_care_walk: None,
             teleporter: Default::default(),
             departure: Default::default(),
         }
@@ -1901,6 +1909,35 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
 /// Pokemon (the SNORLAX, the legendary birds) so the map's OnResume script removes it.
 const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
 
+/// D-582: the walk around the Route 5 Day Care's hand-over, from what the finished script did to the save: a Pokemon kept that was not (left) or
+/// one no longer kept (taken back). Its own script, and (kind, leaving, the man's cell, the Pokemon's cell, the door).
+#[allow(clippy::type_complexity)]
+fn day_care_hand_over(
+    field: &Field,
+    session: &Session,
+    simulation: &Simulation,
+    scripted: bool,
+) -> Option<(String, (u16, bool, firered_native_prototype::Cell, firered_native_prototype::Cell, firered_native_prototype::Cell))> {
+    use firered_native_prototype::{day_care_walk, Cell};
+    let map = simulation.world.map(&simulation.game.map);
+    if !scripted || map.source != "Route5_PokemonDayCare" {
+        return None;
+    }
+    let before = field.before.as_ref()?.route5_day_care.as_ref().map(|k| k.mon.species);
+    let after = session.state.route5_day_care.as_ref().map(|k| k.mon.species);
+    let (species, leaving) = match (before, after) {
+        (None, Some(s)) => (s, true),
+        (Some(s), None) => (s, false),
+        _ => return None,
+    };
+    let man = field.actors.actors.iter().find(|a| a.present && a.object.local_id == 1)?.at;
+    let player = simulation.game.position;
+    let door = day_care_walk::door_for(man, player);
+    day_care_walk::plan(map, man, door, leaving, player)?;
+    let seed = [Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| man.offset(d)).find(|c| map.terrain_walkable(*c) && *c != player)?;
+    Some((day_care_walk::script_for(door, man, leaving), (species, leaving, man, seed, door)))
+}
+
 /// gBattleOutcome for a script's `GetBattleOutcome` (include/constants/battle.h 76-85): B_OUTCOME_WON 1, B_OUTCOME_LOST 2,
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
 /// A script's warp (`warp`, and the warp `setwarp` set up once its script is over: FireRed's WarpIntoMap): the map by FireRed's group and number, the
@@ -2992,6 +3029,11 @@ pub(super) fn update(
     if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
+    if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
+        field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+        field.waiting = Some(Host::WaitScreenFade);
+    }
     // Who waves for a rematch is who the save has a mark for (the people's own movement reads it).
     field.actors.set_waving(&session.state.vs_seeker.ready);
     // battle_setup.c resets immunity when entering any battle.
@@ -4053,7 +4095,13 @@ pub(super) fn update(
                         warp_by_script(&mut field, &mut simulation, &mut session, map, x, y)?;
                         return Ok(());
                     }
+                    // D-582: FireRed's Day Care script is over; what it did to the kept Pokemon starts the walk around it.
+                    let hand_over = day_care_hand_over(&field, &session, &simulation, prefs.actor_scenes && prefs.field_scripts);
                     field.stop();
+                    if let Some((script, walk)) = hand_over {
+                        simulation.game.pending_script = Some((script, SPEAKER_FROM_SCRIPT.into()));
+                        field.day_care_walk = Some(walk);
+                    }
                     // The player stays held while a map's entry scripts and scenes are still to be looked at.
                     simulation.game.script_locked = field.entering;
                     simulation.game.dialogue = None;
@@ -4845,6 +4893,7 @@ pub(super) fn update(
                                 session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
                             } else {
                                 team.open_for_choice();
+                                field.fade_in_after_choice = field.fade.is_held();
                                 team.trade_boxes = trade && session.state.rules().boxes_from_menu;
                                 return Ok(());
                             }
@@ -7968,6 +8017,7 @@ mod chooser_tests {
             .init_resource::<super::super::battle_director::Director>()
             .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
             .init_resource::<super::super::follow_field::Follow>()
+            .init_resource::<super::super::follow_field::DayCareScene>()
             .add_systems(Update, super::super::follow_field::observe)
             .add_systems(Update, super::super::music::update.after(update));
         app.add_systems(Update, super::super::sound_device::advance);
@@ -8259,6 +8309,8 @@ mod chooser_tests {
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
         pub(super) said: Vec<String>,
+        /// The lines said while a script's fade held the screen black (nobody sees them: FireRed's field fades in first).
+        pub(super) dark: Vec<String>,
         /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
         at_a: Option<u16>,
     }
@@ -8281,6 +8333,7 @@ mod chooser_tests {
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
+        let mut dark = Vec::new();
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
@@ -8296,8 +8349,12 @@ mod chooser_tests {
             if app.world().resource::<Field>().active() {
                 started = true;
             }
+            let black = app.world().resource::<Field>().fade.is_held();
             let mut note = |line: String| {
                 if said.last() != Some(&line) {
+                    if black {
+                        dark.push(line.clone());
+                    }
                     said.push(line);
                 }
             };
@@ -8373,7 +8430,7 @@ mod chooser_tests {
             }
             let sim = app.world().resource::<Simulation>();
             if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
-                return Talk { said, at_a };
+                return Talk { said, dark, at_a };
             }
         }
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
