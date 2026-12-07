@@ -25,17 +25,17 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P01: OAK's lab, the scene of the National POKeDEX (a player with 60 kinds owned).
     Beat { name: "OAK's lab after the credits: the POKeDEX upgraded", reached: |w| said(w, "was upgraded"), acts: &[Act::Go("lab", None), Act::Talk("lab", "ProfOak")] },
     // ---- P02: the RAINBOW PASS: Mt. Ember's two Rockets, the Ruby Path to its end, the RUBY to CELIO on One Island.
-    Beat { name: "Mt. Ember's Rockets beaten", reached: |w| fights(w, "mt_ember_exterior") >= 2, acts: &[Act::Go("mt_ember_exterior", None), Act::Spar] },
+    Beat { name: "Mt. Ember's Rockets beaten", reached: |w| fights(w, "mt_ember_exterior") >= 2, acts: &[Act::Go("mt_ember_exterior", None), Act::Spar("mt_ember_exterior")] },
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
     Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
-    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None), Act::Spar] },
+    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None), Act::Spar("icefall_cave_back")] },
     Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
     // ---- P05: Five Island: the Rocket Warehouse (its door opened with the password), its Rockets beaten, the SAPPHIRE taken back.
     Beat { name: "The Rocket Warehouse of Five Island", reached: |w| w.s.game.map == "rocket_warehouse", acts: &[Act::Go("five_isle_meadow", None), Act::Talk("five_isle_meadow", "Rocket1"), Act::Go("rocket_warehouse", None)] },
-    Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar, Act::Talk("rocket_warehouse", "Gideon")] },
+    Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar("rocket_warehouse"), Act::Talk("rocket_warehouse", "Gideon")] },
     // ---- P06: the Water Labyrinth's man gives the EGG.
     Beat { name: "The Water Labyrinth's EGG", reached: |w| said(w, "received an egg"), acts: &[Act::Go("water_labyrinth", None), Act::Talk("water_labyrinth", "EggGentleman")] },
     // ---- P07: Seven Island: Sevault Canyon, the Tanoby Key's boulders on their switches, the Tanoby Ruins.
