@@ -2955,6 +2955,9 @@ fn who(r: &Run, arg: &str) -> usize {
     match arg {
         "BS_ATTACKER" => r.actor,
         "BS_SCRIPTING" => r.scr,
+        // gEffectBattler (SetMoveEffect: the target, or the attacker for an effect that AFFECTS_USER: a contact ability's status is the
+        // attacker's): the status animation and the icon are the one who got the status, not the ability's holder.
+        "BS_EFFECT_BATTLER" => r.eff,
         _ => r.foe,
     }
 }
