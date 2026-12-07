@@ -131,6 +131,14 @@ impl Trail {
     pub fn reset(&mut self, map: &str, at: [f32; 2]) {
         *self = Self { map: map.into(), points: vec![Point { at, weight: 1. }], at, facing: self.facing, lift: 0., gone: 0., moved: false, gap: self.gap };
     }
+    /// The trail as if the player had just walked to `head` from `from` on `map` (a still's follower, world_shots.rs `follower`): the Pokemon
+    /// stands `gap` of the way back from him, on `from`'s side, and is turned the way he came from there to here.
+    pub fn seed(&mut self, map: &str, from: [f32; 2], head: [f32; 2]) {
+        self.reset(map, from);
+        self.points.push(Point { at: head, weight: 1. });
+        self.settle();
+        self.moved = false;
+    }
     /// Where the player was at the last look (the head of the trail).
     pub fn head(&self) -> Option<[f32; 2]> {
         self.points.last().map(|p| p.at)
