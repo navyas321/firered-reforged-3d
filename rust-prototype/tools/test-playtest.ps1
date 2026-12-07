@@ -24,7 +24,10 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "K03", "start": "K02", "after": "C2", "end": "D1", "proofs": [], "makes": { "flags": [] } },
   { "id": "K04", "start": "K03", "after": "D1", "end": "E1", "proofs": [], "written": false, "makes": { "flags": [] } },
   { "id": "K05", "start": "K04", "after": "E1", "end": "F1", "proofs": [], "makes": { "flags": [] } }
-], "checks": [ { "id": "C01", "end": "x" } ] }
+], "seeds": [ { "id": "K05" } ], "checks": [
+  { "id": "C01", "title": "a check", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": { "FR3D_RIDE_SMOKE": "flight" }, "owed": "the rest of it" },
+  { "id": "C02", "title": "a check with no smoke", "written": false, "owed": "a smoke that plays it" }
+] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
 $stub = Join-Path $top 'stand-in.ps1'
 @'
@@ -96,7 +99,7 @@ try {
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
     Check ($k1.state -eq 'reached') "round 1: K01 is reached (row says $($k1.state))"
-    Check (@($t.rows).Count -eq 6) 'the table holds the 5 legs and the 1 check of the route'
+    Check (@($t.rows).Count -eq 7) 'the table holds the 5 legs and the 2 checks of the route'
     $died = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'game-died' })
     Check ($died.Count -eq 1 -and [int]$died[0].count -eq 1) "round 1: one game-died record, count 1 ($($died.Count) found)"
     Check ($died.Count -eq 1 -and $died[0].signature -eq 'game-died|clock|K01' -and $died[0].beat -eq 'Beat one') "a death the clock stopped has no beat in its signature ($($died[0].signature))"
@@ -142,6 +145,8 @@ try {
     Check ($stopRow.Count -ge 1 -and $stopRow[0].record -eq $k2.bug -and $stopRow[0].beat -eq 'C1' -and $stopRow[0].map -eq 'm1' -and (Test-Path $stopRow[0].path) -and $stopRow[0].path -like "*$($k2.bug)*") 'the stopped picture is kept in playtest-media with the record id, beat and map, and listed in index.json'
     Check ($beatRow.Count -ge 1 -and (Test-Path $beatRow[0].path)) 'a beat picture is kept and listed with its beat'
     Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*.png').Count -ge 3 -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'runs'))) 'the run folders are still there (the copies are not moves)'
+    $looks = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'look' -and $_.signature -eq 'look|K01|sheet-to-read' })
+    Check ($looks.Count -eq 1 -and $looks[0].source -eq 'sheet' -and (Test-Path -LiteralPath $looks[0].picture) -and @(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*ways.jpg').Count -ge 1) "a leg's look sheet (ways.jpg) is made, kept in playtest-media and filed as one look record ($($looks.Count))"
 
     # The brief.
     $b = Run-Playtest @('-Brief')
@@ -189,11 +194,58 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
+    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    $sd = Run-Playtest @('-Seeds')
+    $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5d.start_made -eq $true -and "$($k5d.start_state)" -like '*seed-K05.json' -and (Test-Path -LiteralPath "$($k5d.start_state)")) "-Seeds made K05's seed state and set it as the leg's start ($($k5d.start_state))"
+
+    # -AddRead with no -File files the committed read list (playtest-read-faults.json of the worktree).
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') '[ {"kind":"stuck","signature":"stuck|test_map|read-one","leg":"K03","beat":"D1","map":"test_map","text":"Known from reading."} ]'
+    $ar = Run-Playtest @('-AddRead')
+    $readRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -eq 'stuck|test_map|read-one' })
+    Check ($readRec.Count -eq 1 -and $readRec[0].source -eq 'read') '-AddRead with no -File files the worktree read list as source read'
+
+    # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
+    @'
+param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
+$d = Join-Path $RunDir $Name
+New-Item -ItemType Directory -Force $d | Out-Null
+Set-Content -Encoding ascii (Join-Path $d 'ride-flight-01.png') 'not really a picture'
+Set-Content -Encoding ascii (Join-Path $d 'env-seen.txt') ("mode=$Mode;args=$($Arguments -join ' ');flight=$($env:FR3D_RIDE_SMOKE)")
+if ($env:FR3D_TEST_CHECK -eq 'fail') {
+    Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":false,"checks":[{"check":"on the CHARIZARD","detail":"fine","passed":true},{"check":"the pond stops a low flyer","detail":"at Cell(8, 16)","passed":false}]}'
+    throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
+}
+Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"checks":[{"name":"on the CHARIZARD","passed":true}]}'
+'@ | Set-Content -Encoding ascii (Join-Path $tools 'run-smoke.ps1')
+    $env:FR3D_TEST_CHECK = 'fail'
+    $c1 = Run-Playtest @('-Check', '-Id', 'C01,C02')
+    $tC = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $rc1 = @($tC.rows) | Where-Object { $_.id -eq 'C01' }
+    $rc2 = @($tC.rows) | Where-Object { $_.id -eq 'C02' }
+    Check ($rc2.state -eq 'not-written' -and $c1 -match 'it owes: a smoke that plays it' -and [int]$rc2.runs -eq 0) 'a check with no smoke is not played and says what it owes'
+    Check ($rc1.state -eq 'bug' -and $rc1.bug -like 'BUG-*') "a failing check ends in a bug record ($($rc1.state) $($rc1.bug))"
+    $cr = Read-Rec 'open' $rc1.bug
+    Check ($cr.kind -eq 'check-failed' -and $cr.leg -eq 'C01' -and $cr.signature -eq 'check|C01|the pond stops a low flyer') "the record's signature is the check and its first failing check ($($cr.signature))"
+    $seenTxt = Get-Content -Raw (Get-ChildItem $env:FR3D_PLAYTEST_DIR -Recurse -Filter 'env-seen.txt' | Select-Object -First 1).FullName
+    Check ($seenTxt -match 'mode=ride-smoke;args=--ride-smoke;flight=flight') "the smoke got its mode, its arguments and its environment ($($seenTxt.Trim()))"
+    $c2 = Run-Playtest @('-Check', '-Id', 'C01')
+    $cr2 = Read-Rec 'open' $rc1.bug
+    Check ([int]$cr2.count -eq 2 -and @($cr2.seen).Count -eq 2) 'the same check failing again is the same record with a seen row'
+    $env:FR3D_TEST_CHECK = 'good'
+    $c3 = Run-Playtest @('-Prove', '-Id', $rc1.bug, '-Pr', '777')
+    $cf = Read-Rec 'fixed' $rc1.bug
+    $tC2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $rc1b = @($tC2.rows) | Where-Object { $_.id -eq 'C01' }
+    Check ($cf.fix.pr -eq '777' -and $c3 -match 'FIXED' -and $rc1b.state -eq 'owes') '-Prove of a check plays the check: it passes, the record is fixed, the row is owes (it still owes its item), not reached'
+    Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*check-C01*ride-flight-01.png' -ErrorAction SilentlyContinue).Count -ge 1) 'a check keeps its pictures in playtest-media'
     $notes = Run-Playtest @('-Notes')
-    Check ($notes -match '5 legs and 1 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
     $env:FR3D_PLAYTEST_STANDIN = $null
     $env:FR3D_TEST_K02 = $null
+    $env:FR3D_TEST_CHECK = $null
 }
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'

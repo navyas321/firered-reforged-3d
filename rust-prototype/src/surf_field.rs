@@ -64,6 +64,8 @@ pub(super) fn drive(
             s.game.pushing = 0;
         }
     }
+    // D-570(1): the truck of the empty dock has been pushed and stands still: its place now shows what lay under it (mew_truck.rs).
+    firered_native_prototype::mew_truck::settle(&mut field.actors, &mut session.state);
     // A at the waterfall (GetInteractedWaterScript): Modern: the badge and the HM (FH-15) and a surfer moving north start the climb with
     // FH-17's Pokemon, one press, no question (FH-5); anything else is FireRed's own wall of water (EventScript_CantUseWaterfall).
     // FireRed original: FireRed's own scripts as GetInteractedWaterScript picks them: with FLAG_BADGE07_GET and a surfer moving north,

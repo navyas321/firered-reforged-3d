@@ -27,9 +27,15 @@
 #                                plays the record's leg from its state_before in a place of the next hold; -Queue only
 #                                writes the waiting file. Fixed = the leg reaches the beat after the record's beat and
 #                                no fault of that signature is written; the same signature again adds a seen row.
+#   -Check -Id C02[,C13] -Exe <exe> [-Wt <worktree of the exe>] [-Assets <import>]
+#                                plays the named targeted checks (the route's `"checks"` rows, design section 5B): each is ONE hidden
+#                                smoke (run-smoke takes the heavy slot itself) or the whole test set (C10); a failing check writes the same
+#                                bug record as a leg (leg = the check's id, signature check|<id>|<first failing check>), a pass makes the
+#                                row reached. A check with no smoke yet (written false) says what it owes and is not played.
 #   -Skip -Leg K08 [-Id BUG-x] -Exe <exe>   makes the state after the leg (piece 4's --make-state) from its start state
 #                                and the route's makes row, and gives it to the legs that start from it (start_made)
 #   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (the four seeds)
+#   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
@@ -51,7 +57,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$RunOne,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -162,6 +168,7 @@ function Get-Route {
                 proofs = @(Pick $r @('proofs', 'proof') @())
                 makes = $(if ($r.PSObject.Properties['makes']) { $r.makes } else { $null })
                 written = $(if ($r.PSObject.Properties['written']) { [bool]$r.written } else { $true })
+                raw = $r
             })
         }
     }
@@ -417,7 +424,8 @@ function Add-Fault($F, $Ctx) {
     return [pscustomobject]@{ id = $recId; is_new = $true; folder = 'open'; came_back = $false; signature = $sig }
 }
 Function Invoke-AddRead {
-    if (-not $File) { throw '-AddRead needs -File <json>' }
+    if (-not $File) { $File = Join-Path $Wt 'rust-prototype\playtest-read-faults.json' }  # the committed read list
+    if (-not (Test-Path -LiteralPath $File)) { throw "-AddRead: $File does not exist" }
     $list = Read-Json $File
     if ($null -eq $list) { throw "-AddRead: $File could not be read" }
     foreach ($e in @($list)) {
@@ -696,7 +704,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $rec = $found.Rec
             $row = Get-Row $T $rec.leg
             $rr = $Route | Where-Object { $_.id -eq $rec.leg } | Select-Object -First 1
-            if (-not $rr -or $rr.kind -ne 'leg') { Say "$($rec.id): its leg $($rec.leg) is not a leg of the route; a check is proven by -Check (piece 9)"; continue }
+            if (-not $rr -or $rr.kind -ne 'leg') { Say "$($rec.id): its leg $($rec.leg) is not a leg of the route; a check's record is proven by -Prove, which plays the check"; continue }
             if (-not $rr.written) { Say "$($rec.id): its leg $($rec.leg) is not written yet (written false in the route); not played"; continue }
             $start = if ($wf.resume_state) { "$($wf.resume_state)" } elseif ($rec.state_before) { "$($rec.state_before)" } else { '' }
             $after = if ($wf.resume_state) { "$($wf.resume_after)" } else { "$($rec.after)" }
@@ -912,6 +920,41 @@ function Step-Outside($Obj, [string]$Fault) {
     return $c
 }
 # Applies one run to the table and the queue. Returns a one-line verdict and, for a bug, the leg to skip.
+# Section 7: one contact sheet of a leg's pictures (the beat pictures story-NN.png, story-stopped.png and every way-*.png the game takes
+# at a stair, ladder, hole or warp pad), saved as ways.jpg in the run folder. Returns the path, or '' when there is nothing to show.
+function New-LookSheet([string]$Dir, [string]$Leg) {
+    $pics = @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|way-.*)[.]png$' } | Sort-Object Name)
+    if (-not $pics.Count) { return '' }
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $cols = 3; $tw = 480; $th = 270; $lab = 22
+        $rows = [Math]::Ceiling($pics.Count / $cols)
+        $bmp = New-Object System.Drawing.Bitmap ($cols * $tw), ($rows * ($th + $lab))
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::Black)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $font = New-Object System.Drawing.Font 'Consolas', 10
+        for ($i = 0; $i -lt $pics.Count; $i++) {
+            $x = ($i % $cols) * $tw; $y = [Math]::Floor($i / $cols) * ($th + $lab)
+            $img = $null
+            try { $img = [System.Drawing.Image]::FromFile($pics[$i].FullName); $g.DrawImage($img, $x, ($y + $lab), $tw, $th) } catch { } finally { if ($img) { $img.Dispose() } }
+            $g.DrawString("$Leg $($pics[$i].Name)", $font, [System.Drawing.Brushes]::White, $x + 4, $y + 3)
+        }
+        $out = Join-Path $Dir 'ways.jpg'
+        $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g.Dispose(); $bmp.Dispose()
+        return $out
+    } catch { Say "look sheet of $Leg not made: $($_.Exception.Message)"; return '' }
+}
+# The sheet is filed as a look record (same queue and shape as every record) so the read finds it: the orchestrator looks at it full size
+# before the leg counts as reached and closes the record, or files a look fault of its own for what it saw.
+function Add-LookSheetRecord($Job, [string]$Sheet, $Ctx) {
+    $f = [pscustomobject]@{ kind = 'look'; signature = "look|$($Job.leg)|sheet-to-read"; beat = ''; act = ''; map = ''; cell = $null
+        text = "READ: the look sheet of leg $($Job.leg) ($Sheet): stairs that do not read as stairs, a blocking cell drawn as open floor, a building sunk into the ground, a step between two maps, two kinds of water, floating pieces. Close it when read; file a look fault for each thing seen."
+        log_tail = @(); picture = $Sheet; state_at = $null }
+    $c = @{} + $Ctx; $c.source = 'sheet'
+    return (Add-Fault $f $c)
+}
 function Apply-Run($Oc) {
     $job = $Oc.job
     $ctx = @{ leg = $job.leg; commit = $Oc.commit; run_dir = $job.dir; state_before = $job.start_state; after = $job.after; start_made = $job.start_made; next_beat = ''
@@ -944,6 +987,10 @@ function Apply-Run($Oc) {
             }
         }
         return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)$(if ($held) { '; the same fault twice, so it is HELD (not played again until -Release)' })"; skip_leg = ''; skip_bug = '' }
+    }
+    if ($job.kind -eq 'leg' -and -not $env:FR3D_PLAYTEST_NOSHEET) {
+        $sheet = New-LookSheet "$($job.dir)" "$($job.leg)"
+        if ($sheet) { $lr = Add-LookSheetRecord $job $sheet $ctx; Say "  $($job.run_id): look sheet filed $($lr.id) ($sheet)" }
     }
     $filed = @(Add-RunFaults $Oc $ctx)
     $mediaRec = if ($job.kind -eq 'prove') { "$($job.record)" } elseif ($Oc.ending -and $filed.Count) { "$($filed[0].id)" } else { '' }
@@ -1241,11 +1288,30 @@ function Invoke-Close {
     [void](Move-Record $f 'closed')
     Say "$Id closed: $Reason"
 }
+
+# A check's record: the check is played again on the given build; no fault of that signature = fixed.
+function Invoke-ProveCheck($Found, $Rr) {
+    $rec = $Found.Rec
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -eq 'cargo-test')
+    $build = [pscustomobject]@{ exe = $(if ($isTest) { '' } else { (Get-ExePath) }); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $o = Invoke-OneCheck $Rr $build
+    if ($o.env_fault) { Say "PROVE $($rec.id): NOT DECIDED, $($o.verdict)"; return }
+    $again = @("$($o.record)" -split ',') -contains "$($rec.id)"
+    if ($again) { Say "PROVE $($rec.id): NOT FIXED, the same signature came back; a seen row was added"; return }
+    $fix = [ordered]@{ pr = $Pr; commit = $build.commit; run_dir = (Join-Path (Join-Path $RunsDir $build.commit.Substring(0, [Math]::Min(12, $build.commit.Length))) "check-$($Rr.id)"); at = (Get-NowIso); run = "check-$($Rr.id)" }
+    Set-Prop $rec 'fix' ([pscustomobject]$fix); Save-Json $Found.Path $rec; [void](Move-Record $Found 'fixed')
+    Use-Table { param($t); $r = Get-Row $t "$($Rr.id)"; if ($r -and $r.state -eq 'bug' -and $r.bug -eq "$($rec.id)") { Set-Prop $r 'state' $(if ($o.passed) { $(if ("$(Pick $Rr.raw @('owed') '')") { 'owes' } else { 'reached' }) } else { 'bug' }); if ($o.passed) { Set-Prop $r 'bug' $null } else { Set-Prop $r 'bug' "$($o.record)" } } }
+    Say "PROVE $($rec.id): FIXED, $($o.verdict)"
+}
 function Invoke-Prove {
     if (-not $Id) { throw '-Prove needs -Id' }
     $f = Find-Record $Id
     if (-not $f) { throw "no record $Id" }
     if ($f.Folder -notin 'open', 'taken') { throw "$Id is in $($f.Folder); a proof is for an open or taken record" }
+    $routeNow = Get-Route
+    $checkRow = $routeNow | Where-Object { $_.id -eq "$($f.Rec.leg)" -and $_.kind -eq 'check' } | Select-Object -First 1
+    if ($checkRow) { Invoke-ProveCheck $f $checkRow; return }
     New-Item -ItemType Directory -Force -Path $WaitingDir | Out-Null
     $exePath = Get-ExePath
     if (-not $WithLegs) { $script:NoLegs = $true }
@@ -1262,6 +1328,8 @@ function Get-StateText($Row) {
         'running' { return 'running' }
         'partial' { return 'playing (cut by the clock, plays on)' }
         'skipped-over' { return 'skipped over' }
+        'not-written' { return 'not written: the check has no smoke yet' }
+        'owes' { return "ran, still owes part of its item ($($Row.note))" }
         'held' { return 'HELD (a fault outside the game, twice)' }
         default { return 'not run' }
     }
@@ -1295,9 +1363,9 @@ function Invoke-Notes {
     foreach ($r in @($t.rows)) { [void]$L.Add("| $($r.id) | $(($r.end) -replace '\|', '/') | $(Get-StateText $r) |") }
     $reached = @($t.rows | Where-Object { $_.state -eq 'reached' }).Count
     $bugs = @($t.rows | Where-Object { $_.state -eq 'bug' }).Count
-    $unrun = @($t.rows | Where-Object { $_.state -in 'not-run', 'running', 'partial' }).Count
+    $unrun = @($t.rows | Where-Object { $_.state -in 'not-run', 'running', 'partial', 'owes', 'not-written' }).Count
     [void]$L.Add('')
-    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run or playing, of $(@($t.rows).Count).")
+    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run, playing, or a check that ran but still owes part of its item, of $(@($t.rows).Count).")
     $text = $L -join "`r`n"
     if ($Out) { [IO.File]::WriteAllText($Out, $text + "`r`n", (Get-Utf8)); Say "notes written: $Out" } else { Write-Output $text }
 }
@@ -1332,6 +1400,38 @@ function Invoke-Seed {
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
+# Makes the route file's seeds (K13, S01, P01, P09: the legs a made state starts) over a new game and puts each in its leg's start.
+function Invoke-SeedsCommand {
+    $route = Get-Route
+    Invoke-Init
+    $json = Get-Content -Raw -LiteralPath (Get-RoutePath) | ConvertFrom-Json
+    $ids = @(); if ($json.PSObject.Properties['seeds']) { $ids = @($json.seeds | ForEach-Object { "$($_.id)" }) }
+    if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
+    if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $build = [pscustomobject]@{ exe = (Get-ExePath); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
+    $hold = Enter-PcLock -Slot heavy -Job "playtest seeds"
+    try {
+        foreach ($sid in $ids) {
+            $rr = $route | Where-Object { $_.id -eq $sid } | Select-Object -First 1
+            if (-not $rr) { Say "seed ${sid}: no leg of that id in the route; not made"; continue }
+            $out = Join-Path $StatesDir "seed-$sid.json"
+            $why = Invoke-StateMaker '' $sid $out "seed-$sid" $build
+            if ($why) { Say "seed ${sid}: $why"; continue }
+            $afterBeat = Get-ChainAfter $route $sid
+            if (-not $afterBeat) { $afterBeat = "$($rr.after)" }
+            Use-Table {
+                param($t)
+                $r = Get-Row $t $sid
+                if (-not $r) { return }
+                Set-Prop $r 'start_state' $out; Set-Prop $r 'start_after' $afterBeat; Set-Prop $r 'start_made' $true
+                if ($r.state -in 'skipped-over', 'held') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
+            }
+            Say "seed ${sid}: made $out after ""$afterBeat"" (made)"
+        }
+    } finally { Exit-PcLock $hold }
+}
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
@@ -1341,11 +1441,167 @@ function Invoke-SkipCommand {
     try { Invoke-SkipLeg $Leg $Id $route $build } finally { Exit-PcLock $hold }
 }
 
+
+# ---------------------------------------------------------------- the targeted checks (piece 9)
+
+# The failing checks of a smoke's result file, by name; or the first lines of the failed run's own words.
+function Get-FailedNames($Res) {
+    $names = @()
+    if ($Res -and $Res.PSObject.Properties['checks']) {
+        foreach ($c in @($Res.checks)) {
+            if ($c -and $c.PSObject.Properties['passed'] -and $c.passed -ne $true) {
+                $n = "$(Pick $c @('check', 'name', 'what', 'label') '')"
+                $d = "$(Pick $c @('detail') '')"
+                $names += $(if ($d) { "$n ($d)" } else { $n })
+            }
+        }
+    }
+    return @($names | Where-Object { $_ })
+}
+function Get-CheckResult([string]$Dir, [string]$Mode) {
+    $names = @("$Mode-result.json", 'smoke-result.json')
+    $cands = @()
+    foreach ($n in $names) {
+        $base = [IO.Path]::GetFileNameWithoutExtension($n)
+        $cands += @(Get-ChildItem -LiteralPath $Dir -Filter "$base*.json" -File -ErrorAction SilentlyContinue)
+    }
+    $f = $cands | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return (Read-Json $f.FullName) }
+    return $null
+}
+# One failed check as a fault of the same record shape a leg's fault has.
+function New-CheckFault([string]$CheckId, [string]$Title, [string]$Dir, [string]$Message, $Res, [string[]]$Failed, [string]$Kind) {
+    $first = if ($Failed.Count) { ($Failed[0] -replace ' \(.*$', '') } else { $Kind }
+    $text = if ($Failed.Count) { "$CheckId ($Title): failed " + ($Failed -join '; ') } else { "$CheckId ($Title): $Message" }
+    $pic = ''
+    $png = Get-ChildItem -LiteralPath $Dir -Filter '*.png' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($png) { $pic = $png.FullName }
+    return [pscustomobject]@{
+        kind = 'check-failed'; signature = "check|$CheckId|$(Get-Oneline $first 80)"; text = (Get-Oneline $text 400); map = ''; cell = $null; label = ''; beat = $Title; act = ''
+        picture = $pic; state_at = $null; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''
+        log_tail = @(Get-Plain $Message)
+    }
+}
+# The pictures and videos of a check's run folder, kept in playtest-media like a leg's (the owner, 2026-12-05: none is ever deleted).
+function Save-CheckMedia([string]$CheckId, [string]$Dir, [string]$RecId) {
+    $oc = [pscustomobject]@{ job = [pscustomobject]@{ dir = $Dir; leg = $CheckId; run_id = "check-$CheckId" }; beats = @(); ending = $null; progress = $null }
+    try { Save-RunMedia $oc $RecId } catch { Say "media of check-$CheckId not kept: $($_.Exception.Message)" }
+}
+# Plays ONE check. Returns @{ verdict; record; passed; env_fault }.
+function Invoke-OneCheck($Rr, $Build) {
+    $raw = $Rr.raw
+    $cid = "$($Rr.id)"
+    $title = "$(Pick $raw @('title') $cid)"
+    $kindOfRun = "$(Pick $raw @('kind_of_run') 'smoke')"
+    $stamp = "$($Build.commit)"
+    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $name = "check-$cid"
+    $dir = Join-Path $buildDir $name
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $ctx = @{ leg = $cid; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = '' }
+    $failed = @(); $message = ''; $passed = $true; $res = $null; $mode = ''
+    if (Test-Dirty $stamp) { return @{ verdict = "${cid}: NOT A RESULT, the build $stamp has uncommitted changes; commit and build again"; record = ''; passed = $false; env_fault = $true } }
+    if ($kindOfRun -eq 'cargo-test') {
+        # The whole test set under the build slot: each failing test is one record, signature the test's name.
+        $log = Join-Path $dir 'cargo-test.log'
+        $hold = Enter-PcLock -Slot build -Job "playtest $cid cargo test"
+        try {
+            $env:TGT = "$(Pick $raw @('target') (Join-Path $FB 'check-target'))"
+            $out = & "$env:ProgramFiles\Git\bin\bash.exe" (Join-Path $FB 'workhorse-tools\warm-test.sh') ($Wt -replace '\\', '/') ($log -replace '\\', '/') 2>&1 | Out-String
+        } finally { Exit-PcLock $hold }
+        $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
+        if (-not $text -or $text -notmatch '(?m)^exit \d+') { return @{ verdict = "${cid}: NOT A RESULT, the test run left no verdict in $log"; record = ''; passed = $false; env_fault = $true } }
+        $names = @([regex]::Matches($text, '(?m)^test (\S+) \.\.\. FAILED') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        if ($text -match '(?m)^exit 0') { $passed = $true }
+        elseif (-not $names.Count) { $passed = $false; $failed = @('the test run failed to build or ended without a failing test'); $message = (Get-Oneline $text 300) }
+        else { $passed = $false }
+        $ids = @()
+        foreach ($n in $names) {
+            $f = New-CheckFault $cid $title $dir "test $n failed" $null @($n) 'test'
+            $f.signature = "check|$cid|$n"
+            $f.log_tail = @($text -split "`n" | Where-Object { $_ -match [regex]::Escape($n) } | Select-Object -First 40 | ForEach-Object { Get-Plain $_ })
+            $ids += (Add-Fault $f $ctx).id
+        }
+        if (-not $names.Count -and -not $passed) { $ids += (Add-Fault (New-CheckFault $cid $title $dir $message $null $failed 'build') $ctx).id }
+        return @{ verdict = $(if ($passed) { "${cid}: reached (the whole test set passed)" } else { "${cid}: BUG $($ids -join ', ')" }); record = ($ids -join ','); passed = $passed; env_fault = $false }
+    }
+    $mode = "$(Pick $raw @('mode') '')"
+    $argList = @(Pick $raw @('arguments') @("--$mode"))
+    $saved = @{}
+    $envSet = $raw.PSObject.Properties['env']
+    $envMap = if ($envSet -and $raw.env) { $raw.env } else { $null }
+    if ($envMap) {
+        foreach ($p in $envMap.PSObject.Properties) {
+            $saved[$p.Name] = [Environment]::GetEnvironmentVariable($p.Name)
+            if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
+        }
+    }
+    try {
+        & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $Build.assets -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds $RunTimeout | Out-Null
+    } catch {
+        $passed = $false
+        $message = "$($_.Exception.Message)"
+    } finally {
+        foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
+    }
+    $res = Get-CheckResult $dir $mode
+    if ($passed) { Save-CheckMedia $cid $dir ''; return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
+    # A reason outside the game: no record (the leg rule).
+    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
+    $errLog = Join-Path $dir "$mode-errors.log"
+    $worldBad = ((Test-Path -LiteralPath $errLog) -and ((Get-Content -LiteralPath $errLog -Raw) -match 'World data error'))
+    if (($message -match $outside) -or $worldBad) { return @{ verdict = "${cid}: NOT A RESULT, a fault outside the game: $(Get-Oneline $message 200)"; record = ''; passed = $false; env_fault = $true } }
+    $failed = @(Get-FailedNames $res)
+    $kind = if ($res) { 'failed' } else { 'game-died' }
+    $f = New-CheckFault $cid $title $dir $message $res $failed $kind
+    $r = Add-Fault $f $ctx
+    Save-CheckMedia $cid $dir "$($r.id)"
+    return @{ verdict = "${cid}: BUG $($r.id) ($($f.signature))$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+}
+function Invoke-Check {
+    $route = Get-Route
+    Invoke-Init
+    $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
+    if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    foreach ($cid in $ids) {
+        $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
+        if (-not $rr) { Say "$cid is not a check of the route"; continue }
+        if (-not $rr.written) {
+            $owed = "$(Pick $rr.raw @('owed') '')"
+            Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'not-written'; Set-Prop $r 'note' "owes: $owed" } }
+            Say "${cid}: not written, it owes: $owed"
+            continue
+        }
+        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -eq 'cargo-test')
+        if (-not $isTest) { $build.exe = (Get-ExePath) }
+        Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
+        $o = $null
+        try { $o = Invoke-OneCheck $rr $build }
+        catch { $o = @{ verdict = "${cid}: NOT A RESULT, the runner failed: $($_.Exception.Message)"; record = ''; passed = $false; env_fault = $true } }
+        Use-Table {
+            param($t)
+            $r = Get-Row $t $cid
+            if (-not $r) { return }
+            Set-Prop $r 'owner_pid' 0
+            Set-Prop $r 'at' (Get-NowIso)
+            Set-Prop $r 'commit' "$($build.commit)"
+            if ($o.env_fault) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'last_error' "$($o.verdict)"; return }
+            Set-Prop $r 'runs' ([int]$r.runs + 1)
+            $owed = "$(Pick $rr.raw @('owed') '')"
+            if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
+            else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }
+        }
+        Say $o.verdict
+    }
+}
+
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed) | Where-Object { $_ }
+$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Check (see the top of this file)'
     exit 2
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
@@ -1363,6 +1619,8 @@ elseif ($Skip) { Invoke-SkipCommand }
 elseif ($Notes) { Invoke-Notes }
 elseif ($AddRead) { Invoke-AddRead }
 elseif ($Seed) { Invoke-Seed }
+elseif ($Seeds) { Invoke-SeedsCommand }
+elseif ($Check) { Invoke-Check }
 } catch {
     Say ("playtest ERROR: " + $_.Exception.Message + ' at ' + $_.ScriptStackTrace.Replace("`n", ' <- '))
     exit 1

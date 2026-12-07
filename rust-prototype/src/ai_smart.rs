@@ -30,6 +30,9 @@ pub fn level_of_class(class: &str) -> Level {
     match class {
         "LEADER" | "ELITE FOUR" | "CHAMPION" | "RIVAL LATE" | "BOSS" => Level::Expert,
         "COOLTRAINER" | "TEAM ROCKET" | "BLACK BELT" | "RIVAL EARLY" | "TAMER" | "PSYCHIC" | "SCIENTIST" | "EXPERT" | "PKMN TRAINER" | "DRAGON TAMER" | "PKMN RANGER" | "CHANNELER" | "GENTLEMAN" | "RICH BOY" | "COOL COUPLE" | "SIS AND BRO" | "YOUNG COUPLE" | "OLD COUPLE" => Level::Seasoned,
+        // The rivals' class is "RIVAL" (all 21 of them), the rangers' "<kind> RANGER".
+        "RIVAL" => Level::Seasoned,
+        c if c.ends_with(" RANGER") => Level::Seasoned,
         _ => Level::Beginner,
     }
 }
@@ -201,6 +204,7 @@ mod tests {
         assert_eq!(level_of_class("YOUNGSTER"), Level::Beginner);
         assert_eq!(level_of_class("BUG CATCHER"), Level::Beginner);
         assert_eq!(level_of_class("COOLTRAINER"), Level::Seasoned);
+        assert_eq!((level_of_class("RIVAL"), level_of_class("MT. RANGER"), level_of_class("YOUNGSTER")), (Level::Seasoned, Level::Seasoned, Level::Beginner));
         assert_eq!(level_of_class("LEADER"), Level::Expert);
         assert_eq!(level_of_class("ELITE FOUR"), Level::Expert);
         assert_eq!(level_of_class("CHAMPION"), Level::Expert);
