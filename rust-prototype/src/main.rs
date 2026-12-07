@@ -2747,7 +2747,7 @@ mod font_safe_tests {
         // Every string in every data file the game reads: map names in the text box, people's and signs'
         // lines, kinds, moves, items. Anything read from them could be shown.
         let mut files = 0;
-        for entry in std::fs::read_dir("data").unwrap() {
+        for entry in std::fs::read_dir(firered_native_prototype::game_data("")).unwrap() {
             let path = entry.unwrap().path();
             if !path.extension().is_some_and(|e| e == "json") {
                 continue;
