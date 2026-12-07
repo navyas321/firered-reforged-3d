@@ -10237,6 +10237,12 @@ mod safari_tests;
 mod lift_tests;
 
 #[cfg(test)]
+mod puzzle_cells;
+
+#[cfg(test)]
+mod puzzle_tests;
+
+#[cfg(test)]
 mod vermilion_gym_tests {
     use super::*;
     use firered_native_prototype::{
