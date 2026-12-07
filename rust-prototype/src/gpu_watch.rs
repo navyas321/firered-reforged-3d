@@ -35,7 +35,7 @@ pub fn mark_start(test: bool) {
     let _ = START.set(Start { at: Instant::now(), test_or_hidden: test || started_hidden() });
 }
 
-fn since_start() -> u128 {
+pub(crate) fn since_start() -> u128 {
     START.get().map_or(0, |s| s.at.elapsed().as_millis())
 }
 

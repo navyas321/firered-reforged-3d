@@ -117,7 +117,7 @@ pub(super) fn field_stars(
             c.entity(entity).despawn();
             continue;
         };
-        let twinkle = shiny::field_twinkle(t, star.0).filter(|_| !battle.active && roamers.entity(star.0).is_some() && r.scale() >= 1.);
+        let twinkle = shiny::field_twinkle(t, star.0).filter(|_| roamers.shown(star.0) >= roaming::MIN_SHOWN && roamers.entity(star.0).is_some() && r.scale() >= 1.);
         let Some(k) = twinkle else {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;

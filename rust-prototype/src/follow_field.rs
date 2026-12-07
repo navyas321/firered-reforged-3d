@@ -58,6 +58,8 @@ pub(super) struct Follow {
     still_for: f32,
     /// Going into its ball when a battle starts and out of it when it is over (follower::Pop).
     pop: follower::Pop,
+    /// The Pokemon stands beside the player now and fights first: a battle's start has it walk in with no ball (battle_director.rs).
+    pub entrance: Option<follower::Entrance>,
 }
 
 /// One look at the player, drawn at `head`: the trail takes it. Across a map's edge (a connection between the two maps) the trail is carried
@@ -162,6 +164,11 @@ pub(super) fn observe(
         follow.still_for = still_for;
         Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, pop: look.size, ball: look.ball, item }
     });
+    // Who fights first: the lead Pokemon able to battle, which is what the battle's own first slot is.
+    if !battle.active {
+        let lead = party.iter().position(|m| m.species != 0 && m.hp > 0 && !m.is_egg);
+        follow.entrance = lead.map(|l| follower::entrance(follow.drawn.is_some_and(|d| d.pop >= 1.), follower::who(party), l));
+    }
     day_care_scene(follow, &mut scene, &mut field, &s, &session, &time, catalog.as_deref(), p.pokemon_models);
 }
 

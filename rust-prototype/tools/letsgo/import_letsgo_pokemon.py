@@ -178,6 +178,10 @@ def clips_from_named(named):
     for name in sorted(named):
         if ATTACK_NAME.match(name):
             clips[name] = named[name]
+    # The sleep look: the pack's own sleeping motion (kw21_sleepA, 19 kinds), under its own short name after everything above; the game
+    # looks it up by name and a kind without it idles slowly. (kw20_drowseA, 79 kinds, keeps the eyes open: not used.)
+    if p('kw21_sleepA') is not None:
+        clips['Sleep'] = p('kw21_sleepA')
     return clips
 
 
@@ -321,9 +325,41 @@ def apply_made(manifest, by_key, made):
             entry.pop(op[1], None)
 
 
+SLEEP_Z = os.path.join('bin', 'battle', 'waza', 'particle', 'es001', 'es001_nemuri.ptcl')
+
+
+def sleep_z(romfs, models):
+    """Let's Go's own Z for a sleeping Pokemon (the picture its status effect es001_nemuri draws, `fxpt_0_mark008_m`: the letter in
+    the red channel): written as models/sleep_z.png, white with the letter as its clearness, for the game's rising Zzz. False when
+    the file is not there."""
+    path = os.path.join(romfs, SLEEP_Z)
+    if not os.path.exists(path):
+        return False
+    import tempfile
+    import bntx, lg_particle
+    from PIL import Image
+    d = open(path, 'rb').read()
+    span = lg_particle.read(d)['bntx']
+    with tempfile.TemporaryDirectory() as tmp:
+        bntx.export(bytes(d[span[0]:span[1]]), tmp)
+        red = Image.open(os.path.join(tmp, 'fxpt_0_mark008_m.png')).convert('RGBA').split()[0]
+    out = Image.new('RGBA', red.size, (255, 255, 255, 0))
+    out.putalpha(red)
+    out.resize((128, 128), Image.LANCZOS).save(os.path.join(models, 'sleep_z.png'), compress_level=9)
+    return True
+
+
 def main(romfs, only=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     models = os.path.join(root, 'assets', 'models')
+    os.makedirs(models, exist_ok=True)
+    # A missing or unreadable file only leaves the sleep Z out; it never stops the Pokemon import.
+    try:
+        made_z = sleep_z(romfs, models)
+    except Exception as e:
+        print('pokemon: sleep Z failed (%s: %s)' % (type(e).__name__, e), flush=True)
+        made_z = False
+    print('pokemon: sleep Z %s' % ('made' if made_z else 'not made (no es001_nemuri.ptcl)'), flush=True)
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     by_key = {e['key']: e for e in manifest}
