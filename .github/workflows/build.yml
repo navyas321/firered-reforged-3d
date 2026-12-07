@@ -507,7 +507,7 @@ jobs:
         working-directory: rust-prototype
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
-          $env:PATH = "$env:CARGO_HOMEin;C:\msys64\mingw64in;$env:PATH"
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
           cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
           if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
