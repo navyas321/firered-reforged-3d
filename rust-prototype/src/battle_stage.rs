@@ -2413,6 +2413,7 @@ pub(super) fn hud_style(
         match kind {
             battle_screen::CardPart::Card(_) => {
                 node.padding = UiRect::all(px(geo.pad));
+                node.align_items = battle_screen::card_align(on);
                 bg.0 = card_color;
             }
             battle_screen::CardPart::Half(_) => {
