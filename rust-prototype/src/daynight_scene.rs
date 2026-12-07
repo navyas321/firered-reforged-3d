@@ -220,7 +220,7 @@ mod tests {
     use firered_native_prototype::{core::Rules, daynight::DayNight, Game};
 
     fn app(rules: Rules) -> App {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         session.state.rules = Some(rules);

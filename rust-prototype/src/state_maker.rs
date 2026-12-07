@@ -596,10 +596,10 @@ mod tests {
     use std::collections::HashMap;
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
     fn intro() -> Intro {
-        Intro::load(Path::new("data/intro.json")).unwrap()
+        Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fr3d-state-maker-{name}-{}", std::process::id()));

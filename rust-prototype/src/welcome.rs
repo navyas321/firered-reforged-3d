@@ -366,7 +366,7 @@ mod tests {
     use super::name_entry::Press;
 
     fn welcome(two_models: bool) -> Welcome {
-        Welcome::new(Intro::load(std::path::Path::new("data/intro.json")).unwrap(), two_models, 2)
+        Welcome::new(Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap(), two_models, 2)
     }
     /// A until the step changes into a question or the name entry.
     fn read_on(w: &mut Welcome) {
@@ -459,7 +459,7 @@ mod tests {
     /// The guide read again from OPTION: its five pages, A on the last or B on the first closes it, and it names nobody.
     #[test]
     fn the_guide_alone_closes_on_its_last_page_or_b_on_its_first() {
-        let intro = Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut w = Welcome::guide(intro.clone());
         for page in 0..controls_guide::PAGES.len() {
             assert_eq!(w.guide_page(), Some(page));

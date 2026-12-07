@@ -233,7 +233,7 @@ mod tests {
     use super::*;
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
 
     /// From the bedroom's start (new_game.c: 2F, 6,6) down the stairs, out of the house, through Pallet Town to

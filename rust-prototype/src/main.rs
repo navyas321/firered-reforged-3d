@@ -172,6 +172,7 @@ mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
+mod flat_check;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -931,6 +932,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
+        }
+    }
+    // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_scenery(&asset_root) {
+            persistence.notice = Some((line, 10.));
         }
     }
     let pos = cell_position(game.position);
@@ -2777,7 +2784,7 @@ mod font_safe_tests {
         // Every string in every data file the game reads: map names in the text box, people's and signs'
         // lines, kinds, moves, items. Anything read from them could be shown.
         let mut files = 0;
-        for entry in std::fs::read_dir("data").unwrap() {
+        for entry in std::fs::read_dir(firered_native_prototype::game_data("")).unwrap() {
             let path = entry.unwrap().path();
             if !path.extension().is_some_and(|e| e == "json") {
                 continue;
@@ -2804,7 +2811,7 @@ mod font_safe_tests {
         }
         assert!(files >= 10, "only {files} data files found");
         // Map names, as the text box shows them.
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for m in &world.maps {
             check(&m.name, &format!("world.json {} name", m.id));
         }
@@ -2883,11 +2890,13 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path));
+            .observe(save_to_disk(path.clone()))
+            .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
     if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
-        exit.write(AppExit::Success);
+        // A flat picture is a failed capture (flat_check): the exit code says so.
+        exit.write(flat_check::exit_code());
     }
 }
 

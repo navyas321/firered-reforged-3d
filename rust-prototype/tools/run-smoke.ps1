@@ -1,14 +1,16 @@
 # Runs one smoke of the game, hidden and silent, and fails unless this very run of this build wrote a
 # passing result in this run's own folder.
 #
-# The folder is runs/<build> under this worktree, named by the build's commit stamp (build.rs), so nothing
-# from another worktree or an earlier build can be in it: the exe is copied in, the worktree's own data/
+# The folder is runs/<build> under this worktree, named by the stamp the exe itself carries (build.rs puts it in
+# the file; tools/exe-stamp.ps1 reads it without starting the game), so nothing from another build can be in it.
+# The stamp is never worked out from a worktree, typed or compared after the run: the exe says which build it is,
+# and the runner writes that into the result ("build_stamp"): the exe is copied in, the worktree's own data/
 # and shaders/ are linked or copied in, the imported pictures, models and music are linked from -Assets.
 # Folders of this worktree's earlier builds are removed. The result is only ever read from this folder.
 #
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
-# "started" before the run began, a "commit" that is not this build's, "passed" not true.
+# "started" before the run began, "passed" not true.
 # A build with uncommitted changes (a "-dirty-<hash>" stamp) is refused unless -Quick is given: -Quick is
 # the quick gate before a commit (tools/quick.ps1). Its runs go to runs-quick/<build>, marked as quick-gate
 # results; nothing there counts for the full gate, a milestone or a release, which need a clean stamp.
@@ -21,23 +23,22 @@ param(
     [string]$Exe,
     [string[]]$Arguments,
     [string]$Assets,
-    [string]$Commit,
     [string]$Log,
     [switch]$NoResult,
     # The quick gate: a dirty stamp is accepted and the run goes to runs-quick.
     [switch]$Quick,
-    # Print the stamp a build made now would carry, and stop (tools/smokes.ps1 reads it once per run set).
-    [switch]$PrintCommit,
     # This run's own folder under the build's folder.
     [string]$Name,
     [int]$TimeoutSeconds = 600,
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # Tests only, with -InPlace (the stand-in program carries no stamp): the file the stamp is read from.
+    [string]$StampFrom,
     # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
     [int]$StartGapMs = -1,
-    # Builds from before the commit stamp (finding when something broke): the result is still deleted
-    # first and must be newer than the run, but it carries no commit or start time to check.
+    # Builds from before the stamp (finding when something broke): the exe holds none, the run folder is named
+    # "unstamped"; the result is still deleted first and must be newer than the run, but it carries no start time to check.
     [switch]$Unstamped,
     # Leave Windows' Auto HDR alone for this run's copy of the game (a measurement that wants it on).
     [switch]$KeepAutoHdr,
@@ -91,22 +92,6 @@ function Get-GameSlotCount([string]$Text) {
 }
 if ($PSBoundParameters.ContainsKey('SlotCountFor')) { Get-GameSlotCount $SlotCountFor; return }
 
-# The commit the game is stamped with when built now: as build.rs works it out, from the same files.
-function Get-BuildCommit([string]$repo) {
-    $paths = @('src', 'shaders', 'build.rs', 'Cargo.toml', 'Cargo.lock')
-    # The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
-    # leaves the stamp, the build and the results of this build's smokes valid (build.rs does the same).
-    $head = git -C $repo log -1 --format=%H -- @paths
-    if ($LASTEXITCODE -or !$head) { return 'unknown' }
-    git -C $repo -c core.safecrlf=false diff --quiet HEAD -- @paths
-    if (!$LASTEXITCODE) { return $head }
-    $diff = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-build-diff-" + $PID + ".txt")
-    git -C $repo -c core.safecrlf=false diff HEAD "--output=$diff" -- @paths
-    $hash = git hash-object $diff
-    Remove-Item -Force $diff
-    return "$head-dirty-$($hash.Substring(0, 12))"
-}
-
 function New-Link([string]$path, [string]$target) {
     $item = Get-Item -Force -ErrorAction SilentlyContinue $path
     # A link an earlier run made to another folder (another -Assets) is pointed at this run's: the link alone
@@ -118,11 +103,6 @@ function New-Link([string]$path, [string]$target) {
     if (!$item) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
 }
 
-if (!$Commit) { $Commit = Get-BuildCommit $root }
-if ($PrintCommit) { return $Commit }
-if ($Commit -match '-dirty-' -and !$Quick) {
-    throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
-}
 if (!$Arguments) { $Arguments = @("--$Mode") }
 # A game started without a test flag is an ordinary game: a visible window, fullscreen if its settings say
 # so, with sound. That happened on 2026-11-29 (-Arguments '--pad-prompts' alone replaced '--launcher-smoke').
@@ -157,6 +137,17 @@ if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe
 if (!$Assets) { $Assets = Join-Path $root 'output' }
 $Exe = (Resolve-Path $Exe).Path
 
+# Which build this is: what the exe itself says (tools/exe-stamp.ps1).
+. (Join-Path $PSScriptRoot 'exe-stamp.ps1')
+$Commit = Get-ExeStamp $(if ($InPlace -and $StampFrom) { $StampFrom } else { $Exe })
+if (!$Commit) {
+    if (!$Unstamped) { throw "${Mode}: the exe $Exe carries no build stamp (built before FR3D-BUILD-STAMP); build it again, or -Unstamped for an old build" }
+    $Commit = 'unstamped'
+}
+if ($Commit -match '-dirty-' -and !$Quick) {
+    throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
+}
+
 # The machine lock (LG-19, tools/pc-lock.ps1): a run is a heavy job and takes the heavy slot, waiting while another
 # session's smoke set, import or Setup test holds it. Inside a set (tools/smokes.ps1 holds the slot and its jobs
 # inherit FR3D_PC_LOCK_HELD) this run shares it. A single run checks free commit, free disk and its files first.
@@ -175,9 +166,8 @@ if ($InPlace) {
     $dir = $RunDir
     $game = $Exe
 } else {
-    # runs/<first 12 of the commit>[-<changes hash>]: one folder per build of this worktree.
-    $buildName = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
-    if ($Commit -match '-dirty-(\w+)$') { $buildName += '-' + $Matches[1] }
+    # runs/<first 12 of the stamp>[-<changes hash>]: one folder per build.
+    $buildName = Get-StampFolder $Commit
     $runs = Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })
     $buildDir = if ($RunDir) { $RunDir } else { Join-Path $runs $buildName }
     $dir = if ($Name) { Join-Path $buildDir ($Name -replace '[^\w-]+', '_') } else { $buildDir }
@@ -353,7 +343,6 @@ if (!$NoResult) {
         $r = Get-Content $Result -Raw | ConvertFrom-Json
         if (!$Unstamped) {
             if (!$r.started -or [int64]$r.started -lt $start) { $fail += "the result's run started at $($r.started), this run at $start" }
-            if ($r.commit -ne $Commit) { $fail += "the result is from build $($r.commit), this build is $Commit" }
         }
         if ($r.passed -ne $true) { $fail += 'the result says it did not pass' }
     }
@@ -375,6 +364,8 @@ if ($fail) {
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
+    # The build, as the exe said it before it ran.
+    $r | Add-Member -NotePropertyName build_stamp -NotePropertyValue $Commit -Force
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
     # How long this run waited for a game slot (another set was running), which slot it took (0: none, it went
     # ahead after ten minutes) and how many slots there were (2, or FR3D_GAME_SLOTS): an experiment can prove
@@ -394,7 +385,9 @@ if ($r) {
             $comma = if ($head.EndsWith('{')) { '' } else { ',' }
             # The slot taken and the slot count go in the same way (a file that already has them keeps its own).
             $more = if ($text -notmatch '"slots"') { ',"slot":' + $slotNumber + ',"slots":' + $slotCount } else { '' }
-            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + $more + '}' + $text.Substring($at + 1))
+            # And the build the exe said it was, so a result file names its build on its own.
+            $built = if ($text -notmatch '"build_stamp"') { ',"build_stamp":"' + $Commit + '"' } else { '' }
+            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + $more + $built + '}' + $text.Substring($at + 1))
         }
     } catch { }
 }

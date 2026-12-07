@@ -547,7 +547,7 @@ mod tests {
     /// makes the same list (import_music.py), so no map falls back to Pallet Town's song by accident.
     #[test]
     fn every_map_s_song_is_rendered_and_played() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| m.music != super::MUS_NONE && !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
         assert!(missing.is_empty(), "maps whose song is not rendered: {missing:?}");
         let script = include_str!("../tools/import_music.py");
@@ -642,8 +642,8 @@ mod opening_tests {
     /// by its own number (never Pallet Town's for want of a file).
     #[test]
     fn the_opening_ends_in_the_bedrooms_song() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let (room, _) = intro.start_in(&world).unwrap();
         let bedroom = map_song(world.map(&room).music);
         assert_eq!(opening_theme(None, true, bedroom, ALL), "song-292", "OAK's song fades first");
@@ -661,8 +661,8 @@ mod real_path_tests {
     use super::super::name_entry::Press;
 
     fn app(map: &str, dir: &std::path::Path) -> App {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let game = firered_native_prototype::Game::new(&world, map);
         let mut files: Vec<String> = MAP_SONGS.iter().map(|(_, f)| f.to_string()).collect();
         files.extend(["new_game_instruct", "new_game_intro", "new_game_exit"].map(String::from));
@@ -729,8 +729,8 @@ mod real_path_tests {
     /// bedroom's own song is asked for; the guide read again from HELP, on a route, gives that route's song back.
     #[test]
     fn the_opening_and_the_help_pages_ask_the_songs_they_should() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let (room, _) = intro.start_in(&world).unwrap();
         // The opening, to its end and into the bedroom.
         let d = dir("opening");

@@ -191,7 +191,7 @@ mod tests {
     use crate::World;
 
     fn room() -> (World, String) {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&crate::game_data("world.json")).unwrap();
         let id = world.maps.iter().find(|m| m.source == "Route5_PokemonDayCare").unwrap().id.clone();
         (world, id)
     }

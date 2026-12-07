@@ -165,7 +165,7 @@ mod tests {
     use crate::core::Data;
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+        World::load(&crate::game_data("world.json")).expect("world.json")
     }
 
     /// The rules, through the game's own data (the imported headers, the flag in a real state): Rock Tunnel's two floors are

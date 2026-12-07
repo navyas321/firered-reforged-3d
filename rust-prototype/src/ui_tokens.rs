@@ -915,8 +915,8 @@ mod tests {
         let vars: Vec<String> = (0..9).map(|_| "M".repeat(6)).collect();
         let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
         let mut texts: Vec<(String, String)> = vec![];
-        for file in ["data/field.json", "data/intro.json"] {
-            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        for file in ["field.json", "intro.json"] {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data(file)).unwrap()).unwrap();
             for (k, raw) in v["texts"].as_object().unwrap() {
                 if let Some(raw) = raw.as_str().filter(|r| !r.chars().any(japanese)) {
                     texts.push((format!("{file} {k}"), raw.to_string()));

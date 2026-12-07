@@ -1,5 +1,11 @@
 //! Native simulation derived from pinned pret/pokefirered; no renderer or guest runtime.
 use serde::{Deserialize, Serialize};
+
+/// T3: a file of the imported game data, from the ONE data set the build was made with (`FR3D_GAME_DATA`, see build.rs; the tree's own `data`
+/// folder when it was not set). The tests read the imported data through this and nowhere else, so what they read is what the build compiled in.
+pub fn game_data(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
+}
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod swim;
@@ -1676,7 +1682,7 @@ mod tests {
         assert_eq!(made("It cost \\u00a5500! \u{a5}1,000 \\u00e9"), "It cost \\ue000500! \u{e000}1,000 \\u00e9");
     }
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&game_data("world.json")).unwrap()
     }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
@@ -1716,7 +1722,7 @@ mod tests {
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
     #[test]
     fn free_play_places_only_objects_without_a_flag() {
-        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
         let w = world();
         let runner = crate::actors::Data::source();
         let mut flagged = 0;
@@ -3424,6 +3430,99 @@ mod tests {
             s.events.flag_set(fought);
         });
         assert!(after.state.events.flag_get(hide), "fought: MEWTWO stays gone");
+    }
+
+    /// Runs one script label of FireRed's to its end on `state`: the battle ends as `outcome` (B_OUTCOME_*), a YES/NO question is answered YES,
+    /// and `removeobject` sets `hide` (the object's own hide flag, as `Actors::remove` does).
+    fn run_standing(label: &str, outcome: u16, hide: u16, state: &mut crate::core::State) -> Result<(), String> {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut vm = Vm::start(&field, label)?;
+        for _ in 0..4096 {
+            match vm.run(&field, &core, state, 64)? {
+                Step::End => return Ok(()),
+                Step::Host(Host::Choice(_)) => {
+                    state.events.var_set(0x800d, 1).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) => {
+                    let value = if name == "GetBattleOutcome" { outcome } else { 0 };
+                    state.events.var_set(destination.unwrap_or(0x800d), value).unwrap();
+                }
+                Step::Host(Host::Object { command, .. }) if command == "removeobject" => {
+                    state.events.flag_set(hide);
+                }
+                _ => {}
+            }
+        }
+        Err(format!("{label} does not end"))
+    }
+
+    /// 0.18.2 (BUG-5ce64a27), every Pokemon that stands in the world and is fought by talking to it, from FireRed's own scripts under both presets
+    /// (A-59 is a rule of the game's own legends; FireRed's stand by their scripts in each): after a win, a catch, a run, a loss and a teleport
+    /// out, the object is gone or back on the map's next entry exactly as the script's flags and `removeobject` leave it. Run the way the game does:
+    /// the entry script shows it, the battle's return (OnResume, FLAG_SYS_SPECIAL_WILD_BATTLE set) removes a caught one, the script goes on with
+    /// the outcome, and the map is entered again. A beaten one is gone in every row; a bird, MEWTWO, LUGIA, HO-OH and DEOXYS that was run from (or
+    /// teleported away from) is back; both SNORLAX and the Berry Forest's HYPNO are gone whatever the end (their hide flag is set before the
+    /// battle, so a run does not bring them back as it does for the legends).
+    #[test]
+    fn standing_pokemon_are_gone_or_back_after_each_battle_end_as_firered_has_it() {
+        const FLAG_SYS_SPECIAL_WILD_BATTLE: u16 = 0x807;
+        const FLAG_GOT_POKE_FLUTE: u16 = 0x23D;
+        let (fought_deoxys, flew_deoxys) = (0x2E4_u16, 0x2F7_u16);
+        let outcomes = [("won", B_OUTCOME_WON), ("caught", B_OUTCOME_CAUGHT), ("ran", B_OUTCOME_RAN), ("lost", B_OUTCOME_LOST), ("teleported", B_OUTCOME_PLAYER_TELEPORTED)];
+        // (script, the map's entry script, its battle-return script, the object's hide flag, present on the next entry after [won, caught, ran, lost, teleported]).
+        // The hide flag is FireRed's (include/constants/flags.h); "" for a map with no entry script of the object's.
+        const GONE: [bool; 5] = [false; 5];
+        let table: [(&str, &str, &str, u16, [bool; 5]); 12] = [
+            ("PowerPlant_EventScript_Zapdos", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x05D, [false, false, true, true, true]),
+            ("PowerPlant_EventScript_Electrode1", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x085, [false, false, false, true, false]),
+            ("PowerPlant_EventScript_Electrode2", "PowerPlant_OnTransition", "PowerPlant_OnResume", 0x086, [false, false, false, true, false]),
+            ("CeruleanCave_B1F_EventScript_Mewtwo", "CeruleanCave_B1F_OnTransition", "CeruleanCave_B1F_OnResume", 0x081, [false, false, true, true, true]),
+            ("MtEmber_Summit_EventScript_Moltres", "MtEmber_Summit_OnTransition", "MtEmber_Summit_OnResume", 0x052, [false, false, true, true, true]),
+            ("SeafoamIslands_B4F_EventScript_Articuno", "SeafoamIslands_B4F_OnTransition", "SeafoamIslands_B4F_OnResume", 0x082, [false, false, true, true, true]),
+            ("NavelRock_Base_EventScript_Lugia", "NavelRock_Base_OnTransition", "NavelRock_Base_OnResume", 0x09B, [false, false, true, false, true]),
+            ("NavelRock_Summit_EventScript_HoOh", "NavelRock_Summit_OnTransition", "NavelRock_Summit_OnResume", 0x09C, [false, false, true, false, true]),
+            ("BirthIsland_Exterior_EventScript_Deoxys", "BirthIsland_Exterior_OnTransition", "BirthIsland_Exterior_OnResume", 0, [false, false, true, false, true]),
+            ("Route12_EventScript_Snorlax", "", "Route12_OnResume", 0x054, GONE),
+            ("Route16_EventScript_Snorlax", "", "Route16_OnResume", 0x080, GONE),
+            ("ThreeIsland_BerryForest_EventScript_Lostelle", "", "", 0x07A, GONE),
+        ];
+        let core = crate::core::Data::source();
+        let mut failures = Vec::new();
+        for (preset, rules) in [("modern", crate::core::Rules::modern()), ("firered", crate::core::Rules::firered())] {
+            for (script, entry, resume, hide, present) in table {
+                for (i, (name, outcome)) in outcomes.into_iter().enumerate() {
+                    let mut state = crate::core::State::new(&core, 1, 2);
+                    state.rules = Some(rules);
+                    state.events.flag_set(FLAG_GOT_POKE_FLUTE);
+                    // First entry: the legends are hidden until the entry script shows them; the others stand there from the start.
+                    if hide != 0 && !entry.is_empty() {
+                        state.events.flag_set(hide);
+                    }
+                    let mut step = |label: &str, flagged: bool, state: &mut crate::core::State| {
+                        if label.is_empty() {
+                            return;
+                        }
+                        if flagged {
+                            state.events.flag_set(FLAG_SYS_SPECIAL_WILD_BATTLE);
+                        }
+                        if let Err(e) = run_standing(label, outcome, hide, state) {
+                            failures.push(format!("{preset} {script} {name}: {label}: {e}"));
+                        }
+                        state.events.flag_clear(FLAG_SYS_SPECIAL_WILD_BATTLE);
+                    };
+                    step(entry, false, &mut state);
+                    step(resume, true, &mut state);
+                    step(script, false, &mut state);
+                    step(entry, false, &mut state);
+                    let there = if hide == 0 { !state.events.flag_get(fought_deoxys) && !state.events.flag_get(flew_deoxys) } else { !state.events.flag_get(hide) };
+                    if there != present[i] {
+                        failures.push(format!("{preset} {script} {name}: {} on the next entry, FireRed's is {}", if there { "back" } else { "gone" }, if present[i] { "back" } else { "gone" }));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     /// Cerulean Cave as FireRed has it: the 1F, 2F and B1F are joined by FireRed's own warps (each way back paired), the guard stands on the

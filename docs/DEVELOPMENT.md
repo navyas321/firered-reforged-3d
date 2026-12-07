@@ -123,6 +123,9 @@ Work for a release goes to one working branch (`next/<version>`) as small commit
 
 `tools\quick.ps1 -List` shows what the gate would run without running it. A build with uncommitted
 changes is stamped `<commit>-dirty-<hash>`; the smoke runner accepts such a build only with `-Quick`.
+The stamp is the game's own: `build.rs` puts it into the exe, and the runners read it out of the exe file
+(`tools\exe-stamp.ps1`, no process started), name the run folder by it and write it into each result as `build_stamp`.
+No script works a stamp out of a worktree or takes one as an argument.
 
 Every change is checked at four levels before it reaches main (the PR template asks for them):
 

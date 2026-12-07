@@ -29,7 +29,12 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(Some(data));
 }
 fn loaded() -> Option<&'static BattleData> {
-    DATA.get_or_init(|| BattleData::load(std::path::Path::new("data/battle_all.json")).ok()).as_ref()
+    // The tests read the imported data from the one data set the build was made with (T3); the game reads its own data folder.
+    #[cfg(test)]
+    let path = crate::game_data("battle_all.json");
+    #[cfg(not(test))]
+    let path = std::path::PathBuf::from("data/battle_all.json");
+    DATA.get_or_init(|| BattleData::load(&path).ok()).as_ref()
 }
 /// The same data with Modern's numbers (BattleData::with_modern_numbers), made the first time a battle under the
 /// Modern rules asks for it; Err when Modern's table lacks something (the battle screen shows it: modern_error).
@@ -7196,11 +7201,35 @@ fn modulate_by_type_effectiveness(table: &[(u8, u8, u8)], atk: u8, def: [u8; 2],
 /// that move (FireRed's own reading, kept), the best kept in a u8 as FireRed keeps it; none, the first able one.
 /// The index into `candidates`; None when there are none.
 pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candidates: &[&battle::Mon]) -> Result<Option<usize>, String> {
+    suitable_switch_in(b, data, side, battle::opposite(side), candidates)
+}
+
+/// The same choice for a DOUBLE battle's foe place `battler` (GetMostSuitableMonToSwitchInto's BATTLE_TYPE_DOUBLE branch,
+/// battle_ai_switch_items.c 438-448, through OpponentHandleChoosePokemon): the player's battler it weighs against is ONE of the
+/// two, `Random() & BIT_FLANK` (the left, 0, or the right, 2; the other when that one is absent: "it considers the opponent only
+/// player's side"), one draw of the battle's generator. The candidates are the side's `reserve`: standing and not on the field,
+/// which is the "not either battler's party index" and "not the other's chosen one" of FireRed's (a place already filled this
+/// turn is on the field by then). The party slot to send in; None when nobody is left (the caller never asks then).
+pub fn double_foe_replacement(b: &mut Battle, data: &BattleData, battler: usize) -> Result<Option<usize>, String> {
+    let side = battle::side_of(battler);
+    let slots = b.reserve(side);
+    if slots.is_empty() {
+        return Ok(None);
+    }
+    let mut opposing = usize::from(b.rng.next() & 2);
+    if b.absent.get(opposing).copied().unwrap_or(false) {
+        opposing ^= 2;
+    }
+    let mons: Vec<&battle::Mon> = slots.iter().map(|&i| &b.party_order[side][i]).collect();
+    Ok(suitable_switch_in(b, data, battler, opposing, &mons)?.map(|k| slots[k]))
+}
+
+fn suitable_switch_in(b: &Battle, data: &BattleData, side: usize, opposing: usize, candidates: &[&battle::Mon]) -> Result<Option<usize>, String> {
     if candidates.is_empty() {
         return Ok(None);
     }
     let table = type_table(data)?;
-    let (leaving, foe) = (&b.mons[side], &b.mons[battle::opposite(side)]);
+    let (leaving, foe) = (&b.mons[side], &b.mons[opposing]);
     let moves = |c: &battle::Mon| c.moves.iter().take(4).filter(|m| m.as_str() != "MOVE_NONE").cloned().collect::<Vec<_>>();
     let mut invalid = vec![false; candidates.len()];
     loop {
@@ -7233,7 +7262,7 @@ pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candi
     // The damage pass: gCurrentMove's AI_CalcDmg, no dynamic power, no critical hit (538-541's resets).
     let current = if b.current_move.is_empty() || move_of(data, &b.current_move).is_err() { "MOVE_NONE" } else { b.current_move.as_str() };
     let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-    let foe_side = battle::opposite(side);
+    let foe_side = opposing;
     let side_status = u32::from(b.reflect_turns[battle::side_of(foe_side)] != 0) | u32::from(b.light_screen_turns[battle::side_of(foe_side)] != 0) << 1;
     let (mut best_dmg, mut best_id) = (0u8, None);
     for (i, c) in candidates.iter().enumerate() {
@@ -7707,7 +7736,7 @@ mod tests {
     use super::*;
 
     fn data() -> (battle::Data, BattleData) {
-        (battle::Data::source(), BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap())
+        (battle::Data::source(), BattleData::load(&crate::game_data("battle_all.json")).unwrap())
     }
 
     /// D-275 hooks: an ORAN BERRY at half HP and a LIECHI BERRY at a quarter, through apply_item: each item's own
@@ -8138,6 +8167,94 @@ mod tests {
         let err = b.play_double(&d, go([1, 0, 1, 2])).unwrap_err();
         assert!(err.contains("[1] need a replacement"), "{err}");
         assert_eq!((b.replacement_owed, b.absent, used(&b)), ([false, true, false, false], [false; 4], vec![0]));
+    }
+
+    /// Both sides' replacements in a double battle, through the engine (B-8, battle_script_commands.c 4647-4870, battle_util.c 1144-1222):
+    /// (1) the player picks the replacement for the fallen place: the turn stops with that place owed, the one on the field and the fallen
+    /// one are refused, the pick comes in, the newcomer does not move this turn, and the turn runs on; (2) both of a side's places fall in
+    /// one turn (a faint after each action): the first stops the turn, and so does the second, each filled in turn from the reserve, here
+    /// the third and the fourth; (3) with one Pokemon in reserve the second place to fall is empty at once (absent) and the last one stands
+    /// alone, the battle going on one against two, and the side loses when that one falls; (4) a trainer's replacement is the same call
+    /// (`replace_double`) with the side's reserve, and its choice is `double_foe_replacement`'s.
+    #[test]
+    fn both_sides_replacements_two_faints_in_a_turn_and_the_last_one_alone() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        // Battlers: 0 and 2 the player's, 1 and 3 the foe's; the foe is faster and both of its places POUND the player's two.
+        let build = |mine: usize, foes: usize| {
+            let team = |names: &[&str], n: usize| (0..n).map(|i| mon(&d, names[i % names.len()], 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+            let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey"], mine), team(&["Rattata", "Spearow"], foes), 11).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b
+        };
+        let strike = |b: &mut Battle, who: [usize; 2]| {
+            let actions: [battle::DoubleAction; 4] = std::array::from_fn(|i| match i {
+                _ if b.absent[i] => battle::DoubleAction::Nothing,
+                1 => battle::DoubleAction::Move { slot: 0, target: Some(who[0]) },
+                3 => battle::DoubleAction::Move { slot: 0, target: Some(who[1]) },
+                _ => battle::DoubleAction::Move { slot: 0, target: Some(1) },
+            });
+            b.play_double(&d, actions)
+        };
+        // (1) The player's choice.
+        let mut b = build(3, 2);
+        b.mons[0].hp = 1;
+        let err = strike(&mut b, [0, 2]).unwrap_err();
+        assert!(err.contains("[0] need a replacement"), "{err}");
+        assert_eq!(b.replacement_owed, [true, false, false, false]);
+        assert!(b.double_turn_waiting() && b.mons[0].hp == 0);
+        for refused in [b.party_active[2], b.party_active[0]] {
+            assert!(b.replace_double(&d, 0, refused, "Go!".into()).is_err(), "slot {refused} is out or down");
+        }
+        assert_eq!(b.reserve(0), vec![2]);
+        b.replace_double(&d, 0, 2, "Go! PIKACHU!".into()).unwrap();
+        assert_eq!((b.party_active[0], b.replacement_owed[0]), (2, false));
+        b.resume_double(&d).unwrap();
+        assert!(!b.double_turn_waiting() && b.winner.is_none(), "the turn ran on: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l.starts_with("Go! ")), "{:?}", b.log);
+        // (2) Two places fall in one turn, and each is filled from the reserve in its turn (4 Pokemon: the third and fourth).
+        let mut b = build(4, 2);
+        (b.mons[0].hp, b.mons[2].hp) = (1, 1);
+        let mut stops = Vec::new();
+        let mut out = strike(&mut b, [0, 2]);
+        for _ in 0..4 {
+            let Err(e) = &out else { break };
+            assert!(e.contains("need a replacement"), "{e}");
+            let owed = b.battlers().find(|&i| b.replacement_owed[i]).expect("a place is owed");
+            let slot = b.reserve(0)[0];
+            stops.push((owed, slot));
+            b.replace_double(&d, owed, slot, "Go!".into()).unwrap();
+            out = b.resume_double(&d);
+        }
+        out.unwrap();
+        let mut places: Vec<usize> = stops.iter().map(|s| s.0).collect();
+        places.sort();
+        assert_eq!(places, vec![0, 2], "each fall stops the turn, in the order they fell: {stops:?}");
+        let mut now = [b.party_active[0], b.party_active[2]];
+        now.sort();
+        assert_eq!(now, [2, 3], "the third and the fourth came in: {:?}", b.party_active);
+        assert!(b.winner.is_none() && !b.double_turn_waiting());
+        // (3) One in reserve: the second place to fall is empty at once and the last stands alone; when it falls the side loses.
+        let mut b = build(3, 2);
+        (b.mons[0].hp, b.mons[2].hp) = (1, 1);
+        let mut out = strike(&mut b, [0, 2]);
+        while let Err(e) = &out {
+            assert!(e.contains("need a replacement"), "{e}");
+            let owed = b.battlers().find(|&i| b.replacement_owed[i]).unwrap();
+            let slot = b.reserve(0)[0];
+            b.replace_double(&d, owed, slot, "Go!".into()).unwrap();
+            out = b.resume_double(&d);
+        }
+        out.unwrap();
+        assert_eq!(b.absent.iter().filter(|&&a| a).count(), 1, "one place is empty, the other filled: {:?}", b.absent);
+        assert!(b.winner.is_none(), "one against two goes on");
+        let alone = b.battlers().find(|&i| i % 2 == 0 && !b.absent[i]).unwrap();
+        b.mons[alone].hp = 1;
+        b.used.clear();
+        strike(&mut b, [alone, alone]).unwrap();
+        assert_eq!(b.winner, Some(1), "the last one fell with nobody left: {:?}", b.log);
     }
 
     /// D-4 (design R-2-double-battles, B-5): a move that hits both foes (MOVE_TARGET_BOTH) runs its script once for each, rolling
@@ -15156,7 +15273,7 @@ mod tests {
     #[test]
     fn modern_numbers_equal_the_table() {
         let (d, all) = data();
-        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/modern.json").unwrap()).unwrap();
+        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("modern.json")).unwrap()).unwrap();
         let modern = all.with_modern_numbers().unwrap();
         // A type with no number yet (FAIRY's placeholder, D-308 1) is the move's FireRed type until MB-7.
         let want = |id: &str| {

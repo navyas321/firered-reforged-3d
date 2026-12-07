@@ -24,6 +24,12 @@ pub(super) fn recipes_on_disk(assets: &Path) -> String {
     if have.is_empty() { "none".into() } else { have.join(", ") }
 }
 
+/// The line when the install lacks files its scenery manifest lists (assets of an older recipe, a Setup that did not finish): those places show
+/// FireRed's blocks (models.rs `scenery_from`), and the player is told why. Shown at every start while it is true; None for a whole install or none.
+pub(super) fn stale_scenery(assets: &Path) -> Option<String> {
+    (!super::models::scenery_left_out(assets).is_empty()).then(|| "Part of this install's Let's Go scenery is missing, so some places show plain blocks: open FireRed Reforged 3D Setup from the Start menu to finish it.".to_string())
+}
+
 /// The line, or None when every import Setup's notes describe is current (or nothing was ever added).
 pub(super) fn still_missing(assets: &Path) -> Option<String> {
     still_missing_of(RECIPES, assets)
@@ -158,6 +164,22 @@ mod tests {
         // A note with no number at all (only the rows it lists) lacks every other row of its group.
         write_notes(&dir, &shipped, &|g, current| if g == "letsgo_effects" { r#""rows":["letsgo_effects-1"]"#.to_string() } else { numbered(current) });
         assert_eq!(still_missing(&dir), expected(&shipped, "letsgo_effects", 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stale-install line: a manifest naming a scene file the install does not have says Setup needs to run; a whole install, and no manifest
+    /// (FireRed alone), say nothing.
+    #[test]
+    fn an_install_missing_scenery_files_says_so_and_a_whole_one_does_not() {
+        let dir = std::env::temp_dir().join(format!("fr3d-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        assert_eq!(stale_scenery(&dir), None, "no manifest: FireRed alone");
+        std::fs::write(dir.join("letsgo/a_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        assert_eq!(stale_scenery(&dir), None, "every file is there");
+        std::fs::write(dir.join("letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}, "b": {"scenes": [{"path": "letsgo/b_0.glb"}]}}"#).unwrap();
+        assert!(stale_scenery(&dir).is_some_and(|l| l.contains("Setup")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

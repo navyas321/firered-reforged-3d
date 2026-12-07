@@ -923,7 +923,7 @@ mod tests {
     use super::*;
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
@@ -1192,7 +1192,7 @@ mod tests {
     #[test]
     fn story_and_free_play_begin_on_the_import_s_start() {
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let begun: Vec<_> = [Play::Story, Play::Free]
             .into_iter()
             .map(|play| {
@@ -1419,7 +1419,7 @@ mod tests {
     fn a_new_game_runs_at_once_under_modern_and_from_the_aide_under_firered_original() {
         use firered_native_prototype::{core::Rules, EAST, Input};
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let ticks = |game: &Game| {
             let mut g = Game::new(&world, "pallet");
             g.running_shoes = game.running_shoes;
@@ -1447,7 +1447,7 @@ mod tests {
     fn switching_to_firered_original_at_the_start_leaves_the_shoes_to_the_aide() {
         use firered_native_prototype::{core::{Rules, FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY, FLAG_SYS_B_DASH, VAR_MAP_SCENE_PEWTER_CITY}, EAST, Input};
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let ticks = |game: &Game| {
             let mut g = Game::new(&world, "pallet");
             g.running_shoes = game.running_shoes;
@@ -1490,7 +1490,7 @@ mod tests {
     fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
         use firered_native_prototype::core::Rules;
         let world = world();
-        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
         session.state.rules = Some(Rules::firered());

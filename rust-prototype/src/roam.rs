@@ -1094,7 +1094,7 @@ mod tests {
     const DT: f32 = 1. / 60.;
 
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+        World::load(&crate::game_data("world.json")).expect("world.json")
     }
 
     struct Fixture {
