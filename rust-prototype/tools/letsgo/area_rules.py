@@ -415,6 +415,15 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
 
 
+SKY_REACH = 8.0   # R-15b: ground or border may not stand more than this (cells) above the map's highest ground: that is the horizon band
+
+
+def in_the_sky(kind, top, ground_max, reach=SKY_REACH):
+    """R-15b (receipts 12-06 #15, Route 3's green line in the sky): a ground or border part whose top lies above the map's highest ground by more than
+    `reach` shows over the horizon as a thin green line (a stray far triangle of the area's ground). `top` and `ground_max` in the same world units."""
+    return kind in ('ground', 'paving', 'border') and top > ground_max + reach
+
+
 SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of its lowest point, model units) are its foundation
 SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
 

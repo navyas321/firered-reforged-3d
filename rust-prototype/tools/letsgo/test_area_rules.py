@@ -157,3 +157,12 @@ def test_a_buildings_sill_is_never_below_its_ground():
                 for v in tri:
                     g = ground(dst[0] + k * (v[0] - src[0]), dst[1] + k * (v[2] - src[1]))
                     assert dy + k * v[1] >= min(g, at_door + area_rules.SILL_LIFT_MAX) - 1e-9, (slope, k, v)
+
+
+def test_nothing_of_the_ground_or_border_is_above_the_horizon_band():
+    # R-15b census: ground, paving and border parts above the highest ground by more than the reach are sky; the rest of the kinds are left alone.
+    top = 10.0
+    for kind in ('ground', 'paving', 'border'):
+        assert not area_rules.in_the_sky(kind, top + area_rules.SKY_REACH, top)
+        assert area_rules.in_the_sky(kind, top + area_rules.SKY_REACH + 0.01, top)
+    assert not area_rules.in_the_sky('building', top + 100, top) and not area_rules.in_the_sky('tree', top + 100, top)
