@@ -111,6 +111,7 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
                 money: 0,
                 encounter: String::new(),
                 party: vec![(species, b.level, 255, 0, moves)],
+                items: Vec::new(),
             },
         );
     }
