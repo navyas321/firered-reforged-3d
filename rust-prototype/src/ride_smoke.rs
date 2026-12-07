@@ -165,6 +165,7 @@ pub(super) struct RideSmoke {
     tour: Vec<String>,
     tour_i: usize,
     tour_reachable: usize,
+    tour_all: Vec<String>,
     tour_reached: Vec<String>,
     tour_failed: Vec<(String, String)>,
 }
@@ -1003,6 +1004,7 @@ pub(super) fn drive(
                 }
                 seen.sort();
                 sm.tour_reachable = seen.len();
+                sm.tour_all = seen.clone();
                 let from = env_n("FR3D_TOUR_FROM").unwrap_or(0);
                 let count = env_n("FR3D_TOUR_COUNT").unwrap_or(usize::MAX);
                 sm.tour = seen.into_iter().skip(from).take(count).collect();
@@ -1015,7 +1017,7 @@ pub(super) fn drive(
             let Some(map) = sm.tour.get(sm.tour_i).cloned() else {
                 // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
                 let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
-                let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "visited": sm.tour, "reached": sm.tour_reached,
+                let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "reachable": sm.tour_all, "visited": sm.tour, "reached": sm.tour_reached,
                     "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len() });
                 let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
                 let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
