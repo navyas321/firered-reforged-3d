@@ -393,6 +393,9 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
+          python -I tools/test_dropped_warps.py
+          if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
           # Every script of the covered maps (the first part, 0.12.0's stretch and the stretch to the THUNDERBADGE), started from every
           # object, sign, trigger and map script whatever its label, uses only commands, specials and movement actions the runner
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).

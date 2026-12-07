@@ -83,9 +83,7 @@ NOT_YET_GROUPS = {
     },
     'Cable Club': {
         'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
-        'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
         'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
         'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
@@ -94,8 +92,6 @@ NOT_YET_GROUPS = {
         'TryTradeLinkup': "the Centers' Cable Club rooms (link play)",
         'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
         'HasAtLeastOneBerry': "the Centers' DIRECT CORNER attendant (Common_EventScript_DirectCornerAttendant, link play)",
-        'IsBadEggInParty': "the Centers' Union Room and Direct Corner attendants (link play)",
-        'IsWirelessAdapterConnected': "the Centers' Union Room and Direct Corner attendants (link play)",
         'RunUnionRoom': 'Common_EventScript_UnionRoomAttendant (link play)',
         'Script_ResetUnionRoomTrade': 'Common_EventScript_UnionRoomAttendant (link play)',
         'TryBecomeLinkLeader': 'Common_EventScript_DirectCornerAttendant (link play)',
