@@ -48,7 +48,7 @@ MARKS = {
 # too), but only the legendary gets the extra shot. Matched on the species' name.
 LEGEND = {'MOVE_AEROBLAST': ['LUGIA'], 'MOVE_SACRED_FIRE': ['HO_OH', 'HO-OH', 'HOOH'], 'MOVE_DOOM_DESIRE': ['JIRACHI'], 'MOVE_PSYCHO_BOOST': ['DEOXYS'],
           'MOVE_LUSTER_PURGE': ['LATIOS'], 'MOVE_MIST_BALL': ['LATIAS']}
-FADE_SECS = 8.0
+FADE_SECS = 1.0
 MOST_MARKS = 6
 
 
