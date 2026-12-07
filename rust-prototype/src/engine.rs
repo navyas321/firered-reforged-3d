@@ -7201,11 +7201,35 @@ fn modulate_by_type_effectiveness(table: &[(u8, u8, u8)], atk: u8, def: [u8; 2],
 /// that move (FireRed's own reading, kept), the best kept in a u8 as FireRed keeps it; none, the first able one.
 /// The index into `candidates`; None when there are none.
 pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candidates: &[&battle::Mon]) -> Result<Option<usize>, String> {
+    suitable_switch_in(b, data, side, battle::opposite(side), candidates)
+}
+
+/// The same choice for a DOUBLE battle's foe place `battler` (GetMostSuitableMonToSwitchInto's BATTLE_TYPE_DOUBLE branch,
+/// battle_ai_switch_items.c 438-448, through OpponentHandleChoosePokemon): the player's battler it weighs against is ONE of the
+/// two, `Random() & BIT_FLANK` (the left, 0, or the right, 2; the other when that one is absent: "it considers the opponent only
+/// player's side"), one draw of the battle's generator. The candidates are the side's `reserve`: standing and not on the field,
+/// which is the "not either battler's party index" and "not the other's chosen one" of FireRed's (a place already filled this
+/// turn is on the field by then). The party slot to send in; None when nobody is left (the caller never asks then).
+pub fn double_foe_replacement(b: &mut Battle, data: &BattleData, battler: usize) -> Result<Option<usize>, String> {
+    let side = battle::side_of(battler);
+    let slots = b.reserve(side);
+    if slots.is_empty() {
+        return Ok(None);
+    }
+    let mut opposing = usize::from(b.rng.next() & 2);
+    if b.absent.get(opposing).copied().unwrap_or(false) {
+        opposing ^= 2;
+    }
+    let mons: Vec<&battle::Mon> = slots.iter().map(|&i| &b.party_order[side][i]).collect();
+    Ok(suitable_switch_in(b, data, battler, opposing, &mons)?.map(|k| slots[k]))
+}
+
+fn suitable_switch_in(b: &Battle, data: &BattleData, side: usize, opposing: usize, candidates: &[&battle::Mon]) -> Result<Option<usize>, String> {
     if candidates.is_empty() {
         return Ok(None);
     }
     let table = type_table(data)?;
-    let (leaving, foe) = (&b.mons[side], &b.mons[battle::opposite(side)]);
+    let (leaving, foe) = (&b.mons[side], &b.mons[opposing]);
     let moves = |c: &battle::Mon| c.moves.iter().take(4).filter(|m| m.as_str() != "MOVE_NONE").cloned().collect::<Vec<_>>();
     let mut invalid = vec![false; candidates.len()];
     loop {
@@ -7238,7 +7262,7 @@ pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candi
     // The damage pass: gCurrentMove's AI_CalcDmg, no dynamic power, no critical hit (538-541's resets).
     let current = if b.current_move.is_empty() || move_of(data, &b.current_move).is_err() { "MOVE_NONE" } else { b.current_move.as_str() };
     let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-    let foe_side = battle::opposite(side);
+    let foe_side = opposing;
     let side_status = u32::from(b.reflect_turns[battle::side_of(foe_side)] != 0) | u32::from(b.light_screen_turns[battle::side_of(foe_side)] != 0) << 1;
     let (mut best_dmg, mut best_id) = (0u8, None);
     for (i, c) in candidates.iter().enumerate() {
