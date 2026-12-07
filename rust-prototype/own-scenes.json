@@ -106,7 +106,8 @@
     {"name": "FLAG_SILPH_2F_DOOR_1", "number": "0x27A", "access": "read"},
     {"name": "FLAG_HIDE_SILPH_CO_5F_CARD_KEY", "number": "0x192", "access": "read"},
     {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF", "access": "read"},
-    {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "access": "read"}
+    {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "access": "read"},
+    {"name": "SE_CLICK", "number": "30", "access": "constant"}
   ],
   "people": [
     {
@@ -610,6 +611,10 @@
       "built": true,
       "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked and GROUDON and KYOGRE both met (caught or beaten: their own flags)): RAYQUAZA stands in the roof of the Trainer Tower, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 70, the level of the design (Emerald's own: 70). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_RAYQUAZA); run from, it is there the next time."
     },
+    {"id": "MEW_PLAQUE", "map": "vermilion", "at": [24, 30], "facing": "west", "kind": "OBJ_EVENT_GFX_CLIPBOARD", "local_id": 760, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}], "script": "OwnScene_Pier_Plaque", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): a plaque on the Vermilion pier with the hint (plain words: braillemessage is not in the runner yet)."},
+    {"id": "MEW_TRUCK", "map": "ssanne_exterior", "at": [32, 12], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_TRUCK", "local_id": 761, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": false}], "script": "OwnScene_MewTruck", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the truck in the empty dock's one narrow way; STRENGTH pushes it one tile south (mew_truck.rs: its script is pushable)."},
+    {"id": "MEW_TRUCK_MOVED", "map": "ssanne_exterior", "at": [32, 13], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_TRUCK", "local_id": 762, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": true}], "script": "OwnScene_MewTruck_Moved", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the truck where the push left it, there whenever the dock is entered after (not pushable again)."},
+    {"id": "MEW_SWITCH", "map": "ssanne_exterior", "at": [32, 12], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_SWITCH", "local_id": 763, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": true}], "script": "OwnScene_MewSwitch", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the small statue under the truck: FireRed's own Mansion question, and the one flag LEGEND_MEW waits for."},
     {
       "id": "LEGEND_MEW",
       "map": "pokemon_mansion_b1f",
@@ -617,10 +622,10 @@
       "facing": "south",
       "kind": "OBJ_EVENT_GFX_MEW",
       "local_id": 237,
-      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_FOUGHT_MEWTWO", "set": true }, { "flag": "FLAG_GAME_LEGEND_MEW", "set": false }],
+      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_GAME_MEW_SWITCH", "set": true }, { "flag": "FLAG_GAME_LEGEND_MEW", "set": false }],
       "script": "OwnScene_Legend_MEW",
       "built": true,
-      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, after MEWTWO is caught or beaten (FLAG_FOUGHT_MEWTWO)): MEW stands in Pokemon Mansion B1F, the room of the last diary (September 1st), a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_MEW); run from, it is there the next time."
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only; since D-570(1) after the secret switch under the Mew truck on the S.S. ANNE's empty dock, mew_truck.rs, in place of MEWTWO): MEW stands in Pokemon Mansion B1F, the room of the last diary (September 1st), a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_MEW); run from, it is there the next time."
     },
     {
       "id": "LEGEND_CELEBI",
@@ -848,6 +853,9 @@
     {"id": "SHOWME_440", "map": "pokemon_mansion_2f", "at": [18, 22], "facing": "west", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 740, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_440", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 440 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "SHOWME_441", "map": "pokemon_mansion_1f", "at": [12, 17], "facing": "south", "kind": "OBJ_EVENT_GFX_SCIENTIST", "local_id": 741, "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "master_trainers", "set": true}], "script": "OwnScene_ShowMe_441", "built": true, "why": "0.25.0 MT-5: the show-me trainer of kind 441 (Mansion): a Pokemon of the kind at level 70 or higher in the team gives the title."},
     {"id": "MASTER_TITLE_WOMAN", "map": "celadon_condo_3f", "at": [6, 4], "facing": "west", "kind": "OBJ_EVENT_GFX_BEAUTY", "local_id": 299, "when": [{"rule": "master_trainers", "set": true}], "script": "OwnScene_Title_Woman", "built": true, "why": "0.25.0 MT-7: the woman who tells everyone which MASTER title the player likes best (the Trainer Card shows it)."},
+    {"id": "GF_REMAKER", "map": "celadon_condo_3f", "at": [6, 14], "facing": "north", "kind": "OBJ_EVENT_GFX_WORKER_M", "local_id": 742, "when": [], "script": "OwnScene_GameFreak_Remaker", "built": false, "not_built": "The development room's own desks are not a built room; the fifth desk is the desk module's (desk_egg.rs).", "why": "D-570(2): the fifth desk of the GAME FREAK room, beside the programmer, the graphic artist, the writer and the designer: the 3D REMAKER, who credits the remake and CLAUDE. The desk (6, 13) is the next row, with the POKeMON EGG on it."},
+    {"id": "GF_REMAKER_DESK", "map": "celadon_condo_3f", "at": [6, 13], "facing": "south", "kind": "OBJ_EVENT_GFX_REMAKER_DESK", "local_id": 743, "when": [], "script": "OwnScene_GameFreak_RemakerDesk", "built": false, "not_built": "Drawn by desk_egg.rs (the desk and the egg on it), not by the people's update.", "why": "D-570(2): the fifth desk stands on the cell so nobody walks through it; reading it says what lies on it."},
+    {"id": "GF_REMAKER_DESK_2", "map": "celadon_condo_3f", "at": [7, 13], "facing": "south", "kind": "OBJ_EVENT_GFX_REMAKER_DESK", "local_id": 744, "when": [], "script": "OwnScene_GameFreak_RemakerDesk", "built": false, "not_built": "Drawn by desk_egg.rs (the desk and the egg on it), not by the people's update.", "why": "D-570(2): the fifth desk, the second of its two cells, so nobody walks through it; reading it says what lies on it."},
     {
       "id": "INDIGO_STONE_SELLER",
       "map": "indigo_center",
@@ -863,6 +871,8 @@
     }
   ],
   "scripts": [
+    {"label": "OwnScene_GameFreak_Remaker", "commands": ["lock", "faceplayer", "msgbox OwnScene_Text_GameFreakRemaker, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_GameFreak_RemakerDesk", "commands": ["msgbox OwnScene_Text_GameFreakEgg, MSGBOX_DEFAULT", "end"]},
     {"label": "OwnScene_AlteringGirl", "commands": ["lock", "faceplayer", "goto_if_eq VAR_GAME_ALTERING_CAVE, 1, OwnScene_AlteringGirl_1", "goto_if_eq VAR_GAME_ALTERING_CAVE, 2, OwnScene_AlteringGirl_2", "goto_if_eq VAR_GAME_ALTERING_CAVE, 3, OwnScene_AlteringGirl_3", "goto_if_eq VAR_GAME_ALTERING_CAVE, 4, OwnScene_AlteringGirl_4", "goto_if_eq VAR_GAME_ALTERING_CAVE, 5, OwnScene_AlteringGirl_5", "goto_if_eq VAR_GAME_ALTERING_CAVE, 6, OwnScene_AlteringGirl_6", "goto_if_eq VAR_GAME_ALTERING_CAVE, 7, OwnScene_AlteringGirl_7", "goto_if_eq VAR_GAME_ALTERING_CAVE, 8, OwnScene_AlteringGirl_8", "msgbox OwnScene_Text_AlteringGirl0, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_AlteringGirl_1", "commands": ["msgbox OwnScene_Text_AlteringGirl1, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_AlteringGirl_2", "commands": ["msgbox OwnScene_Text_AlteringGirl2, MSGBOX_DEFAULT", "release", "end"]},
@@ -1728,6 +1738,13 @@
         "return"
       ]
     },
+    {"label": "OwnScene_Pier_Plaque", "commands": ["lock", "msgbox OwnScene_Text_MewPlaque, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewTruck", "commands": ["lock", "msgbox OwnScene_Text_MewTruck, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewTruck_Moved", "commands": ["lock", "msgbox OwnScene_Text_MewTruckMoved, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewSwitch", "commands": ["lock", "goto_if_set FLAG_GAME_MEW_SWITCH, OwnScene_MewSwitch_Done", "msgbox OwnScene_Text_MewSwitch, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_MewSwitch_Done", "playse SE_CLICK", "setflag FLAG_GAME_MEW_SWITCH", "release", "end"]},
+    {"label": "OwnScene_MewSwitch_Done", "commands": ["release", "end"]},
+    {"label": "OwnScene_Vermilion_DockCheck", "commands": ["specialvar VAR_RESULT, MewDockOpen", "goto_if_eq VAR_RESULT, 0, OwnScene_Vermilion_ShipSetSail", "msgbox OwnScene_Text_MewDockOpen, MSGBOX_DEFAULT", "closemessage", "releaseall", "end"]},
+    {"label": "OwnScene_Vermilion_ShipSetSail", "commands": ["msgbox VermilionCity_Text_TheShipSetSail, MSGBOX_DEFAULT", "goto OwnScene_Vermilion_ShipSetSail_Resume"]},
     {
       "label": "OwnScene_Oak_Johto_Declined",
       "commands": [
@@ -1737,6 +1754,8 @@
     }
   ],
   "texts": [
+    {"label": "OwnScene_Text_GameFreakRemaker", "line": "I'm the 3D REMAKER!\\nNAVYAS321, that's me!\\pI rebuilt your world in 3D,\\nand CLAUDE wrote the code with me!"},
+    {"label": "OwnScene_Text_GameFreakEgg", "line": "It's a POKéMON EGG.\\p...It looks like an Easter egg."},
     {"label": "OwnScene_Text_AlteringGirl0", "line": "I put my ear to the cave today.\\nIt sounds like ZUBAT in there!"},
     {"label": "OwnScene_Text_AlteringGirl1", "line": "I put my ear to the cave today.\\nIt sounds like MAREEP in there!"},
     {"label": "OwnScene_Text_AlteringGirl2", "line": "I put my ear to the cave today.\\nIt sounds like PINECO in there!"},
@@ -1853,6 +1872,11 @@
     {"label": "OwnScene_Text_OakGaveTotodile", "line": "{PLAYER} obtained a TOTODILE!"},
     {"label": "OwnScene_Text_StoneSellerHello", "line": "Welcome to the INDIGO PLATEAU.\\nYou beat the LEAGUE! Then you\\nshould see these stones."},
     {"label": "OwnScene_Text_StoneSellerBye", "line": "A stone is nothing without its\\nKEY STONE. Good luck!"},
+    {"label": "OwnScene_Text_MewPlaque", "line": "THE SHIP SAILS ON.\\nWHAT IT LEFT BEHIND,\\pONLY GREAT STRENGTH\\nCAN MOVE."},
+    {"label": "OwnScene_Text_MewDockOpen", "line": "The ship set sail.\\pBut the dock is empty now.\\nLook around, if you like."},
+    {"label": "OwnScene_Text_MewTruck", "line": "A big TRUCK is parked here.\\pIt looks heavy."},
+    {"label": "OwnScene_Text_MewTruckMoved", "line": "The TRUCK is parked here.\\nIt will not move again."},
+    {"label": "OwnScene_Text_MewSwitch", "line": "A secret switch!\\pPress it?"},
     {"label": "OwnScene_Text_OakJohtoDeclined", "line": "OAK: I see. They will\\nwait for you."}
   ],
   "hooks": [
@@ -1871,6 +1895,7 @@
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire", "to": "OwnScene_Celio_AtLink", "at_text": "OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "resume": "OwnScene_Celio_AtLink_Resume"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"},
-    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"}
+    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"},
+    {"label": "VermilionCity_EventScript_CheckSeagallopPresentTrigger", "to": "OwnScene_Vermilion_DockCheck", "at_text": "VermilionCity_Text_TheShipSetSail", "resume": "OwnScene_Vermilion_ShipSetSail_Resume"}
   ]
 }

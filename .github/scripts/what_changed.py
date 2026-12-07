@@ -43,11 +43,12 @@ def decide(names, readme_same):
     # The whole Setup file (game exe, packaging, install smoke): what it ships or builds from, except Setup's own sources,
     # whose tests and build say enough for an everyday change (the release's check always packages).
     own = [n for n in code if re.match(r'installer/(src/|assets/|build\.rs$|Cargo\.(toml|lock)$)', n)]
-    beside = [n for n in ours if n.startswith('rust-prototype/') and not re.match(r'rust-prototype/(src|tests)/', n)]
+    # playtest-route.json is the play test's own table; Setup does not ship it.
+    beside = [n for n in ours if n.startswith('rust-prototype/') and n != 'rust-prototype/playtest-route.json' and not re.match(r'rust-prototype/(src|tests)/', n)]
     package = bool(workflow or beside or 'VERSION' in names or [n for n in code if n.startswith('installer/') and n not in own])
     setup = bool(package or own or readme)
     tools = workflow or any(
-        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|test-run-smoke|test-pc-lock)\.ps1|smoke-map\.json)$', n) for n in names)
+        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|test-run-smoke|test-pc-lock|test-playtest)\.ps1|smoke-map\.json)$', n) for n in names)
     build = bool(code or readme)
     game = package or readme or any(n not in own for n in code)
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools}
@@ -71,6 +72,8 @@ CASES = [
     (['rust-prototype/rooms.json'], True, (1, 1, 1, 1, 0)),
     (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0)),
     (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1)),  # the smoke runner or the machine lock
+    (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1)),  # the play test runner
+    (['rust-prototype/playtest-route.json'], True, (1, 1, 0, 0, 0)),  # the play test's route: Setup does not ship it
     (['VERSION', '.github/release/NOTES.md', 'README.md'], True, (1, 1, 1, 1, 0)),
     (['.github/workflows/build.yml'], True, (1, 1, 1, 1, 1)),       # this check itself: everything
     (['LICENSE'], True, (1, 1, 0, 0, 0)),
