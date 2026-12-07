@@ -1,0 +1,179 @@
+//! A flat picture fails every verdict that saved it (0.18.1, `capture-flat-check-everywhere`).
+//!
+//! The readme smoke passed with both pictures flat, and `capture` once reported PASS on flat black and flat blue (playtest-bugs-0.18.0:
+//! capture-blank, flat-world-fresh-install). The flat check of #595 lived in two ride-smoke modes only. Now every picture a test run saves goes through
+//! `shoot` (or `shoot_image`): the pixels are read as the picture is captured and counted, and
+//!
+//! * every smoke's result file is judged when it is written (`smoke_report::write` calls `judge`): a flat picture makes `passed` false and the file
+//!   names the picture (`flat_pictures`); a picture whose pixels arrive after the file was written rewrites it (`late`);
+//! * the capture runs (`--capture`, `--capture --shots`) end with `exit_code`, which is non-zero when a picture was flat, so the runner fails them.
+//!
+//! A picture is flat when the world's band of it (not the HUD strips: the top 12 % and the bottom 8 %) holds fewer than `FLAT_BELOW` distinct colours
+//! (sampled every 5th pixel, 6 bits a channel): one colour, a sky and nothing else, black, or a plain fill.
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// A picture with fewer distinct colours than this is flat. Measured on the stills of 2026-12-07 (#595): the blank ones count under 12, the
+/// drawn worlds over 300.
+pub const FLAT_BELOW: usize = 40;
+
+/// Every picture saved so far: its file and its distinct colours.
+static PICTURES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// The last result file written, so a picture that lands after it can still fail it.
+static REPORT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// How many distinct colours a picture's pixels (4 bytes each) hold in its world band.
+pub fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    for y in (height * 12 / 100..height * 92 / 100).step_by(5) {
+        for x in (0..width).step_by(5) {
+            let at = (y * width + x) * 4;
+            if let Some(px) = data.get(at..at + 3) {
+                seen.insert([px[0] >> 2, px[1] >> 2, px[2] >> 2]);
+            }
+        }
+    }
+    seen.len()
+}
+
+/// Notes a picture (its file name and pixels). Returns whether it is flat.
+pub fn record(file: &str, data: Option<&[u8]>, width: usize, height: usize) -> bool {
+    // A picture with no pixels to read is as bad as a flat one: nothing proves the world was drawn.
+    let n = data.map_or(0, |d| distinct_colours(d, width, height));
+    if let Ok(mut v) = PICTURES.lock() {
+        v.push((file.to_string(), n));
+    }
+    n < FLAT_BELOW
+}
+
+/// The flat pictures so far, named with their colours.
+pub fn flat_pictures() -> Vec<String> {
+    PICTURES.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(f, n)| format!("{f} ({n} colours)")).collect()).unwrap_or_default()
+}
+
+/// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
+pub fn exit_code() -> AppExit {
+    let flat = flat_pictures();
+    if flat.is_empty() {
+        AppExit::Success
+    } else {
+        eprintln!("[flat-check] FAIL: flat picture(s): {}", flat.join(", "));
+        AppExit::from_code(4)
+    }
+}
+
+/// A smoke's result (a JSON object) as it is judged: with a flat picture among the saved ones, `passed` is false and `flat_pictures` names them.
+pub fn judge(m: &mut serde_json::Map<String, serde_json::Value>) {
+    let flat = flat_pictures();
+    if flat.is_empty() {
+        return;
+    }
+    m.insert("passed".into(), false.into());
+    m.insert("flat_pictures".into(), flat.into());
+}
+
+/// Remembers the result file just written (for `late`).
+pub fn wrote(path: &std::path::Path) {
+    if let Ok(mut r) = REPORT.lock() {
+        *r = Some(path.to_path_buf());
+    }
+}
+
+/// A picture landed flat after the result was written: the file is judged again.
+fn late() {
+    let Some(path) = REPORT.lock().ok().and_then(|r| r.clone()) else { return };
+    let Ok(Ok(serde_json::Value::Object(mut m))) = std::fs::read(&path).map(|b| serde_json::from_slice(&b)) else { return };
+    judge(&mut m);
+    let _ = std::fs::write(path, serde_json::to_vec_pretty(&m).unwrap_or_default());
+}
+
+pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured>) {
+    let file = file.into();
+    move |cap: On<ScreenshotCaptured>| {
+        let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
+        if record(&name, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize) {
+            late();
+        }
+    }
+}
+
+/// Saves the window's picture to `file` and counts its colours.
+pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
+    let file = file.into();
+    c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+}
+
+/// Saves a render target's picture to `file` and counts its colours.
+pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathBuf>) {
+    let file = file.into();
+    c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame of a drawn world, as a RGBA buffer: a sky band over ground with grass, paths and trees (hundreds of colours).
+    fn a_drawn_world(w: usize, h: usize) -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                if y < h / 3 {
+                    [0x8A, 0xC8u8.wrapping_sub((y / 3) as u8), 0xE0, 0xFF]
+                } else {
+                    let grain = ((x * 7 + y * 13) ^ (x * y)) as u8;
+                    [40u8.wrapping_add(grain / 3), 120u8.wrapping_add(grain / 2), 50u8.wrapping_add(grain / 5), 0xFF]
+                }
+            })
+            .collect()
+    }
+
+    /// Through the real path of a smoke's verdict: pictures are noted as the capture observer notes them, the smoke writes its result as every
+    /// smoke does (`smoke_report::write`), and the file on disk is what the runner reads. A real still leaves a PASS standing; a flat one (black,
+    /// then flat blue) turns it into a FAIL that names the picture, in a smoke that said it passed; and a capture run's exit code is a failure.
+    #[test]
+    fn a_flat_picture_fails_the_verdict_and_a_real_still_does_not() {
+        let (w, h) = (320usize, 180usize);
+        let dir = std::env::temp_dir().join("fr3d-flat-check-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("smoke-result.json");
+        let says_passed = || serde_json::json!({ "passed": true, "checks": [] }).to_string();
+        let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap();
+
+        // Case 1: the real still. Many colours in the world band: not flat, the smoke stays a PASS and the capture exits clean.
+        PICTURES.lock().unwrap().clear();
+        assert!(!record("still-route1.png", Some(&a_drawn_world(w, h)), w, h), "a drawn world is not flat");
+        crate::smoke_report::write(&file, says_passed()).unwrap();
+        assert_eq!(read()["passed"], true, "a real still leaves the verdict alone");
+        assert!(read().get("flat_pictures").is_none());
+        assert_eq!(exit_code(), AppExit::Success);
+
+        // Case 2: flat pictures. Flat black and flat blue (the capture-blank and flat-world rows): the same smoke now fails and names them.
+        for (name, px) in [("flat-black.png", [0u8, 0, 0, 0xFF]), ("flat-blue.png", [0x20, 0x40, 0xC0, 0xFF])] {
+            let flat: Vec<u8> = (0..w * h).flat_map(|_| px).collect();
+            assert!(record(name, Some(&flat), w, h), "{name} is flat");
+        }
+        crate::smoke_report::write(&file, says_passed()).unwrap();
+        let out = read();
+        assert_eq!(out["passed"], false, "a flat picture fails a smoke that said it passed");
+        let named = out["flat_pictures"].to_string();
+        assert!(named.contains("flat-black.png") && named.contains("flat-blue.png") && !named.contains("still-route1.png"), "{named}");
+        assert_ne!(exit_code(), AppExit::Success, "a capture run with a flat picture exits with a failure");
+
+        // A picture that lands after the result was written still fails it.
+        PICTURES.lock().unwrap().clear();
+        crate::smoke_report::write(&file, says_passed()).unwrap();
+        assert_eq!(read()["passed"], true);
+        assert!(record("late.png", Some(&vec![9u8; w * h * 4]), w, h));
+        wrote(&file);
+        late();
+        assert_eq!(read()["passed"], false);
+        assert!(read()["flat_pictures"].to_string().contains("late.png"));
+
+        // A picture that gave no pixels at all proves nothing and is flat.
+        assert!(record("empty.png", None, w, h));
+        PICTURES.lock().unwrap().clear();
+    }
+}

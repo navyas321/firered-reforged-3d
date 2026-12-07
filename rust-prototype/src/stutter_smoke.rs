@@ -534,7 +534,7 @@ pub(super) fn drive(
         }
         Step::Shot(name) => {
             if sm.step_from.is_none() {
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+                crate::flat_check::shoot(&mut c, path.with_file_name(format!("{name}.png")));
                 sm.shots.push(format!("{name}.png"));
                 // A picture's own cost is not the game's: its frames are left out, and the walk goes on after them.
                 sm.settle_until = Some(now + std::time::Duration::from_millis(1500));

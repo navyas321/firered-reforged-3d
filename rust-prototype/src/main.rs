@@ -171,6 +171,7 @@ mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
+mod flat_check;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -2853,11 +2854,13 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path));
+            .observe(save_to_disk(path.clone()))
+            .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
     if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
-        exit.write(AppExit::Success);
+        // A flat picture is a failed capture (flat_check): the exit code says so.
+        exit.write(flat_check::exit_code());
     }
 }
 

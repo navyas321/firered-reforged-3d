@@ -60,7 +60,9 @@ pub fn clear(base: &Path, args: &[String]) {
 
 /// Writes a result (a JSON object) with this run's commit and start time added; used like `std::fs::write`.
 pub fn write(path: impl AsRef<Path>, json: impl AsRef<[u8]>) -> std::io::Result<()> {
-    std::fs::write(path, stamp(json.as_ref()))
+    let out = std::fs::write(path.as_ref(), stamp(json.as_ref()));
+    crate::flat_check::wrote(path.as_ref());
+    out
 }
 
 /// The result with "commit" and "started" added. Anything that is not a JSON object is kept as it is,
@@ -68,6 +70,8 @@ pub fn write(path: impl AsRef<Path>, json: impl AsRef<[u8]>) -> std::io::Result<
 fn stamp(json: &[u8]) -> Vec<u8> {
     match serde_json::from_slice::<serde_json::Value>(json) {
         Ok(serde_json::Value::Object(mut m)) => {
+            // A flat picture among those saved fails the result, whatever the smoke said (flat_check).
+            crate::flat_check::judge(&mut m);
             m.insert("commit".into(), COMMIT.into());
             m.insert("started".into(), started().into());
             serde_json::to_vec_pretty(&m).unwrap_or_else(|_| json.to_vec())

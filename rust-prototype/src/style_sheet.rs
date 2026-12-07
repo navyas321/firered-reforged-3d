@@ -443,7 +443,7 @@ pub(super) fn drive(
             let checked = *sheet.dex_checked.get_or_insert(sheet.frames);
             if sheet.frames == checked + SETTLE_DEX {
                 let file = format!("dex-{key}.png");
-                c.spawn(Screenshot::image(handle)).observe(save_to_disk(dir.join(&file)));
+                crate::flat_check::shoot_image(&mut c, handle, dir.join(&file));
                 let mut note = dex_check(&key, &file, &live.checked);
                 note["frames_to_shown"] = serde_json::json!(shown_at.saturating_sub(1));
                 note["framed_by_envelope"] = serde_json::json!(live.framed_by_envelope());
@@ -495,7 +495,7 @@ pub(super) fn drive(
             };
             if sheet.frames == SETTLE {
                 let file = format!("{name}-{}{}.png", if sheet.size == 0 { 720 } else { 1440 }, if sheet.mock { "-mock-colours" } else { "" });
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+                crate::flat_check::shoot(&mut c, dir.join(&file));
                 sheet.pictures.push(file);
             }
             if sheet.frames < SETTLE + SAVE_WAIT {

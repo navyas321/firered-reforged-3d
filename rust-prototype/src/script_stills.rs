@@ -536,7 +536,7 @@ pub(super) fn capture(
     let _ = std::fs::create_dir_all(&dir);
     let n = st.pictures.len();
     let file = if st.battle.is_some() { format!("{label}.png") } else { format!("script-{n:02}.png") };
-    c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+    crate::flat_check::shoot(&mut c, dir.join(&file));
     st.pictures.push(serde_json::json!({
         "label": label, "n": n, "file": file, "t": time.elapsed_secs(),
         "eye": [eye.x, eye.y, eye.z], "player": [s.displayed.x, s.displayed.y, s.displayed.z], "boom": boom,
