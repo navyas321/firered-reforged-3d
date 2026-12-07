@@ -300,9 +300,9 @@ impl Field {
     /// How far the lift's ride has moved the picture, in tiles (16 GBA pixels to a tile; lift::shake_pixels): 0 while it is not riding.
     pub(super) fn lift_shake(&self) -> f32 {
         if self.elevator_frames == 0 {
-            return 0.;
+            return self.fx_shake;
         }
-        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16.
+        firered_native_prototype::lift::shake_pixels(self.elevator_elapsed) as f32 / 16. + self.fx_shake
     }
 
     /// How far the scenes of legend.rs pan the camera (ShakeScreen's, the rock burst's), in tiles: across to the camera's right and down.
@@ -3193,6 +3193,7 @@ pub(super) fn update(
             field.pc.tick();
             field.teleporter.tick();
             let flash_scene = field.flash_use;
+            field.fx_shake = field.fx.as_ref().and_then(|fx| firered_native_prototype::field_move::index_of(&session.data, fx.move_id).map(|k| firered_native_prototype::field_fx::shake(k, fx.frames))).unwrap_or(0.);
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);

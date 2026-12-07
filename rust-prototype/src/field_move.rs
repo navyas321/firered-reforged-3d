@@ -46,6 +46,11 @@ pub const STRENGTH_IN_USE: &str = "STRENGTH made it possible to move\nboulders a
 /// The one honest line of ours for a field move whose effect is not built yet.
 pub const NOT_BUILT: &str = "That can't be used in this version yet.";
 
+/// The field move a move number is (the index into FIELD_MOVES), if it is one.
+pub fn index_of(data: &Data, move_id: u16) -> Option<usize> {
+    FIELD_MOVES.iter().position(|(name, _)| move_id != 0 && data.ids.get(*name) == Some(&move_id))
+}
+
 /// The field moves the Pokemon's card lists, in FireRed's order: for each of its four moves in turn, that move's entry when it
 /// is a field move (a move known twice is listed once for each slot, as FireRed's loop does).
 pub fn listed(data: &Data, mon: &Pokemon) -> Vec<usize> {

@@ -43,6 +43,7 @@ pub mod day_care;
 pub mod daynight;
 pub mod encounter;
 pub mod field;
+pub mod field_fx;
 pub mod field_move;
 pub mod flash;
 pub mod flight;
