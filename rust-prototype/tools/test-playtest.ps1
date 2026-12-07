@@ -145,6 +145,8 @@ try {
     Check ($stopRow.Count -ge 1 -and $stopRow[0].record -eq $k2.bug -and $stopRow[0].beat -eq 'C1' -and $stopRow[0].map -eq 'm1' -and (Test-Path $stopRow[0].path) -and $stopRow[0].path -like "*$($k2.bug)*") 'the stopped picture is kept in playtest-media with the record id, beat and map, and listed in index.json'
     Check ($beatRow.Count -ge 1 -and (Test-Path $beatRow[0].path)) 'a beat picture is kept and listed with its beat'
     Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*.png').Count -ge 3 -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'runs'))) 'the run folders are still there (the copies are not moves)'
+    $looks = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'look' -and $_.signature -eq 'look|K01|sheet-to-read' })
+    Check ($looks.Count -eq 1 -and $looks[0].source -eq 'sheet' -and (Test-Path -LiteralPath $looks[0].picture) -and @(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*ways.jpg').Count -ge 1) "a leg's look sheet (ways.jpg) is made, kept in playtest-media and filed as one look record ($($looks.Count))"
 
     # The brief.
     $b = Run-Playtest @('-Brief')

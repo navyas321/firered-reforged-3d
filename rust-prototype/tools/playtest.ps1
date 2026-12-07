@@ -919,6 +919,41 @@ function Step-Outside($Obj, [string]$Fault) {
     return $c
 }
 # Applies one run to the table and the queue. Returns a one-line verdict and, for a bug, the leg to skip.
+# Section 7: one contact sheet of a leg's pictures (the beat pictures story-NN.png, story-stopped.png and every way-*.png the game takes
+# at a stair, ladder, hole or warp pad), saved as ways.jpg in the run folder. Returns the path, or '' when there is nothing to show.
+function New-LookSheet([string]$Dir, [string]$Leg) {
+    $pics = @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|way-.*)[.]png$' } | Sort-Object Name)
+    if (-not $pics.Count) { return '' }
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $cols = 3; $tw = 480; $th = 270; $lab = 22
+        $rows = [Math]::Ceiling($pics.Count / $cols)
+        $bmp = New-Object System.Drawing.Bitmap ($cols * $tw), ($rows * ($th + $lab))
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::Black)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $font = New-Object System.Drawing.Font 'Consolas', 10
+        for ($i = 0; $i -lt $pics.Count; $i++) {
+            $x = ($i % $cols) * $tw; $y = [Math]::Floor($i / $cols) * ($th + $lab)
+            $img = $null
+            try { $img = [System.Drawing.Image]::FromFile($pics[$i].FullName); $g.DrawImage($img, $x, ($y + $lab), $tw, $th) } catch { } finally { if ($img) { $img.Dispose() } }
+            $g.DrawString("$Leg $($pics[$i].Name)", $font, [System.Drawing.Brushes]::White, $x + 4, $y + 3)
+        }
+        $out = Join-Path $Dir 'ways.jpg'
+        $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g.Dispose(); $bmp.Dispose()
+        return $out
+    } catch { Say "look sheet of $Leg not made: $($_.Exception.Message)"; return '' }
+}
+# The sheet is filed as a look record (same queue and shape as every record) so the read finds it: the orchestrator looks at it full size
+# before the leg counts as reached and closes the record, or files a look fault of its own for what it saw.
+function Add-LookSheetRecord($Job, [string]$Sheet, $Ctx) {
+    $f = [pscustomobject]@{ kind = 'look'; signature = "look|$($Job.leg)|sheet-to-read"; beat = ''; act = ''; map = ''; cell = $null
+        text = "READ: the look sheet of leg $($Job.leg) ($Sheet): stairs that do not read as stairs, a blocking cell drawn as open floor, a building sunk into the ground, a step between two maps, two kinds of water, floating pieces. Close it when read; file a look fault for each thing seen."
+        log_tail = @(); picture = $Sheet; state_at = $null }
+    $c = @{} + $Ctx; $c.source = 'sheet'
+    return (Add-Fault $f $c)
+}
 function Apply-Run($Oc) {
     $job = $Oc.job
     $ctx = @{ leg = $job.leg; commit = $Oc.commit; run_dir = $job.dir; state_before = $job.start_state; after = $job.after; start_made = $job.start_made; next_beat = ''
@@ -951,6 +986,10 @@ function Apply-Run($Oc) {
             }
         }
         return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)$(if ($held) { '; the same fault twice, so it is HELD (not played again until -Release)' })"; skip_leg = ''; skip_bug = '' }
+    }
+    if ($job.kind -eq 'leg' -and -not $env:FR3D_PLAYTEST_NOSHEET) {
+        $sheet = New-LookSheet "$($job.dir)" "$($job.leg)"
+        if ($sheet) { $lr = Add-LookSheetRecord $job $sheet $ctx; Say "  $($job.run_id): look sheet filed $($lr.id) ($sheet)" }
     }
     $filed = @(Add-RunFaults $Oc $ctx)
     $mediaRec = if ($job.kind -eq 'prove') { "$($job.record)" } elseif ($Oc.ending -and $filed.Count) { "$($filed[0].id)" } else { '' }
