@@ -62,6 +62,8 @@ pub(super) struct Screen {
     /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
     /// played on a copy up to Cmd_openpartyscreen, whose lines are on screen; the pick plays it again from here.
     baton_turn: Option<Battle>,
+    /// The turn number whose locked move this screen already played for the player (`auto_move`), so one menu is skipped once.
+    auto_turn: Option<u32>,
     /// B-2 (R-2 D-7): a double battle's choices of the turn, in the order FireRed asks them (battle_main.c 3097-3390).
     pub double_pick: Option<DoublePick>,
 }
@@ -350,6 +352,7 @@ impl Screen {
             data,
             error: String::new(),
             baton_turn: None,
+            auto_turn: None,
             double_pick: None,
             team: None,
             summary_of: None,
@@ -611,6 +614,8 @@ impl Screen {
             return;
         }
         let hp_before = state.party[slot].hp;
+        // The battler's HP as the bar shows it now: the bar runs from here (BattleScript_ItemRestoreHP's healthbarupdate).
+        let shown_before = active.then(|| self.battle.mons[0].hp);
         let hp_full = hp_before == state.party[slot].stats[0];
         let out = iu::apply(data, item, &mut state.party[slot], mv, battler.as_mut());
         if let Some(b) = battler {
@@ -638,6 +643,15 @@ impl Screen {
         if self.battle.first_battle && self.battle.flags & 4 == 0 && data.ids.get("ITEM_POTION") == Some(&item) {
             self.battle.flags |= 4;
             firered_native_prototype::engine::say_oak(&mut self.battle, "gText_KeepAnEyeOnHP", state.player_name());
+        }
+        // The HP the item gave runs up the bar at FireRed's pace on its own beat, before the item's line and the foe's turn
+        // (BattleScript_ItemRestoreHP: healthbarupdate, datahpupdate, then the message); never left for the next hit's bar to find.
+        if let Some(from) = shown_before {
+            let (to, max) = (self.battle.mons[0].hp, self.battle.mons[0].stats[0]);
+            if to != from {
+                self.battle.show(firered_native_prototype::show::ShowEvent::HealthBarUpdate { side: 0, from, to, max, plays: true });
+                self.battle.show(firered_native_prototype::show::ShowEvent::DataHpUpdate { side: 0, from, to, max, substitute: false });
+            }
         }
         self.battle.log.extend(lines);
         if let Err(e) = self.battle.use_item(&self.data) {
@@ -709,6 +723,25 @@ impl Screen {
             self.switch_to = Some((slot, true));
             self.team = None;
         }
+    }
+    /// A single battle's turn whose move is chosen for the player (battle_main.c HandleTurnActionSelectionState, 3118-3160): a locked move
+    /// (STATUS2_MULTIPLETURNS: a charge's second turn, a rampage, ROLLOUT, UPROAR, BIDE) or a recharge (STATUS2_RECHARGE) skips the whole choice,
+    /// so the menu is never asked (ENCORE and STRUGGLE only force the FIGHT choice: the menu stays, and `play` takes the forced move): the turn plays at once with the move the battle holds
+    /// (`Battle::play` takes the locked slot whatever is passed). `choosing` is whether the command menu is up (the director has finished the
+    /// last turn's lines); each turn is played once. Returns whether it played.
+    pub fn auto_move(&mut self, session: &mut super::persistence::Session, choosing: bool) -> bool {
+        let free = self.team.is_none() && self.learn.is_empty() && self.bag.is_none() && self.use_next.is_none() && self.item_move.is_none();
+        if !(self.active && choosing && free && !self.battle.double && self.battle.safari.is_none() && self.error.is_empty())
+            || self.battle.winner.is_some()
+            || self.battle.awaiting_pick
+            || self.auto_turn == Some(self.battle.turn)
+            || !self.battle.menu_skipped(0)
+        {
+            return false;
+        }
+        self.auto_turn = Some(self.battle.turn);
+        self.act(Action::Move(0), session);
+        true
     }
     /// The battler whose move the buttons are for: the one choosing in a double battle (B-2), else battler 0.
     pub(super) fn chooser(&self) -> usize {
@@ -1246,6 +1279,13 @@ pub(super) fn card_geometry(stage: bool, double: bool) -> CardGeometry {
         (false, true) => CardGeometry { half_width: percent(50), gap: DOUBLE_GAP, pad: DOUBLE_PAD, image: DOUBLE_IMAGE },
         (true, true) => CardGeometry { half_width: px(360), gap: 6., pad: 10., image: DOUBLE_IMAGE },
     }
+}
+/// Where a card's lines stand in the card: on the flat panel the picture beside them is as tall as the card and the lines are centred on
+/// it; over the stage (no picture) the lines start at the card's top. The two single-battle cards are one height (each fills its half), and
+/// the foe's has fewer lines than the player's, so centred its name stood lower than the player's (the owner's find, 0.17.3: "this enemy pkmn
+/// name and my pkmn name aren't level horizontally"); from the top both names are on one line.
+pub(super) fn card_align(stage: bool) -> AlignItems {
+    if stage { AlignItems::FlexStart } else { AlignItems::Center }
 }
 /// The height of the two stacked cards of a half over the stage (R-2 D-8's own numbers: a card's lines, its padding, the gap): the
 /// player's (a name line, an HP line, the bars) and the foe's. The stage's camera keeps a Pokemon under a column of cards below it.
@@ -3096,6 +3136,36 @@ mod tests {
         assert_eq!(super::card_slide(back, false, 5.), 0.);
     }
 
+    /// The owner's find (0.17.3 on, SAILOR's MACHOP): the foe's name stood lower than the player's. Both single-battle cards fill their half
+    /// (one height, one top), so the lines inside them must start from the same place whatever the card holds: over the stage, from the
+    /// top; and a card's first line is the name for both sides. The ball rows hang below their card (absolute, `top: 100%`) and take no
+    /// room in it, with or without them (party_balls::tray_node).
+    #[test]
+    fn both_names_stand_on_one_line_with_or_without_the_ball_rows() {
+        use super::*;
+        assert_eq!(super::card_align(true), AlignItems::FlexStart, "over the stage the lines start at the card's top");
+        assert_eq!(super::card_align(false), AlignItems::Center, "the flat panel keeps its picture-height centring");
+        for side in 0..2 {
+            let tray = super::super::party_balls::tray_node(side);
+            assert_eq!(tray.position_type, PositionType::Absolute, "side {side}: a ball row takes no room in the card");
+            assert_eq!(tray.top, percent(100.), "side {side}: it hangs below the card");
+        }
+        // Both cards, as `setup` builds them (a single battle's two), stretch to one height and carry no top margin.
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let world = app.world_mut();
+        let mut cards = world.query::<(&super::CardPart, &Node)>();
+        let both: Vec<(usize, Node)> = cards.iter(world).filter_map(|(p, n)| if let super::CardPart::Card(b) = p { Some((*b, n.clone())) } else { None }).collect();
+        let of = |b: usize| both.iter().find(|(c, _)| *c == b).map(|(_, n)| n.clone()).unwrap();
+        let (own, foe) = (of(0), of(1));
+        assert_eq!((own.flex_grow, foe.flex_grow, own.margin, foe.margin), (1., 1., UiRect::ZERO, UiRect::ZERO), "one height, one top");
+        assert_eq!(own.align_items, foe.align_items, "both cards align their lines the same way");
+    }
+
     #[test]
     fn the_battle_text_box_is_as_tall_for_one_line_as_for_two() {
         use super::*;
@@ -3886,6 +3956,47 @@ mod tests {
         }
     }
 
+    /// The owner's find of 2026-12-07 ("two turn moves like dig still brings you the turn button prompt even tho prompt should be auto skipped and
+    /// automatically use dig"): FireRed's HandleTurnActionSelectionState (battle_main.c 3118-3160) never asks for a turn whose move is chosen
+    /// (a locked move, a recharge). Through the real path: DIG's first turn charges, the next turn is played by `auto_move` with no pick, DIG
+    /// hits and is used up, and the turn after that asks again.
+    #[test]
+    fn the_second_turn_of_dig_skips_the_menu_and_digs() {
+        let mut s = session(Some(1));
+        let mut screen = super::Screen::practice(&s).unwrap();
+        let dig = firered_native_prototype::engine::active().and_then(|d| firered_native_prototype::engine::move_of(d, "MOVE_DIG").ok()).expect("DIG is in the battle data");
+        screen.data.moves.insert("MOVE_DIG".to_string(), dig);
+        {
+            let b = &mut screen.battle;
+            b.mons[0].moves[0] = "MOVE_DIG".into();
+            b.mons[0].pp[0] = 10;
+            b.mons[0].stats[3] = 999;
+            b.mons[0].level = 50;
+        }
+        // The first turn: DIG digs (the charge), nothing hits yet.
+        screen.act(Action::Move(0), &mut s);
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.battle.double_auto(0), "the digger is locked into DIG: {:?}", screen.battle.log);
+        let (turn, foe_hp) = (screen.battle.turn, screen.battle.mons[1].hp);
+        // The menu is not up yet (the lines still play): nothing is played.
+        assert!(!screen.auto_move(&mut s, false));
+        // The menu would open: the turn is chosen for the player, DIG hits.
+        assert!(screen.auto_move(&mut s, true), "{:?}", screen.battle.log);
+        assert_eq!(screen.battle.turn, turn + 1);
+        assert!(screen.battle.mons[1].hp < foe_hp, "DIG hit: {foe_hp} -> {}", screen.battle.mons[1].hp);
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        // It is played once, and now the player chooses again.
+        assert!(!screen.battle.double_auto(0));
+        assert!(!screen.auto_move(&mut s, true));
+        // ENCORE only forces the FIGHT choice: the menu is still asked (POKEMON, BAG and RUN stay), so nothing is played for the player.
+        screen.battle.encored_move[0] = Some("MOVE_DIG".to_string());
+        screen.battle.encore_pos[0] = 0;
+        assert!(screen.battle.double_auto(0) && !screen.battle.menu_skipped(0), "encored, not locked");
+        let turn = screen.battle.turn;
+        assert!(!screen.auto_move(&mut s, true));
+        assert_eq!(screen.battle.turn, turn, "no turn was played");
+    }
+
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed
     /// pairs with it, and its first line names both; RESTART builds the same pairing; nothing in the save changes.
     #[test]
@@ -4349,6 +4460,33 @@ mod tests {
             screen.use_item_now(potion, 0, 0, &mut s);
             assert!(screen.battle.log.iter().filter(|l| **l == said).count() <= usize::from(first), "once: {:?}", screen.battle.log);
         }
+    }
+
+    /// The owner's find of 2026-12-07 ("healing with an item like potion ... just jumps to full ... in battle the hp doesn't fill on its own but
+    /// rather an enemy damaging move fills and then depletes it"): a POTION from the BAG is a bar of its own that runs up from the old value,
+    /// FireRed's BattleScript_ItemRestoreHP (healthbarupdate, datahpupdate, the line), and it comes before anything the foe does.
+    #[test]
+    fn a_potion_from_the_bag_runs_the_bar_up_before_the_foe_moves() {
+        use super::super::battle_director::{turn_beats, Beat};
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POTION", 3)]);
+        let mut screen = wild_screen(&s, true);
+        screen.battle.first_battle = false;
+        screen.battle.flags = 3;
+        let max = screen.battle.mons[0].stats[0];
+        screen.battle.mons[0].hp = 1;
+        let potion = s.data.ids["ITEM_POTION"];
+        screen.use_item_now(potion, 0, 0, &mut s);
+        let to = screen.battle.mons[0].hp;
+        assert!(to > 1, "the potion healed");
+        let beats = turn_beats(&screen.battle.show_events(), false, "", true);
+        let up = beats.iter().position(|b| matches!(b, Beat::Bar { side: 0, from: 1, to: t, .. } if *t == to));
+        assert!(up.is_some(), "a bar runs up 1 -> {to} on its own beat: {beats:?}");
+        let foe = beats.iter().position(|b| matches!(b, Beat::Bar { side: 1, .. } | Beat::Act(_)));
+        assert!(foe.is_none_or(|f| up.unwrap() < f), "the bar rises before the foe moves: {beats:?}");
+        // At FireRed's pace: more than one frame, from the old value.
+        let shown: Vec<u16> = (0..200).map(|f| firered_native_prototype::show::bar_value(max, 1, to, f)).collect();
+        assert!(shown[0] <= 2 && shown.iter().filter(|v| **v < to).count() >= 2, "{shown:?}");
     }
 
     /// CH-2, CH-3, CH-11 (c): with the team and every box full, FireRed's line is shown in the BAG, the BAG stays open,

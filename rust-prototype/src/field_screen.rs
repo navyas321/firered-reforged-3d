@@ -106,6 +106,9 @@ pub(super) struct Field {
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
     name_auto: bool,
     pub(super) waiting: Option<Host>,
+    /// D-570(2): the closing card (closing_card.rs) is shown after the credits' last page when armed; `card` is the seconds it has been on screen.
+    card_armed: bool,
+    card: Option<f32>,
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
@@ -360,6 +363,8 @@ impl Field {
             name: String::new(),
             name_auto: false,
             waiting: None,
+            card_armed: false,
+            card: None,
             lesson_row: None,
             choice: None,
             choice_answer: None,
@@ -471,6 +476,10 @@ impl Field {
         let bench: Vec<(usize, u16, u32)> = self.trainer_bench_index.iter().zip(self.trainer_bench.iter()).map(|(i, m)| (*i, m.hp, m.status)).collect();
         let fainted: Vec<usize> = self.trainer_fainted.iter().map(|(i, _)| *i).collect();
         super::party_balls::foe_balls(self.trainer_party_len, (self.trainer_active_index, hp, status), &bench, &fainted)
+    }
+    /// D-570(2): seconds the credits' closing card has been on screen, None when it is not.
+    pub(super) fn card(&self) -> Option<f32> {
+        self.card
     }
     pub fn active(&self) -> bool {
         self.vm.is_some()
@@ -1247,6 +1256,8 @@ fn start_double_battle(
     field.trainer_fainted.clear();
     field.double_fill = None;
     field.trainer_label = t.label(session.state.rival_name());
+    // The rules' own lines for the trainer ("X withdrew Y!", "X sent out Z!", "X used a POTION!") say its label, as a single battle's do.
+    battle.battle.foe_label = field.trainer_label.clone();
     // sText_Trainer1WantsToBattle and sText_Trainer1SentOutTwoPkmn (battle_message.c 388, 392, chosen at 1615).
     battle.opening = vec![
         format!("{}\nwould like to battle!", field.trainer_label),
@@ -1513,6 +1524,7 @@ pub(super) fn send_in(
     mut battle: ResMut<super::battle_screen::Screen>,
     mut session: ResMut<Session>,
     prefs: Res<Preferences>,
+    director: Res<super::battle_director::Director>,
 ) {
     if !battle.active || !battle.integrated {
         return;
@@ -1535,6 +1547,8 @@ pub(super) fn send_in(
         sync_trainer_bench(&mut field, &mut battle.battle, &mut session);
     }
     team_in_battle(&mut field, &mut battle, &mut session);
+    // A locked move, a recharge, ENCORE or STRUGGLE chooses the turn: the menu is skipped and the move is used (battle_main.c 3118-3160).
+    battle.auto_move(&mut session, director.choosing());
     if trainer {
         field.trainer_party_slot = field.wild_party_slot;
         next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
@@ -1776,7 +1790,7 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     }
     // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
-    let line = format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase());
+    let line = format!("{} sent out {}!", field.trainer_label, next.shown_name());
     if let Err(e) = b.send_in_saying(&battle.data, 1, next, line, "STRINGID_SWITCHINMON") {
         battle.error = e;
     }
@@ -3688,6 +3702,15 @@ pub(super) fn update(
         !started && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     let result = (|| -> Result<(), String> {
         tick_result?;
+        // D-570(2): the card of the end credits holds the script until its time is up and the player presses on.
+        if let Some(t) = field.card {
+            let t = t + delta as f32;
+            if !crate::closing_card::done(t, advance) {
+                field.card = Some(t);
+                return Ok(());
+            }
+            field.card = None;
+        }
         if let Some(wait) = field.waiting.clone() {
             match wait {
                 Host::WaitMovement { id, map } => {
@@ -3708,6 +3731,10 @@ pub(super) fn update(
                         field.last_page = pages[*index].clone();
                     }
                     simulation.game.dialogue = None;
+                    if std::mem::take(&mut field.card_armed) {
+                        field.card = Some(0.);
+                        return Ok(());
+                    }
                     if wait == Host::WaitMessage {
                         field.message_ack = true;
                     }
@@ -5327,6 +5354,7 @@ pub(super) fn update(
                             ];
                             simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                             field.message_ack = false;
+                            field.card_armed = true;
                             field.waiting = Some(Host::WaitButton);
                             if let Field { vm: Some(vm), data, .. } = &mut *field {
                                 vm.call_label(data, "OwnScene_Credits_End")?;
@@ -7051,6 +7079,10 @@ mod trainer_battle_tests {
                     Ok((_, foes)) => {
                         assert_eq!(foes.len(), party.len(), "trainer {number}");
                         assert!(foes.iter().all(|m| !m.moves.is_empty() && m.moves.len() == m.pp.len()), "trainer {number}");
+                        // The name a "sent out" line says: every Pokemon of every party has its kind's own name (never blank).
+                        for (m, (kind, ..)) in foes.iter().zip(party.iter()) {
+                            assert!(!m.name.trim().is_empty() && m.name == data.species_label(*kind), "trainer {number}: {:?} for kind {kind}", m.name);
+                        }
                         made += foes.len();
                     }
                     Err(e) => failures.push(format!("trainer {number}: {e}")),
@@ -10706,6 +10738,38 @@ mod twins_battle_tests {
         }
     }
 
+    /// The owner's find (0.17.3 on): a trainer's "sent out" line with a blank where its name goes. The rules' lines for a trainer's own acts
+    /// (withdrew, sent out, used an item) read `Battle::foe_label`; a double battle's start never set it, so they said " sent out X!". Through
+    /// the real start of a single and of a double battle, then the foe's replacement lines the rules make: the label is the trainer's, and a
+    /// foe's switch says it.
+    #[test]
+    fn a_trainers_own_lines_say_who_sent_the_pokemon_out_in_a_single_and_a_double_battle() {
+        use firered_native_prototype::battle::Mon;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "route8");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut party = pair(&mut session);
+        party.push(pair(&mut session).remove(0));
+        session.state.party = party;
+        for (trainer, double) in [(102u16, false), (484, true)] {
+            let mut field = Field::new(0);
+            let mut screen = Screen::new(false);
+            if double {
+                start_double_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            } else {
+                start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            }
+            assert!(!field.trainer_label.trim().is_empty(), "trainer {trainer}");
+            assert_eq!(screen.battle.foe_label, field.trainer_label, "trainer {trainer}: the rules say the label the field says");
+            // The mons that come out carry their kind's own name, and the line the rules make for a foe's next one has both names.
+            let next: Mon = screen.battle.foe_bench.first().cloned().unwrap_or_else(|| screen.battle.mons[1].clone());
+            assert!(!next.name.trim().is_empty(), "trainer {trainer}");
+            let line = format!("{} sent out {}!", screen.battle.foe_label, next.name.to_uppercase());
+            assert!(!line.starts_with(' ') && !line.contains(" sent out !"), "{line:?}");
+        }
+    }
+
+    
     /// B-8 (R-2 D-7): a place that falls in the middle of a turn is refilled at once by the team chooser, and the turn goes on. The
     /// player's two (1 HP) meet the twins' two, each with QUICK ATTACK only: the first strike of the turn is a faint, whichever place
     /// it falls on. The turn stops there (`replacement_owed`), the chooser opens for that place and no other, refuses the Pokemon

@@ -34,7 +34,7 @@ pub(super) enum Action {
 pub(super) const ACTIONS: [Action; 2] = [Action::Summary, Action::Item];
 /// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
 pub(super) const NICKNAME_KEY: KeyCode = KeyCode::KeyF;
-/// SELECT of the game (the key item's key in the field, LT on a controller): on the party's cards it picks the highlighted Pokemon up to
+/// SELECT of the game (the key item's key in the field, View on a controller): on the party's cards it picks the highlighted Pokemon up to
 /// switch it with another (FireRed's party menu: SELECT starts the swap); A on another card puts it there, B puts it back. On the MOVES
 /// page it picks a move up to switch it with another (pokemon_summary_screen.c SwapMonMoveSlots), the same gesture.
 pub(super) const SELECT_KEY: KeyCode = KeyCode::KeyN;
@@ -1697,7 +1697,7 @@ mod tests {
         assert!(!team.open);
     }
 
-    /// Switching two moves on the MOVES page through the game's keys (SELECT = N, which a controller's LT gives in the field; then A or B), for a
+    /// Switching two moves on the MOVES page through the game's keys (SELECT = N, which a controller's View gives in the field; then A or B), for a
     /// Pokemon with PP spent and a PP UP: the moves switch with their PP and PP UPs, B puts the move back, and a Pokemon with one move picks nothing up.
     #[test]
     fn select_switches_two_moves_with_their_pp_and_pp_ups() {

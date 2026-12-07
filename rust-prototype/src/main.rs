@@ -53,6 +53,7 @@ mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
 mod after_catch;
+mod closing_card;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -104,6 +105,7 @@ mod fade;
 mod mosaic;
 mod darkness;
 mod battle_start;
+mod versus_backdrop;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1365,6 +1367,8 @@ fn main() {
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)
+        .add_plugins(versus_backdrop::plugin())
+        .add_systems(Startup, versus_backdrop::setup)
         .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
@@ -1413,6 +1417,7 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
@@ -1490,7 +1495,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, letsgo_material::tint_skies, letsgo_material::dim_models)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
@@ -1502,11 +1507,12 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
@@ -1603,6 +1609,7 @@ fn main() {
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
         .add_systems(Update, models::follower_model.after(follow_field::observe))
+        .add_systems(Update, models::follower_ball.after(follow_field::observe).after(models::update))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
@@ -1647,7 +1654,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -2018,6 +2025,12 @@ fn input(
         if pick == Some(KeyCode::Convert) {
             let mut r = session.state.rules();
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
+            session.state.rules = Some(r);
+        }
+        // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
+        if pick == Some(KeyCode::NonConvert) {
+            let mut r = session.state.rules();
+            r.battle_camera = Some(1 - r.battle_camera());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
@@ -2395,6 +2408,11 @@ fn hud(
     } else {
         String::new()
     };
+    // The page's speaker (field_hud::speaker_split): "NAME: ..." gives the chip and loses the prefix; BLUE and RED show the save's names.
+    let split = s.game.dialogue.as_ref().filter(|_| !p.menu).map(|(name, lines, i)| field_hud::speaker_split(name, &lines[*i], session.state.player_name(), session.state.rival_name()));
+    if let Some((_, rest)) = &split {
+        body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2432,7 +2450,7 @@ fn hud(
         text.0 = body;
     }
     // The speaker's chip, while someone speaks.
-    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    let name = split.as_ref().map_or("", |(chip, _)| chip.as_str());
     for mut t in &mut speaker {
         if t.0 != name {
             t.0 = name.to_string();

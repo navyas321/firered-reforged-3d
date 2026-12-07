@@ -31,11 +31,66 @@ pub(super) struct Shown {
     pub pokerus: Vec<&'static str>,
 }
 
+/// The HP each party card shows. HP that rises (a POTION, a REVIVE, a heal from a bag item or a script) runs up the bar at FireRed's pace
+/// from the value it showed (`show::bar_value`: one HP a frame, a 48th of the maximum a frame for a small one) instead of jumping to the
+/// new value (the owner, 2026-12-07: "it doesn't show the hp going up animation but rather just jumps to full"); HP that falls, another
+/// Pokemon in the slot or a first sight shows at once.
+#[derive(Default, Debug)]
+pub(super) struct HpShown {
+    /// Per slot: the kind and the HP shown now.
+    seen: Vec<(u16, u16)>,
+    /// Per slot: (from, to, frames played) of a rise on the way.
+    rise: Vec<Option<(u16, u16, f32)>>,
+}
+
+impl HpShown {
+    /// One step of `frames` (60 a second) over the party's (kind, HP, maximum) per slot: what each card shows now, and whether any still moves.
+    pub(super) fn step(&mut self, party: &[(u16, u16, u16)], frames: f32) -> (Vec<u16>, bool) {
+        self.seen.resize(party.len(), (0, 0));
+        self.rise.resize(party.len(), None);
+        let mut moving = false;
+        let shown = party
+            .iter()
+            .enumerate()
+            .map(|(i, &(species, hp, max))| {
+                let (was_species, was) = self.seen[i];
+                let now = if was_species != species || self.seen[i] == (0, 0) || hp <= was && self.rise[i].is_none() {
+                    // A first sight, another Pokemon, or HP that did not rise: shown at once.
+                    self.rise[i] = None;
+                    hp
+                } else {
+                    if hp > was && self.rise[i].is_none_or(|(_, to, _)| to != hp) {
+                        self.rise[i] = Some((was, hp, 0.));
+                    } else if hp <= was {
+                        self.rise[i] = None;
+                    }
+                    match self.rise[i].as_mut() {
+                        Some((from, to, played)) => {
+                            *played += frames;
+                            let v = firered_native_prototype::show::bar_value(max, *from, *to, *played as u32);
+                            if v >= *to {
+                                self.rise[i] = None;
+                            }
+                            v
+                        }
+                        None => hp,
+                    }
+                };
+                self.seen[i] = (species, now);
+                moving |= now != hp;
+                now
+            })
+            .collect();
+        (shown, moving)
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct PokemonScreen {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    hp_shown: HpShown,
 }
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
@@ -480,7 +535,7 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         // Esc closes the whole screen here, so BACK is Shift alone.
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
-    let select = if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" };
+    let select = if pad_ui { pad.name(Gb::Select) } else { "N" };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
     // A line waits (item_flow: "wants to learn", "not compatible"): A goes on, whatever the mode under it.
     if team.note.is_some() {
@@ -524,9 +579,9 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List => {
             let mut bar = vec![p(a, "OK")];
-            // SELECT (LT on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
+            // SELECT (View on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
             if !team.order {
-                bar.push(p(if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" }, "SWITCH"));
+                bar.push(p(if pad_ui { pad.name(Gb::Select) } else { "N" }, "SWITCH"));
             }
             if rules.boxes_from_menu {
                 bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
@@ -689,12 +744,14 @@ pub(super) fn draw(
     battle: Res<super::battle_screen::Screen>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     server: Res<AssetServer>,
+    time: Option<Res<Time>>,
 ) {
     let screen = &mut *screen;
     if !team.open {
         if let Some(root) = screen.root.take() {
             c.entity(root).despawn();
         }
+        screen.hp_shown = HpShown::default();
         screen.drawn = None;
         screen.shown = Shown::default();
         return;
@@ -731,7 +788,9 @@ pub(super) fn draw(
         pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
     let swapping = team.swapping;
-    let state = format!("{shown:?} {swapping:?} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
+    let frames = time.map_or(1., |t| t.delta_secs() * 60.);
+    let (hps, moving) = screen.hp_shown.step(&party.iter().map(|p| (p.species, p.hp, p.stats[0])).collect::<Vec<_>>(), frames);
+    let state = format!("{shown:?} {swapping:?} {hps:?} {moving} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -749,7 +808,7 @@ pub(super) fn draw(
             let info = CardInfo {
                 name: super::battle_screen::party_name_of(data, p),
                 level: p.level,
-                hp: p.hp,
+                hp: hps[i],
                 max_hp: p.stats[0],
                 gender: start_menu::gender(data, p),
                 // GetMonAilment (party_menu.c 1755-1768): FNT, a status, else PKRS (JE-6).
@@ -1127,6 +1186,36 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// The owner's find of 2026-12-07 ("healing with an item like potion in bag ... just jumps to full"): on the party screen a card's HP that
+    /// rises runs up from the HP it showed over several frames at FireRed's pace (one HP a frame, ending exactly on the new value); HP that
+    /// falls, a new Pokemon in the slot and a first sight show at once. Every heal source reaches the card as an HP rise, so one rule serves
+    /// a POTION, a REVIVE, an ETHER-less heal from a script, or a Pokemon Center's.
+    #[test]
+    fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
+        let mut h = HpShown::default();
+        assert_eq!(h.step(&[(25, 10, 100), (4, 50, 100)], 1.).0, vec![10, 50], "a first sight shows at once");
+        // A POTION: 10 -> 30 on slot 0.
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let (v, moving) = h.step(&[(25, 30, 100), (4, 50, 100)], 1.);
+            seen.push(v[0]);
+            assert_eq!(v[1], 50);
+            if !moving {
+                break;
+            }
+        }
+        assert!(seen.len() >= 5 && seen[0] < 30 && seen[0] > 10, "{seen:?}");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.last() == Some(&30), "{seen:?}");
+        // A hit shows at once; so does another Pokemon in the slot.
+        assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1.).0[0], 12);
+        assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1.).0[0], 90);
+        // A small maximum runs a 48th of it a frame: a REVIVE of 20 takes 48 frames from 0.
+        let mut h = HpShown::default();
+        h.step(&[(25, 0, 20)], 1.);
+        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1.).1).count();
+        assert!(frames >= 40, "{frames}");
+    }
+
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
     /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
     #[test]
@@ -1142,7 +1231,7 @@ mod tests {
         assert_eq!(nick(true, false), None, "an egg cannot be named");
     }
 
-    /// The list's prompt bar names SWITCH on SELECT (LT on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
+    /// The list's prompt bar names SWITCH on SELECT (View on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
     /// (16:9 and 16:10 both lay out 1280 wide).
     #[test]
     fn the_lists_bar_names_switch_and_fits_the_screen() {
@@ -1157,7 +1246,7 @@ mod tests {
         for pad_ui in [true, false] {
             let bar = prompts(&team, pad_ui, &pad, rules, false, true, 4);
             let switch = bar.iter().find(|(_, w)| w == "SWITCH").expect("the list names SWITCH");
-            assert_eq!(switch.0, if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" });
+            assert_eq!(switch.0, if pad_ui { pad.name(Gb::Select) } else { "N" });
             assert_eq!(super::super::team_screen::SELECT_KEY, KeyCode::KeyN);
             let need: f32 = 2. * t::MARGIN
                 + bar.iter().map(|(g, a)| {
