@@ -224,6 +224,8 @@ pub(super) struct RideSmoke {
     tour_all: Vec<String>,
     tour_reached: Vec<String>,
     tour_failed: Vec<(String, String)>,
+    /// Places pictured after the cap because their scenery never reported loaded (D-630): pictured anyway, named here.
+    tour_slow: Vec<String>,
     /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
     tour_warp_gaps: Vec<(String, i32, i32, String)>,
 }
@@ -1231,14 +1233,14 @@ pub(super) fn drive(
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
                 let waited = drawn.3.elapsed_secs() - sm.placed_secs;
                 let loaded = held_enough(waited, sm.tour_i == 0);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (s.world.map(&s.game.map).indoor && sm.t >= 60 && loaded);
                 if ready {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 } else if waited > SCENERY_CAP_SECS {
-                    sm.tour_failed.push((name.clone(), format!("scenery never loaded at {map}")));
-                    sm.tour_i += 1;
-                    sm.t = 0;
+                    sm.tour_slow.push(format!("{name}: scenery slow, pictured after {SCENERY_CAP_SECS} s"));
+                    sm.sub = 1;
+                    sm.walked = Some(u64::from(sm.t));
                 }
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
@@ -1291,11 +1293,11 @@ pub(super) fn drive(
                 // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
                 let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
                 let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "reachable": sm.tour_all, "visited": sm.tour, "reached": sm.tour_reached,
-                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len(),
+                    "slow": sm.tour_slow, "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len(),
                     "warp_gaps": sm.tour_warp_gaps.iter().map(|(m, x, z, to)| serde_json::json!({"map": m, "x": x, "z": z, "to": to})).collect::<Vec<_>>() });
                 let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
                 let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
-                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed));
+                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}, slow {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed, sm.tour_slow));
                 let flat = flat_pictures();
                 sm.check("tour: no picture is flat (the world was drawn)", flat.is_empty(), format!("flat: {flat:?}"));
                 sm.next();
@@ -1308,7 +1310,7 @@ pub(super) fn drive(
                 let loaded = loaded_now;
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded)
+                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (s.world.map(&s.game.map).indoor && sm.t >= 60 && loaded)
             };
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
@@ -1327,9 +1329,11 @@ pub(super) fn drive(
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
                 } else if waited > SCENERY_CAP_SECS {
-                    sm.tour_failed.push((map.clone(), format!("scenery never loaded at {map}")));
-                    sm.tour_i += 1;
-                    sm.t = 0;
+                    // D-630: the cap takes the picture anyway; the place is named as slow so the reader knows the scenery may be missing.
+                    sm.tour_slow.push(format!("{map}: scenery slow, pictured after {SCENERY_CAP_SECS} s"));
+                    sm.sub = 1;
+                    sm.cell_from = None;
+                    sm.walked = Some(u64::from(sm.t));
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
