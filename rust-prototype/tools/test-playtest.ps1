@@ -24,7 +24,7 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "K03", "start": "K02", "after": "C2", "end": "D1", "proofs": [], "makes": { "flags": [] } },
   { "id": "K04", "start": "K03", "after": "D1", "end": "E1", "proofs": [], "written": false, "makes": { "flags": [] } },
   { "id": "K05", "start": "K04", "after": "E1", "end": "F1", "proofs": [], "makes": { "flags": [] } }
-], "checks": [
+], "seeds": [ { "id": "K05" } ], "checks": [
   { "id": "C01", "title": "a check", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": { "FR3D_RIDE_SMOKE": "flight" }, "owed": "the rest of it" },
   { "id": "C02", "title": "a check with no smoke", "written": false, "owed": "a smoke that plays it" }
 ] }
@@ -192,6 +192,12 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
+    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    $sd = Run-Playtest @('-Seeds')
+    $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5d.start_made -eq $true -and "$($k5d.start_state)" -like '*seed-K05.json' -and (Test-Path -LiteralPath "$($k5d.start_state)")) "-Seeds made K05's seed state and set it as the leg's start ($($k5d.start_state))"
+
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
 param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)

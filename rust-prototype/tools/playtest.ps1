@@ -35,6 +35,7 @@
 #   -Skip -Leg K08 [-Id BUG-x] -Exe <exe>   makes the state after the leg (piece 4's --make-state) from its start state
 #                                and the route's makes row, and gives it to the legs that start from it (start_made)
 #   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (the four seeds)
+#   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
@@ -56,7 +57,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -1359,6 +1360,38 @@ function Invoke-Seed {
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
+# Makes the route file's seeds (K13, S01, P01, P09: the legs a made state starts) over a new game and puts each in its leg's start.
+function Invoke-SeedsCommand {
+    $route = Get-Route
+    Invoke-Init
+    $json = Get-Content -Raw -LiteralPath (Get-RoutePath) | ConvertFrom-Json
+    $ids = @(); if ($json.PSObject.Properties['seeds']) { $ids = @($json.seeds | ForEach-Object { "$($_.id)" }) }
+    if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
+    if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $build = [pscustomobject]@{ exe = (Get-ExePath); assets = $script:AssetsDir; commit = (Get-BuildStamp); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
+    $hold = Enter-PcLock -Slot heavy -Job "playtest seeds"
+    try {
+        foreach ($sid in $ids) {
+            $rr = $route | Where-Object { $_.id -eq $sid } | Select-Object -First 1
+            if (-not $rr) { Say "seed ${sid}: no leg of that id in the route; not made"; continue }
+            $out = Join-Path $StatesDir "seed-$sid.json"
+            $why = Invoke-StateMaker '' $sid $out "seed-$sid" $build
+            if ($why) { Say "seed ${sid}: $why"; continue }
+            $afterBeat = Get-ChainAfter $route $sid
+            if (-not $afterBeat) { $afterBeat = "$($rr.after)" }
+            Use-Table {
+                param($t)
+                $r = Get-Row $t $sid
+                if (-not $r) { return }
+                Set-Prop $r 'start_state' $out; Set-Prop $r 'start_after' $afterBeat; Set-Prop $r 'start_made' $true
+                if ($r.state -in 'skipped-over', 'held') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
+            }
+            Say "seed ${sid}: made $out after ""$afterBeat"" (made)"
+        }
+    } finally { Exit-PcLock $hold }
+}
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
@@ -1526,9 +1559,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Check) | Where-Object { $_ }
+$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Check (see the top of this file)'
     exit 2
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
@@ -1546,6 +1579,7 @@ elseif ($Skip) { Invoke-SkipCommand }
 elseif ($Notes) { Invoke-Notes }
 elseif ($AddRead) { Invoke-AddRead }
 elseif ($Seed) { Invoke-Seed }
+elseif ($Seeds) { Invoke-SeedsCommand }
 elseif ($Check) { Invoke-Check }
 } catch {
     Say ("playtest ERROR: " + $_.Exception.Message + ' at ' + $_.ScriptStackTrace.Replace("`n", ' <- '))
