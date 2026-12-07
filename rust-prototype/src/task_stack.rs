@@ -8,7 +8,7 @@
 //! The rule: the IO pool and the async-compute pool (the mip builder of letsgo_material) are made here, with ONE stack size, before the
 //! App builds its default plugins (the plugin's `get_or_init` then leaves them alone). Threads, names and counts are Bevy's own defaults.
 
-use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool, TaskPoolBuilder, available_parallelism};
+use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool, TaskPool, TaskPoolBuilder, available_parallelism};
 
 /// The stack of every IO and async-compute thread: 32 MiB (address space, committed only as a thread uses it).
 pub const STACK: usize = 32 * 1024 * 1024;
@@ -18,15 +18,18 @@ fn threads(total: usize) -> usize {
     ((total as f32 * 0.25).round() as usize).clamp(1, 4)
 }
 
+/// A pool of `threads` threads named `name`, each with `STACK`.
+fn pool(name: &str, threads: usize) -> TaskPool {
+    TaskPoolBuilder::default().num_threads(threads).thread_name(name.to_string()).stack_size(STACK).build()
+}
+
 /// Make the IO and async-compute pools with `STACK`. Call it first thing in `main`; a second call changes nothing.
 pub fn init() {
     let total = available_parallelism().max(1);
     let io = threads(total);
-    IoTaskPool::get_or_init(|| TaskPoolBuilder::default().num_threads(io).thread_name("IO Task Pool".to_string()).stack_size(STACK).build());
+    IoTaskPool::get_or_init(|| pool("IO Task Pool", io));
     let compute = threads(total.saturating_sub(io).max(1));
-    AsyncComputeTaskPool::get_or_init(|| {
-        TaskPoolBuilder::default().num_threads(compute).thread_name("Async Compute Task Pool".to_string()).stack_size(STACK).build()
-    });
+    AsyncComputeTaskPool::get_or_init(|| pool("Async Compute Task Pool", compute));
 }
 
 #[cfg(test)]
@@ -44,13 +47,12 @@ mod tests {
     }
 
     #[test]
-    fn the_io_and_compute_threads_hold_far_more_than_the_two_mib_that_overflowed() {
-        init();
-        // 6 MiB in use (96 frames of 64 KiB; a debug build holds up to three times that): three times the old 2 MiB, well inside the 32 MiB.
-        let on_io = IoTaskPool::get().spawn(async { deep(96) });
-        let on_compute = AsyncComputeTaskPool::get().spawn(async { deep(96) });
-        let _ = bevy::tasks::block_on(on_io);
-        let _ = bevy::tasks::block_on(on_compute);
+    fn a_pool_thread_holds_far_more_than_the_two_mib_that_overflowed() {
+        // The pools `init` makes, built by the same function (the global pools are first come in a test process: another test's plugin may have made
+        // them already). 6 MiB in use (96 frames of 64 KiB; a debug build holds up to three times that): three times the old 2 MiB, well inside STACK.
+        let pool = pool("test pool", 1);
+        let task = pool.spawn(async { deep(96) });
+        let _ = bevy::tasks::block_on(task);
     }
 
     #[test]
