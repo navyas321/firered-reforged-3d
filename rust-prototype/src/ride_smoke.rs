@@ -491,6 +491,10 @@ fn trainer_script() -> Vec<Step> {
         v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
     }
     v.extend([Step::GrassUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
+    // 0.18.0 (shoes in view, owner photos battle-shoes-in-view): the talk box is answered and the battle is pictured, its intro and its menu, so a mesh of a hidden person shows in the frame.
+    for n in 10..=19 {
+        v.extend([Step::Press(KeyCode::Space), Step::Wait(150), Step::Shot(Box::leak(format!("ride-trainer-{n}-battle-frame").into_boxed_str()))]);
+    }
     v
 }
 
