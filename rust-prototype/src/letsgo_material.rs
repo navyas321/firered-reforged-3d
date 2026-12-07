@@ -167,8 +167,10 @@ pub(super) struct FadeParams {
     /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
     c: Vec4,
     d: Vec4,
-    /// x how far the world is faded toward red (SWEET SCENT), 0 to 1; written by `field_screen::sweet_tint`, kept by `fade`.
+    /// x how far everything is faded toward red (SWEET SCENT), 0 to 1; written by `field_screen::sweet_tint`, kept by `fade`.
     pub(super) e: Vec4,
+    /// xyz where the player stands (SWEET SCENT leaves his own model out of the red); written by `field_screen::sweet_tint`.
+    pub(super) f: Vec4,
 }
 
 /// The buffer's bytes (a fixed 64: four vectors), the same layout the shader reads.
@@ -733,7 +735,7 @@ pub(super) fn fade(
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e };
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, f: line.0.f };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }

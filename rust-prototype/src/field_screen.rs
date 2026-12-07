@@ -869,8 +869,7 @@ impl Field {
         let vm = self.vm.as_ref().ok_or("No current script")?;
         // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
         if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
-            let _ = at;
-            return decode_pages(raw, &vm.strings, &self.names);
+                return decode_pages(raw, &vm.strings, &self.names);
         }
         // `msgbox gStringVar4`: the text a special wrote (the Trainer Tower's speeches).
         if let Some(raw) = vm.string4.as_ref().filter(|_| self.data.imports.get(&address).is_some_and(|name| name == "gStringVar4")) {
@@ -3106,13 +3105,52 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
     }
 }
 
-/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades the background palettes and leaves the sprites'
-/// (the player's) alone, so the world's materials read one shared value (`FadeParams::e`, read by the field shader for every material but a
-/// person's or a Pokemon's) and no layer is drawn over the picture. Other people and Pokemon on the screen are not faded either.
-pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
+/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
+/// world's materials read one shared value (`FadeParams::e`, with where the player stands, `f`, the one place the field shader leaves out),
+/// and no layer is drawn over the picture. Other people and Pokemon are faded as the world is.
+pub(super) fn sweet_tint(field: Res<Field>, simulation: Res<Simulation>, mut line: ResMut<super::letsgo_material::FadeLine>) {
     let red = field.sweet_use.map_or(0., |s| s.red());
-    if line.0.e.x != red {
+    if line.0.e.x != red || (red > 0. && line.0.f.truncate() != simulation.displayed) {
         line.0.e = Vec4::new(red, 0., 0., 0.);
+        line.0.f = simulation.displayed.extend(0.);
+    }
+}
+
+/// The same red for the pieces drawn with a plain material (Let's Go scenery off, and the pieces the field shader does not draw): every
+/// standard material but the ones the player's own parts wear is mixed toward red while the scent is on, and put back after.
+pub(super) fn sweet_tint_plain(
+    field: Res<Field>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    pieces: Query<(&MeshMaterial3d<StandardMaterial>, Has<super::PlayerPart>)>,
+    mut original: Local<std::collections::HashMap<AssetId<StandardMaterial>, Color>>,
+    mut last: Local<f32>,
+) {
+    let red = field.sweet_use.map_or(0., |s| s.red());
+    if red == 0. && original.is_empty() {
+        return;
+    }
+    let player: std::collections::HashSet<AssetId<StandardMaterial>> = pieces.iter().filter(|(_, p)| *p).map(|(m, _)| m.0.id()).collect();
+    if red == *last && red > 0. && pieces.iter().all(|(m, _)| player.contains(&m.0.id()) || original.contains_key(&m.0.id())) {
+        return;
+    }
+    *last = red;
+    if red == 0. {
+        for (id, color) in original.drain() {
+            if let Some(m) = materials.get_mut(id) {
+                m.base_color = color;
+            }
+        }
+        return;
+    }
+    for (handle, _) in pieces.iter() {
+        let id = handle.0.id();
+        if player.contains(&id) {
+            continue;
+        }
+        let Some(m) = materials.get_mut(id) else { continue };
+        let base = *original.entry(id).or_insert(m.base_color);
+        let l = base.to_linear();
+        m.base_color = Color::LinearRgba(LinearRgba { red: l.red + (1. - l.red) * red, green: l.green * (1. - red), blue: l.blue * (1. - red), alpha: l.alpha });
     }
 }
 

@@ -595,7 +595,7 @@ fn look8_script() -> Vec<Step> {
 /// Pokemon's, FireRed's background palettes), then plain again. The player stands in the middle and is not faded.
 fn scent_script() -> Vec<Step> {
     vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-scent-0-plain"),
-        Step::Scent(true), Step::Wait(20), Step::Check("scent: the red is on"), Step::Shot("ride-scent-1-red"), Step::Scent(false), Step::Wait(20), Step::Shot("ride-scent-2-plain-again")]
+        Step::Wait(60), Step::Shot("ride-scent-0-plain"), Step::Wait(20), Step::Scent(true), Step::Wait(10), Step::Shot("ride-scent-1-red"), Step::Wait(40), Step::Check("scent: the red is on"), Step::Scent(false), Step::Wait(20), Step::Shot("ride-scent-2-plain-again"), Step::Wait(80)]
 }
 
 fn flight_script() -> Vec<Step> {

@@ -123,7 +123,8 @@ struct FadeData {
     b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
     c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
-    e: vec4<f32>, // x how far the world is faded toward red (SWEET SCENT: BeginNormalPaletteFade, the background palettes only), 0 to 1
+    e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
+    f: vec4<f32>, // xyz where the player stands: the one thing the red leaves out (his own sprite palette)
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -538,9 +539,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let uv = vec2<f32>(dot(in.world_position.xyz, right) / tile, (lg.stripe.y - in.world_position.y) / tile);
         out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
     }
-    // SWEET SCENT (fldeff_sweetscent.c): the background palettes fade toward red, the sprites' (the player's) do not: every material but a person's or a Pokemon's.
-    if (fade_data.e.x > 0.0 && lg.kind != KIND_CHAR) {
-        out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0, 0.0, 0.0), clamp(fade_data.e.x, 0.0, 1.0)), out.color.a);
+    // SWEET SCENT (fldeff_sweetscent.c): every palette fades toward red but the player's own; the player (and what he rides) is the
+    // person-or-Pokemon material standing where he does.
+    if (fade_data.e.x > 0.0) {
+        let here = in.world_position.xyz - fade_data.f.xyz;
+        let he = lg.kind == KIND_CHAR && length(here.xz) < 0.55 && here.y > -0.5 && here.y < 2.6;
+        if (!he) {
+            out.color = vec4<f32>(mix(out.color.rgb, vec3<f32>(1.0, 0.0, 0.0), clamp(fade_data.e.x, 0.0, 1.0)), out.color.a);
+        }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
