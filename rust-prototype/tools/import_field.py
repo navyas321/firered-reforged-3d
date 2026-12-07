@@ -117,6 +117,10 @@ std = [struct.unpack_from('<I',code,n)[0] for n in range(labels['gStdScripts'],l
 # Hash original constants headers used by preprocessing; no generated source code.
 for header in re.findall(r'#include "([^"]+)"',read('data/event_scripts.s')):
     if (REF/'include'/header).exists(): read('include/'+header)
+# The map sections in the order of FireRed's MAPSEC_* enum (src/data/region_map/region_map_sections.json is the list the header is made from):
+# a Pokemon's met location is a number in this order (setmonmetlocation's byte, MON_DATA_MET_LOCATION), and the game keeps it by name.
+map_sections = [m['id'] for m in json.loads(read('src/data/region_map/region_map_sections.json'))['map_sections']]
+assert map_sections.index('MAPSEC_PALLET_TOWN') == 0x58 and map_sections.index('MAPSEC_ONE_ISLAND') == 0x88, 'KANTO_MAPSEC_START and SEVII_MAPSEC_START'
 for path in ['src/script.c','src/scrcmd.c','include/script.h','src/script_pokemon_util.c','src/money.c']:
     read(path)
 # GetProfOaksRatingMessageByCount (prof_pc.c 38-104): Oak's rating of the POKeDEX by the count caught, FireRed's own
@@ -133,7 +137,7 @@ beyond = re.findall(r'return (PokedexRating_Text_\w+);', body)[-1]
 assert len(below) == 15 and len(complete) == 1, (below, complete)
 assert all(t in labels for t in [t for _, t in below] + [without_mew, complete[0], beyond])
 rating = dict(below=below, without_mew=without_mew, complete=complete[0], beyond=beyond)
-data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,rating=rating,
+data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,map_sections=map_sections,rating=rating,
     imports={str(address):name for name,address in external.items()},handlers=handlers,std=std,
     texts={str(labels[name]):value for name,value in texts.items()})
 (ROOT/'data/field.json').write_text(json.dumps(data,separators=(',',':'))+'\n',encoding='utf-8')

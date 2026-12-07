@@ -17,6 +17,9 @@ pub struct Data {
     /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
     #[serde(default)]
     pub rating: Rating,
+    /// FireRed's MAPSEC_* names in the order of its enum (tools/import_field.py): the number a Pokemon's met location holds is a place in it.
+    #[serde(default)]
+    pub map_sections: Vec<String>,
     /// The texts this game says differently (own-words.json, own_words.rs), by the address of FireRed's text: the game's line.
     #[serde(skip)]
     pub own: HashMap<u32, String>,
@@ -1752,12 +1755,23 @@ impl Vm {
                 }
             }
             "showelevmenu" => {}
-            // ScrCmd_setmonmetlocation (scrcmd.c 1597-1606): the slot (a variable's value) and the place (a byte). The game keeps a Pokemon's
-            // place by its map section's name, and there is no table of the sections' numbers in the data, so the place is read and left:
-            // no script of FireRed's own uses this command.
+            // ScrCmd_setmonmetlocation (scrcmd.c 1597-1606): the party slot (a variable's value) and the place (a byte); a slot past the party is
+            // left alone (`partyIndex < PARTY_SIZE`, and SetMonData on an empty slot changes nothing). The game keeps a Pokemon's place by its
+            // map section's name: the byte is its place in FireRed's MAPSEC enum, or one of the three special values (constants/region_map_sections.h).
             "setmonmetlocation" => {
-                let _slot = self.value(data, state)?;
-                let _location = self.byte(data)?;
+                let slot = usize::from(self.value(data, state)?);
+                let location = usize::from(self.byte(data)?);
+                if let Some(mon) = state.party.get_mut(slot) {
+                    mon.met_place = Some(
+                        match location {
+                            0xFD => "METLOC_SPECIAL_EGG".to_string(),
+                            0xFE => "METLOC_IN_GAME_TRADE".to_string(),
+                            0xFF => "METLOC_FATEFUL_ENCOUNTER".to_string(),
+                            n if n == data.map_sections.len() => "MAPSEC_NONE".to_string(),
+                            n => data.map_sections.get(n).cloned().ok_or_else(|| format!("setmonmetlocation: no map section numbered {n}"))?,
+                        },
+                    );
+                }
             }
             // ScrCmd_gotobeatenscript (scrcmd.c 1589-1593): the script the continue-script battle named (sTrainerABattleScriptRetAddr); the
             // engine keeps it in `post_battle_pc` for a battle not yet won, as `gotopostbattlescript` keeps the one after the command.
@@ -3659,8 +3673,21 @@ mod rest_tests {
     }
 
     #[test]
-    fn setmonmetlocation_reads_its_slot_and_place() {
-        ended("setmonmetlocation", &[&half(0)[..], &[5]].concat());
+    fn setmonmetlocation_sets_the_place_a_pokemon_was_met_by_its_map_section() {
+        let core = crate::core::Data::source();
+        let field = Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mon = crate::core::Pokemon::create(&core, &mut state.rng.clone(), core.ids["SPECIES_PIDGEY"], 10, 15, Some(1), crate::core::OtId::Player, 1).unwrap();
+        state.party.push(mon);
+        let sections = &field.map_sections;
+        assert_eq!((sections[0x58].as_str(), sections[0x88].as_str()), ("MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND"), "KANTO_MAPSEC_START and SEVII_MAPSEC_START");
+        let at = |slot: u16, place: u8, state: State| run_with("setmonmetlocation", &[&half(slot)[..], &[place]].concat(), &[], state).2;
+        let state = at(0, 0x58, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("MAPSEC_PALLET_TOWN"));
+        let state = at(0, 0xFE, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("METLOC_IN_GAME_TRADE"));
+        let state = at(5, 0x59, state);
+        assert_eq!(state.party[0].met_place.as_deref(), Some("METLOC_IN_GAME_TRADE"), "a slot past the party changes nothing");
     }
 
     #[test]
