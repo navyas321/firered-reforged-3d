@@ -1217,11 +1217,21 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             let me = layout.person(0);
             let foe = middle;
-            let (ez, ey) = (me.z + if layout.double { VERSUS_BEHIND_DOUBLE } else { VERSUS_BEHIND }, me.y + 0.93 * player_h);
+            let (mut ez, ey) = (me.z + if layout.double { VERSUS_BEHIND_DOUBLE } else { VERSUS_BEHIND }, me.y + 0.93 * player_h);
+            // A pair of foe people is drawn whole: far enough back that the two (and the room between them) take under 0.70 of the
+            // width and the taller about 0.42 of the height; they then stand at the right, RED's back at the far left.
+            let (mut player_at, mut foe_at) = (VERSUS_PLAYER_AT, VERSUS_FOE_AT);
+            if layout.pair {
+                let half = foes.iter().map(|(f, _)| (f.x - foe.x).abs()).fold(0_f32, f32::max) + PERSON_RADIUS;
+                let dz2 = (tallest / (0.42 * 2. * th)).max(2. * half / (0.70 * 2. * tw)).min(20.);
+                ez = ez.max(foe.z + dz2);
+                player_at = 0.12;
+                foe_at = 0.97 - half / (((ez - foe.z) * 2. * tw).max(1e-3));
+            }
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
             // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
-            let (a, b) = ((VERSUS_PLAYER_AT - 0.5) * 2. * tw, (VERSUS_FOE_AT - 0.5) * 2. * tw);
+            let (a, b) = ((player_at - 0.5) * 2. * tw, (foe_at - 0.5) * 2. * tw);
             let ex = (me.x / dz1 - foe.x / dz2 - (a - b)) / (1. / dz1 - 1. / dz2);
             let slope = (foe.x - ex) / dz2 - b;
             // Its upward slope puts the foe's feet at VERSUS_FEET_AT of the height (the design's: Let's Go's foe stands half the picture tall).
@@ -2771,6 +2781,8 @@ mod tests {
             }
             let red = layout.person(0);
             let (rl, rr) = (at(red - right * PERSON_RADIUS).0, at(red + right * PERSON_RADIUS).0);
+            // His back, a shoulder's 0.17 m to each side (PERSON_RADIUS is the room he takes up, a wider thing): under a third of the width.
+            let (rl, rr) = (at(red - right * 0.17).0, at(red + right * 0.17).0);
             assert!(rr - rl < 0.34, "{heights:?}: RED's back is {:.2} of the width", rr - rl);
         }
     }
