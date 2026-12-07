@@ -233,7 +233,22 @@
   {"map": "TrainerTower_7F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "status": "189 metatiles of the Trainer Tower's tileset have no name yet (batch 3: names.txt)", "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_8F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "status": "189 metatiles of the Trainer Tower's tileset have no name yet (batch 3: names.txt)", "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_Elevator", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "lift"},
-  {"map": "TrainerTower_Roof", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "status": "189 metatiles of the Trainer Tower's tileset have no name yet (batch 3: names.txt)", "rule": "tileset:secondary/trainer_tower"}
+  {"map": "TrainerTower_Roof", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "status": "189 metatiles of the Trainer Tower's tileset have no name yet (batch 3: names.txt)", "rule": "tileset:secondary/trainer_tower"},
+  {"map": "CeruleanCity_PokemonCenter_2F", "letsgo": "t004pc01/t004pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "VermilionCity_PokemonCenter_2F", "letsgo": "t006pc01/t006pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "Route10_PokemonCenter_2F", "letsgo": "r009pc01/r009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "LavenderTown_PokemonCenter_2F", "letsgo": "t005pc01/t005pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "CeladonCity_PokemonCenter_2F", "letsgo": "t007pc01/t007pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "FuchsiaCity_PokemonCenter_2F", "letsgo": "t008pc01/t008pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "SaffronCity_PokemonCenter_2F", "letsgo": "t011pc01/t011pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "CinnabarIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "OneIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "TwoIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "ThreeIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "FourIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "FiveIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "SixIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"},
+  {"map": "SevenIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"}
  ],
  "corrections": [
   {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
