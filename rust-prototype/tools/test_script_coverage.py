@@ -82,7 +82,6 @@ NOT_YET_GROUPS = {
     'move tutors': {
     },
     'Cable Club': {
-        'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
         'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
@@ -140,6 +139,7 @@ STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for nam
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
