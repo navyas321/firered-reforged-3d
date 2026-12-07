@@ -251,6 +251,25 @@ def seam_cuts(kind, beyond_seam):
     return bool(beyond_seam) and kind != 'bridge'
 
 
+SURFACE_KINDS = ('ground', 'water', 'rock')   # continuous surfaces: two models' drawings of one meet at the seam and must not leave a gap
+
+
+def seam_drops(kind, seam, corners):
+    """Whether a triangle (its three corners' (x, z) in tiles) is left to the model on the other side of `seam`. A surface (ground, water, rock)
+    is left to it only when ALL its corners lie past the seam: judged by its middle alone (`seam_cuts`), each model dropped the triangles
+    that straddle the seam on the far side of their own middle, the two triangulations differ, and a hairline of nothing ran along the join
+    (the owner's seam lines, receipts 2026-12-06 #8: a dark line through the water and the grass where two maps meet). Kept whole by both,
+    the strip of the straddling triangles is drawn twice at the same height (the seam's edge rule blends the heights) and shows no gap.
+    Anything else keeps the middle's rule."""
+    if kind in SURFACE_KINDS:
+        return bool(corners) and all(beyond(seam, x, z) for x, z in corners)
+    return seam_cuts(kind, beyond(seam, *centre_of(corners)))
+
+
+def centre_of(corners):
+    return (sum(c[0] for c in corners) / len(corners), sum(c[1] for c in corners) / len(corners))
+
+
 KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
 
 

@@ -1543,7 +1543,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             return True
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
-            if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
+            if area_rules.seam_drops(scenery_kinds.kind(name), seam, [(q[0] * s + tx, q[1] * s + tz) for q in c[3]]) if len(c) > 3 else area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
                 return True
             kind = scenery_kinds.kind(name)
             cell = area_rules.cell_of(x, z)
