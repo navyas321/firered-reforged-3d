@@ -844,6 +844,8 @@ pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
     pub floor: (Handle<StandardMaterial>, f32),
     pub wall: (Handle<StandardMaterial>, f32),
+    /// Cells one repeat of the wall picture covers up the wall (Let's Go maps a wall picture on its own span along and up); the cells along when absent.
+    pub wall_rows: f32,
     /// The wall's second picture (a cabin's wood frame), when the room import found one.
     pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
@@ -1051,7 +1053,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, trim, pieces, panels, fill });
+        let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, fill });
     }
     out
 }
@@ -3249,7 +3252,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);

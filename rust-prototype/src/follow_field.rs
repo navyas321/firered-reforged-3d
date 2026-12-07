@@ -83,6 +83,7 @@ pub(super) fn observe(
     battle: Res<battle_screen::Screen>,
     catalog: Option<Res<models::Catalog>>,
     mut scene: ResMut<DayCareScene>,
+    director: Res<super::battle_director::Director>,
 ) {
     let follow = &mut *follow;
     let head = [s.displayed.x, s.displayed.z];
@@ -141,7 +142,9 @@ pub(super) fn observe(
     // Into the ball for a battle and out of it again: what the rules say stands beside the player is asked as if no battle were on.
     let asked = follower::hidden(&Scene { battle: false, ..view });
     let want = asked.is_none().then(|| follow.key.clone()).flatten();
-    let pop = follow.pop.step(want.as_deref(), battle.active, time.delta_secs());
+    // The lead that walks into a world battle goes into no ball: it stays as it is while the start's swirl shows the field.
+    let walks_in = battle.active && battle.integrated && follow.entrance == Some(follower::Entrance::WalksIn) && (!director.directing() || !director.covered());
+    let pop = follow.pop.step(want.as_deref(), battle.active, walks_in, time.delta_secs());
     let item = who.map_or(4, |m| m.poke_ball);
     if !s.game.dialogue.is_some() {
         follow.turned = false;
@@ -167,7 +170,10 @@ pub(super) fn observe(
     // Who fights first: the lead Pokemon able to battle, which is what the battle's own first slot is.
     if !battle.active {
         let lead = party.iter().position(|m| m.species != 0 && m.hp > 0 && !m.is_egg);
-        follow.entrance = lead.map(|l| follower::entrance(follow.drawn.is_some_and(|d| d.pop >= 1.), follower::who(party), l));
+        // It is "out" when it stands beside the player, or when only its size or the player's mount keeps it from being drawn (too tall for
+        // a doorway, too slow for a bicycle): the first in the party walks into the battle whatever its size, never into a ball.
+        let out = follow.drawn.is_some_and(|d| d.pop >= 1.) || matches!(asked, Some(Hidden::TooTallIndoors | Hidden::CannotKeepUp));
+        follow.entrance = lead.map(|l| follower::entrance(out, follower::who(party), l));
     }
     day_care_scene(follow, &mut scene, &mut field, &s, &session, &time, catalog.as_deref(), p.pokemon_models);
 }

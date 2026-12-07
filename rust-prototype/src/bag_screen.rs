@@ -273,6 +273,12 @@ fn reorder(bag: &mut BagScreen, session: &mut persistence::Session, keys: &Butto
 /// SELECT's move is on the player's own order only.
 pub(super) const SORT_FIRST: &str = "Set the sort to YOUR ORDER first.\n(Press X until it says so.)";
 
+/// Whether this press is USE on the TOWN MAP in the BAG: FireRed opens the town map (FieldUseFunc_TownMap) where the other key items say they cannot
+/// be used yet (K02, BUG-c2b79893).
+pub(super) fn uses_town_map(press: Press, mode: &Mode, pocket: usize, registered_here: bool, item: Option<u16>, town_map: Option<u16>) -> bool {
+    press == Press::Confirm && matches!(mode, Mode::Actions(i) if actions_for(pocket, registered_here)[*i] == Action::Use) && item.is_some() && item == town_map
+}
+
 /// FireRed's line for an item used where it can't be (item_menu.c gText_OakForbidsUseOfItemHere).
 pub(super) fn cant_use_line(player: &str) -> String {
     format!("OAK: {player}! This isn't the time to use that!")
@@ -619,7 +625,7 @@ pub(super) fn controls(
             }
         }
         // The TOWN MAP (FieldUseFunc_TownMap, item_use.c): USE opens the town map screen; the BAG and the menu close, B on the map is the field.
-        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) && current.is_some_and(|(id, _)| session.data.ids.get("ITEM_TOWN_MAP") == Some(&id)) {
+        if uses_town_map(press, &bag.mode, bag.pocket, bag.registered_here, current.map(|(id, _)| id), session.data.ids.get("ITEM_TOWN_MAP").copied()) {
             field.town_map = 1;
             menu.leave_for_field();
             bag.open = false;
@@ -760,6 +766,24 @@ pub(super) fn controls(
 
 #[cfg(test)]
 mod tests {
+    /// K02 (BUG-c2b79893): through the BAG's own states, USE on the TOWN MAP in the KEY ITEMS pocket is the town map's use, and the same press on any other
+    /// item or a different button is not.
+    #[test]
+    fn use_on_the_town_map_in_the_key_items_pocket_opens_the_town_map() {
+        let mut b = BagScreen::default();
+        b.open_bag();
+        b.pocket = 1;
+        let map = Some(("TOWN MAP", 9));
+        b.press(Press::Confirm, 1, map, "RED");
+        assert_eq!(b.mode, Mode::Actions(0), "A on a key item opens USE, REGISTER, CANCEL");
+        assert!(uses_town_map(Press::Confirm, &b.mode, b.pocket, b.registered_here, Some(9), Some(9)));
+        assert!(!uses_town_map(Press::Confirm, &b.mode, b.pocket, b.registered_here, Some(8), Some(9)), "another item");
+        assert!(!uses_town_map(Press::Right, &b.mode, b.pocket, b.registered_here, Some(9), Some(9)), "another button");
+        assert!(!uses_town_map(Press::Confirm, &b.mode, b.pocket, b.registered_here, Some(9), None), "no town map in the data");
+        b.press(Press::Right, 1, map, "RED");
+        assert!(!uses_town_map(Press::Confirm, &b.mode, b.pocket, b.registered_here, Some(9), Some(9)), "REGISTER is not USE");
+    }
+
     use super::*;
 
     #[test]
