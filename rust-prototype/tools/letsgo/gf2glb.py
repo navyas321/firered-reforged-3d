@@ -847,6 +847,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False) \
                 or mat['values'].get('BlendMode', 0) == 5
             double = mask or mat['values'].get('CullMode', 0) == 2
+            if building and any(w in (mat['name'] or '').lower() for w in ('doorway', 'cavegate', 'door', 'gate')):
+                double = True      # stand-in touch-up: a building's door slab or gate leaf is one sheet, drawn from both sides (the Route 2 gate's back)
             key = '%s|%s' % (mat['name'], tn)
             color = None
             if 'Base_Color2' in mat['colors']:

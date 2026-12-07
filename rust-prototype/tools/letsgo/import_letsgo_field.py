@@ -1397,6 +1397,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
         groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
         skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
+        # Stand-in touch-up: a part wholly under the fitted ground (the floor of a building on a slope) is not drawn.
+        skip |= area_rules.buried_parts([q for q in models.aparts(rec) if q['key'] in pl['keep']], pl['src'], pl['dst'], k, pl['dy'], ground_final)
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
                               lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True)

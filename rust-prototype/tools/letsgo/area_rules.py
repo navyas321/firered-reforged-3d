@@ -714,3 +714,33 @@ def boulders(parts):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell)."""
     return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
+
+
+BURIED_EPS = 0.05   # a part no vertex of which stands more than this above the fitted ground is under it
+SHEET_WORDS = ('doorway', 'cavegate', 'door', 'gate')   # materials that are one thin sheet (a door slab, a gate's leaf)
+
+
+def buried_parts(parts, src_face, dst_face, k, dy, ground, keep_kinds=('door',), eps=BURIED_EPS):
+    """Stand-in touch-up (0.18.0, receipts #7): the keys (group, first) of the parts of a placed building that lie wholly under the fitted
+    ground, as the building is placed (door face `src_face` on `dst_face`, scaled by k, raised by `dy`). On a slope the building's floor
+    and base cut through the terrain: nothing of them is seen but a jagged strip where the ground rises and falls across them (the Route 4
+    Center's floor poking through the grass). A part of a kind in `keep_kinds` (the door) is never taken."""
+    out = set()
+    for p in parts:
+        if p.get('kind') in keep_kinds or not p['tris']:
+            continue
+        if all('floor' in (n or '').lower() for n, _ in p['tris']):
+            out.add(p['key'] if 'key' in p else (p['group'], p['first']))      # a building's floor lies inside it: outdoors it is only a slab poking through the grass on a slope (the census: the Route 4 Center's floor spans -0.89 to +0.75 about the ground)
+            continue
+        top = max(
+            (k * v[1] + dy) - ground(dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1]))
+            for _, tri in p['tris'] for v in tri)
+        if top <= eps:
+            out.add(p['key'] if 'key' in p else (p['group'], p['first']))
+    return out
+
+
+def is_sheet_material(name):
+    """Whether a material is one thin sheet (a door slab): drawn from both sides, so its back is never missing."""
+    n = (name or '').lower()
+    return any(w in n for w in SHEET_WORDS)
