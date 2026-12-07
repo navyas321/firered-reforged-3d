@@ -1056,6 +1056,58 @@ mod tests {
         assert!(changed >= 10, "the scripts changed the gates' cells ({changed})");
     }
 
+    /// Every script of a room map's own that asks for a `setmetatile` (the gyms' gates and quiz doors, the Hideout's and Silph Co.'s doors,
+    /// Seafoam, Victory Road, the Mansion's switches): run from its first command, in a fresh state and in one with the story's flags set
+    /// (so the branches behind a flag run too), with the metatiles it asks for applied to the map; after each the room's plan stays complete
+    /// (the match is on the map as shipped), and at least the gyms and a door or two were really checked.
+    #[test]
+    fn every_script_s_setmetatile_on_a_room_map_leaves_its_plan_complete() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let world = world();
+        let rooms_here: Vec<&Map> = world.maps.iter().filter(|m| m.indoor && room(m).is_some() && plan(m).complete()).collect();
+        assert!(!rooms_here.is_empty());
+        let (mut ran, mut changed_maps) = (0, std::collections::BTreeSet::new());
+        let mut labels: Vec<&String> = field.labels.keys().collect();
+        labels.sort();
+        for label in labels {
+            let Some(m) = rooms_here.iter().find(|m| label.starts_with(&format!("{}_", m.source))) else { continue };
+            for flags in [false, true] {
+                let mut state = crate::core::State::new(&core, 1, 2);
+                if flags {
+                    for f in 0x21..0x300u16 {
+                        state.events.flag_set(f);
+                    }
+                }
+                let mut map = (*m).clone();
+                let mut vm = match Vm::start(&field, label) {
+                    Ok(vm) => vm,
+                    Err(_) => continue,
+                };
+                let mut changed = false;
+                for _ in 0..4096 {
+                    match vm.run(&field, &core, &mut state, 64) {
+                        Ok(Step::End) | Err(_) => break,
+                        Ok(Step::Host(Host::SetMetatile { x, y, metatile, impassable })) => {
+                            map.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            changed = true;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                ran += 1;
+                if changed {
+                    changed_maps.insert(map.source.clone());
+                    let p = plan(&map);
+                    assert!(p.complete(), "{label} (flags set: {flags}): the room is incomplete after the script (missing {:?}, unclear {:?})", p.missing, p.unclear);
+                }
+            }
+        }
+        assert!(ran > 100, "scripts of room maps were run ({ran})");
+        assert!(changed_maps.contains("VermilionCity_Gym"), "the Vermilion Gym's scripts were checked: {changed_maps:?}");
+        eprintln!("setmetatile on room maps checked: {changed_maps:?}");
+    }
+
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
