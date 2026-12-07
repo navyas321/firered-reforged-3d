@@ -980,6 +980,22 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
+    /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
+    pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {
+        let (at, facing) = self.displayed(id)?;
+        let standing = |a: &Actor| a.present && a.visible && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none();
+        if !self.actors.iter().any(|a| a.object.local_id == id && standing(a)) {
+            return Some((at, facing));
+        }
+        let people: Vec<(u16, [f32; 2])> = self
+            .actors
+            .iter()
+            .filter(|a| standing(a))
+            .map(|a| (a.object.local_id, [a.at.0 as f32, a.at.1 as f32]))
+            .collect();
+        Some((crate::people_spacing::eased_apart(&people).get(&id).copied().unwrap_or(at), facing))
+    }
     /// The pace (tiles a second) of the step this person is taking, from its own step's length and ticks (FireRed's
     /// movement: 16 ticks a tile walking, 32 slowly, 8 and 4 quickly, a far jump two tiles in 32), None when it takes no
     /// step between two cells (it stands, or walks in place).

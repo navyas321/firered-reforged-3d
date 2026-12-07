@@ -352,6 +352,7 @@ pub(super) fn setup(
     server: Res<AssetServer>,
     simulation: Res<Simulation>,
 ) {
+    let from = std::time::Instant::now();
     let mut palette = [
         (111, 190, 93),
         (230, 209, 146),
@@ -666,6 +667,7 @@ pub(super) fn setup(
                 }
             });
     });
+    super::title_gate::span("presentation", from);
 }
 fn tree(c: &mut Commands, a: &Art, x: f32, z: f32) {
     block(
@@ -2516,6 +2518,8 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
+    /// Cells to a repeat up a wall block's side (0: the same as along it).
+    rows: f32,
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -2545,7 +2549,8 @@ impl Quads {
     fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
-        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / per], [along0 / per, -h / per]];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / up], [along0 / per, -h / up]];
         self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
         self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
         self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
@@ -2679,7 +2684,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         marks.spawn(c, meshes, picture.clone());
     }
-    let mut walls = Quads::default();
+    let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
     for b in &drawn {
         walls.block(b.rect, b.height, look.wall.1);
@@ -3401,8 +3406,19 @@ fn spawn_scenery(
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
         } else {
             timed!(sp.terrain, match built {
-                Some((look, plan)) => spawn_room(c, a, meshes, map, look, &plan),
-                None => spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own),
+                Some((look, plan)) => {
+                    let missing = rooms.missing(map);
+                    if !missing.is_empty() {
+                        info!("[look] {}: built without {}", map.source, missing.join(", "));
+                    }
+                    spawn_room(c, a, meshes, map, look, &plan)
+                }
+                None => {
+                    if map.indoor {
+                        info!("[look] {}: blocks (no room row, or its plan is not complete)", map.source);
+                    }
+                    spawn_map_blocks(c, a, meshes, map, preferences, kit, ground, own)
+                }
             });
         }
         if !panelled {
@@ -4397,7 +4413,7 @@ pub(super) fn animate(
                 Visibility::Hidden
             };
         }
-        if let Some((at, facing)) = field.actors.displayed(part.id) {
+        if let Some((at, facing)) = field.actors.displayed_apart(part.id) {
             let mut rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
             // The VS SEEKER's marks face the camera (TS-3), and the "X" bars lean over (their tilt).
             if part.emote && part.kind != firered_native_prototype::actors::EMOTE_EXCLAMATION {

@@ -1025,7 +1025,8 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
     in any model of the table; nearest first within each. [(model record, door)]."""
-    kind = entry['kind']
+    # (#11: the Underground Path's hut is a small house of its own: a house's door, never a gate's.)
+    kind = 'house' if entry['kind'] == 'hut' else entry['kind']
     near = lambda c: sorted(c, key=lambda rd: math.hypot(rd[1]['centre'][0] - entry['at'][0], rd[1]['centre'][1] - entry['at'][1]))
     out = [(own[0], own[1], 'own')] if own else []
     out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if d['kind'] == kind])
@@ -1454,7 +1455,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
             # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
-            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
+            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, anchors=area_rules.hole_anchors(md['holes'], md['res']))
             for i, (cell, (dx, dz)) in sorted(moves.items()):
                 for p in lads[i]['parts']:
                     md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
