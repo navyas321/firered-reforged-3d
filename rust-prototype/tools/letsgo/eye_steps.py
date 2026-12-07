@@ -1,0 +1,71 @@
+"""The eye step a sleeping Pokemon shows (sleep look): read from the pack's own eye clip.
+
+A Let's Go Pokemon pack (134 of the 151 kinds) holds `eye01`, a material animation over 81 frames: for each eye
+material it steps ColorUVTranslateU / ColorUVTranslateV through the eight cells of the eye sheet (two columns by four
+rows; the same order in every pack checked: 20 distinct step tables over 134 packs, all stepping 0, 10, 20 ... 70 and
+the same cells). The cell at frames 20 to 29 is the lowered, closed lid in every sheet looked at (BULBASAUR, CHARMANDER,
+PIKACHU, JIGGLYPUFF, EEVEE ...). A sleeping Pokemon's eyes are moved from the cell they rest at to that one, by the
+difference of the two steps, so each eye's own resting cell (EY-4, EY-10) stays the one the difference is added to.
+"""
+import struct
+import anim_names
+from gfbmdl import T
+
+CLIP = 'eye01'
+# The frame in the middle of the closed cell's ten frames, and the frame of the first (the resting) cell.
+CLOSED_FRAME = 24
+REST_FRAME = 0
+
+
+def _track_at(x, frame):
+    """The value of a keyed or fixed float track at `frame` (held from the last key at or before it), or None."""
+    kind = x.scalar(1, 'B')
+    t = x.table(2)
+    if t is None:
+        return None
+    if kind == 1:
+        return t.scalar(0, 'f')
+    if kind == 3:
+        keys, vals = t.scalars(0, 'H'), t.scalars(1, 'f')
+        if not keys or len(keys) != len(vals):
+            return None
+        held = vals[0]
+        for k, v in zip(keys, vals):
+            if k <= frame:
+                held = v
+        return held
+    return None
+
+
+def closed_steps(files, hashes):
+    """{material name: (dU, dV)}: how far each eye material's colour translate moves from its resting step to the closed
+    one, in the sheet's own units (before the importer's V flip). Only a material the clip steps (translate keyed) is
+    listed; a pack with no eye clip, or eyes painted into the body, gives {}."""
+    index = anim_names.file_indexes(files, hashes).get(CLIP)
+    if index is None:
+        return {}
+    d = files[index][1]
+    try:
+        root = T(d, struct.unpack_from('<I', d, 0)[0])
+        mats = root.table(2)
+        entries = mats.tables(0) if mats else []
+        out = {}
+        for e in entries:
+            name = e.string(0)
+            tracks = {x.string(0): x for x in e.tables(2)}
+            steps = []
+            for axis in ('ColorUVTranslateU', 'ColorUVTranslateV'):
+                x = tracks.get(axis)
+                if x is None or x.scalar(1, 'B') != 3:
+                    steps = None
+                    break
+                rest, closed = _track_at(x, REST_FRAME), _track_at(x, CLOSED_FRAME)
+                if rest is None or closed is None:
+                    steps = None
+                    break
+                steps.append(round(closed - rest, 4))
+            if name and steps and any(steps):
+                out[name] = tuple(steps)
+        return out
+    except Exception:
+        return {}

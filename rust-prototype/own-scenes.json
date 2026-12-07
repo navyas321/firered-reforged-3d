@@ -164,10 +164,10 @@
     },
     {
       "id": "ALOLAN_TRADER_RATTATA",
-      "map": "cerulean_center",
+      "map": "cerulean_house1",
       "at": [
         1,
-        5
+        3
       ],
       "facing": "east",
       "kind": "OBJ_EVENT_GFX_LASS",
@@ -180,16 +180,16 @@
       ],
       "script": "OwnScene_AlolanTrade_Rattata",
       "built": true,
-      "why": "FV-3: trades a Kanto RATTATA for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 9). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+      "why": "FV-3: trades a Kanto RATTATA for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 9). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner). Moved from Cerulean's Pokemon Center to the badge guide's house (the owner's call, with C35's spacing): she stands apart from the other trader there, on open floor, under both presets (the rule above still decides whether she is there)."
     },
     {
       "id": "ALOLAN_TRADER_GEODUDE",
-      "map": "cerulean_center",
+      "map": "cerulean_house1",
       "at": [
-        1,
-        7
+        8,
+        3
       ],
-      "facing": "east",
+      "facing": "west",
       "kind": "OBJ_EVENT_GFX_BOY",
       "local_id": 211,
       "when": [
@@ -200,7 +200,7 @@
       ],
       "script": "OwnScene_AlolanTrade_Geodude",
       "built": true,
-      "why": "FV-3: trades a Kanto GEODUDE for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 10). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner)."
+      "why": "FV-3: trades a Kanto GEODUDE for an Alolan one, as Let's Go's trader does, over FireRed's own in-game trade (in-game trade 10). There only while the REGIONAL FORMS rule is on (FV-2). Let's Go's list of who trades what where is compiled script, not data: the Centers are Let's Go's trade list in the order of its levels over the Centers from Cerulean on (asked of the owner). Moved from Cerulean's Pokemon Center to the badge guide's house (the owner's call, with C35's spacing): she stands apart from the other trader there, on open floor, under both presets (the rule above still decides whether she is there)."
     },
     {
       "id": "ALOLAN_TRADER_DIGLETT",
@@ -1833,6 +1833,10 @@
         "return"
       ]
     },
+    {"label": "OwnScene_DayCare_Leave_Down", "commands": ["lockall", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 48", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Leave_Right", "commands": ["lockall", "applymovement 1, Route16_NorthEntrance_1F_Movement_WalkRight", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 48", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Take_Down", "commands": ["lockall", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 64", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
+    {"label": "OwnScene_DayCare_Take_Right", "commands": ["lockall", "applymovement 1, Route16_NorthEntrance_1F_Movement_WalkRight", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "applymovement 1, Route23_Movement_WalkDown", "waitmovement 1", "delay 64", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, Common_Movement_WalkUp", "waitmovement 1", "applymovement 1, FourIsland_IcefallCave_Back_Movement_UnusedWalkLeft", "waitmovement 1", "applymovement 1, Common_Movement_FaceDown", "waitmovement 1", "releaseall", "end"]},
     {"label": "OwnScene_Pier_Plaque", "commands": ["lock", "msgbox OwnScene_Text_MewPlaque, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_MewTruck", "commands": ["lock", "msgbox OwnScene_Text_MewTruck, MSGBOX_DEFAULT", "release", "end"]},
     {"label": "OwnScene_MewTruck_Moved", "commands": ["lock", "msgbox OwnScene_Text_MewTruckMoved, MSGBOX_DEFAULT", "release", "end"]},

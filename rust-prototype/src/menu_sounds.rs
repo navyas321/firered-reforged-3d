@@ -91,7 +91,12 @@ pub(super) fn update(
     field: Res<super::field_screen::Field>,
     mut seen: Local<Seen>,
     mut sound: ResMut<SoundPlayer>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
+    // Under the loading screen nothing is heard (ST-3): a press then makes no sound.
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
     let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || fame.open || p.menu;
     // A list a script asks (choice_screen.rs, LP-6): FireRed plays SE_SELECT at its cursor, its confirm and its back, and no
