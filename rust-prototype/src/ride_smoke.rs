@@ -39,17 +39,20 @@ fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
 }
 
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
-/// The most frames a place may take to load after it is entered (capture and tour): the scenery's models are fitted early, but the Let's Go kit,
-/// the ground and the shading load a moment later (a picture taken at 60 frames was sky). The picture waits for the game's own signal
-/// (`scenery_loaded`), never longer than this; at the cap the place fails with "scenery never loaded at <place>".
-const SCENERY_CAP_FRAMES: u32 = 600;
-/// How near (world units) the camera is to the player when a place is pictured: its ease has arrived.
-const CAMERA_NEAR: f32 = 20.;
+/// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
+/// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
+/// of them drew sky). The places capture and the tour wait the same seconds, and also for the game's own signals (`scenery_loaded`).
+/// The most real seconds a place may take: past it the place fails with "scenery never loaded at <place>".
+const SCENERY_CAP_SECS: f32 = 60.;
+
+/// Whether a place has been held long enough for the picture: `waited` real seconds since it was made, `first` for the run's first place.
+fn held_enough(waited: f32, first: bool) -> bool {
+    waited >= if first { super::world_shots::FIRST } else { super::world_shots::NEW_MAP }
+}
 
 /// The map's Let's Go kit is ready and its scene files have all loaded (the signal the fade's lift waits on, fade.rs); true for a room or with the scenery off.
-fn scenery_loaded(s: &Simulation, p: &Preferences, kit: &super::models::Kit, residency: &super::models::SceneResidency, server: &AssetServer, fade: &super::fade::Fade, eye: Option<Vec3>) -> bool {
-    // The camera follows the player and eases to a place he was put in: a picture taken while it is still on its way is sky.
-    eye.is_some_and(|e| e.distance(s.displayed) <= CAMERA_NEAR) && fade.lifted() && (s.world.map(&s.game.map).indoor || !p.letsgo_scenery || (kit.ready && residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) == 0))
+fn scenery_loaded(s: &Simulation, p: &Preferences, kit: &super::models::Kit, residency: &super::models::SceneResidency, server: &AssetServer, fade: &super::fade::Fade) -> bool {
+    fade.lifted() && (s.world.map(&s.game.map).indoor || !p.letsgo_scenery || (kit.ready && residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) == 0))
 }
 
 fn flat_pictures() -> Vec<String> {
@@ -191,6 +194,8 @@ pub(super) struct RideSmoke {
     sub: u32,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
+    /// The real-time clock (seconds) when the capture or tour made its current place.
+    placed_secs: f32,
     walked: Option<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
@@ -639,7 +644,7 @@ pub(super) fn drive(
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
-    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<super::models::Kit>, Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::fade::Fade>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<super::models::Kit>, Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::fade::Fade>, Res<Time<Real>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1213,6 +1218,7 @@ pub(super) fn drive(
                 s.place(&map, cell, Some(Cell(0, 1)));
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
+                sm.placed_secs = drawn.7.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
@@ -1220,12 +1226,13 @@ pub(super) fn drive(
             } else if sm.t > 1 && sm.sub == 0 {
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
                 let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                let loaded = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6, camera.single().ok().map(|t| t.translation));
+                let waited = drawn.7.elapsed_secs() - sm.placed_secs;
+                let loaded = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6) && held_enough(waited, sm.tour_i == 0);
                 let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
                 if ready {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t > SCENERY_CAP_FRAMES {
+                } else if waited > SCENERY_CAP_SECS {
                     sm.tour_failed.push((name.clone(), format!("scenery never loaded at {map}")));
                     sm.tour_i += 1;
                     sm.t = 0;
@@ -1292,7 +1299,8 @@ pub(super) fn drive(
                 return;
             };
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
-            let loaded_now = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6, camera.single().ok().map(|t| t.translation));
+            let waited = drawn.7.elapsed_secs() - sm.placed_secs;
+            let loaded_now = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6) && held_enough(waited, sm.tour_i == 0);
             let ready = |s: &Simulation, sm: &RideSmoke| {
                 let loaded = loaded_now;
                 let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
@@ -1305,6 +1313,7 @@ pub(super) fn drive(
                 s.place(&map, spawn, Some(Cell(0, 1)));
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
+                sm.placed_secs = drawn.7.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
@@ -1314,7 +1323,7 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t > SCENERY_CAP_FRAMES {
+                } else if waited > SCENERY_CAP_SECS {
                     sm.tour_failed.push((map.clone(), format!("scenery never loaded at {map}")));
                     sm.tour_i += 1;
                     sm.t = 0;
@@ -1539,8 +1548,7 @@ pub(super) fn drive(
             let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
             // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
             let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-            let loaded = scenery_loaded(&s, &p, &drawn.3, &drawn.4, &drawn.5, &drawn.6, camera.single().ok().map(|t| t.translation));
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
             if ready {
                 sm.next();
             } else if sm.t > 1800 {
