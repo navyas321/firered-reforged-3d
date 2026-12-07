@@ -1094,6 +1094,45 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
 
 # ---------------------------------------------------------------- the round
 
+# The hand-off to the reads (the owner, 2026-12-07: Fable looks at every screenshot): playtest\read-list.json, one row per look sheet
+# (ways.jpg) and per proof still, with the picture's path, map, leg and what should be on screen. Rewritten after every pass; a row
+# keeps its read state ('read', 'faults') once the read has set it. The faults a read finds are filed as look records.
+function Write-ReadList {
+    $idx = Read-Json (Join-Path $MediaDir 'index.json')
+    if (-not $idx) { return }
+    $listPath = Join-Path $PT 'read-list.json'
+    $old = @{}
+    $prev = Read-Json $listPath
+    if ($prev) { foreach ($o in @($prev)) { if ($o.path) { $old["$($o.path)"] = $o } } }
+    $rows = @()
+    $seen = @{}
+    foreach ($m in @($idx)) {
+        $path = "$($m.path)"
+        if (-not $path -or $seen.ContainsKey($path) -or -not (Test-Path -LiteralPath $path)) { continue }
+        $name = [IO.Path]::GetFileName($path)
+        if ($name -notmatch '[.](png|jpg|jpeg)$') { continue }
+        $seen[$path] = $true
+        $leg = "$($m.leg)"; $beat = "$($m.beat)"
+        if ($name -match '__ways[.]jpg$') {
+            $kind = 'sheet'
+            $expect = "The contact sheet of leg $leg's pictures, read full size: every way between floors reads as one (visible treads, rails with steps, reaching the floor it leads to); no blocking cell drawn as open floor (the invisible wall); no building or gate sunk into the ground; one kind of water; no floating pieces; no step between two maps; the scene is the place the leg's beats name."
+        } elseif ($name -match '__story-stopped[.]png$') {
+            $kind = 'still'
+            $expect = "Where leg $leg stopped ($beat) on $($m.map): the picture should show the reason it stopped (a wall, a missing door, a battle that did not start) and nothing else wrong."
+        } elseif ($name -match '__story-\d+[.]png$') {
+            $kind = 'still'
+            $expect = "Leg $leg at the beat '$beat' on $($m.map): the place and scene that beat names, drawn whole and right (ground, buildings, people, water, the player standing on a walkable cell)."
+        } else {
+            $kind = 'still'
+            $expect = "Picture $name of the run $($m.run) (leg or check $leg): the screen the smoke named it for, drawn whole and right."
+        }
+        $row = [ordered]@{ path = $path; kind = $kind; leg = $leg; map = "$($m.map)"; beat = $beat; run = "$($m.run)"; record = "$($m.record)"; expect = $expect; read = $false; faults = @() }
+        if ($old.ContainsKey($path)) { foreach ($k in 'read', 'read_by', 'read_at', 'faults') { if ($old[$path].PSObject.Properties[$k]) { $row[$k] = $old[$path].$k } } }
+        $rows += [pscustomobject]$row
+    }
+    Save-Json $listPath @($rows) 6
+    Say "read-list: $(@($rows).Count) pictures ($(@($rows | Where-Object { -not $_.read }).Count) not read yet) in $listPath"
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
@@ -1621,6 +1660,7 @@ elseif ($AddRead) { Invoke-AddRead }
 elseif ($Seed) { Invoke-Seed }
 elseif ($Seeds) { Invoke-SeedsCommand }
 elseif ($Check) { Invoke-Check }
+if ($Round -or $Check -or $Prove -or $Skip -or $Notes) { try { Write-ReadList } catch { Say "read-list not written: $($_.Exception.Message)" } }
 } catch {
     Say ("playtest ERROR: " + $_.Exception.Message + ' at ' + $_.ScriptStackTrace.Replace("`n", ' <- '))
     exit 1
