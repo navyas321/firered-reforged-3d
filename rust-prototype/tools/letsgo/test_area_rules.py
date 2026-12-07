@@ -95,11 +95,12 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     fm['cells'] = [5, 0]
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     narrow = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
-    # SF-6a: the nearest (wide) reaches into the path below head height: the next nearest (narrow), at full size.
+    # R6 (after SF-6a): the nearest (wide) is scaled to fit its cell (at most 1.5 across: 0.54), which clears the path: it is chosen, not the narrow.
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
-    assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
-    # S-3: with none that clears it, even at 0.75: nothing is drawn there, never a fill on a cell one walks on.
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
+    assert out[0]['scale'] == 0.54 and out[0]['source']['at'] == [5, 5] and not out[0]['shrunk'], out
+    # (a thing whose body lies off its centre, over the path: scaling it to fit its cell does not move it off)
+    lopsided = dict(kind='tree', parts=[part('tree', (6.2, 5), size=0.4)], centre=(5, 5))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
     assert out[0]['source'] is None and out[0]['dropped'], out
 
 
