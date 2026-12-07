@@ -2704,6 +2704,13 @@ pub struct Battle {
     pub turn_order: Vec<usize>,
     /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
     pub action_number: usize,
+    /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
+    /// loop takes it after the move and moves the action.
+    pub reorder: Option<(usize, bool)>,
+    /// POWER TRICK is up on a battler (its ATTACK and DEFENSE swapped; a second use swaps them back); gone when it leaves.
+    pub power_trick: Each<bool>,
+    /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
+    pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -3148,6 +3155,9 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            power_trick: [false; 4],
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3315,6 +3325,9 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            power_trick: [false; 4],
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3469,6 +3482,9 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            power_trick: [false; 4],
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -4251,6 +4267,7 @@ impl Battle {
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
         self.truant[side] = false;
+        self.power_trick[side] = false;
         self.recharge_timer[side] = 0;
         self.sure_hit_by[side] = None;
         self.charge_timer[side] = 0;
@@ -5397,6 +5414,18 @@ impl Battle {
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // AFTER YOU and QUASH: the target's action moves to the front of what is left, or to the end.
+            if let Some((t, first)) = self.reorder.take() {
+                if let Some(i) = turn.order[turn.pos..].iter().position(|&x| x == t) {
+                    let v = turn.order.remove(turn.pos + i);
+                    if first {
+                        turn.order.insert(turn.pos, v);
+                    } else {
+                        turn.order.push(v);
+                    }
+                    self.turn_order = turn.order.clone();
+                }
+            }
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {

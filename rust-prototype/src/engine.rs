@@ -2642,6 +2642,14 @@ const FORBIDDEN_TO_COPY: [&str; 18] = [
     "MOVE_DESTINY_BOND", "MOVE_SLEEP_TALK", "MOVE_THIEF", "MOVE_FOLLOW_ME", "MOVE_SNATCH", "MOVE_HELPING_HAND", "MOVE_COVET", "MOVE_TRICK", "MOVE_FOCUS_PUNCH",
 ];
 
+/// The moves COPYCAT cannot copy (Showdown's failcopycat flag, data/moves.ts), those among the engine's moves.
+const FAILS_COPYCAT: [&str; 32] = [
+    "MOVE_ASSIST", "MOVE_BELCH", "MOVE_CELEBRATE", "MOVE_CIRCLE_THROW", "MOVE_COPYCAT", "MOVE_COUNTER", "MOVE_COVET", "MOVE_DESTINY_BOND", "MOVE_DETECT",
+    "MOVE_DRAGON_TAIL", "MOVE_ENDURE", "MOVE_FEINT", "MOVE_FOCUS_PUNCH", "MOVE_FOLLOW_ME", "MOVE_HELPING_HAND", "MOVE_METRONOME", "MOVE_MIMIC",
+    "MOVE_MIRROR_MOVE", "MOVE_NATURE_POWER", "MOVE_PROTECT", "MOVE_RAGE_POWDER", "MOVE_ROAR", "MOVE_SKETCH", "MOVE_SLEEP_TALK", "MOVE_SNATCH",
+    "MOVE_SPIKY_SHIELD", "MOVE_STRUGGLE", "MOVE_SWITCHEROO", "MOVE_THIEF", "MOVE_TRANSFORM", "MOVE_TRICK", "MOVE_WHIRLWIND",
+];
+
 /// FireRed's move numbers (include/constants/moves.h, through the core data's ids): MOVE_NONE 0 to MOVE_PSYCHO_BOOST
 /// 354, MOVES_COUNT 355; a number with no move of the battle data is empty.
 fn move_numbers(data: &BattleData) -> &'static Vec<String> {
@@ -3445,6 +3453,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // (SKETCH reads it), whoever stands.
                     if r.moveend_state == 14 && r.hit_marker & hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0) != 0 {
                         b.last_printed[r.actor] = Some(if r.chosen_unavailable { MOVE_UNAVAILABLE.into() } else { r.chosen.clone() });
+                    }
+                    // Showdown's lastMove: the move that ran, whoever used it (COPYCAT reads it; its own failed run leaves it).
+                    if r.moveend_state == 14 && r.obeys && !r.chosen_unavailable && r.move_id != "MOVE_COPYCAT" {
+                        b.last_move_any = Some(r.move_id.clone());
                     }
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
@@ -6418,6 +6430,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
+                        // powertrick: the user's ATTACK and DEFENSE swapped, and swapped back by a second use.
+                        "power_trick" => {
+                            let s = &mut b.mons[user].stats;
+                            s.swap(1, 2);
+                            b.power_trick[user] = !b.power_trick[user];
+                            true
+                        }
+                        // afteryou and quash: only in a double battle, on a battler that has an action still to come; the turn moves it.
+                        "after_you" | "quash" => {
+                            let pending = b.double && target != user && b.mons[target].hp != 0 && b.turn_order.get(b.action_number + 1..).is_some_and(|rest| rest.contains(&target));
+                            if pending {
+                                b.reorder = Some((target, own == "after_you"));
+                            }
+                            pending
+                        }
                         // soak: the target becomes pure WATER, unless it is that already.
                         "soak" => {
                             if b.mons[target].types == [11, 11] {
@@ -6448,6 +6475,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
+            // added-moves-swaps-splits (COPYCAT): the move last used by anyone runs (run_called_move) unless it is one COPYCAT cannot copy
+            // (Showdown's failcopycat flag); none, it fails (MIRROR MOVE's own way).
+            "trycopycat" => {
+                let copied = b.last_move_any.clone().filter(|m| m != "MOVE_NONE" && m != MOVE_UNAVAILABLE && !FAILS_COPYCAT.contains(&m.as_str()) && may_take(b, data, m));
+                if let Some(m) = copied {
+                    run_called_move(b, data, &mut r, actor, &m)?;
+                } else {
+                    r.no_pressure = true;
+                }
+            }
             // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
             "trysetgrudge" => {
                 if b.mons[actor].status3 & STATUS3_GRUDGE != 0 {
@@ -6464,7 +6501,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "trycopycat", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -9175,14 +9212,14 @@ mod tests {
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
-        "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
+        "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
+        "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COTTON_GUARD",
         "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", 
         "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
         "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
         "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
         "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
-        "MOVE_PLUCK", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
+        "MOVE_PLUCK", "MOVE_PSYCHO_SHIFT", "MOVE_QUICK_GUARD",
         "MOVE_RAGE_POWDER", "MOVE_ROUND", "MOVE_SMACK_DOWN", "MOVE_SPIKY_SHIELD",
         "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
         "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_VENOSHOCK", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
@@ -9305,6 +9342,79 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].ability, 86, "{:?}", b.log);
         assert!(b.log.iter().any(|l| l.contains("acquired SIMPLE!")), "{:?}", b.log);
+    }
+
+
+    /// added-moves-swaps-splits part 3: a double battle under Modern's rules (Pikachu 0 and Pidgey 2 against Rattata 1 and Spearow 3), speeds
+    /// 90, 60, 20, 50 (turn order 0, 1, 3, 2), every one with hit points to spare.
+    fn modern_doubles(moves: [&[&str]; 4], seed: u32) -> (battle::Data, Battle) {
+        let (d, fire) = data();
+        let _ = DATA.set(Some(fire.clone()));
+        set_modern(true);
+        let all = fire.with_modern_numbers().unwrap();
+        let mut d = d.with_modern_numbers().unwrap();
+        for m in moves.iter().flat_map(|l| l.iter()) {
+            d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+        }
+        let party = |a: &str, x: &[&str], b: &str, y: &[&str]| vec![mon(&d, a, 30, x, &all), mon(&d, b, 30, y, &all)];
+        let mut b = Battle::from_double(&d, party("Pikachu", moves[0], "Pidgey", moves[2]), party("Rattata", moves[1], "Spearow", moves[3]), seed).unwrap();
+        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        for (i, speed) in [90u16, 60, 20, 50].into_iter().enumerate() {
+            (b.mons[i].hp, b.mons[i].stats[3]) = (999, speed);
+        }
+        (d, b)
+    }
+
+    #[test]
+    fn after_you_and_quash_move_an_action_in_the_double_turn() {
+        for (mv, aimed, want) in [("MOVE_AFTER_YOU", 2usize, vec![0usize, 2, 1, 3]), ("MOVE_QUASH", 1, vec![0, 3, 2, 1])] {
+            let (d, mut b) = modern_doubles([&[mv], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 31);
+            let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some(if i == 0 { aimed } else { [1, 0, 3, 2][i] }) });
+            b.play_double(&d, go).unwrap();
+            let who: Vec<usize> = b.used.iter().map(|(_, w)| *w).collect();
+            assert_eq!(who, want, "{mv}: {:?}", b.log);
+            assert!(!b.log.iter().any(|l| l == "But it failed!"), "{mv}: {:?}", b.log);
+        }
+        // Both fail in a single battle, and on a battler that has already moved.
+        let (mut b, all) = own_battle(&["MOVE_AFTER_YOU", "MOVE_QUASH"], "Pidgey");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(b.log.iter().filter(|l| l.as_str() == "But it failed!").count(), 2, "{:?}", b.log);
+        set_modern(false);
+    }
+
+    #[test]
+    fn power_trick_swaps_attack_and_defense_and_back() {
+        let (mut b, all) = own_battle(&["MOVE_POWER_TRICK"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_POWER_TRICK"), "{:?}", missing(&all, "MOVE_POWER_TRICK", BUILT));
+        let (atk, def) = (b.mons[0].stats[1], b.mons[0].stats[2]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stats[1], b.mons[0].stats[2]), (def, atk), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("switched its ATTACK and DEFENSE!")), "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stats[1], b.mons[0].stats[2]), (atk, def), "a second use puts them back");
+    }
+
+    #[test]
+    fn copycat_copies_the_move_last_used_by_anyone() {
+        let (d, _) = data();
+        let (mut b, all) = own_battle(&["MOVE_COPYCAT"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_COPYCAT"), "{:?}", missing(&all, "MOVE_COPYCAT", BUILT));
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL", "MOVE_PROTECT"], &all);
+        // Nothing used yet: it fails.
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        // The foe's GROWL, then COPYCAT: GROWL again, at the foe.
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].stages[0], 5);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].stages[0], 5, "COPYCAT's GROWL: {:?}", b.log);
+        // A move COPYCAT cannot copy (PROTECT) fails it.
+        b.log.clear();
+        run_move(&mut b, &all, 1, 1).unwrap();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
     }
 
     #[test]

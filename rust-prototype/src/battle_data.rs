@@ -156,6 +156,21 @@ pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SP
 /// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
 pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     (
+        "STRINGID_MODERN_POWER_TRICK",
+        "{B_ATK_NAME_WITH_PREFIX} switched its\\nATTACK and DEFENSE!",
+        "POWER TRICK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_AFTER_YOU",
+        "{B_DEF_NAME_WITH_PREFIX} took the\\nkind offer!",
+        "AFTER YOU (Modern's added moves, added-moves-swaps-splits): the simulator's line is 'took the kind offer'",
+    ),
+    (
+        "STRINGID_MODERN_QUASH",
+        "{B_DEF_NAME_WITH_PREFIX}'s move was''nput off!",
+        "QUASH (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
         "STRINGID_MODERN_SIMPLE_BEAM",
         "{B_DEF_NAME_WITH_PREFIX} acquired\\nSIMPLE!",
         "SIMPLE BEAM (Modern's added moves, added-moves-swaps-splits): the ability it gives",
@@ -339,6 +354,19 @@ impl BattleData {
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
+        // COPYCAT: MIRROR MOVE's own shape, with the move last used by anyone (Showdown's lastMove) in place of the one that hit the user.
+        script(&mut out, "BattleScript_ModernCopycat", &[
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("pause", &["B_WAIT_TIME_LONG"]),
+            ("trycopycat", &[]),
+            ("ppreduce", &[]),
+            ("orbyte", &["gMoveResultFlags", "MOVE_RESULT_FAILED"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_COPYCAT".to_string(), script: "BattleScript_ModernCopycat".to_string() });
         // PARENTAL BOND (data/abilities.ts 3171-3188): BattleScript_EffectHit's own opening, then the multi-hit loop with two hits
         // (setmultihitcounter 2, as EFFECT_MULTI_HIT's 290-296 sets up); the second hit's quarter damage is the engine's (`Run::parental`).
         script(&mut out, "BattleScript_ModernParentalHit", &[
