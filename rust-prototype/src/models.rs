@@ -937,6 +937,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
+            // A scene that stands under too little of its map is not drawn: the stand-in's blocks are (rooms::scene_covers).
+            if let Some(c) = r["scene"]["covers"].as_array().filter(|c| c.len() == 2) {
+                if !firered_native_prototype::rooms::scene_covers(c[0].as_u64().unwrap_or(0), c[1].as_u64().unwrap_or(0)) {
+                    continue;
+                }
+            }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
             continue;
         }

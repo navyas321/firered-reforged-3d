@@ -120,6 +120,8 @@ pub struct Room {
     pub turned: bool,
     /// RC-27: ways through that carry no doormat (a hole in a broken wall: Cerulean's burgled house).
     pub bare: Vec<Cell>,
+    /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_covers` says whether the import's scene stands under enough of it.
+    pub scene: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -145,7 +147,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -1030,6 +1032,35 @@ pub fn built(map: &Map) -> bool {
     map.indoor && room(map).is_some() && plan(map).complete()
 }
 
+/// How a map is drawn (the one answer the census asks, and what presentation.rs does with it): outdoors by the scenery (the kit, or the
+/// stand-in's blocks), indoors as a built room, as one whole scene or as the stand-in's blocks. Every map is exactly one: none falls through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    Scenery,
+    Built,
+    Scene,
+    StandIn,
+}
+
+/// The ground a map is drawn on when its scene (if it has one) is installed and stands where it should.
+pub fn ground(map: &Map) -> Ground {
+    if !map.indoor {
+        Ground::Scenery
+    } else if built(map) {
+        Ground::Built
+    } else if rooms().rooms.iter().any(|r| r.map == map.source && r.scene) {
+        Ground::Scene
+    } else {
+        Ground::StandIn
+    }
+}
+
+/// A whole scene stands under enough of its map when its ground covers at least four of five of the walkable cells (the importer's fit,
+/// `covers` in the manifest). Under that the scene is not drawn and the stand-in's blocks are: a map never shows nothing under RED.
+pub fn scene_covers(covered: u64, total: u64) -> bool {
+    total > 0 && covered * 5 >= total * 4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1336,6 +1367,27 @@ mod tests {
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
         assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
+    }
+
+    /// Every map RED can stand on is drawn on something: outdoors by the scenery, indoors as a built room, as one whole scene (the deck, and
+    /// only it) or as the stand-in's blocks; every map has walkable cells to draw ground under; and a scene that covers too little of its
+    /// map is not drawn (the stand-in's blocks are), so no map falls through with nothing.
+    #[test]
+    fn every_map_has_ground_drawn_under_its_walkable_cells() {
+        let w = world();
+        let mut count = std::collections::BTreeMap::new();
+        for m in &w.maps {
+            let g = ground(m);
+            *count.entry(format!("{g:?}")).or_insert(0) += 1;
+            if g == Ground::Scene {
+                assert_eq!(m.source, "SSAnne_Deck", "only the deck is a whole scene");
+            }
+            let walkable = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|c| m.terrain_walkable(*c)).count();
+            assert!(walkable > 0, "{}: no walkable cell", m.source);
+        }
+        println!("ground: {count:?}");
+        assert!(count.get("Scene") == Some(&1));
+        assert!(scene_covers(111, 129) && scene_covers(4, 5) && !scene_covers(3, 5) && !scene_covers(0, 0) && !scene_covers(1000, 0));
     }
 
     /// The S.S. ANNE's maps are rooms like the rest and are counted: every one is listed and its plan names every fixture
