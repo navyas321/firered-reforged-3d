@@ -984,7 +984,7 @@ pub(super) fn draw(
                             });
                         }
                         // The lower half: moves and actions, or a Summary page.
-                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
+                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_children(|low| {
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
@@ -1057,11 +1057,23 @@ pub(super) fn draw(
                                     if list.is_empty() {
                                         low.spawn(kit.text(t::BODY, "There are no moves to remember.", t::INK_SOFT));
                                     }
-                                    for (k, id) in list.iter().enumerate() {
+                                    // The rows that fit the panel above the text box (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let fixed = t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP;
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, fixed), list.len(), t::ROW_H, t::CARD_ROW_GAP);
+                                    let top = super::list_window::window_top(cursor, at_once, list.len());
+                                    let (above, below) = super::list_window::hints(top, at_once, list.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in list.iter().enumerate().skip(top).take(at_once) {
                                         let can = runnable.contains(id);
                                         let word = category_chip(data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
                                         let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
                                         parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     if let Some(id) = list.get(cursor) {
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));

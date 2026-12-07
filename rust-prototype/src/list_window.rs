@@ -33,7 +33,17 @@ fn fit(room: f32, row: f32, gap: f32) -> usize {
 
 /// How many rows of `len` are shown at once: all of them when they fit, else what fits with a hint line above and below.
 pub fn rows_shown(height: f32, len: usize, row_h: f32, gap: f32) -> usize {
-    let room = text_box_top(height) - list_top();
+    rows_in(text_box_top(height) - list_top(), len, row_h, gap)
+}
+
+/// The room a list inside a panel has, from the panel's own padding to the text box: what is left of the screen's list area after the panel's
+/// two paddings and `fixed` (what else stands in the panel: the picture, the description). Zero at the least.
+pub fn panel_room(height: f32, fixed: f32) -> f32 {
+    (text_box_top(height) - list_top() - 2. * t::PANEL_PAD - fixed).max(0.)
+}
+
+/// `rows_shown` for any `room` (a list in a panel): the same one rule, so every list screen scrolls the same way.
+pub fn rows_in(room: f32, len: usize, row_h: f32, gap: f32) -> usize {
     let all = fit(room, row_h, gap);
     if len <= all {
         return len.max(1);
@@ -67,6 +77,37 @@ mod tests {
 
     /// For every cursor position of every list length, at 16:9 and at narrower windows, the cursor row lies inside
     /// the screen's list area, wholly above the text box, with its "more below" line also above it.
+    #[test]
+    fn a_list_in_a_panel_never_runs_past_its_room() {
+        for room in [120., 200., 330., 480., 700.] {
+            for len in 1..=60 {
+                let rows = rows_in(room, len, t::ROW_H, t::GAP_CARDS);
+                assert!(rows >= 1);
+                let hints = if len > rows { 2. * (HINT_H + t::GAP_CARDS) } else { 0. };
+                let used = rows as f32 * t::ROW_H + (rows - 1) as f32 * t::GAP_CARDS + hints;
+                // One row at least is always shown, even in a room too small for it: the panel clips it, it never grows.
+                assert!(used <= room + 0.01 || rows == 1, "room {room} len {len}: {rows} rows need {used}");
+            }
+        }
+    }
+
+    /// The move reminder (owner 2026-12-07, a long list ran under the message box and the hint bar): at every window size and list length
+    /// the picture, the rows with their hint lines and the description end above the text box.
+    #[test]
+    fn the_move_reminder_s_rows_end_above_the_text_box_at_every_size() {
+        for (w, h) in [(1280., 720.), (1920., 1080.), (1024., 768.), (800., 600.), (1366., 768.), (1280., 1024.)] {
+            let height = layout_height(w, h);
+            let fixed = t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP;
+            let room = panel_room(height, fixed);
+            for len in 1..=60 {
+                let rows = rows_in(room, len, t::ROW_H, t::CARD_ROW_GAP);
+                let hints = if len > rows { 2. * (HINT_H + t::CARD_ROW_GAP) } else { 0. };
+                let end = list_top() + 2. * t::PANEL_PAD + fixed + rows as f32 * t::ROW_H + (rows - 1) as f32 * t::CARD_ROW_GAP + hints;
+                assert!(end <= text_box_top(height) + 0.01 || rows == 1, "{w}x{h} len {len}: the list ends at {end}, the text box starts at {}", text_box_top(height));
+            }
+        }
+    }
+
     #[test]
     fn the_cursor_row_is_always_above_the_text_box() {
         for (w, h) in [(1280., 720.), (1920., 1080.), (1024., 768.), (800., 600.), (1366., 768.), (1280., 1024.)] {
