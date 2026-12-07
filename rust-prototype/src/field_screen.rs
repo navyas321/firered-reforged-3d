@@ -1165,7 +1165,7 @@ fn start_trainer_battle(
     battle.battle.foe_items = t
         .items
         .iter()
-        .filter_map(|id| session.data.ids.iter().find(|(_, v)| **v == *id).and_then(|(name, _)| firered_native_prototype::battle::FoeItem::from_constant(name)))
+        .filter_map(|id| firered_native_prototype::battle::FoeItem::from_id(&session.data.ids, *id))
         .collect();
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     // The person the battle is with is drawn behind its Pokemon: the object the running script belongs to (the field's
@@ -1757,9 +1757,8 @@ fn sync_trainer_bench(field: &mut Field, b: &mut firered_native_prototype::battl
             }
         }
     }
-    if b.foe_bench.len() != field.trainer_bench.len() {
-        b.foe_bench = field.trainer_bench.iter().cloned().collect();
-    }
+    // The bench the battle reads is always the field's (ROAR, WHIRLWIND and HEAL BELL change a Pokemon without changing the count).
+    b.foe_bench = field.trainer_bench.iter().cloned().collect();
 }
 
 /// The trainer's next Pokémon comes in: the one it chose (foe_pick).
