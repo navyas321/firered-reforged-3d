@@ -413,6 +413,100 @@ pub(super) fn refusal(red: Vec3, red_local: Vec3, way: Vec2, double: bool, groun
     best.map_or_else(String::new, |(_, total, walk, solid, height)| format!("the best turn breaks {walk} of {total} sample points by walkability, {solid} by solid scenery, {height} by ground level"))
 }
 
+/// D-577 (owner 0.18.0, "some battles in small areas like ss anne room doesnt have space for all pkmn n trainers / start battles at a corner"): where a
+/// battle stands in a room. One rule for every room: the row stands where RED does if its whole footprint (both trainers, both Pokemon and the camera at
+/// home, the widest passes only) is free there; else it is centred in the room's largest free rectangle; else the room cannot hold it and the battle
+/// takes the indoor far set. Never the squeezed or forced row: those put walls and furniture between the camera and the stage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum RoomPlace {
+    Fits(Frame),
+    Recentred(Frame),
+    Far,
+}
+/// The widest passes (the plain and the sloped one): a room's footprint never takes a thinner or a shorter row.
+const ROOM_PASSES: usize = 2;
+
+/// The largest rectangle of free cells of a `w` by `h` room, as (x0, z0, x1, z1) inclusive; the first largest (row by row) among equals.
+pub(super) fn largest_free_rect(w: i32, h: i32, free: &dyn Fn(i32, i32) -> bool) -> Option<(i32, i32, i32, i32)> {
+    let mut heights = vec![0i32; w.max(0) as usize];
+    let mut best: Option<(i32, (i32, i32, i32, i32))> = None;
+    for z in 0..h {
+        for x in 0..w {
+            heights[x as usize] = if free(x, z) { heights[x as usize] + 1 } else { 0 };
+        }
+        for x in 0..w {
+            let mut low = i32::MAX;
+            for x1 in x..w {
+                low = low.min(heights[x1 as usize]);
+                if low == 0 {
+                    break;
+                }
+                let area = low * (x1 - x + 1);
+                if best.is_none_or(|b| area > b.0) {
+                    best = Some((area, (x, z - low + 1, x1, z)));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Where the battle stands in a room of `size` cells on `ground` (see `RoomPlace`).
+pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> RoomPlace {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let passes = &PASSES[..ROOM_PASSES];
+    // Where RED stands, only the row turns about him.
+    let here = passes.iter().find_map(|pass| {
+        turn_options().iter().find_map(|&(_, k, _)| {
+            let frame = Frame::at_red(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians());
+            fits_pass(frame, double, ground, pass).then_some(frame)
+        })
+    });
+    if let Some(frame) = here {
+        return RoomPlace::Fits(frame);
+    }
+    match recentred(wanted, double, ground, size) {
+        Some(frame) => RoomPlace::Recentred(frame),
+        None => RoomPlace::Far,
+    }
+}
+
+/// The row centred in the room's largest free rectangle, along the way nearest `wanted` (the four ways of the grid) on which it fits.
+fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+    let free = |x: i32, z: i32| (ground.walkable)(x, z) && !(ground.solid)(x as f32, z as f32);
+    let (x0, z0, x1, z1) = largest_free_rect(size.0, size.1, &free)?;
+    let (cx, cz) = ((x0 + x1) as f32 / 2., (z0 + z1) as f32 / 2.);
+    // Candidate row middles on the half-metre grid inside the rectangle, nearest its middle first.
+    let mut spots: Vec<(f32, f32)> = Vec::new();
+    let mut z = z0 as f32;
+    while z <= z1 as f32 + 1e-3 {
+        let mut x = x0 as f32;
+        while x <= x1 as f32 + 1e-3 {
+            spots.push((x, z));
+            x += 0.5;
+        }
+        z += 0.5;
+    }
+    spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+    let mut yaws: Vec<f32> = (0..4).map(|q| q as f32 * std::f32::consts::FRAC_PI_2).collect();
+    let apart = |y: f32| (y - wanted + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    yaws.sort_by(|a, b| apart(*a).abs().total_cmp(&apart(*b).abs()));
+    for pass in &PASSES[..ROOM_PASSES] {
+        for &(x, z) in &spots {
+            let y = (ground.height)(x, z) + 0.025;
+            for &yaw in &yaws {
+                // The row's middle (z 0.5 of the frame, between the people) on the spot.
+                let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2.);
+                let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale: 1. };
+                if fits_pass(frame, double, ground, pass) {
+                    return Some(frame);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
