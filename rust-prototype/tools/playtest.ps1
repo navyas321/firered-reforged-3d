@@ -668,7 +668,7 @@ $script:Stamps = @{}
 function Get-BuildStamp([string]$ExePath = '') {
     # The runner's own test plays a stand-in program that carries no stamp: the test writes a file that does.
     if ($env:FR3D_PLAYTEST_STANDIN) { return (Get-ExeStamp $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE) }
-    if (-not $ExePath) { $ExePath = Join-Path $Wt 'rust-prototype	argeteleaseirered-native-prototype.exe' }
+    if (-not $ExePath) { $ExePath = Join-Path $Wt 'rust-prototype\target\release\firered-native-prototype.exe' }
     if (-not (Test-Path -LiteralPath $ExePath)) { return 'no-exe' }
     if (-not $script:Stamps.ContainsKey($ExePath)) {
         $c = Get-ExeStamp $ExePath

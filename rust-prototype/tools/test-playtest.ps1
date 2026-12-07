@@ -101,6 +101,14 @@ function Run-Playtest([string[]]$Args2) {
     return $out
 }
 function Read-Rec([string]$Folder, [string]$RecId) { Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR "queue\$Folder\$RecId.json") | ConvertFrom-Json }
+# A backslash eaten by a patch turns the letters t, r and f after it into TAB, CR and FF inside a path (found in review: the default exe path,
+# so no stamp was ever read). No tool script holds a control byte but the line ends.
+$ctl = @()
+foreach ($f in Get-ChildItem $here -Filter '*.ps1') {
+    $line = 1
+    foreach ($b in [IO.File]::ReadAllBytes($f.FullName)) { if ($b -eq 10) { $line++ } elseif ($b -lt 32 -and $b -ne 13) { $ctl += "$($f.Name):$line (byte $b)"; break } }
+}
+Check ($ctl.Count -eq 0) "no tool script holds a control byte: $($ctl -join ', ')"
 try {
     # Round 1 and 2: K01 and a game stopped on purpose; twice.
     $env:FR3D_TEST_BEAT = 'Beat one'
