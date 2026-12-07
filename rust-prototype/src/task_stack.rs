@@ -46,9 +46,9 @@ mod tests {
     #[test]
     fn the_io_and_compute_threads_hold_far_more_than_the_two_mib_that_overflowed() {
         init();
-        // 24 MiB in use (384 frames of 64 KiB): over the old 2 MiB twelve times, inside the 32 MiB.
-        let on_io = IoTaskPool::get().spawn(async { deep(384) });
-        let on_compute = AsyncComputeTaskPool::get().spawn(async { deep(384) });
+        // 6 MiB in use (96 frames of 64 KiB; a debug build holds up to three times that): three times the old 2 MiB, well inside the 32 MiB.
+        let on_io = IoTaskPool::get().spawn(async { deep(96) });
+        let on_compute = AsyncComputeTaskPool::get().spawn(async { deep(96) });
         let _ = bevy::tasks::block_on(on_io);
         let _ = bevy::tasks::block_on(on_compute);
     }
