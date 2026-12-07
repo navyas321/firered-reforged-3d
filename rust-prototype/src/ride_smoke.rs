@@ -1004,7 +1004,7 @@ pub(super) fn drive(
             if sm.free_for > 40 {
                 sm.next();
             } else if sm.t > 1500 {
-                sm.check("the field is free again", false, "still busy".into());
+                sm.check("the field is free again", false, format!("still busy: actors {} dialogue {} locked {} pending {} script {} battle {}", vs.busy(), s.game.dialogue.is_some(), s.game.script_locked, s.game.pending_script.is_some(), field.active(), battle.active));
                 sm.next();
             }
         }
