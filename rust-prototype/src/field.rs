@@ -3680,7 +3680,7 @@ mod rest_tests {
         let mon = crate::core::Pokemon::create(&core, &mut state.rng.clone(), core.ids["SPECIES_PIDGEY"], 10, 15, Some(1), crate::core::OtId::Player, 1).unwrap();
         state.party.push(mon);
         let sections = &field.map_sections;
-        assert_eq!((sections[0x58].as_str(), sections[0x88].as_str()), ("MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND"), "KANTO_MAPSEC_START and SEVII_MAPSEC_START");
+        assert_eq!((sections[0x58].as_str(), sections[0x8F].as_str()), ("MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND"), "KANTO_MAPSEC_START and SEVII_MAPSEC_START");
         let at = |slot: u16, place: u8, state: State| run_with("setmonmetlocation", &[&half(slot)[..], &[place]].concat(), &[], state).2;
         let state = at(0, 0x58, state);
         assert_eq!(state.party[0].met_place.as_deref(), Some("MAPSEC_PALLET_TOWN"));

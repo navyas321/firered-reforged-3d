@@ -120,7 +120,7 @@ for header in re.findall(r'#include "([^"]+)"',read('data/event_scripts.s')):
 # The map sections in the order of FireRed's MAPSEC_* enum (src/data/region_map/region_map_sections.json is the list the header is made from):
 # a Pokemon's met location is a number in this order (setmonmetlocation's byte, MON_DATA_MET_LOCATION), and the game keeps it by name.
 map_sections = [m['id'] for m in json.loads(read('src/data/region_map/region_map_sections.json'))['map_sections']]
-assert map_sections.index('MAPSEC_PALLET_TOWN') == 0x58 and map_sections.index('MAPSEC_ONE_ISLAND') == 0x88, 'KANTO_MAPSEC_START and SEVII_MAPSEC_START'
+assert map_sections.index('MAPSEC_PALLET_TOWN') == 0x58 and map_sections.index('MAPSEC_ONE_ISLAND') == 0x8F, 'KANTO_MAPSEC_START and SEVII_MAPSEC_START'
 for path in ['src/script.c','src/scrcmd.c','include/script.h','src/script_pokemon_util.c','src/money.c']:
     read(path)
 # GetProfOaksRatingMessageByCount (prof_pc.c 38-104): Oak's rating of the POKeDEX by the count caught, FireRed's own
