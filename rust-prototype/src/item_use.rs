@@ -571,6 +571,44 @@ pub fn would_do_nothing(data: &Data, item: u16, mon: &Pokemon, slot: usize, batt
     apply(data, item, &mut copy, slot, bt.as_mut()).no_effect
 }
 
+/// FireRed's FLAG_SYS_WHITE_FLUTE_ACTIVE and FLAG_SYS_BLACK_FLUTE_ACTIVE (flags.h, SYS_FLAGS 0x800 + 3 and + 4): ClearTempFieldEventData
+/// clears them at every map load, and the encounter rate reads them (encounter.rs RateModifiers).
+pub const FLAG_SYS_WHITE_FLUTE_ACTIVE: u16 = 0x803;
+pub const FLAG_SYS_BLACK_FLUTE_ACTIVE: u16 = 0x804;
+
+/// What TEACHY TV says in the BAG: the item is left out of this game (docs/known-faults.json, help-quest-log-teachy-tv), so the one
+/// honest line, in place of FireRed's lessons (FieldUseFunc_TeachyTv, item_use.c 518).
+pub const TEACHY_TV_LINE: &str = "The TEACHY TV is not part of this game.";
+
+/// The field uses FireRed's item_use.c gives to the items that need no screen of their own, each said in the BAG which stays open:
+/// the BLACK FLUTE and the WHITE FLUTE (FieldUseFunc_BlackWhiteFlute, 582-603: one flag set and the other cleared, "{PLAYER} used the
+/// {STR_VAR_2}. Wild POKeMON will be lured/repelled." and never used up), the POWDER JAR (FieldUseFunc_PowderJar, 348: "POWDER QTY: n"),
+/// the ENIGMA BERRY (ItemUseOutOfBattle_EnigmaBerry, 833: without the e-Reader its effect type is none, so OakStopsYou's refusal), and
+/// the TEACHY TV. None for any other item. `flute` is true when a flute's flag was set (the BAG plays the glass flute then).
+pub fn use_rest(data: &Data, state: &mut crate::core::State, item: u16) -> Option<(String, bool)> {
+    let player = state.player_name().to_string();
+    let name = data.items.get(&item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let func = data.items.get(&item).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()).unwrap_or("NULL");
+    let said = |key: &str| expand(word(data, key), "", &name).replace("{PLAYER}", &player);
+    match func {
+        "FieldUseFunc_BlackWhiteFlute" => {
+            let white = data.ids.get("ITEM_WHITE_FLUTE") == Some(&item);
+            let (set, clear, line) = if white {
+                (FLAG_SYS_WHITE_FLUTE_ACTIVE, FLAG_SYS_BLACK_FLUTE_ACTIVE, "gText_UsedVar2WildLured")
+            } else {
+                (FLAG_SYS_BLACK_FLUTE_ACTIVE, FLAG_SYS_WHITE_FLUTE_ACTIVE, "gText_UsedVar2WildRepelled")
+            };
+            state.events.flag_set(set);
+            state.events.flag_clear(clear);
+            Some((said(line), true))
+        }
+        "FieldUseFunc_PowderJar" => Some((expand(word(data, "gText_PowderQty"), &state.berry_powder.to_string(), ""), false)),
+        "ItemUseOutOfBattle_EnigmaBerry" => Some((format!("OAK: {player}! This isn't the time to use that!"), false)),
+        "FieldUseFunc_TeachyTv" => Some((TEACHY_TV_LINE.to_string(), false)),
+        _ => None,
+    }
+}
+
 /// The POKe FLUTE itself (ITEM_POKE_FLUTE: fieldUseFunc FieldUseFunc_PokeFlute, battleUseFunc BattleUseFunc_PokeFlute).
 pub fn is_poke_flute(data: &Data, item: u16) -> bool {
     data.ids.get("ITEM_POKE_FLUTE") == Some(&item)
@@ -869,6 +907,36 @@ mod tests {
     }
     fn id(data: &Data, name: &str) -> u16 {
         data.ids[name]
+    }
+
+    /// FieldUseFunc_BlackWhiteFlute (item_use.c 582-603): the WHITE FLUTE sets its flag and clears the black one, the BLACK FLUTE the
+    /// reverse, each with FireRed's line; the encounter rate follows the flag (more with white, less with black) and the flute is never
+    /// used up. The POWDER JAR says the powder held; the ENIGMA BERRY gets OakStopsYou's refusal; TEACHY TV the one honest line.
+    #[test]
+    fn the_flutes_the_powder_jar_the_enigma_berry_and_teachy_tv_say_what_firered_says() {
+        let data = Data::source();
+        let mut state = crate::core::State::new(&data, 1, 2);
+        let (white, black) = (id(&data, "ITEM_WHITE_FLUTE"), id(&data, "ITEM_BLACK_FLUTE"));
+        let name = state.player_name().to_string();
+        let rate = |s: &crate::core::State| crate::encounter::RateModifiers::from_party(&data, s).threshold(20, false);
+        let plain = rate(&state);
+        let (line, flute) = use_rest(&data, &mut state, white).unwrap();
+        assert!(flute);
+        assert_eq!(line, format!("{name} used the WHITE FLUTE. Wild POK\u{e9}MON will be lured."));
+        assert!(state.events.flag_get(FLAG_SYS_WHITE_FLUTE_ACTIVE) && !state.events.flag_get(FLAG_SYS_BLACK_FLUTE_ACTIVE));
+        assert_eq!(rate(&state), plain + plain / 2, "the white flute lures: a half more");
+        let (line, _) = use_rest(&data, &mut state, black).unwrap();
+        assert_eq!(line, format!("{name} used the BLACK FLUTE. Wild POK\u{e9}MON will be repelled."));
+        assert!(state.events.flag_get(FLAG_SYS_BLACK_FLUTE_ACTIVE) && !state.events.flag_get(FLAG_SYS_WHITE_FLUTE_ACTIVE));
+        assert_eq!(rate(&state), plain / 2, "the black flute repels: half");
+        // The map load clears the effect (ClearTempFieldEventData).
+        state.events.clear_temp();
+        assert_eq!(rate(&state), plain);
+        state.berry_powder = 1234;
+        assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_POWDER_JAR")).unwrap().0, "POWDER QTY: 1234");
+        assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_ENIGMA_BERRY")).unwrap().0, format!("OAK: {name}! This isn't the time to use that!"));
+        assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_TEACHY_TV")).unwrap().0, TEACHY_TV_LINE);
+        assert!(use_rest(&data, &mut state, id(&data, "ITEM_POTION")).is_none());
     }
 
     /// Every row of FireRed's table is read: the importer found 63 (item_effects.h lists 63 rows and the last, the
