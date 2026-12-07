@@ -535,7 +535,7 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         // Esc closes the whole screen here, so BACK is Shift alone.
         (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
-    let select = if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" };
+    let select = if pad_ui { pad.name(Gb::Select) } else { "N" };
     let updown = if pad_ui { "D-pad Up / Down" } else { "Up / Down" };
     // A line waits (item_flow: "wants to learn", "not compatible"): A goes on, whatever the mode under it.
     if team.note.is_some() {
@@ -579,9 +579,9 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::List if team.picked.is_some() => vec![p(a, "MOVE HERE"), p(b, "PUT BACK")],
         Mode::List => {
             let mut bar = vec![p(a, "OK")];
-            // SELECT (LT on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
+            // SELECT (View on a pad, N on keys) starts a switch on the highlighted card (FireRed's party menu), as the game's SELECT does elsewhere.
             if !team.order {
-                bar.push(p(if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" }, "SWITCH"));
+                bar.push(p(if pad_ui { pad.name(Gb::Select) } else { "N" }, "SWITCH"));
             }
             if rules.boxes_from_menu {
                 bar.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"));
@@ -1231,7 +1231,7 @@ mod tests {
         assert_eq!(nick(true, false), None, "an egg cannot be named");
     }
 
-    /// The list's prompt bar names SWITCH on SELECT (LT on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
+    /// The list's prompt bar names SWITCH on SELECT (View on a pad, N on keys) and, with every cue the list can show, fits the 1280-wide layout
     /// (16:9 and 16:10 both lay out 1280 wide).
     #[test]
     fn the_lists_bar_names_switch_and_fits_the_screen() {
@@ -1246,7 +1246,7 @@ mod tests {
         for pad_ui in [true, false] {
             let bar = prompts(&team, pad_ui, &pad, rules, false, true, 4);
             let switch = bar.iter().find(|(_, w)| w == "SWITCH").expect("the list names SWITCH");
-            assert_eq!(switch.0, if pad_ui { pad.name(Gb::LeftTrigger2) } else { "N" });
+            assert_eq!(switch.0, if pad_ui { pad.name(Gb::Select) } else { "N" });
             assert_eq!(super::super::team_screen::SELECT_KEY, KeyCode::KeyN);
             let need: f32 = 2. * t::MARGIN
                 + bar.iter().map(|(g, a)| {
