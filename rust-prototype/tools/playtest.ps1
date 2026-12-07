@@ -1634,6 +1634,58 @@ function Invoke-CensusCommand {
         if ($r.is_new) { $new++ }
     }
     Say "census: $(@($groups).Count) groups, $new new world-look records, $(@($caps).Count) captures asked for ($(if ($captured) { 'taken' } else { 'not taken' }))"
+    Invoke-WarpCensus $exe $stamp $buildDir
+}
+# The warp-marker census (owner, 2026-12-07: "the warp point missing door"): the field builder's D-563 test in rooms.rs is the ONE rule
+# (every warp of a room shows a door, mat, stairs, ladder, hole or opening); this runs it and files one world-look record per warp with
+# nothing drawn, with a hidden capture at the cell. tools/warp_gaps_known.json holds today's count; a count that grows fails the run.
+function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
+    $proto = Join-Path $Wt 'rust-prototype'
+    $leaf = (Split-Path $Wt -Leaf) -replace '-wt$', '-target'
+    $tgt = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $FB $leaf }
+    $hold = Enter-PcLock -Slot build -Job 'playtest warp census (cargo test)'
+    $out = ''
+    try {
+        $saved = $env:CARGO_TARGET_DIR; $env:CARGO_TARGET_DIR = $tgt
+        Push-Location $proto
+        try { $out = (& cargo.exe test --release every_warp_of_a_room_shows_its_marker -- --nocapture 2>&1 | Out-String) } finally { Pop-Location; if ($null -eq $saved) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue } else { $env:CARGO_TARGET_DIR = $saved } }
+    } finally { Exit-PcLock $hold }
+    $dir = Join-Path $BuildDir 'census'
+    Set-Content -Encoding ascii -LiteralPath (Join-Path $dir 'warp-census.txt') -Value $out
+    if ($out -match 'test result: ok') { $gaps = @() } else {
+        $gaps = @([regex]::Matches($out, '"([a-z0-9_]+) warp at \((-?\d+), (-?\d+)\) to ([a-z0-9_]+)"') | ForEach-Object { [pscustomobject]@{ map = $_.Groups[1].Value; x = [int]$_.Groups[2].Value; z = [int]$_.Groups[3].Value; to = $_.Groups[4].Value } })
+        if (-not $gaps.Count -and $out -notmatch 'warps with nothing drawn') { Say 'warp census: the test did not run (no build, or no result); see warp-census.txt'; return }
+    }
+    Say "warp census: $($gaps.Count) warp(s) with no marker drawn"
+    $list = Join-Path $dir 'warp-capture-list.txt'
+    Set-Content -Encoding ascii -LiteralPath $list -Value @($gaps | Select-Object -First $CensusMax | ForEach-Object { "warp-$($_.map)-$($_.x)-$($_.z)|$($_.map)|$($_.x)|$($_.z)" })
+    if ($gaps.Count -and $Exe) {
+        $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
+        $hold = Enter-PcLock -Slot heavy -Job 'playtest warp census captures'
+        try {
+            $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
+            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -Commit $Stamp -TimeoutSeconds 1200 | Out-Null }
+            catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
+            finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
+        } finally { Exit-PcLock $hold }
+    }
+    $shots = Join-Path $BuildDir 'warp-shots'
+    $ctx = @{ leg = 'census'; commit = $Stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }
+    $new = 0
+    foreach ($g in $gaps) {
+        $pic = Join-Path $shots "warp-$($g.map)-$($g.x)-$($g.z).png"
+        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'census warp marker'; act = ''; map = "$($g.map)"; cell = @($g.x, $g.z)
+            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
+            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
+        $r = Add-Fault $f $ctx
+        if ($r.is_new) { $new++ }
+    }
+    $knownFile = Join-Path $Wt 'rust-prototype\tools\warp_gaps_known.json'
+    $known = if (Test-Path -LiteralPath $knownFile) { [int](Read-Json $knownFile).count } else { -1 }
+    if ($known -lt 0) { Say "warp census: no known count yet (tools/warp_gaps_known.json); today's is $($gaps.Count)" }
+    elseif ($gaps.Count -gt $known) { Say "warp census: FAILED, the count grew from $known to $($gaps.Count)"; $script:CensusGrew = $true }
+    else { Say "warp census: ok, $($gaps.Count) is not over the known $known" }
+    Say "warp census: $new new world-look records"
 }
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
