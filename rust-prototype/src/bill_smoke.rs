@@ -9,6 +9,10 @@
 //! player is put in Cerulean City at (27, 30) with it held and walks south through (27, 31), the cell only the ticket frees,
 //! onto Route 5, where the end-for-now line is said once.
 //!
+//! With FR3D_PROMO=1 (0.19.0 promo capture, design/PROMO-start.md shots S1 to S3 in one take) the run starts on Route 25 with PIKACHU
+//! out as the follower, walks up to the cottage and in, and plays the scene to the machines, with a frame kept every PROMO_STEP game
+//! frames in promo-frames/ beside the result (promo-0000.png on; the frames are joined into a clip outside the repository).
+//!
 //! Pictures bill-1-pokemon.png (BILL the Pokemon), bill-2-machine.png (him at the machine, its door sliding open),
 //! bill-3-cable.png (the cable's ball), bill-4-housing.png (a machine's housing pulsing), bill-5-man.png (BILL the man),
 //! bill-6-ticket.png (the ticket's line) and bill-7-route5.png (the end line); the result to bill-smoke-result.json; exit 1 on failure.
@@ -67,7 +71,16 @@ pub(super) struct BillSmoke {
     camera_cells: Vec<[f32; 2]>,
     /// The player was seen on Route 25 before the cottage (the door's warp brought him in).
     via_door: bool,
+    /// FR3D_PROMO: PIKACHU follows, and the frames of S1 to S3 are kept.
+    promo: bool,
+    promo_frames: u32,
 }
+
+/// A frame is kept every this many game frames (the run draws at up to 240 a second: 16 is a 15 per second clip), at most PROMO_MAX of them.
+const PROMO_STEP: u32 = 16;
+const PROMO_MAX: u32 = 2400;
+/// Where S1 starts: on Route 25, a few cells west of the door's cell column, walking east then north to the door (the cell below the door is BELOW_DOOR).
+const PROMO_START: Cell = Cell(44, 5);
 
 const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
 /// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
@@ -77,7 +90,7 @@ const END_LINE: &str = "as far as the story goes";
 
 impl BillSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+        Self { result: enabled.then_some(result), promo: enabled && std::env::var("FR3D_PROMO").as_deref() == Ok("1"), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -136,6 +149,12 @@ pub(super) fn drive(
         finish(sm, &path, &session, &mut exit);
         return;
     }
+    if sm.promo && sm.frames % PROMO_STEP == 0 && sm.promo_frames < PROMO_MAX && matches!(sm.stage, Stage::Enter | Stage::Talk | Stage::Computer) {
+        let dir = path.with_file_name("promo-frames");
+        let _ = std::fs::create_dir_all(&dir);
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(format!("promo-{:04}.png", sm.promo_frames))));
+        sm.promo_frames += 1;
+    }
     if let Some(at) = field.actors.camera_at() {
         if sm.camera_cells.last() != Some(&at) {
             sm.camera_cells.push(at);
@@ -163,13 +182,30 @@ pub(super) fn drive(
             }
             // Through Route 25's door: the player stands below it and walks north onto the door's cell (FireRed's own warp, so
             // the cottage's OnTransition runs).
-            if sm.t == 20 {
+            if sm.promo && sm.t == 6 {
+                // PIKACHU out as the follower (follower::choose), the way a player sets it with the party's FOLLOW.
+                let id = session.data.ids["SPECIES_PIKACHU"];
+                let mon = firered_native_prototype::core::Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, firered_native_prototype::core::OtId::Player, session.state.trainer_id).expect("a PIKACHU");
+                session.state.party.push(mon);
+                let slot = session.state.party.len() - 1;
+                let _ = firered_native_prototype::follower::choose(&mut session.state.party, slot);
+            }
+            if sm.promo && sm.t == 20 {
+                // S1: Route 25 outside, walking east along the row below the door, then north through it.
+                s.place("route25", PROMO_START, Some(EAST));
+            }
+            if sm.promo && sm.t > 20 && s.game.map == "route25" && s.game.position.0 < BELOW_DOOR.0 {
+                keys.press(super::story_smoke::arrow(EAST, &prefs));
+            } else if sm.promo && sm.t > 20 && s.game.map == "route25" && s.game.position == BELOW_DOOR {
+                keys.press(super::story_smoke::arrow(NORTH, &prefs));
+            }
+            if !sm.promo && sm.t == 20 {
                 s.place("route25", BELOW_DOOR, Some(NORTH));
             }
             sm.via_door |= sm.t > 22 && s.game.map == "route25";
-            if sm.t > 20 && s.game.map != MAP {
+            if !sm.promo && sm.t > 20 && s.game.map != MAP {
                 keys.press(super::story_smoke::arrow(NORTH, &prefs));
-            } else {
+            } else if !sm.promo {
                 keys.release(super::story_smoke::arrow(NORTH, &prefs));
             }
             if sm.t == 21 + 600 && s.game.map != MAP {
