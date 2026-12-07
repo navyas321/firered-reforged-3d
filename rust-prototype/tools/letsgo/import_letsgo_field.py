@@ -1291,7 +1291,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         i, j = int(math.floor((x + 0.5) * res)), int(math.floor((z + 0.5) * res))
         return 0 <= j < len(reshaped) and 0 <= i < len(reshaped[0]) and reshaped[j][i]
     # Entries: each to the model whose band holds it.
-    all_entries = world_fit.entries(fm, maps)
+    # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
+    # warp at Vermilion's pier got a Pallet house on the pier).
+    all_entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
     for md in md_list:
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
