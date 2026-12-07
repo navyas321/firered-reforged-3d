@@ -15,7 +15,7 @@ $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
 $wt = Join-Path $top 'wt'
 $tools = Join-Path $wt 'rust-prototype\tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'pc-lock.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
+foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'pc-lock.ps1', 'exe-stamp.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
 $playtest = Join-Path $tools 'playtest.ps1'
 @'
 { "legs": [
@@ -79,15 +79,24 @@ $env:FR3D_PLAYTEST_DIR = Join-Path $top 'playtest'
 $env:FR3D_PC_LOCK = Join-Path $top 'pc-heavy.lock'
 $env:FR3D_PLAYTEST_STANDIN = $stub
 $env:FR3D_PLAYTEST_MEDIA = Join-Path $top 'playtest-media'
-$env:FR3D_TEST_COMMIT = 'test-build-1'
+# The build is what the exe says: the stand-in carries no stamp, so the test makes a file that does (the stamp is made here, never typed).
+$goodStamp = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
+function New-StampFile([string]$Name, [string]$Stamp) {
+    $f = Join-Path $top $Name
+    [IO.File]::WriteAllBytes($f, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$Stamp] padding"))
+    return $f
+}
+$goodFile = New-StampFile 'stamp-good.bin' $goodStamp
+$dirtyFile = New-StampFile 'stamp-dirty.bin' ($goodStamp + '-dirty-' + $goodStamp.Substring(0, 12))
+$env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $goodFile
+$env:FR3D_TEST_COMMIT = $goodStamp
 $wrong = @()
-$script:stamp = 'test-build-1'
 function Check([bool]$Ok, [string]$Said) { if (-not $Ok) { $script:wrong += $Said; Write-Output "WRONG: $Said" } else { Write-Output "ok: $Said" } }
 function Run-Playtest([string[]]$Args2) {
     # A child process, as the planner starts it: the runner's own parameters bind as they do from a command line.
     $shell = (Get-Command powershell.exe).Source
     $ErrorActionPreference = "Continue"
-    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt -Commit $script:stamp 2>&1 | Out-String
+    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt 2>&1 | Out-String
     Write-Host ("  [playtest " + ($Args2 -join " ") + "]"); Write-Host (($out -split "`n" | ForEach-Object { "    " + $_.TrimEnd() }) -join "`n")
     return $out
 }
@@ -175,10 +184,10 @@ try {
     Check ($k2.state -eq 'reached' -and $k2.end_made -eq $false) 'K02 is reached from its real start after the fix'
     Check ($k3.start_made -eq $false -and $k3.state -eq 'not-run') 'K03 now starts from the real state, not the made one'
     # A fault outside the game twice in a row (a dirty build) holds the row; -Release -Leg frees it.
-    $script:stamp = 'x-dirty-1'
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $dirtyFile
     $h1 = Run-Playtest @('-Round', '-Only', 'K03')
     $h2 = Run-Playtest @('-Round', '-Only', 'K03')
-    $script:stamp = 'test-build-1'
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $goodFile
     $tH = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3h = @($tH.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($h1 -match 'NOT A RESULT' -and $h2 -match 'HELD' -and $k3h.state -eq 'held') "the same outside fault twice holds the row ($($k3h.state))"
@@ -248,6 +257,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
     $env:FR3D_PLAYTEST_STANDIN = $null
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $null
     $env:FR3D_TEST_K02 = $null
     $env:FR3D_TEST_CHECK = $null
 }
