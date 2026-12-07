@@ -1033,6 +1033,20 @@ mod tests {
         assert_eq!(
             built,
             [
+                "CeladonCity_Condominiums_1F",
+                "CeladonCity_Condominiums_2F",
+                "CeladonCity_Condominiums_3F",
+                "CeladonCity_Condominiums_Roof",
+                "CeladonCity_Condominiums_RoofRoom",
+                "CeladonCity_DepartmentStore_1F",
+                "CeladonCity_DepartmentStore_2F",
+                "CeladonCity_DepartmentStore_3F",
+                "CeladonCity_DepartmentStore_4F",
+                "CeladonCity_DepartmentStore_5F",
+                "CeladonCity_DepartmentStore_Roof",
+                "CeladonCity_GameCorner",
+                "CeladonCity_House1",
+                "CeladonCity_PokemonCenter_1F",
                 "CeruleanCity_BikeShop",
                 "CeruleanCity_Gym",
                 "CeruleanCity_House1",
@@ -1042,8 +1056,26 @@ mod tests {
                 "CeruleanCity_House5",
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
+                "CinnabarIsland_Mart",
+                "CinnabarIsland_PokemonCenter_1F",
+                "CinnabarIsland_PokemonLab_Entrance",
+                "CinnabarIsland_PokemonLab_ExperimentRoom",
+                "CinnabarIsland_PokemonLab_Lounge",
+                "CinnabarIsland_PokemonLab_ResearchRoom",
+                "FuchsiaCity_House1",
+                "FuchsiaCity_House2",
+                "FuchsiaCity_House3",
+                "FuchsiaCity_Mart",
+                "FuchsiaCity_PokemonCenter_1F",
+                "FuchsiaCity_SafariZone_Office",
+                "FuchsiaCity_WardensHouse",
                 "IndigoPlateau_PokemonCenter_1F",
                 "IndigoPlateau_PokemonCenter_2F",
+                "LavenderTown_House1",
+                "LavenderTown_House2",
+                "LavenderTown_Mart",
+                "LavenderTown_PokemonCenter_1F",
+                "LavenderTown_VolunteerPokemonHouse",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -1062,6 +1094,10 @@ mod tests {
                 "PokemonLeague_HallOfFame",
                 "PokemonLeague_LancesRoom",
                 "PokemonLeague_LoreleisRoom",
+                "PokemonMansion_1F",
+                "PokemonMansion_2F",
+                "PokemonMansion_3F",
+                "PokemonMansion_B1F",
                 "PokemonTower_1F",
                 "PokemonTower_2F",
                 "PokemonTower_3F",
@@ -1073,8 +1109,19 @@ mod tests {
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",
                 "RocketHideout_B4F",
+                "Route10_PokemonCenter_1F",
                 "Route11_EastEntrance_1F",
                 "Route11_EastEntrance_2F",
+                "Route12_FishingHouse",
+                "Route12_NorthEntrance_1F",
+                "Route12_NorthEntrance_2F",
+                "Route15_WestEntrance_1F",
+                "Route15_WestEntrance_2F",
+                "Route16_House",
+                "Route16_NorthEntrance_1F",
+                "Route16_NorthEntrance_2F",
+                "Route18_EastEntrance_1F",
+                "Route18_EastEntrance_2F",
                 "Route22_NorthEntrance",
                 "Route25_SeaCottage",
                 "Route2_EastBuilding",
@@ -1084,6 +1131,8 @@ mod tests {
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "Route5_PokemonDayCare",
+                "Route7_EastEntrance",
+                "Route8_WestEntrance",
                 "SSAnne_1F_Corridor",
                 "SSAnne_1F_Room1",
                 "SSAnne_1F_Room2",
@@ -1108,9 +1157,31 @@ mod tests {
                 "SSAnne_B1F_Room5",
                 "SSAnne_CaptainsOffice",
                 "SSAnne_Kitchen",
+                "SaffronCity_CopycatsHouse_1F",
+                "SaffronCity_CopycatsHouse_2F",
+                "SaffronCity_Dojo",
+                "SaffronCity_House",
+                "SaffronCity_Mart",
+                "SaffronCity_MrPsychicsHouse",
+                "SaffronCity_PokemonCenter_1F",
+                "SaffronCity_PokemonTrainerFanClub",
+                "SilphCo_10F",
+                "SilphCo_11F",
+                "SilphCo_1F",
+                "SilphCo_2F",
+                "SilphCo_3F",
+                "SilphCo_4F",
+                "SilphCo_5F",
+                "SilphCo_6F",
+                "SilphCo_7F",
+                "SilphCo_8F",
+                "SilphCo_9F",
+                "UndergroundPath_EastEntrance",
+                "UndergroundPath_EastWestTunnel",
                 "UndergroundPath_NorthEntrance",
                 "UndergroundPath_NorthSouthTunnel",
                 "UndergroundPath_SouthEntrance",
+                "UndergroundPath_WestEntrance",
                 "VermilionCity_Gym",
                 "VermilionCity_House1",
                 "VermilionCity_House2",
@@ -1134,11 +1205,21 @@ mod tests {
     #[test]
     fn every_listed_room_is_imported_and_built() {
         let w = world();
+        // Every incomplete room is named at once (not only the first), with the metatiles that have no row.
+        let mut bad = Vec::new();
         for r in &rooms().rooms {
             let m = w.maps.iter().find(|m| m.source == r.map).unwrap_or_else(|| panic!("{} is not in the import", r.map));
             let p = plan(m);
-            assert!(p.complete(), "{}: fixtures with no row {:?}, unclear {:?}", r.map, p.missing, p.unclear);
+            if !p.complete() {
+                let mut ids: Vec<u16> = p.missing.iter().map(|(_, id)| *id).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                bad.push(format!("{}: metatiles with no row {:?}, unclear {:?}", r.map, ids, p.unclear));
+            }
         }
+        assert!(bad.is_empty(), "{} rooms are not complete:
+{}", bad.len(), bad.join("
+"));
         assert!(built_maps(&w).len() >= 2);
     }
 
