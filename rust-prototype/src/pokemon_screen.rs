@@ -447,7 +447,7 @@ fn compare_column(p: &mut ChildSpawnerCommands, kit: &Kit, head: &str, facts: Op
 
 /// The word a party card shows beside the name (GetMonAilment: FNT, a status, else PKRS): the badge the battle's boxes draw, by the
 /// one part (`ui_parts::status_badge`).
-fn card_status(p: &Pokemon) -> Option<&'static str> {
+pub(super) fn card_status(p: &Pokemon) -> Option<&'static str> {
     firered_native_prototype::pokerus::ailment(p.hp, p.status, p.pokerus)
 }
 

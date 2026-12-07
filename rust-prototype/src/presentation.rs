@@ -1950,7 +1950,14 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
     // SF-4: an entry a Let's Go building stands on has that building's own door.
-    let doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
+    let mut doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
+    // #532 follow-up: the robbed house's hole is drawn even where a Let's Go house stands on its warp: that model's back wall is whole there
+    // (the stills show a plain wall), so the kit's ragged hole and a dark opening are set over it.
+    for d in super::world_fill::kit_doors(m, &|id| world.map(id).indoor) {
+        if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) && !doors.iter().any(|x| x.cell == d.cell) {
+            doors.push(d);
+        }
+    }
     // BL-3283: the building the door is in, over the blocked cells behind its face (the area's trees, which the import
     // leaves off these cells, never stand through it).
     for cell in door_bodies(m, world, drawn) {
@@ -1983,6 +1990,9 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
         // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
         if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
+            // The gap: over a whole wall behind it (a Let's Go house's), the dark of the room shows between the rubble and the lintel-high stones at the sides.
+            let low = firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS[1];
+            block(c, a, at(0., (low + HIGH) / 2., 0.03), size(1., HIGH - low, 0.04), DARK);
             for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
                 block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
             }

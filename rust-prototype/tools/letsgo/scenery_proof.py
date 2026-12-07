@@ -15,7 +15,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-import area_rules, register_areas, scenery_kinds, terrain, world_fit  # noqa: E402
+import area_rules, register_areas, scenery_kinds, terrain, wall_faces, world_fit  # noqa: E402
 
 
 def cliff_face_cells(out, entry, fm):
@@ -179,9 +179,28 @@ def counts(out, mid, entry, maps):
     uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
     filled = {tuple(f['cell']) for f in hj.get('fill', []) if f.get('drawn')}
     unfilled = [c for c in uncovered if c not in filled]
+    # D-260: the game's own filler stands where <map>_walls.json lists a blocked cell (models.rs lowers its cover there). A cell under half covered,
+    # in no fill and in no walls file is open: nothing stands on it. A map with no walls file (the importer writes none for an underground map) fails.
+    walls_path = os.path.join(out, wall_faces.walls_name(mid))
+    walls = None
+    if os.path.exists(walls_path):
+        walls = {tuple(c) for c in json.load(open(walls_path, encoding='utf-8')).get('cells', [])}
+    # Open only where a side is met (a neighbour one walks on, as wall_faces.sides reads it); a cell with none is interior, hidden behind the others.
+    def met(c):
+        return any(0 <= c[0] + dx < w and 0 <= c[1] + dz < h and fm['tiles'][c[1] + dz][c[0] + dx] in wall_faces.OPEN_TILES for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
+    missing = None if walls is None else [c for c in unfilled if c not in walls]
+    open_cells, interior, shown = None, 0, 0
+    if missing is not None:
+        # The side rule the file is written by, read again from the scenes: a cell with a side met that is under FACE_SHOWN is bare and must be in the
+        # file (open if it is not); a cell with sides met that are all shown needs no filler (`shown`); one with no side met is interior.
+        import import_letsgo_field
+        bare = set(wall_faces.bare_cells(fm, wall_faces.map_samples(out, entry, fm, ground, import_letsgo_field.bridge_cover)))
+        open_cells = [c for c in missing if c in bare]
+        shown = sum(1 for c in missing if c not in bare and met(c))
+        interior = len(missing) - len(open_cells) - shown
     water, drawn = drawn_tops(out, entry, hj, w, h)
     return dict(map=mid, entries=len(entries), doors_on=on, wade=water_under_player(fm, hj, water, drawn), dry_water=dry_water(fm, hj, water), standing_on_walkable=len(standing),
-                blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
+                blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled), open_cells=open_cells, interior=interior, shown=shown, walls_missing=walls is None and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND',
                 unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
                 grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1,
                 shrunk=sum(1 for b in fit.get('buildings', []) if b.get('shrunk')),
@@ -238,7 +257,7 @@ def main(argv):
     readme = readme_rows()
     import import_letsgo_field
     print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
-          'Blocking cells under half covered / all (left bare after fills) | Unclassified materials | '
+          'Blocking cells under half covered / all (D-260: of those, in no fill) / interior: in no fill and no walls file, no side met / shown: sides met all drawn / open: a side met under half covered and in no walls file | Unclassified materials | '
           'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Water under the player | FireRed water with none drawn | Drawn by the game (MAPS) | README says |')
     print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     detail = []
@@ -246,7 +265,7 @@ def main(argv):
     for mid in want:
         c = counts(out, mid, manifest[mid], maps)
         print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
-              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | {len(c['wade'])} | {len(c['dry_water'])} | "
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) / {c['interior']} / {c['shown']} / {'no walls file' if c['walls_missing'] else len(c['open_cells'] or [])} | {c['unclassified']} | {c['grass_missing']} | {len(c['cliff_faces'])} | {len(c['floating_props'])} | {len(c['risers'])} | {len(c['wade'])} | {len(c['dry_water'])} | "
               f"{'Yes' if mid in import_letsgo_field.MAPS or mid in import_letsgo_field.UPCOMING else 'No'} | {says(readme, mid)} |")
         for cell, (scene, kind, node) in c['standing_cells']:
             detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
@@ -272,8 +291,12 @@ def main(argv):
             for cell in c['warps_without_ladder']:
                 detail.append(f'- {mid} warp {cell}: no ladder of Lets Go near it (MC-3 finding)')
             bad |= bool(c['hole_cells']) or bool(c['warps_without_ladder'])
+        for cell in (c['open_cells'] or [])[:8]:
+            detail.append(f'- {mid} cell {list(cell)}: a blocked cell with a side one meets under half covered, in no fill and in no walls file: nothing stands on it (D-260)')
+        if c['walls_missing']:
+            detail.append(f'- {mid}: no {wall_faces.walls_name(mid)} beside the import')
         bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
-        bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
+        bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['walls_missing'] or bool(c['open_cells']) or c['unclassified'] > 0
     if detail:
         print()
         print('Cells and entries still open:')

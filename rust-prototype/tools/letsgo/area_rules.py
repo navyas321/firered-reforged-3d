@@ -450,13 +450,42 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
 
 
+SKY_REACH = 8.0   # R-15b: ground or border may not stand more than this (cells) above the map's highest ground: that is the horizon band
+
+
+def in_the_sky(kind, top, ground_max, reach=SKY_REACH):
+    """R-15b (receipts 12-06 #15, Route 3's green line in the sky): a ground or border part whose top lies above the map's highest ground by more than
+    `reach` shows over the horizon as a thin green line (a stray far triangle of the area's ground). `top` and `ground_max` in the same world units."""
+    return kind in ('ground', 'paving', 'border') and top > ground_max + reach
+
+
+SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of its lowest point, model units) are its foundation
+SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
+
+
+def sill_dy(parts, src_face, dst_face, k, ground, low):
+    """R-15 (receipts 12-06 #15, Route 2's buildings sunk into their ground): the height added after scaling so the building's foundation stands on
+    the ground under all of it, not only at its door: the door's ground, raised to the highest ground under the foundation vertices (never more
+    than SILL_LIFT_MAX above the door's). A building's door sill is then never below its fitted ground."""
+    at_door = ground(dst_face[0], dst_face[1]) - k * low
+    top = at_door
+    for p in parts:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue
+            for v in tri:
+                if v[1] - low <= SILL_BAND:
+                    top = max(top, ground(dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])) - k * low)
+    return min(top, at_door + SILL_LIFT_MAX)
+
+
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
     about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
-    dy = ground(dst_face[0], dst_face[1]) - k * low
+    dy = sill_dy(parts, src_face, dst_face, k, ground, low)
     samples = {}
     for p in parts:
         for n, tri in p['tris']:
