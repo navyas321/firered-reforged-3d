@@ -3620,11 +3620,11 @@ mod mount_draw_tests {
     /// drawn; one with no mesh, one that failed to load and one hidden are not, and `mount_draw` says which.
     #[test]
     fn a_ridden_mount_is_drawn_only_with_a_visible_mesh() {
-        let mut world = World::new();
+        let mut world = bevy::ecs::world::World::new();
         let mut character = Character::new("thing_bicycle", Role::Mount);
         character.ready = true;
         let root = world.spawn((character, Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.))).id();
-        let read = |world: &mut World| {
+        let read = |world: &mut bevy::ecs::world::World| {
             world
                 .run_system_once(
                     |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
