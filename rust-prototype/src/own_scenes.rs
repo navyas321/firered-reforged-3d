@@ -1061,7 +1061,8 @@ mod tests {
                 _ => Cell(1, 0),
             };
             let front = p.at.offset(d);
-            assert!(map.terrain_walkable(front) && !map.npcs.iter().any(|n| n.at == front), "{}: nowhere to talk from", p.id);
+            // (the Mew truck stands on its own blocked cells and is met from the west by its push, whatever way it is drawn facing)
+            assert!(crate::mew_truck::on_truck_ground(&p.map, p.at) || (map.terrain_walkable(front) && !map.npcs.iter().any(|n| n.at == front)), "{}: nowhere to talk from", p.id);
             // The flood from the cell in front: with the person's cell open and with it shut, the cells reached differ by that
             // cell alone.
             let flood = |shut: Option<Cell>| {
