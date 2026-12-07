@@ -908,6 +908,12 @@ fn main() {
             prefs.save();
         }
     }
+    // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_scenery(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
