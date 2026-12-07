@@ -8843,6 +8843,25 @@ mod tests {
         assert_eq!(seen.iter().filter(|(m, _)| m == "MOVE_SPIKES").count(), 1, "noted once, not once a use: {seen:?}");
     }
 
+
+    /// The added moves (modern.json added_moves, 182) the engine does not claim yet: their scripts reach a command not built. The list may only
+    /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
+    /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
+    const ADDED_NOT_ON_ENGINE: &[&str] = &[
+        "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
+        "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
+        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", "MOVE_ENTRAINMENT",
+        "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
+        "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GUARD_SPLIT", "MOVE_GUARD_SWAP", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
+        "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
+        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
+        "MOVE_PLUCK", "MOVE_POWER_SPLIT", "MOVE_POWER_SWAP", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
+        "MOVE_RAGE_POWDER", "MOVE_REFLECT_TYPE", "MOVE_ROUND", "MOVE_SIMPLE_BEAM", "MOVE_SMACK_DOWN", "MOVE_SOAK", "MOVE_SPIKY_SHIELD",
+        "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_SWITCHEROO", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
+        "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_VENOSHOCK", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
+        "MOVE_WORRY_SEED",
+    ];
+
     /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
     /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
     #[test]
@@ -8883,7 +8902,25 @@ mod tests {
                 }
             }
         }
-        assert!(played > 100, "{played} added moves were played; the engine does not claim {} of {}: {unclaimed:?}", unclaimed.len(), names.len());
+        // added-moves-all-on-engine: every added move the engine claims is played by both sides, and the moves it does not claim are the named list
+        // above, which only shrinks (the first count was "more than 100", which let any number slip past unnamed).
+        // What keeps each off the engine, counted by the command (a line for the next piece of work).
+        let mut why: std::collections::BTreeMap<String, Vec<&str>> = std::collections::BTreeMap::new();
+        for m in &unclaimed {
+            for w in super::missing(&all, m, BUILT) {
+                why.entry(w).or_default().push(m.as_str());
+            }
+        }
+        eprintln!("not on the engine, by the command that is not built:
+{why:#?}");
+        let known: std::collections::BTreeSet<&str> = ADDED_NOT_ON_ENGINE.iter().copied().collect();
+        let now: std::collections::BTreeSet<&str> = unclaimed.iter().map(String::as_str).collect();
+        let grew: Vec<&&str> = now.difference(&known).collect();
+        let shrank: Vec<&&str> = known.difference(&now).collect();
+        assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
+        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
+        assert_eq!(names.len(), 182);
+        assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
     }
 
