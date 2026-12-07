@@ -368,6 +368,10 @@ SPECIALS = [
     (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
     (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
     (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
+    (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
+    # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
+    (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]

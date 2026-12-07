@@ -45,7 +45,6 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 21
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -1844,7 +1843,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         base = os.path.join(romfs, "bin", "field", "model", folder)
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
 
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled = []
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     thawed = set()  # (room, kind) of a released room's pin let go because its part was squeezed under the bound (D-505)
@@ -2443,7 +2442,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(line)
             said(row["map"])
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
         manifest["rooms"].update(made["rooms"])
