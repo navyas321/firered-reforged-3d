@@ -215,6 +215,41 @@ def test_the_memory_budget_holds_parts_back_by_their_own_size():
         assert peak[0] == most, (part_maps, budget, peak[0])
 
 
+def test_the_real_parts_of_an_order_run_as_many_at_once_as_the_free_memory_holds():
+    """Through the real path of a run: the parts come from `partition` (as the importer makes them), `run_parts` starts them (each in a process of
+    its own), and in 8 GiB the small parts run beside the big ones where a flat 4 GiB a part would have let two run: all four parts are made."""
+    gib = 1 << 30
+    order = ['viridian', 'route22', 'route25', 'route5', 'vermilion', 'route9', 'route10', 'lavender', 'route8', 'route7']
+    parts = field_parts.partition(order, V1)
+    assert [len(p) for p in parts] == [3, 2, 4, 1], parts
+    assert [field_parts.part_memory(p) for p in parts] == [3 * gib, 2 * gib, 4 * gib, 3 * gib // 2]
+    with tempfile.TemporaryDirectory() as root:
+        out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
+        os.makedirs(out)
+        made, live, peak = [], [0], [0]
+
+        def launch(index, part, part_out, part_work, base):
+            made.append(index)
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            return subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(0.4)'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        real_poll = subprocess.Popen.poll
+
+        def counting_poll(self):
+            code = real_poll(self)
+            if code is not None and getattr(self, '_counted', False) is False:
+                self._counted = True
+                live[0] -= 1
+            return code
+        subprocess.Popen.poll = counting_poll
+        try:
+            field_parts.run_parts(parts, {}, out, work, launch, say=lambda line: None, workers=4, budget=8 * gib)
+        finally:
+            subprocess.Popen.poll = real_poll
+    assert sorted(made) == [0, 1, 2, 3], made
+    assert peak[0] == 3, 'the three that fit (3 + 2 + 1.5 GiB) run together, the 4 GiB one after them: %d' % peak[0]
+
+
 def test_a_part_that_fails_stops_the_run():
     with tempfile.TemporaryDirectory() as root:
         out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
