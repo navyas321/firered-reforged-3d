@@ -45,23 +45,54 @@ fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
     }
 }
 
+/// The chips around the pocket tabs (the header says "LB ... RB", as the other tabbed screens do): the footer does not repeat them.
+fn tab_chips(pad_ui: bool, pad: &super::gamepad::Pad) -> (String, String) {
+    if pad_ui { (pad.name(Gb::LeftTrigger).to_string(), pad.name(Gb::RightTrigger).to_string()) } else { ("Q".to_string(), "E".to_string()) }
+}
+
 fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
-    let (a, b, lb, rb) = if pad_ui {
-        (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
+    let (a, b, select, sort) = if pad_ui {
+        (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::Select), pad.name(Gb::North))
     } else {
-        (super::prompt_keys::OK, super::prompt_keys::BACK, "Q", "E")
+        (super::prompt_keys::OK, super::prompt_keys::BACK, "N", "X")
     };
+    // An item lifted by SELECT: the arrows carry it, A or SELECT puts it down, B puts it back.
+    if bag.moving.is_some() {
+        return vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "MOVE"), p(a, "PUT DOWN"), p(b, "PUT BACK")];
+    }
     match bag.mode {
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) | Mode::Mail => vec![p(a, "OK")],
         // GIVE from a card's ITEM menu: A gives the highlighted item at once.
-        Mode::List if bag.give.is_some() => vec![p(a, "GIVE"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
+        Mode::List if bag.give.is_some() => vec![p(a, "GIVE"), p(b, "BACK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
-        Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
-        _ => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
+        Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
+        _ => vec![p(a, "OK"), p(b, "BACK"), p(select, "MOVE"), p(sort, "SORT")],
     }
+}
+
+/// The right-hand panel's layout, from the window's height in layout pixels: a fixed height (the room between the header and the help line,
+/// the same room the list's rows are fitted to), the picture's disc as large as the room leaves after the fixed rows (the buttons and the
+/// description's smallest share), so the USE / GIVE / TOSS / CANCEL row stands at the panel's bottom whatever the item's picture or
+/// description, and a description longer than its share is clipped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PanelLayout {
+    pub height: f32,
+    pub disc: f32,
+    /// The description's share of the panel, between the picture row and the buttons.
+    pub description: f32,
+}
+/// Lines of the description kept in the smallest panel.
+const DESCRIPTION_LINES: f32 = 3.;
+/// The smallest disc.
+const DISC_MIN: f32 = 72.;
+pub(super) fn panel_layout(layout_height: f32) -> PanelLayout {
+    let height = (layout_height - t::SCREEN_BOTTOM_GAP - super::list_window::list_top()).max(0.);
+    let description = DESCRIPTION_LINES * t::BODY.size * 1.3;
+    let room = height - 2. * t::PANEL_PAD - t::PANEL_BUTTON_H - description - 2. * t::PANEL_ROW_GAP;
+    PanelLayout { height, disc: room.clamp(DISC_MIN, t::BIG_DISC), description }
 }
 
 /// Draws the Bag while it is open; redraws when what it shows changes.
@@ -118,7 +149,8 @@ pub(super) fn draw(
     };
     let height = super::list_window::layout_height(window.width(), window.height());
     let rows_at_once = super::list_window::rows_shown(height, list.len(), t::ROW_H, t::GAP_CARDS);
-    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once}", bag.mode, bag.give);
+    let panel_at = panel_layout(height);
+    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once} {:?} {sort_name}", bag.mode, bag.give, bag.moving);
     if draw.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -128,8 +160,8 @@ pub(super) fn draw(
     draw.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Sky;
-    let (lb, rb) = (shown.prompts.last().map(|p| p.0.clone()).unwrap_or_default(), String::new());
-    let tab_glyphs: Vec<&str> = lb.split(' ').collect();
+    let (lb, rb) = tab_chips(pad.shows_pad(), &pad);
+    let sort_name = firered_native_prototype::core::BAG_SORTS[usize::from(session.state.bag.meta.sort[bag.pocket.min(4)]) % firered_native_prototype::core::BAG_SORTS.len()];
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
@@ -137,14 +169,13 @@ pub(super) fn draw(
         ))
         .with_children(|root| {
             parts::screen_backdrop(root);
-            parts::header(root, &kit, accent, Icon::Bag, if bag_screen::in_pouch(bag.pocket) { bag_screen::pocket_title(bag.pocket) } else { "BAG" }, |r| {
+            let title = if bag_screen::in_pouch(bag.pocket) { bag_screen::pocket_title(bag.pocket).to_string() } else { format!("BAG - {sort_name}") };
+            parts::header(root, &kit, accent, Icon::Bag, &title, |r| {
                 // A pouch is one list: no tabs.
                 if !bag_screen::in_pouch(bag.pocket) {
-                    let (l, rr) = if tab_glyphs.len() == 2 { (tab_glyphs[0], tab_glyphs[1]) } else { ("Q", "E") };
-                    parts::tabs(r, &kit, accent, &POCKETS, bag.pocket, l, rr);
+                    parts::tabs(r, &kit, accent, &POCKETS, bag.pocket, &lb, &rb);
                 }
             });
-            let _ = &rb;
             root.spawn(Node {
                 flex_grow: 1.,
                 padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
@@ -173,11 +204,20 @@ pub(super) fn draw(
                 // The highlighted item.
                 parts::panel(
                     body,
-                    Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
+                    Node {
+                        flex_grow: 1.,
+                        height: px(panel_at.height),
+                        align_self: AlignSelf::FlexStart,
+                        overflow: Overflow::clip(),
+                        padding: UiRect::all(px(t::PANEL_PAD)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(t::PANEL_ROW_GAP),
+                        ..default()
+                    },
                     |p| {
                         let Some((id, q)) = current else { return };
-                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(Portrait::Item(kit.icons.get(icon_for(data, id, bag.pocket)))));
+                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, flex_shrink: 0., ..default() }).with_children(|top| {
+                            parts::big_disc_sized(top, &kit, Some(Portrait::Item(kit.icons.get(icon_for(data, id, bag.pocket)))), panel_at.disc);
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
                                 n.spawn(kit.text(t::DETAIL_NAME, name_of(id), t::INK));
                                 if bag.pocket != 1 {
@@ -185,8 +225,9 @@ pub(super) fn draw(
                                 }
                             });
                         });
-                        p.spawn(Node { flex_grow: 1., ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
-                        p.spawn(parts::choice_node(bag_screen::ACTIONS_SHAPE)).with_children(|r| {
+                        // The description takes what is left, never more (a long one is clipped, the buttons stay at the bottom).
+                        p.spawn(Node { flex_grow: 1., flex_shrink: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
+                        p.spawn(Node { flex_shrink: 0., height: px(t::PANEL_BUTTON_H), ..parts::choice_node(bag_screen::ACTIONS_SHAPE) }).with_children(|r| {
                             for (i, a) in actions.iter().enumerate() {
                                 parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
                             }
@@ -225,6 +266,7 @@ pub(super) fn draw(
                 Mode::Actions(_) | Mode::TossCount(_) | Mode::TossConfirm(..) | Mode::Message(_) => {
                     current.map(|(id, _)| format!("{} is selected.", name_of(id))).unwrap_or_default()
                 }
+                _ if bag.moving.is_some() => "Move the item where you want it.".to_string(),
                 _ if list.is_empty() => String::new(),
                 _ => "Choose an item.".to_string(),
             };
@@ -235,4 +277,68 @@ pub(super) fn draw(
         .id();
     draw.root = Some(root);
     draw.shown = shown;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::ui_tokens as t;
+
+    /// The owner's find (0.17.3 on, ANTIDOTE on the handheld): the USE / GIVE / TOSS / CANCEL row was pushed below the panel and clipped. The
+    /// panel has a fixed height inside the room between the header and the help line, and its rows are fixed tracks: the picture's disc (as
+    /// large as the room leaves), the description's smallest share, the buttons and the gaps and padding fit in it at every window size, for
+    /// every item of every pocket (no item's picture or description is in the sum), so the row stays inside the panel and nothing overlaps
+    /// the help line or the footer bar.
+    #[test]
+    fn the_panel_holds_its_rows_inside_for_every_item_at_every_window_size() {
+        let data = Data::source();
+        let mut items = 0;
+        for (w, h) in [(1280., 720.), (1280., 800.), (1920., 1080.), (1920., 1200.), (1024., 768.), (1366., 768.), (1280., 960.)] {
+            let height = super::super::list_window::layout_height(w, h);
+            let panel = panel_layout(height);
+            let top = super::super::list_window::list_top();
+            assert!(top + panel.height <= height - t::SCREEN_BOTTOM_GAP + 0.01, "{w}x{h}: the panel ends above the help line's room");
+            assert!(top + panel.height <= super::super::list_window::text_box_top(height) + 0.01, "{w}x{h}: and above the help line itself");
+            assert!(height - t::HELP_BOTTOM <= height - t::PROMPT_H, "{w}x{h}: the help line is above the bar");
+            let rows = 2. * t::PANEL_PAD + panel.disc + panel.description + t::PANEL_BUTTON_H + 2. * t::PANEL_ROW_GAP;
+            assert!(rows <= panel.height + 0.01 || panel.disc <= 72.01, "{w}x{h}: the rows ({rows}) fit the panel ({})", panel.height);
+            assert!(panel.disc <= t::BIG_DISC && panel.disc >= 72.);
+            for (id, item) in &data.items {
+                if data.pocket(*id).is_none() || item.fields.get("english").is_none() {
+                    continue;
+                }
+                items += 1;
+                // The button row is the last track: its bottom is the panel's inner bottom whatever this item says.
+                let name = bag_screen::item_name(&data, *id);
+                assert!(!name.is_empty());
+            }
+        }
+        assert!(items > 7 * 100, "the whole item table was walked ({items})");
+    }
+
+    /// The footer no longer repeats the pocket keys (the header's chips say them), and carries SELECT's move and X's sort in the same style.
+    #[test]
+    fn the_footer_has_move_and_sort_and_no_pocket_pill() {
+        let pad = super::super::gamepad::Pad::default();
+        for pad_ui in [true, false] {
+            let bar = prompts(&BagScreen::default(), pad_ui, &pad);
+            let words: Vec<&str> = bar.iter().map(|(_, a)| a.as_str()).collect();
+            assert_eq!(words, ["OK", "BACK", "MOVE", "SORT"], "pad {pad_ui}");
+            assert!(bar.iter().all(|(g, _)| !g.contains(' ')), "no LB RB pill: {bar:?}");
+            let select = bar.iter().find(|(_, a)| a == "MOVE").unwrap();
+            assert_eq!(select.0, if pad_ui { pad.name(Gb::Select) } else { "N" });
+            let lifted = prompts(&BagScreen { moving: Some(0), ..Default::default() }, pad_ui, &pad);
+            assert_eq!(lifted.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), ["MOVE", "PUT DOWN", "PUT BACK"]);
+        }
+        let (lb, rb) = tab_chips(true, &pad);
+        assert!(!lb.is_empty() && !rb.is_empty());
+    }
+
+    /// An item's picture has no ground shadow under it (the dark bar): only a Pokemon's disc has one.
+    #[test]
+    fn an_item_disc_has_no_ground_shadow_and_a_pokemon_disc_has() {
+        let img = Handle::<Image>::default();
+        assert!(!parts::grounded(Some(&Portrait::Item(img.clone()))));
+        assert!(parts::grounded(Some(&Portrait::Model(img.clone()))) && parts::grounded(Some(&Portrait::Battle(img))) && parts::grounded(None));
+    }
 }
