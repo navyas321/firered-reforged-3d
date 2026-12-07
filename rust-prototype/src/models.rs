@@ -2583,6 +2583,19 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
+/// What the ridden mount's draw stands at: (its scene is ready, its load failed, meshes it holds, meshes the camera is allowed to see).
+/// None when no mount root exists. The smoke's "the bicycle is drawn" and `keep` (a mount that failed to load gets him off) read it.
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility)>, children: &Query<&Children>, meshes: &Query<&InheritedVisibility, With<Mesh3d>>) -> Option<(bool, bool, usize, usize)> {
+    let (entity, root, visibility) = roots.iter().find(|(_, r, _)| matches!(r.role, Role::Mount))?;
+    let (mut all, mut seen) = (0, 0);
+    for child in children.iter_descendants(entity) {
+        if let Ok(inherited) = meshes.get(child) {
+            all += 1;
+            seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+        }
+    }
+    Some((root.ready, root.failed, all, seen))
+}
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
 pub(super) fn follower_model(
@@ -3584,4 +3597,35 @@ mod attack_clip_tests {
         }
         assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
+
+#[cfg(test)]
+mod mount_draw_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The owner's find (0.17.3, Vermilion): RED rode with no bicycle drawn. A mount whose scene is ready and holds a mesh the camera may see is
+    /// drawn; one with no mesh, one that failed to load and one hidden are not, and `mount_draw` says which.
+    #[test]
+    fn a_ridden_mount_is_drawn_only_with_a_visible_mesh() {
+        let mut world = World::new();
+        let mut character = Character::new("thing_bicycle", Role::Mount);
+        character.ready = true;
+        let root = world.spawn((character, Visibility::Inherited)).id();
+        let read = |world: &mut World| {
+            world
+                .run_system_once(|roots: Query<(Entity, &Character, &Visibility)>, children: Query<&Children>, meshes: Query<&InheritedVisibility, With<Mesh3d>>| mount_draw(&roots, &children, &meshes))
+                .unwrap()
+        };
+        assert_eq!(read(&mut world), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, ChildOf(root))).id();
+        assert_eq!(read(&mut world), Some((true, false, 1, 1)), "a visible mesh under the mount is drawn");
+        world.entity_mut(root).insert(Visibility::Hidden);
+        assert_eq!(read(&mut world), Some((true, false, 1, 0)), "a hidden mount is not");
+        world.entity_mut(root).insert(Visibility::Inherited);
+        world.entity_mut(mesh).insert(InheritedVisibility::HIDDEN);
+        assert_eq!(read(&mut world), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
+        world.entity_mut(root).get_mut::<Character>().unwrap().failed = true;
+        assert_eq!(read(&mut world).map(|s| s.1), Some(true), "a failed load is told");
+    }
+}
 }
