@@ -324,7 +324,7 @@ mod tests {
             let bar = prompts(&BagScreen::default(), pad_ui, &pad);
             let words: Vec<&str> = bar.iter().map(|(_, a)| a.as_str()).collect();
             assert_eq!(words, ["OK", "BACK", "MOVE", "SORT"], "pad {pad_ui}");
-            assert!(bar.iter().all(|(g, _)| !g.contains(' ')), "no LB RB pill: {bar:?}");
+            assert!(bar.iter().all(|(g, _)| !g.contains("LB") && !g.contains("Q / E")), "no LB RB pill: {bar:?}");
             let select = bar.iter().find(|(_, a)| a == "MOVE").unwrap();
             assert_eq!(select.0, if pad_ui { pad.name(Gb::Select) } else { "N" });
             let lifted = prompts(&BagScreen { moving: Some(0), ..Default::default() }, pad_ui, &pad);

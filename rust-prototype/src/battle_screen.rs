@@ -4561,6 +4561,11 @@ mod tests {
             }
             let listed = super::battle_items(&s, pocket).iter().any(|(i, _)| *i == id);
             assert_eq!(listed, usage != 0 && id != safari, "item {id} (pocket {pocket}, battleUsage {usage})");
+            // Taken out again: a pocket holds so many kinds, and a full one would refuse the kinds that come after (the table's order is random).
+            {
+                let Sess { data, state, .. } = &mut s;
+                state.bag.remove(data, id, 1);
+            }
             checked += 1;
         }
         assert!(checked > 100, "the table was walked ({checked})");

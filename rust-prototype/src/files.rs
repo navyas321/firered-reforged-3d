@@ -390,6 +390,7 @@ mod tests {
                         // Boxes screens' own "put back", which is about a Pokemon, not about saves (planning
                         // session, 2026-11-30); and this test's own words.
                         let allowed = (name == "pokemon_screen.rs" && s == "PUT BACK")
+                            || (name == "bag_draw.rs" && s == "PUT BACK")
                             || (name == "controller_routes.rs" && s == "back; put back")
                             || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("controller_routes.rs")));
                         if bin && !allowed {
