@@ -105,6 +105,30 @@ class KindTable(unittest.TestCase):
         g.save(path)
         self.assertEqual(R.glb_box(path), ([1.0, 2.0, 3.0], [4.0, 6.0, 9.0]))
 
+    def test_the_ships_door_and_porthole_are_made_by_rule(self):
+        """S1: a cabin door is about a cell wide and two high with its feet on the floor, a porthole is a small round window (under
+        0.7 of a cell across) hung at eye height; both are glbs the importer reads back (glb_box) at the size it says; and the kind
+        table names them as made kinds of the wall class, with the ship's door cells off the stairs."""
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        folder = tempfile.mkdtemp()
+        for make, kind in ((R.door_piece, "cabin door"), (R.porthole_piece, "porthole")):
+            path = os.path.join(folder, kind.replace(" ", "_") + ".glb")
+            size, ys = make(path, 1.0, 1.0)
+            lo, hi = R.glb_box(path)
+            self.assertAlmostEqual(hi[0] - lo[0], size[0], places=2)
+            self.assertAlmostEqual(hi[1] - lo[1], size[1], places=2)
+            self.assertAlmostEqual(lo[1], ys[0], places=2)
+            info = load("room-kinds.json")["kinds"][kind]
+            self.assertEqual(info["class"], "wall")
+            self.assertEqual(info["made"], "door" if kind == "cabin door" else "porthole")
+            if kind == "cabin door":
+                self.assertTrue(0.8 < size[0] < 1.1 and 1.8 < size[1] < 2.2 and ys[0] == 0.0, size)
+            else:
+                self.assertTrue(size[0] < 0.7 and size[1] < 0.7 and 1.2 < ys[0], (size, ys))
+        rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/ss_anne" for i in r["ids"]}
+        self.assertEqual((rows["395"], rows["2ad"], rows["3bf"]), ("floor", "cabin door", "cabin door"))
+
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
         share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
