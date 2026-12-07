@@ -1107,6 +1107,7 @@ mod spawn_tests {
         }
         world.insert_resource(battle_screen::Screen::new(true));
         world.insert_resource(battle_director::Director::default());
+        world.init_resource::<battle_stage::StageState>();
         world.insert_resource(Assets::<bevy_hanabi::EffectAsset>::default());
         world.init_resource::<dense::DenseSettings>();
         world.init_resource::<dense::DenseKit>();
