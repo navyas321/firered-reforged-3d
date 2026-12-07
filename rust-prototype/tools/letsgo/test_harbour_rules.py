@@ -45,5 +45,28 @@ class UV(unittest.TestCase):
         self.assertEqual(r, (2.0, 0.0, 0.0, 3.0))
 
 
+class OneWater(unittest.TestCase):
+    """No cell gets two water surfaces: where the area has its own water, no flat pond sheet is written over it (owner 12-07, Vermilion)."""
+
+    def test_an_area_with_a_sea_writes_no_pond_and_lowers_its_cells_to_a_bed(self):
+        ponds = [dict(level=1.0, set={(3, 4)}), dict(level=0.2, set={(8, 8)})]
+        written, beds = hr.one_water(True, ponds, [0.5])
+        self.assertEqual(written, [])
+        self.assertEqual([b['set'] for b in beds], [{(3, 4)}, {(8, 8)}])
+        self.assertTrue(all(b['level'] <= 0.5 - 0.12 + 1e-9 for b in beds), beds)
+
+    def test_an_area_without_a_sea_keeps_its_ponds(self):
+        ponds = [dict(level=1.0, set={(3, 4)})]
+        written, beds = hr.one_water(False, ponds, [])
+        self.assertEqual(written, ponds)
+        self.assertEqual(beds, ponds)
+
+    def test_census_over_cases_no_cell_is_in_a_pond_and_under_a_sea(self):
+        for has_sea in (True, False):
+            for levels in ([], [0.3], [0.3, 0.9]):
+                written, _ = hr.one_water(has_sea, [dict(level=1.0, set={(1, 1)})], levels)
+                self.assertTrue(not (has_sea and written), (has_sea, levels))
+
+
 if __name__ == '__main__':
     unittest.main()

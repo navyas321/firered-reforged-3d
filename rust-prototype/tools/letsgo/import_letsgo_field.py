@@ -1644,12 +1644,10 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
     # was the "two types of water"): the cells' ground goes down to a bed under the sea's level, the same half unit under it a pond's bed is.
     has_sea = (not firered) and any(water_files(models.field, md['area']) for md in md_list)
-    beds = ponds
-    if has_sea and ponds:
-        under = (min(sea_levels) - 0.12) if sea_levels else None
-        beds = [dict(p_, level=min(p_['level'], under) if under is not None else p_['level']) for p_ in ponds]
-        ponds = []
-        log(f'{mid}: the area has a water file: {len(beds)} pond(s) not written, their cells are a bed under the one sea (R1b)')
+    pond_count = len(ponds)
+    ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
+    if has_sea and pond_count:
+        log(f'{mid}: the area has a water file: {pond_count} pond(s) not written, their cells are a bed under the one sea (R1b)')
     for pond in beds:
         for j in range(h * res):
             for i in range(w * res):

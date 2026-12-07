@@ -220,3 +220,14 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004):
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
+
+
+def one_water(has_sea, ponds, sea_levels):
+    """R1b / the owner's "two types of water" (12-07): a cell never gets two water surfaces. Where Let's Go's area draws its own water (a water
+    file, `has_sea`) the game's flat pond sheet is not written: the pond cells' ground goes down to a bed under the sea instead, and the sea
+    (Let's Go's cut-out water, with its rocks) is the one surface. Returns (ponds to write, beds to lower the ground to)."""
+    if not has_sea or not ponds:
+        return ponds, ponds
+    under = (min(sea_levels) - 0.12) if sea_levels else None
+    beds = [dict(p, level=min(p['level'], under) if under is not None else p['level']) for p in ponds]
+    return [], beds
