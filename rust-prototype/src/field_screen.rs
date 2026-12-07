@@ -216,6 +216,9 @@ pub(super) struct Field {
     /// The frames of the ride that have gone (the shake's count), and the floor the current-floor window names while it is up.
     pub(super) elevator_elapsed: u32,
     pub(super) lift_floor: Option<&'static str>,
+    /// setholewarp and setdivewarp (overworld.c gFixedHoleWarp, gFixedDiveWarp): the maps a fall through a hole and a dive lead to.
+    pub(super) fixed_hole: Option<[u8; 2]>,
+    pub(super) fixed_dive: Option<[u8; 2]>,
     /// The Pokemon League room's lighting (DoPokemonLeagueLightingEffect, league.rs): the palette it shows, ticked a game frame at a time.
     /// None outside the League rooms. The renderer reads `step` for the room's tint.
     pub(super) league_light: Option<firered_native_prototype::league::Lighting>,
@@ -415,6 +418,8 @@ impl Field {
             ferry_east: false,
             elevator_elapsed: 0,
             lift_floor: None,
+            fixed_hole: None,
+            fixed_dive: None,
             league_light: None,
             coins_box: false,
             powder_box: false,
@@ -4510,6 +4515,20 @@ pub(super) fn update(
                     Host::EscapeWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
                         simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                    }
+                    Host::FixedWarp { hole, map } => {
+                        if hole {
+                            field.fixed_hole = Some(map);
+                        } else {
+                            field.fixed_dive = Some(map);
+                        }
+                    }
+                    // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
+                    Host::HoleWarp { map } => {
+                        let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
+                        let at = simulation.game.position;
+                        warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
+                        return Ok(());
                     }
                     Host::Special { name, destination } => match name.as_str() {
                         // GetPlayerFacingDirection (field_specials.c): DIR_SOUTH 1, DIR_NORTH 2, DIR_WEST 3, DIR_EAST 4, as VAR_FACING has them.

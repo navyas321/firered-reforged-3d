@@ -82,7 +82,6 @@ NOT_YET_GROUPS = {
     'move tutors': {
     },
     'Cable Club': {
-        'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
         'CloseLink': "the Centers' Cable Club rooms (link play)",
         'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
         'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
@@ -100,8 +99,6 @@ NOT_YET_GROUPS = {
         'Script_ResetUnionRoomTrade': 'Common_EventScript_UnionRoomAttendant (link play)',
         'TryBecomeLinkLeader': 'Common_EventScript_DirectCornerAttendant (link play)',
         'TryJoinLinkGroup': 'Common_EventScript_DirectCornerAttendant (link play)',
-        'warpspinenter': 'Common_EventScript_UnionRoomAttendant (link play): the spin into the Union Room',
-        'trywondercardscript': "CableClub_EventScript_MysteryGiftMan (the Centers' Mystery Gift)",
         'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
         'ChooseMonForWirelessMinigame': "TwoIsland_JoyfulGameCorner's wireless minigames (link play)",
@@ -111,8 +108,6 @@ NOT_YET_GROUPS = {
         'ShowPokemonJumpRecords': "TwoIsland_JoyfulGameCorner's records of Pokemon Jump (link play)",
     },
     'Braille (the dot-letter signs)': {
-        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the dotted font and its window are not built",
-        'getbraillestringwidth': "the Ruby Path's B5F and the Sapphire Room's braille signs (the window's width)",
         'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },
     "Bill's teleporter": {
@@ -143,6 +138,10 @@ STUB_GROUPS = {
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
         'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
+    'Braille (the dot-letter signs)': {
+        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the arm reads the text and draws nothing (the dotted font and its window are not built: braille-signs)",
+        'getbraillestringwidth': "the braille signs' window width: the arm answers 0 (braille-signs)",
+    },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
@@ -152,6 +151,7 @@ NOOP_ON_PURPOSE = {
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
+    'trywondercardscript': "no Mystery Gift: FireRed runs the wonder card's saved script when the save holds a valid one; this game's saves hold none, so the script goes on as FireRed's does with none",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',
