@@ -202,7 +202,7 @@ fn key(k: KeyCode) -> Option<Press> {
 const PICKER_EXTRA: f32 = 110.;
 
 /// The one line the launcher says after a run that did not end by itself.
-pub(super) const CLOSED_LINE: &str = "The game closed unexpectedly last time. REPORT A PROBLEM sends what it kept.";
+pub(super) const CLOSED_LINE: &str = "The game closed unexpectedly last time. REPORT A PROBLEM copies what it kept.";
 
 /// The entries on show: those that apply, and REPORT A PROBLEM before OPTION after a run that did not end by itself.
 fn shown(l: &Launcher) -> Vec<Entry> {

@@ -415,7 +415,7 @@ pub fn is_save_file(name: &str) -> bool {
 
 /// Files setup itself adds besides the game files.
 pub fn is_setup_file(name: &str) -> bool {
-    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == UPDATING || name == ".setup-work" || name == crate::choices::FILE
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == UPDATING || name == ".fr3d-running" || name == ".fr3d-last-log" || name == ".setup-work" || name == crate::choices::FILE
 }
 
 /// True when `dir` can take an install: missing, empty, an existing install, or only the save and

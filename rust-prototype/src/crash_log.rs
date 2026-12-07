@@ -145,39 +145,116 @@ pub fn tail_lines(path: &Path, n: usize) -> Vec<String> {
     lines[lines.len().saturating_sub(n)..].iter().map(|l| (*l).to_string()).collect()
 }
 
-/// Writes one entry into `dir`'s `crash-log.txt` (the last `KEEP` entries stay). Errors are dropped.
+/// Writes one entry into `dir`'s `crash-log.txt` (the last `KEEP` entries stay), with this run's last log lines. Errors are dropped.
 pub fn record_in(dir: &Path, kind: &str, thread: &str, message: &str, location: &str) {
+    let log_tail = context().log_tail;
+    let log = log_tail.map(|f| f(LOG_LINES)).unwrap_or_default();
+    record_in_with_log(dir, kind, thread, message, location, &log);
+    if kind == "panic" {
+        // The panic is how this run ends: its log lines are kept for the next start, which writes the "closed unexpectedly" entry of the run it finds
+        // (the new start's own lines are not the crashed run's).
+        let _ = std::fs::write(dir.join(SAVED_LOG), log.join("\n"));
+    }
+}
+
+/// `record_in` with the log lines given (those of the run that ended, not of this one).
+pub fn record_in_with_log(dir: &Path, kind: &str, thread: &str, message: &str, location: &str, log: &[String]) {
     let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-    let (map, commit, recipes, log_tail) = {
+    let (map, commit, recipes) = {
         let c = context();
-        (c.map.clone(), c.commit.clone(), c.recipes.clone(), c.log_tail)
+        (c.map.clone(), c.commit.clone(), c.recipes.clone())
     };
     let trail = tail_lines(&dir.join("input-trail.txt"), TRAIL_LINES);
-    // The log's own lock is not held by this thread when a panic is written from another (a poisoned lock still reads), and a failure here is dropped.
-    let log = log_tail.map(|f| std::panic::catch_unwind(|| f(LOG_LINES)).unwrap_or_default()).unwrap_or_default();
     let commit = if commit.is_empty() { "unknown" } else { &commit };
     let recipes = if recipes.is_empty() { "unknown" } else { &recipes };
-    let text = entry(&utc_now(), env!("CARGO_PKG_VERSION"), (commit, recipes), kind, thread, message, location, &backtrace, &map, &trail, &log);
+    let text = entry(&utc_now(), env!("CARGO_PKG_VERSION"), (commit, recipes), kind, thread, message, location, &backtrace, &map, &trail, log);
     let path = dir.join(FILE);
     let old = std::fs::read_to_string(&path).unwrap_or_default();
     let _ = std::fs::write(&path, keep_last(&old, &text, KEEP));
+}
+
+/// The log lines a run that panicked kept for the next start (its own last lines at the panic).
+pub const SAVED_LOG: &str = ".fr3d-last-log";
+
+/// At the start: the log lines the last run's panic kept (none when it did not panic: a kill or an overflow runs no hook); the file goes.
+pub fn take_saved_log(dir: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join(SAVED_LOG)).unwrap_or_default();
+    let _ = std::fs::remove_file(dir.join(SAVED_LOG));
+    text.lines().map(str::to_string).collect()
+}
+
+/// An entry for the run that ended before this start, with the lines that run kept.
+pub fn record_with_log(kind: &str, message: &str, log: &[String]) {
+    if let Some(dir) = folder() {
+        let thread = std::thread::current();
+        record_in_with_log(&dir, kind, thread.name().unwrap_or("unnamed"), message, "", log);
+    }
 }
 
 /// The marker a running game keeps in its folder: written at the start, removed when the game ends by itself. A stack overflow, an abort,
 /// a kill or a power loss cannot run any hook; the marker still there at the next start is how the game notices (BL piece panic-to-crash-log).
 pub const RUNNING: &str = ".fr3d-running";
 
-/// At the start: the marker the last run left (its time and version), if it did not end cleanly; then this run's own marker is written.
+/// Whether process `pid` is running now.
+#[cfg(windows)]
+pub fn process_alive(pid: u32) -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn GetExitCodeProcess(process: *mut core::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: plain kernel32 calls on a handle this function opens and closes.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        ok && code == STILL_ACTIVE
+    }
+}
+#[cfg(not(windows))]
+pub fn process_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// The pid a marker's text names (`pid <n> <time> version <v>`).
+fn marker_pid(text: &str) -> Option<u32> {
+    text.strip_prefix("pid ")?.split_whitespace().next()?.parse().ok()
+}
+
+/// At the start: the marker the last run left (its time and version) when that run is gone and did not end cleanly; then this run's own marker is
+/// written (pid and time). A marker whose process is still running belongs to a first copy of the game: this start is not a crash, writes no marker of
+/// its own (the first copy's stays) and finds nothing.
 pub fn mark_running(dir: &Path, now: &str) -> Option<String> {
+    mark_running_as(dir, now, std::process::id(), &process_alive)
+}
+
+/// `mark_running` for a process `pid` and a way to ask whether another is alive (a test's).
+pub fn mark_running_as(dir: &Path, now: &str, pid: u32, alive: &dyn Fn(u32) -> bool) -> Option<String> {
     let path = dir.join(RUNNING);
     let before = std::fs::read_to_string(&path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    let _ = std::fs::write(&path, format!("{now} version {}", env!("CARGO_PKG_VERSION")));
+    if let Some(text) = &before {
+        if marker_pid(text).is_some_and(|other| other != pid && alive(other)) {
+            return None;
+        }
+    }
+    let _ = std::fs::write(&path, format!("pid {pid} {now} version {}", env!("CARGO_PKG_VERSION")));
     before
 }
 
-/// The game ends by itself: the marker goes.
+/// The game ends by itself: its own marker goes (another copy's stays).
 pub fn clear_running(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(RUNNING));
+    let path = dir.join(RUNNING);
+    let mine = std::fs::read_to_string(&path).ok().and_then(|t| marker_pid(&t)).is_none_or(|p| p == std::process::id());
+    if mine {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// The last `n` entries of the crash log in `dir`, as one text (what REPORT A PROBLEM puts on the clipboard); empty without a log.
@@ -249,21 +326,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The running marker: a first start finds none; a start after one that never cleared it finds the last run's; a clean end clears it.
+    /// The running marker: a first start finds none; a start after a run that is gone and never cleared it finds the last run's; a clean end clears it;
+    /// a marker whose process is still running (a second copy started beside the first) is no crash, and leaves the first copy's marker.
     #[test]
-    fn a_marker_that_was_not_cleared_is_noticed_at_the_next_start() {
+    fn a_marker_is_a_crash_only_when_its_process_is_gone() {
         let dir = std::env::temp_dir().join(format!("fr3d-running-marker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(mark_running(&dir, "2026-12-07 10:00:00"), None, "a first start finds no marker");
+        let gone = |_: u32| false;
+        let there = |p: u32| p == 111;
+        assert_eq!(mark_running_as(&dir, "2026-12-07 10:00:00", 111, &gone), None, "a first start finds no marker");
+        // A second copy while process 111 runs: no crash, and the first copy's marker is not overwritten.
+        assert_eq!(mark_running_as(&dir, "2026-12-07 10:05:00", 222, &there), None, "the first copy is running: not a crash");
+        assert!(std::fs::read_to_string(dir.join(RUNNING)).unwrap().starts_with("pid 111 "), "the first copy's marker stays");
+        // The first copy was killed; a third start finds its marker.
+        let found = mark_running_as(&dir, "2026-12-07 12:00:00", 333, &gone).expect("the marker of the run that is gone");
+        assert!(found.starts_with("pid 111 2026-12-07 10:00:00") && found.contains("version"), "{found}");
+        assert!(std::fs::read_to_string(dir.join(RUNNING)).unwrap().starts_with("pid 333 "), "this run's own marker is written");
+        // A clean end by a copy that does not own the marker leaves it; the owner's removes it (here the real pid owns it).
+        std::fs::write(dir.join(RUNNING), "pid 4294967 2026-12-07 12:00:00 version x").unwrap();
         clear_running(&dir);
-        assert!(!dir.join(RUNNING).exists(), "a clean end removes it");
-        assert_eq!(mark_running(&dir, "2026-12-07 11:00:00"), None, "after a clean end the next start is clean");
-        // This run never ended by itself (a stack overflow, an abort, a kill): the next start finds its marker.
-        let found = mark_running(&dir, "2026-12-07 12:00:00").expect("the marker of the run that did not end");
-        assert!(found.starts_with("2026-12-07 11:00:00") && found.contains("version"));
+        assert!(dir.join(RUNNING).exists(), "another process's marker stays");
+        std::fs::write(dir.join(RUNNING), format!("pid {} 2026-12-07 12:00:00 version x", std::process::id())).unwrap();
         clear_running(&dir);
-        assert_eq!(mark_running(&dir, "2026-12-07 13:00:00"), None);
+        assert!(!dir.join(RUNNING).exists(), "a clean end removes its own");
+        assert_eq!(mark_running_as(&dir, "2026-12-07 13:00:00", 444, &gone), None);
+        assert!(process_alive(std::process::id()), "this process is alive");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A panic keeps its log lines for the next start, which writes the entry of the run that ended with them (not the new start's own).
+    #[test]
+    fn the_run_that_ended_keeps_its_own_log_lines() {
+        let dir = std::env::temp_dir().join(format!("fr3d-saved-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(take_saved_log(&dir).is_empty(), "no panic: nothing kept");
+        std::fs::write(dir.join(SAVED_LOG), "crashed line 1\ncrashed line 2").unwrap();
+        let kept = take_saved_log(&dir);
+        assert_eq!(kept, ["crashed line 1", "crashed line 2"]);
+        assert!(!dir.join(SAVED_LOG).exists() && take_saved_log(&dir).is_empty(), "read once");
+        record_in_with_log(&dir, "closed unexpectedly", "main", "the last start did not end", "", &kept);
+        let text = latest_entries(&dir, 1);
+        assert!(text.contains("crashed line 2"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

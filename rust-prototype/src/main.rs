@@ -906,7 +906,9 @@ fn main() {
     // now, and the launcher says so with REPORT A PROBLEM. A test run keeps no marker (smokes start many games from one folder).
     let closed_unexpectedly = if qa { None } else { firered_native_prototype::crash_log::mark_running(&base, &firered_native_prototype::crash_log::utc_now()) };
     if let Some(last) = &closed_unexpectedly {
-        firered_native_prototype::crash_log::record("closed unexpectedly", &format!("the last start ({last}) did not end by itself: a stack overflow, an abort, a kill or a power loss"));
+        // The lines are the crashed run's own, kept by its panic hook (none after a kill or an overflow, which run no hook).
+        let kept = firered_native_prototype::crash_log::take_saved_log(&base);
+        firered_native_prototype::crash_log::record_with_log("closed unexpectedly", &format!("the last start ({last}) did not end by itself: a stack overflow, an abort, a kill or a power loss"), &kept);
     }
     // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
     let mut title_screen = launcher::Launcher::default();
