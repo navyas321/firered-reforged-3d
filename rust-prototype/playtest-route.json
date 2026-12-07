@@ -985,5 +985,150 @@
       "made": true
     }
   ],
-  "checks": []
+  "checks": [
+    {
+      "id": "C01",
+      "title": "Following Pokemon: the team screen chip, a walk across a map border, a door, a ledge, a battle",
+      "item": "Following Pokemon (notes; fable-read-451-452)",
+      "written": false,
+      "start": "K02",
+      "owed": "no smoke plays a follower yet: a follower smoke from K02's end state, pictured"
+    },
+    {
+      "id": "C02",
+      "title": "Flight, low and high; landing; the shore",
+      "item": "Flight (notes; #461; fable-read-464)",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "flight"
+      },
+      "covers": "the ride button, low flight stopped by the pond, rising, high flight, X refused over water without SURF, landing on the shore, a closed sky",
+      "owed": "landing on Cerulean's cell (34, 5); skimming water with and without SURF"
+    },
+    {
+      "id": "C03",
+      "title": "Day and night: the clock stepped through its four parts on Route 1 and in a house",
+      "item": "Day and night (notes)",
+      "written": false,
+      "start": "K02",
+      "owed": "no smoke steps the clock; a clock smoke from K02's end state, pictured"
+    },
+    {
+      "id": "C04",
+      "title": "Breeding and eggs: two left at the day care, the egg taken, walked until it hatches",
+      "item": "Breeding, the egg's wobble, friendship (#461)",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "daycare"
+      },
+      "covers": "two Pokemon left at Route 5's Day Care and the Move Deleter's room",
+      "owed": "the egg taken and hatched, friendship from breeding (from P03's end state)"
+    },
+    {
+      "id": "C05",
+      "title": "Shiny, wild size and aura: seen roaming, in battle, in the summary",
+      "item": "Shiny, wild size and aura (PRs #444, #445)",
+      "written": true,
+      "mode": "roam-smoke",
+      "arguments": [
+        "--roam-smoke"
+      ],
+      "env": {},
+      "covers": "the roaming smoke's own checks",
+      "owed": "a fixed seed that gives a shiny and a large wild Pokemon, in battle and in the summary"
+    },
+    {
+      "id": "C06",
+      "title": "The JUDGE, the EV chart, POKeRUS; the world's random stream",
+      "item": "JUDGE, EV chart, POKeRUS (PR #446; #461; fable-read-464)",
+      "written": true,
+      "mode": "team-smoke",
+      "arguments": [
+        "--team-smoke"
+      ],
+      "env": {},
+      "covers": "the team smoke's own checks",
+      "owed": "JUDGE and the chart opened; then the packaged --check"
+    },
+    {
+      "id": "C07",
+      "title": "Mega Evolution part 2: the Mega scene, the item names",
+      "item": "Mega Evolution (PC-OWES 6; #461)",
+      "written": false,
+      "owed": "no battle-flow case with a KEY STONE yet: add the case, the scene pictured"
+    },
+    {
+      "id": "C08",
+      "title": "The roaming legendary after CELIO's machine: met, fled from, met again",
+      "item": "The roaming legendary (design step 11)",
+      "written": false,
+      "start": "P08",
+      "owed": "needs a seeded roamer smoke from P08's end state"
+    },
+    {
+      "id": "C09",
+      "title": "Move animations and battle looks, whole",
+      "item": "Move animations, battle scenes (PC-OWES 3, 4, 6; fable-read-456)",
+      "written": true,
+      "mode": "battle-looks-smoke",
+      "arguments": [
+        "--battle-looks-smoke"
+      ],
+      "env": {},
+      "covers": "the battle looks smoke whole",
+      "owed": "the O1 to O3 sheets of PC-OWES.md step 4"
+    },
+    {
+      "id": "C10",
+      "title": "The whole test set: each failing test is one record",
+      "item": "The rest of #461's failing checks, the README's how-far facts",
+      "written": true,
+      "kind_of_run": "cargo-test",
+      "covers": "cargo test --release --locked, whole; each failing test one record (signature: the test's name)"
+    },
+    {
+      "id": "C11",
+      "title": "One real Setup run on this PC's own game files, then the O4 strip",
+      "item": "Let's Go effects recipe, Brilliant Diamond models, new songs, sound and battle-art imports",
+      "written": false,
+      "owed": "a Setup-run tool into a run's own folder"
+    },
+    {
+      "id": "C12",
+      "title": "One tour run that pictures each named place from C11's import",
+      "item": "Pokemon Tower, Route 17, the S.S. ANNE outside, Route 24, stretch 8's tour",
+      "written": false,
+      "start": "C11",
+      "owed": "a tour smoke"
+    },
+    {
+      "id": "C13",
+      "title": "The stutter from Pallet Town onto Route 1; the ring maps loaded before the crossing",
+      "item": "Stutter on the first crossing (PRs #454, #457)",
+      "written": true,
+      "mode": "stutter-smoke",
+      "arguments": [
+        "--stutter-smoke"
+      ],
+      "env": {},
+      "covers": "the stutter smoke: a frame over the budget"
+    },
+    {
+      "id": "C14",
+      "title": "Wild Pokemon whose feet slide: the walk-clip measure over every wild kind",
+      "item": "The 17 clips over 6 cm (PR #455)",
+      "written": false,
+      "owed": "the walk-clip measure of PR #455 as a tool"
+    }
+  ]
 }
