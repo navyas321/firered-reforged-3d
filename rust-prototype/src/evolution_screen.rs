@@ -1163,6 +1163,25 @@ mod tests {
         assert!(may_close(false, false));
     }
 
+    /// With no sound device and no sound files (a PC without sound, a file missing) neither the cry nor the fanfare may hold the scene for
+    /// good: both are timed by the game's clock from the table's lengths, so they clear on their own and the scene can close.
+    #[test]
+    fn without_any_sound_the_scene_still_closes() {
+        let mut sound = SoundPlayer::new(std::path::PathBuf::from("no-such-sound-folder"), true);
+        let mut cues = Cues { fanfare_waits: true, ..Cues::default() };
+        sound.sounds.cry(25, CryMode::Normal, 0);
+        fanfare_after_cry(&mut cues, &mut sound);
+        assert!(!cues.fanfare_waits, "a cry that cannot sound is not waited for: the fanfare follows at once");
+        sound.sounds.fanfare(259);
+        let mut frames = 0;
+        while !may_close(cues.fanfare_waits, sound.sounds.fanfare_waiting()) {
+            sound.sounds.advance(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 60 * 60, "the fanfare never ends without a sound device");
+        }
+        assert!(frames > 0 && !sound.sounds.fanfare_waiting());
+    }
+
     #[test]
     fn firered_s_three_lines() {
         let mut run = Run { slot: 0, name: "CATERPIE".into(), into: 0, phase: Phase::Hold(0.), trade: None };
