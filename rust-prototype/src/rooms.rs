@@ -2111,7 +2111,7 @@ mod tests {
             for b in &p.walls {
                 if b.height == WALL_LOW {
                     let c = Cell(b.rect.lo[0] as i32, b.rect.lo[1] as i32);
-                    let above = |dz: i32| p.walls.iter().any(|o| o.height != LEDGE && o.rect.covers(Cell(c.0, c.1 + dz)) > 0.99);
+                    let above = |dz: i32| p.walls.iter().any(|o| o.rect.covers(Cell(c.0, c.1 + dz)) > 0.99);
                     assert!(!(above(-1) || above(1)), "{} {:?}: a thick wall cut low", m.source, c);
                 }
             }
