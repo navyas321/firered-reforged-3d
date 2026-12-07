@@ -152,5 +152,13 @@ mod tests {
         let mut before = state_with(Rules::modern(), true);
         before.events.flag_set(MOVED_FLAG);
         assert!(!waits(&before), "the truck alone is not enough");
+        // The hint at the pier (the plaque, plain text: the runner has no braille window) is there on the same terms and reads through to its end.
+        let plaque = crate::own_scenes::file().people.iter().find(|p| p.id == "MEW_PLAQUE").unwrap();
+        let there = |state: &State| crate::own_scenes::conditions(plaque).unwrap().iter().all(|c| c.holds(state));
+        assert!(there(&state) && !there(&state_with(Rules::modern(), false)) && !there(&state_with(Rules::firered(), true)));
+        run(&core, &scripts, &mut state, "OwnScene_Pier_Plaque");
+        // Once MEW is beaten or caught (its own flag) it does not wait again.
+        state.events.flag_set(crate::own_scenes::term("FLAG_GAME_LEGEND_MEW").unwrap().0 as u16);
+        assert!(!waits(&state), "MEW is there once");
     }
 }

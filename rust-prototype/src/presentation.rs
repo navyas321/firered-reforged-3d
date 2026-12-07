@@ -95,7 +95,13 @@ pub(super) struct Art {
     beam_half: Handle<StandardMaterial>,
     /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
     thing_map: Handle<StandardMaterial>,
+    /// D-562: the light in a room's way out, unlit, its colour set each frame to the hour outside (`daynight_scene::exit_light`).
+    mat_exit: Handle<StandardMaterial>,
 }
+
+/// D-562: one piece of the light that fills a way out of a room (a floor slab and an upright pane); the hour sets its colour.
+#[derive(Component)]
+pub(super) struct ExitLight;
 const GRASS: usize = 0;
 const PATH: usize = 1;
 const BARK: usize = 2;
@@ -515,6 +521,7 @@ pub(super) fn setup(
             reflectance: 0.,
             ..default()
         }),
+        mat_exit: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, ..default() }),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
@@ -2707,6 +2714,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         })
         .collect();
     spawn_mats(c, a, meshes, &doors);
+    // D-562: the way out is not black: its opening cells are filled with the daylight outside, a slab on the floor and an upright pane
+    // across the outer edge (the way the mat faces), unlit and tinted by the hour (`daynight_scene::exit_light`).
+    for &o in &plan.openings {
+        let Some(out) = doors.iter().find_map(|d| d.cells.iter().find(|c| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1).map(|c| (o.0 - c.0, o.1 - c.1))) else { continue };
+        let (x, z) = (o.0 as f32, o.1 as f32);
+        let (edge_x, edge_z) = (x + out.0 as f32 * 0.5, z + out.1 as f32 * 0.5); // `out` is the step from the mat to the opening
+        let pane = if out.0 != 0 { Vec3::new(0.04, 1.3, 1.) } else { Vec3::new(1., 1.3, 0.04) };
+        for (at, size) in [(Vec3::new(x, 0.02, z), Vec3::new(1., 0.04, 1.)), (Vec3::new(edge_x, 0.65, edge_z), pane)] {
+            c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster));
+        }
+    }
     for p in &plan.pieces {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {

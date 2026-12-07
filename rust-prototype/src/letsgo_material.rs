@@ -721,8 +721,8 @@ pub(super) fn fade(
         let layout = super::battle_stage::Layout::of(&battle);
         let (red, foe) = (layout.person(0), layout.person(1));
         {
-            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
-            let lens = layout.eye();
+            // (The camera's own eye: the idle arc moves it round the battle, BC-8, and what stands between it and the foe thins out.)
+            let lens = if eye.is_finite() { eye } else { layout.eye() };
             (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
         }
     } else {
