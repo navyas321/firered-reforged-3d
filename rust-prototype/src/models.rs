@@ -2651,7 +2651,7 @@ pub(super) fn follower_ball(
             c.entity(e).despawn();
         }
     }
-    if let (Some(key), None) = (key, balls.iter().find(|(_, b, _, _)| b.key == key)) {
+    if let (Some(key), None) = (key, balls.iter().find(|(_, b, _, _)| Some(b.key) == key)) {
         c.spawn((
             FieldBall { key, gltf: catalog.gltf(key), nodes: None, current: None, bind: Vec::new() },
             SceneRoot(catalog.scene(key)),
