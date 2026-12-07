@@ -443,7 +443,8 @@ DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell u
 
 def building_clusters(parts):
     """SF-14: the building parts side by side (their boxes within a quarter tile of each other) as one building: [[part]]."""
-    parts = [p for p in parts if p['kind'] in ('building', 'door')]
+    # (a part the model draws as a prop but is as big as a house is one of its walls: the gate, lab and dojo parts of Saffron)
+    parts = [p for p in parts if p['kind'] in ('building', 'door') or (p['kind'] == 'prop' and max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= 1.5)]
     parent = list(range(len(parts)))
 
     def find(i):
