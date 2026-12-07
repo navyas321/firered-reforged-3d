@@ -45,7 +45,10 @@ fn the_day_care_raises_one_pokemon_for_the_steps_walked_and_the_fee() {
     let (table, start) = (session(&app).data.experience[growth].clone(), session(&app).state.party[0].experience);
     app.world_mut().resource_mut::<Session>().state.party[0].hp = 1;
     // The man asks, YES; the chooser opens, the first POKéMON; he looks after it.
-    let said = talk(&mut app, DAY_CARE_MAN, &[], Pick::Slot(0)).said;
+    let handed = talk(&mut app, DAY_CARE_MAN, &[], Pick::Slot(0));
+    // FireRed's field comes back from the party menu with FadeInFromBlack: no line of the man's is said under the black the script faded to.
+    assert!(handed.dark.is_empty(), "lines said with the screen still black: {:?}", handed.dark);
+    let said = handed.said;
     assert!(said.iter().any(|l| l.contains("I run the DAY-CARE service.")), "{said:?}");
     assert!(said.iter().any(|l| l.contains("Fine, I'll look after your\nCHARMANDER for a while.")), "{said:?}");
     assert!(said.iter().any(|l| l.contains("Come see me in a while.")), "{said:?}");
