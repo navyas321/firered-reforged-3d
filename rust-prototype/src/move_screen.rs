@@ -132,7 +132,7 @@ pub(super) fn update(
     mut director: ResMut<battle_director::Director>,
     catalog: Res<models::Catalog>,
     roots: Query<&models::Character>,
-    camera: Query<(&Transform, &Projection), With<SceneCamera>>,
+    camera: Query<(&Transform, &Projection), (With<SceneCamera>, Without<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     stage: Res<battle_stage::StageState>,
     mut tint: Query<(Entity, &mut Transform, &MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<TintQuad>, Without<battle_stage::StagePart>, Without<Backdrop>)>,
     mut ground: Query<&mut Transform, (With<battle_stage::StagePart>, Without<Backdrop>, Without<TintQuad>)>,
