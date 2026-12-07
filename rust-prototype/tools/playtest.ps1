@@ -424,7 +424,8 @@ function Add-Fault($F, $Ctx) {
     return [pscustomobject]@{ id = $recId; is_new = $true; folder = 'open'; came_back = $false; signature = $sig }
 }
 Function Invoke-AddRead {
-    if (-not $File) { throw '-AddRead needs -File <json>' }
+    if (-not $File) { $File = Join-Path $Wt 'rust-prototype\playtest-read-faults.json' }  # the committed read list
+    if (-not (Test-Path -LiteralPath $File)) { throw "-AddRead: $File does not exist" }
     $list = Read-Json $File
     if ($null -eq $list) { throw "-AddRead: $File could not be read" }
     foreach ($e in @($list)) {
