@@ -38,6 +38,7 @@ import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import scene_fit  # noqa: E402
 import gfpak  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
@@ -1651,11 +1652,24 @@ def scene_room(romfs, room, fr, dest, work, log=print):
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
-    at = room.get("scene_at") or [round(w / 2 - (lo[0] + hi[0]) / 2, 3), round(-lo[1], 3), round(h / 2 - (lo[2] + hi[2]) / 2, 3)]
-    log(f"rooms: {room['map']}: whole scene {name}: extent {[round(b - a, 2) for a, b in zip(lo, hi)]} cells, at {at}")
+    # Where the scene stands: the scene's walking ground is turned and slid over FireRed's walkable cells until it covers the most of them
+    # (scene_fit.py; the glb's own units are 100 to a cell and its root node scales them), unless the row says (`scene_at`, `scene_turn`).
+    walk = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "."}
+    ground, floor_y = scene_fit.ground_cells(dst)
+    turn = room.get("scene_turn")
+    if ground and walk:
+        t, (ax, az), covered, total = scene_fit.fit(ground, walk)
+        log(f"rooms: {room['map']}: the scene's ground covers {covered} of {total} walkable cells at turn {t}, slid ({ax}, {az})")
+        if covered < total:
+            log(f"rooms: {room['map']}: WARNING {total - covered} walkable cells have no ground of the scene under them")
+    else:
+        t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
+    turn = t if turn is None else turn
+    at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
+    log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
     return {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
-                  "turn": room.get("scene_turn", 0), "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
+                  "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
     }
 
