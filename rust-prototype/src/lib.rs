@@ -179,6 +179,9 @@ pub const POKE_DOLLAR: char = '\u{E000}';
 /// The male and female signs, drawn by the signs fonts (Poppins has neither), so NIDORAN keeps its sign.
 pub const MALE_SIGN: char = '\u{E001}';
 pub const FEMALE_SIGN: char = '\u{E002}';
+/// The View button's sign (SELECT of the game on a controller), drawn by the signs fonts: two overlapping frames, as the button is
+/// marked. A text that names SELECT carries it (money_sign.rs lays it out), as a text names A by the A glyph.
+pub const VIEW_SIGN: char = '\u{E003}';
 
 /// FireRed's own money character, as the importers write it in the data's texts.
 const FIRERED_MONEY: char = '\u{a5}';

@@ -160,7 +160,7 @@ pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Sessio
 }
 
 /// FireRed's line for SELECT with nothing on it (data/event_scripts.s Text_BagItemCanBeRegistered, said by EventScript_BagItemCanBeRegistered).
-pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registered to SELECT for easy use.";
+pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registered to \u{E003} for easy use.";
 
 /// What the SELECT key does in the field (item_menu.c UseRegisteredKeyItemOnField): the key item on SELECT is used as the BAG's USE
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The

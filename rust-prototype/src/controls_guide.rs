@@ -118,7 +118,7 @@ pub const PAGES: [Page; 7] = [
         intro: None,
         controls: &[
             c(Role::Team, Words::Own("Opens the POKéMON screen with your team.")),
-            c(Role::Ride, Words::Own("Ride your POKéMON, or get off. The BICYCLE is used from the BAG or SELECT.")),
+            c(Role::Ride, Words::Own("Ride your POKéMON, or get off. The BICYCLE is used from the BAG or \u{E003}.")),
             c(Role::Option, Words::Own("Opens OPTION from the field. On a controller, MENU leads to it.")),
             c(Role::Save, Words::Own("Saves at once. On a controller, SAVE is in the MENU.")),
             c(Role::TextBox, Words::Own("Hides the text box, or shows it again.")),

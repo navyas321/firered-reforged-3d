@@ -26,6 +26,7 @@ FONTS = os.path.join(os.path.dirname(HERE), "fonts")
 SIGN = 0xE000
 MALE = 0xE001
 FEMALE = 0xE002
+VIEW = 0xE003
 WEIGHTS = [("Medium", 500, "Poppins-Medium.ttf", "fr3d-signs-medium.ttf"), ("Bold", 700, "Poppins-Bold.ttf", "fr3d-signs-bold.ttf")]
 
 
@@ -251,6 +252,23 @@ def design_female(m):
     return ring(cx, cy, r, r - stroke) + [ink(stem), ink(across)], int(round(cx + max(arm, r) + pad))
 
 
+def design_view(m):
+    """The controller's View button as an icon (U+E003): two overlapping square frames, the front one low and to the left, the back one
+    high and to the right, the height of the capitals. Overlapping clockwise contours are one shape (the fill is non-zero winding)."""
+    cap = m["cap_height"] or m["outer"][3]
+    stroke = 0.82 * m["stem"]
+    side = 0.78 * cap
+    pad = 0.05 * cap
+    shift = cap - side
+
+    def frame(x0, y0):
+        outer = [(x0, y0 + side, True), (x0 + side, y0 + side, True), (x0 + side, y0, True), (x0, y0, True)]
+        inner = [(x0 + stroke, y0 + stroke, True), (x0 + side - stroke, y0 + stroke, True), (x0 + side - stroke, y0 + side - stroke, True), (x0 + stroke, y0 + side - stroke, True)]
+        return [ink(outer), ink(inner)[::-1]]
+
+    return frame(pad, 0) + frame(pad + shift, shift), int(round(pad + shift + side + pad))
+
+
 def ink(c):
     """The contour wound clockwise, as TrueType ink is."""
     area = sum(c[i][0] * c[(i + 1) % len(c)][1] - c[(i + 1) % len(c)][0] * c[i][1] for i in range(len(c)))
@@ -324,8 +342,9 @@ def build(weight_name, weight_class, m):
     upm = m["upm"]
     male, male_advance = design_male(m)
     female, female_advance = design_female(m)
-    # glyph 0 is empty (.notdef); 1 the Poke Dollar sign, 2 the male sign, 3 the female sign
-    glyphs = [(rounded(design(m)), m["advance"]), (rounded(male), male_advance), (rounded(female), female_advance)]
+    view, view_advance = design_view(m)
+    # glyph 0 is empty (.notdef); 1 the Poke Dollar sign, 2 the male sign, 3 the female sign, 4 the View button
+    glyphs = [(rounded(design(m)), m["advance"]), (rounded(male), male_advance), (rounded(female), female_advance), (rounded(view), view_advance)]
     glyf, loca, hmtx, boxes = b"", struct.pack(">I", 0), struct.pack(">Hh", 0, 0), []
     loca += struct.pack(">I", 0)
     for contours, advance in glyphs:
@@ -341,16 +360,16 @@ def build(weight_name, weight_class, m):
     head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0x000B, upm, 0, 0, x_min, y_min, x_max, y_max,
                        1 if weight_name == "Bold" else 0, 8, 2, 1, 0)
     hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, m["ascent"], m["descent"], m["line_gap"], advance, x_min, 0,
-                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 4)
-    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 4, points, max(len(cs) for cs, _ in glyphs), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+                       x_max, 1, 0, 0, 0, 0, 0, 0, 0, 5)
+    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, 5, points, max(len(cs) for cs, _ in glyphs), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
     sel = 0x20 if weight_name == "Bold" else 0x40
     os2 = struct.pack(">HhHHH", 4, advance, weight_class, 5, 0) + struct.pack(">8h", *([0] * 8)) + struct.pack(">hhh", 0, 0, 0)
-    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, FEMALE)
+    os2 += bytes(10) + struct.pack(">IIII", 0, 1 << 28, 0, 0) + b"FR3D" + struct.pack(">HHH", sel, SIGN, VIEW)
     os2 += struct.pack(">hhh", *m["typo"]) + struct.pack(">HH", *m["win"]) + struct.pack(">II", 0, 0)
     os2 += struct.pack(">hhHHH", m["x_height"], m["cap_height"], 0, 0x20, 0)
     assert len(os2) == 96, len(os2)
-    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 to U+E002 -> glyphs 1 to 3.
-    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", FEMALE, 0xFFFF) + struct.pack(">H", 0)
+    # cmap: one format 4 subtable for the Windows Unicode BMP: U+E000 to U+E003 -> glyphs 1 to 4.
+    sub = struct.pack(">HHHHHHH", 4, 32, 0, 4, 4, 1, 0) + struct.pack(">HH", VIEW, 0xFFFF) + struct.pack(">H", 0)
     sub += struct.pack(">HH", SIGN, 0xFFFF) + struct.pack(">HH", (1 - SIGN) & 0xFFFF, 1) + struct.pack(">HH", 0, 0)
     assert len(sub) == 32
     cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + sub

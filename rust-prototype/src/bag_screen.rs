@@ -57,7 +57,7 @@ impl Action {
 }
 
 /// REGISTER with SELECT full (D-565's four slots; FireRed has one, so the line is the game's own).
-pub(super) const SELECT_FULL: &str = "SELECT already holds four items.\nDESELECT one first.";
+pub(super) const SELECT_FULL: &str = "\u{E003} already holds four items.\nDESELECT one first.";
 
 /// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
 /// items' context menu: USE, REGISTER, CANCEL).

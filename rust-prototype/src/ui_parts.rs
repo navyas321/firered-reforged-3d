@@ -629,6 +629,9 @@ pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
 
 /// A glyph in the prompt bar's light (None) or on an accent's fill: the cue (`wait_cue`) stands on a light box and on a dark one.
 fn glyph_look(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, accent: Option<Accent>) {
+    // The View button is its own sign (SELECT of the game), not the word.
+    let sign = firered_native_prototype::VIEW_SIGN.to_string();
+    let label = if label == "View" { sign.as_str() } else { label };
     let round_glyph = label.chars().count() == 1;
     let mut g = p.spawn((
         Node {

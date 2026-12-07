@@ -81,6 +81,17 @@ mod tests {
         }
     }
 
+    /// The View button's sign (U+E003, where a text names SELECT) lays out from the signs font of the text's weight too, with a width.
+    #[test]
+    fn the_view_sign_lays_out_from_the_signs_font() {
+        let text = format!("use {} now", firered_native_prototype::VIEW_SIGN);
+        for (poppins, weight) in [(crate::ui_tokens::POPPINS_MEDIUM, 500), (crate::ui_tokens::POPPINS_BOLD, 700)] {
+            let glyphs = lay_out(poppins, &text, 20.);
+            let (family, w, width) = &glyphs[4];
+            assert!(family.starts_with("FR3D Signs") && *w == weight && *width > 8., "{glyphs:?}");
+        }
+    }
+
     /// The two fonts checked in are what tools/make_signs_font.py makes (the script's own --check): a font drawn by hand
     /// that drifts from the script, or a script changed without its output, fails here.
     #[test]
