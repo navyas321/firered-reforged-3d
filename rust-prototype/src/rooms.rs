@@ -781,6 +781,7 @@ pub fn plan(map: &Map) -> Plan {
             out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
         }
     }
+    join_runs(&mut out.pieces, "counter");
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
@@ -1008,8 +1009,55 @@ pub fn built(map: &Map) -> bool {
     map.indoor && room(map).is_some() && plan(map).complete()
 }
 
+/// 0.18.0 (receipts 12-06 #19, Cerulean's Mart): the runs of one kind that FireRed lays end to end or round a corner (a Mart's counter: three
+/// cells down and three across, the clerk behind) are one counter. Each run stands a little inside its cells (INSET), so where two runs meet the
+/// counter had a slit at its corner. Where a cell of one run touches a cell of another of the same `kind`, both rects reach the edge between them.
+fn join_runs(pieces: &mut [Piece], kind: &str) {
+    let idx: Vec<usize> = (0..pieces.len()).filter(|&i| pieces[i].kind == kind).collect();
+    for &a in &idx {
+        for &b in &idx {
+            if a == b {
+                continue;
+            }
+            for ca in pieces[a].cells.clone() {
+                for side in [Side::East, Side::South] {
+                    let cb = ca.offset(side.step());
+                    if !pieces[b].cells.contains(&cb) {
+                        continue;
+                    }
+                    // `a` ends on the edge it shares with `b`; `b` starts there.
+                    let (axis, edge) = if side == Side::East { (0, ca.0 as f32 + 0.5) } else { (1, ca.1 as f32 + 0.5) };
+                    pieces[a].rect.hi[axis] = pieces[a].rect.hi[axis].max(edge);
+                    pieces[b].rect.lo[axis] = pieces[b].rect.lo[axis].min(edge);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    fn counter(cells: &[(i32, i32)]) -> Piece {
+        let (x0, x1) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap());
+        let (z0, z1) = (cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
+        Piece { kind: "counter".into(), class: Class::Piece, cells: cells.iter().map(|c| Cell(c.0, c.1)).collect(),
+            rect: Rect { lo: [x0 as f32 - 0.5 + INSET, z0 as f32 - 0.5 + INSET], hi: [x1 as f32 + 0.5 - INSET, z1 as f32 + 0.5 - INSET] },
+            front: Side::South, stand: false, against_wall: false, group: None, stairs: None }
+    }
+
+    /// A Mart's counter (Cerulean, Pewter and Viridian alike): three cells down at x 3, three across at row 4, meeting at the corner.
+    #[test]
+    fn a_counter_that_turns_a_corner_has_no_slit_at_it() {
+        let mut p = vec![counter(&[(3, 2), (3, 3), (3, 4)]), counter(&[(0, 4), (1, 4), (2, 4)])];
+        join_runs(&mut p, "counter");
+        assert_eq!(p[1].rect.hi[0], 2.5, "the run across reaches the edge its neighbour starts on");
+        assert_eq!(p[0].rect.lo[0], 2.5, "and the run down starts there: no slit between them");
+        assert_eq!(p[0].rect.lo[1], 1.5 + INSET, "the free ends keep their inset");
+        let mut other = vec![counter(&[(0, 0)]), { let mut s = counter(&[(2, 0)]); s.kind = "shelf".into(); s }];
+        join_runs(&mut other, "counter");
+        assert_eq!(other[0].rect.hi[0], 0.5 - INSET, "a run with no neighbour of its kind is unchanged");
+    }
+
     use super::*;
     use crate::World;
 
