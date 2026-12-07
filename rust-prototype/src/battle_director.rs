@@ -1272,9 +1272,6 @@ pub(super) struct Player {
     /// A trainer's Pokemon that has not been sent out yet in the opening: its card is not shown until its send-out begins (FireRed shows the
     /// healthbox with the Pokemon, after the trainer's ball row).
     pub unsent: [bool; 4],
-    /// Each side's party ball row is up (FireRed's party status summary, CreatePartyStatusSummarySprites): at a trainer battle's opening and
-    /// before each send-out of a new Pokemon, gone again (Task_HidePartyStatusSummary) once that send-out is over; never for the whole battle.
-    pub summary: [bool; 2],
     /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
@@ -1291,6 +1288,8 @@ pub(super) struct Player {
     pub scenes: bool,
     /// BATTLE SCENES (MO-26), set by the game every frame from the rule: FULL, PLAIN or OFF.
     pub battle_scenes: firered_native_prototype::big_moments::Scenes,
+    /// BATTLE CAMERA (BC-24), set by the game every frame from the rule: true DYNAMIC, false STATIC.
+    pub battle_camera: bool,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
     /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
@@ -1426,7 +1425,6 @@ impl Player {
             for side in out {
                 self.unsent[side] = true;
             }
-            self.summary = [true, true];
         }
         self.queue.extend(beats);
     }
@@ -2039,7 +2037,6 @@ impl Player {
                 Some(Beat::LineOut(_, side)) => {
                     for b in self.out_with(side) {
                         self.unsent[*b] = false;
-                        self.summary[*b & 1] = true;
                         let person = self.person_of(*b);
                         self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     }
@@ -2057,7 +2054,6 @@ impl Player {
                     let person = self.person_of(side);
                     self.held_gone[side] = false;
                     self.unsent[side] = false;
-                    self.summary[side & 1] = true;
                     self.throw_serial[person] = self.throw_serial[person].wrapping_add(1);
                     self.balls[side] = ball;
                     self.boxes[side] = Some(b);
@@ -2502,9 +2498,6 @@ impl Player {
         if done {
             match &beat {
                 Beat::LineOut(_, side) => {
-                    for b in self.out_with(*side) {
-                        self.summary[*b & 1] = false;
-                    }
                     self.finish_send_out(self.out_with(*side));
                     self.queue_sparkle(self.out_with(*side));
                     if *side == 1 && self.staged {
@@ -2512,7 +2505,6 @@ impl Player {
                     }
                 }
                 Beat::SendOut(b, _) => {
-                    self.summary[b.side & 1] = false;
                     self.finish_send_out(&[b.side]);
                     self.queue_sparkle(&[b.side]);
                 }
@@ -2726,6 +2718,7 @@ pub(super) fn run(
         }
         d.player.speed = f32::from(p.game_speed.max(1));
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
+        d.player.battle_camera = session.state.rules().battle_camera() == 0;
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
@@ -3884,25 +3877,38 @@ fainted!".into(), id: None },
         p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
         p.release = [1.27, 1., 1.];
         p.inside = [1., 1., 1., 1.];
-        assert_eq!((p.unsent[1], p.summary), (true, [true, true]), "the opening begins with the rows up and the foe's card away");
+        // D-575: both rows are up at every moment of a trainer battle (the opening, a turn of moves, a faint, a send-out), so each frame of each
+        // phase asks the screen's own rule for the rows and finds both.
+        let rows_up = |p: &Player| {
+            let (own, foe) = ([crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS], [crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS]);
+            let _ = p;
+            crate::party_balls::rows(true, Some(own), Some(foe)).iter().all(Option::is_some)
+        };
+        assert!(rows_up(&p) && p.unsent[1], "the opening begins with the rows up and the foe's card away");
         let mut frames = 0;
         while !p.choosing() {
             p.step(dt, p.waiting_for_button(), false);
             frames += 1;
             assert!(frames < 4000, "the opening ends");
+            assert!(rows_up(&p), "the rows stay up through the opening, frame {frames}");
             // The card is away until the throw (its send-out) has begun, and only then.
             assert_eq!(p.unsent[1], p.throw_serial[1] == 0, "the foe's card shows with its send-out, frame {frames}");
         }
-        assert_eq!(p.summary, [false, false], "the rows are gone once the opening's send-outs are over");
-        // A later send-out of the trainer's next Pokemon: the row is up for it and gone after.
-        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None };
-        p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
-        let mut up = false;
+        assert!(rows_up(&p), "the rows stay up once the opening's send-outs are over");
+        assert!(crate::party_balls::rows(false, Some([crate::party_balls::Ball::Healthy; crate::party_balls::SLOTS]), None).iter().all(Option::is_none), "a wild battle has none");
+        // A turn of moves: the foe's box runs down, the rows stay.
+        p.chosen(vec![Beat::Hp { side: 1, to: 10, max: 20 }, Beat::Choose]);
         while !p.choosing() {
             p.step(dt, p.waiting_for_button(), false);
-            up |= p.summary[1];
+            assert!(rows_up(&p), "the rows stay up through a turn of moves");
         }
-        assert!(up && p.summary == [false, false]);
+        // A later send-out of the trainer's next Pokemon: the rows stay up through it.
+        let mon = BoxMon { side: 1, name: "KAKUNA".into(), species: "kakuna".into(), level: 6, hp: 20, max: 20, status: 0, form: None };
+        p.chosen(vec![Beat::SendOut(mon, 4), Beat::Choose]);
+        while !p.choosing() {
+            p.step(dt, p.waiting_for_button(), false);
+            assert!(rows_up(&p), "the rows stay up through a send-out");
+        }
         // The faint: the box runs down to 0 first; the ball is grey only once the faint beat has played.
         p.chosen(vec![Beat::Hp { side: 1, to: 0, max: 20 }, Beat::Gone(1), Beat::Choose]);
         let mut greyed = false;

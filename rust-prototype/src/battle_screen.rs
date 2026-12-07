@@ -62,6 +62,8 @@ pub(super) struct Screen {
     /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
     /// played on a copy up to Cmd_openpartyscreen, whose lines are on screen; the pick plays it again from here.
     baton_turn: Option<Battle>,
+    /// The turn number whose locked move this screen already played for the player (`auto_move`), so one menu is skipped once.
+    auto_turn: Option<u32>,
     /// B-2 (R-2 D-7): a double battle's choices of the turn, in the order FireRed asks them (battle_main.c 3097-3390).
     pub double_pick: Option<DoublePick>,
 }
@@ -350,6 +352,7 @@ impl Screen {
             data,
             error: String::new(),
             baton_turn: None,
+            auto_turn: None,
             double_pick: None,
             team: None,
             summary_of: None,
@@ -709,6 +712,25 @@ impl Screen {
             self.switch_to = Some((slot, true));
             self.team = None;
         }
+    }
+    /// A single battle's turn whose move is chosen for the player (battle_main.c HandleTurnActionSelectionState, 3118-3160): a locked move
+    /// (STATUS2_MULTIPLETURNS: a charge's second turn, a rampage, ROLLOUT, UPROAR, BIDE) or a recharge (STATUS2_RECHARGE) skips the whole choice,
+    /// so the menu is never asked (ENCORE and STRUGGLE only force the FIGHT choice: the menu stays, and `play` takes the forced move): the turn plays at once with the move the battle holds
+    /// (`Battle::play` takes the locked slot whatever is passed). `choosing` is whether the command menu is up (the director has finished the
+    /// last turn's lines); each turn is played once. Returns whether it played.
+    pub fn auto_move(&mut self, session: &mut super::persistence::Session, choosing: bool) -> bool {
+        let free = self.team.is_none() && self.learn.is_empty() && self.bag.is_none() && self.use_next.is_none() && self.item_move.is_none();
+        if !(self.active && choosing && free && !self.battle.double && self.battle.safari.is_none() && self.error.is_empty())
+            || self.battle.winner.is_some()
+            || self.battle.awaiting_pick
+            || self.auto_turn == Some(self.battle.turn)
+            || !self.battle.menu_skipped(0)
+        {
+            return false;
+        }
+        self.auto_turn = Some(self.battle.turn);
+        self.act(Action::Move(0), session);
+        true
     }
     /// The battler whose move the buttons are for: the one choosing in a double battle (B-2), else battler 0.
     pub(super) fn chooser(&self) -> usize {
@@ -3884,6 +3906,47 @@ mod tests {
             let cards_bottom = 20. + foe.max(t::BATTLE_BADGE_LINE + 12. + 12. + 2. * g.pad);
             assert!(h - stack >= cards_bottom, "{w}x{h}: the lower parts ({stack}) reach the HP boxes (bottom at {cards_bottom})");
         }
+    }
+
+    /// The owner's find of 2026-12-07 ("two turn moves like dig still brings you the turn button prompt even tho prompt should be auto skipped and
+    /// automatically use dig"): FireRed's HandleTurnActionSelectionState (battle_main.c 3118-3160) never asks for a turn whose move is chosen
+    /// (a locked move, a recharge). Through the real path: DIG's first turn charges, the next turn is played by `auto_move` with no pick, DIG
+    /// hits and is used up, and the turn after that asks again.
+    #[test]
+    fn the_second_turn_of_dig_skips_the_menu_and_digs() {
+        let mut s = session(Some(1));
+        let mut screen = super::Screen::practice(&s).unwrap();
+        let dig = firered_native_prototype::engine::active().and_then(|d| firered_native_prototype::engine::move_of(d, "MOVE_DIG").ok()).expect("DIG is in the battle data");
+        screen.data.moves.insert("MOVE_DIG".to_string(), dig);
+        {
+            let b = &mut screen.battle;
+            b.mons[0].moves[0] = "MOVE_DIG".into();
+            b.mons[0].pp[0] = 10;
+            b.mons[0].stats[3] = 999;
+            b.mons[0].level = 50;
+        }
+        // The first turn: DIG digs (the charge), nothing hits yet.
+        screen.act(Action::Move(0), &mut s);
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.battle.double_auto(0), "the digger is locked into DIG: {:?}", screen.battle.log);
+        let (turn, foe_hp) = (screen.battle.turn, screen.battle.mons[1].hp);
+        // The menu is not up yet (the lines still play): nothing is played.
+        assert!(!screen.auto_move(&mut s, false));
+        // The menu would open: the turn is chosen for the player, DIG hits.
+        assert!(screen.auto_move(&mut s, true), "{:?}", screen.battle.log);
+        assert_eq!(screen.battle.turn, turn + 1);
+        assert!(screen.battle.mons[1].hp < foe_hp, "DIG hit: {foe_hp} -> {}", screen.battle.mons[1].hp);
+        assert!(screen.error.is_empty(), "{}", screen.error);
+        // It is played once, and now the player chooses again.
+        assert!(!screen.battle.double_auto(0));
+        assert!(!screen.auto_move(&mut s, true));
+        // ENCORE only forces the FIGHT choice: the menu is still asked (POKEMON, BAG and RUN stay), so nothing is played for the player.
+        screen.battle.encored_move[0] = Some("MOVE_DIG".to_string());
+        screen.battle.encore_pos[0] = 0;
+        assert!(screen.battle.double_auto(0) && !screen.battle.menu_skipped(0), "encored, not locked");
+        let turn = screen.battle.turn;
+        assert!(!screen.auto_move(&mut s, true));
+        assert_eq!(screen.battle.turn, turn, "no turn was played");
     }
 
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed

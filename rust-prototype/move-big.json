@@ -120,7 +120,8 @@
     0.5,
     0.0
    ],
-   "white": 0.4
+   "white": 0.4,
+   "ring": true
   },
   "dust": {
    "r": 0.5,
@@ -147,7 +148,8 @@
     0.35,
     0.0
    ],
-   "white": 0.5
+   "white": 0.5,
+   "ring": true
   }
  },
  "mark_of_type": {

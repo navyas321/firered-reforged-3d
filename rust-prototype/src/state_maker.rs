@@ -1,0 +1,820 @@
+//! The state-maker (0.18.0, the play test, piece 4): `--make-state <route file>#<leg or seed> --out <path> [--from <state>]`, no window.
+//!
+//! The play test plays the story in legs, each from a saved state. When a leg is blocked by a bug, or a leg's start has no real state (the
+//! Sevii Islands, the National POKeDEX, MEWTWO), the next leg starts from a state MADE here: the game's own load of the state in (a saved game
+//! of the game's own format, or `new`: a new Story game), then the recipe's steps applied with the game's own functions, then the game's own
+//! save written to the path given. Nothing here writes a number the game would not: a flag, a variable, a trainer beaten, an item in the bag
+//! (the bag's own `add`), a Pokemon given (`State::give_mon`, the Pokedex marked caught as a gift marks it), the team healed.
+//!
+//! The route file (playtest-route.json, read by story_route.rs) is the one source: a seed is its legs' `makes` in order over a new game, a
+//! skipped leg is that leg's `makes` over the state in (`--skipped-leg <leg> --bug <id>` marks it). Every flag and variable is FireRed's: its name and its number from
+//! include/constants/flags.h and vars.h (a test checks every row against the pinned decomp), applied by number.
+//!
+//! The made state is marked: `<state out>.made.json` beside it (made_by, the recipe, what it was made from, the leg skipped and the bug that
+//! blocked it, and every change made). The save format is not touched. The state in is only read; the state out is never one of the game's
+//! own saves (`native-state*`), and never a file that is not itself a made state.
+use super::persistence::Session;
+use super::story_route::{Makes, Route, Team};
+use firered_native_prototype::{
+    Cell, Game, World,
+    actors,
+    core::{OtId, Play, Pokemon},
+    field,
+    intro::Intro,
+    starter,
+};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    #[serde(default)]
+    pub about: String,
+    /// The leg this state is the start of.
+    #[serde(default)]
+    pub leg: String,
+    /// A new game's seed (the state in is `new`): the same state every time it is made.
+    #[serde(default)]
+    pub seed: u32,
+    /// The starter chosen: BULBASAUR, SQUIRTLE or CHARMANDER (VAR_STARTER_MON and the lab's balls, as FireRed's script leaves them).
+    #[serde(default)]
+    pub starter: Option<String>,
+    #[serde(default)]
+    pub money: Option<u32>,
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    /// The team, replacing the one the state in held.
+    #[serde(default)]
+    pub party: Option<Vec<Give>>,
+    /// Where the player stands; none keeps the place of the state in.
+    #[serde(default)]
+    pub place: Option<Place>,
+    /// The lead's level, raised to it (the leg's `team`, the smoke's G-2 rule): for a leg made over a state in, which has a team already.
+    #[serde(default)]
+    pub lead_level: Option<u8>,
+    /// The Pokemon Center the player last healed at (the whiteout's place), by its map.
+    #[serde(default)]
+    pub healed_at: Option<String>,
+}
+
+/// One beat's effects, FireRed's own: what its scripts set, give and hide.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub beat: String,
+    /// Flags set: (FireRed's name, its number).
+    #[serde(default)]
+    pub flags: Vec<(String, String)>,
+    #[serde(default)]
+    pub clear: Vec<(String, String)>,
+    /// Variables set: (name, number, value).
+    #[serde(default)]
+    pub vars: Vec<(String, String, u16)>,
+    /// Items the bag holds at least this many of: (ITEM_ name, count), given by the bag's own `add`.
+    #[serde(default)]
+    pub items: Vec<(String, u16)>,
+    /// Trainers beaten, by TRAINER_ name (FLAG_TRAINER_*: FireRed's 0x500 + the trainer's number).
+    #[serde(default)]
+    pub trainers: Vec<String>,
+    /// Every trainer of these maps beaten (the trainer a person's script battles, found the way the field finds him).
+    #[serde(default)]
+    pub trainers_on: Vec<String>,
+    /// Item balls picked up: (map, the ball's script, `Item...` after `_EventScript_`): the object's own flag set, as `removeobject` sets it.
+    #[serde(default)]
+    pub taken: Vec<(String, String)>,
+    /// People taken off a map by a script: (map, local id): the object's own flag set.
+    #[serde(default)]
+    pub removed: Vec<(String, u16)>,
+    /// Outdoor maps the player has stood on (the sky opens over them).
+    #[serde(default)]
+    pub stood_on: Vec<String>,
+    /// The POKeDEX holds at least this many kinds caught (the lowest National numbers first).
+    #[serde(default)]
+    pub dex_owned: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Give {
+    pub species: String,
+    pub level: u8,
+    /// Moves taught after the level's own: each takes the last slot a move it does not know and is not itself leaves (a machine's move).
+    #[serde(default)]
+    pub teach: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub map: String,
+    pub cell: [i32; 2],
+    pub facing: [i32; 2],
+}
+
+/// The request in the command line: `--make-state <route file>#<id> --out <path> [--from <state>]`: with `--from`, leg `<id>`'s `makes` over
+/// that state (a leg a bug blocked); without, the seed `<id>` over a new game.
+struct Request {
+    from: String,
+    spec: String,
+    out: PathBuf,
+}
+fn request(args: &[String]) -> Option<Request> {
+    let i = args.iter().position(|a| a == "--make-state")?;
+    let spec = args.get(i + 1).filter(|a| !a.starts_with("--"))?.clone();
+    let out = option(args, "--out")?;
+    Some(Request { from: option(args, "--from").unwrap_or("new").to_string(), spec, out: PathBuf::from(out) })
+}
+
+fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+/// `--make-state` in the arguments: makes the state and says so; the exit code (0 made, 1 refused with the reason on stderr). None when the
+/// arguments do not ask for it.
+pub fn run(args: &[String], world: &World, intro: &Intro) -> Option<i32> {
+    let Request { from, spec: recipe, out } = match request(args) {
+        Some(r) => r,
+        None if args.iter().any(|a| a == "--make-state") => {
+            eprintln!("--make-state needs <route file>#<id> --out <path> [--from <state>]");
+            return Some(1);
+        }
+        None => return None,
+    };
+    let (skipped, bug) = (option(args, "--skipped-leg"), option(args, "--bug"));
+    Some(match make(&from, &recipe, &out, skipped, bug, world, intro) {
+        Ok(line) => {
+            println!("[make-state] {line}");
+            0
+        }
+        Err(e) => {
+            eprintln!("[make-state] refused: {e}");
+            1
+        }
+    })
+}
+
+/// One leg's `makes` as a step of this module (the route reader's own type, story_route.rs, so the two never disagree).
+fn step_of(makes: &Makes, beat: &str) -> Step {
+    {
+        Step {
+            beat: beat.to_string(),
+            flags: makes.flags.iter().filter(|f| f.state.as_deref() != Some("clear")).map(|f| (f.name.clone(), f.number.clone())).collect(),
+            clear: makes.flags.iter().filter(|f| f.state.as_deref() == Some("clear")).map(|f| (f.name.clone(), f.number.clone())).collect(),
+            vars: makes.vars.iter().map(|v| (v.name.clone(), v.number.clone(), v.value)).collect(),
+            items: makes.items.iter().map(|i| (i.item.clone(), i.quantity)).collect(),
+            trainers: makes.trainers.clone(),
+            trainers_on: makes.trainers_on.clone(),
+            taken: makes.taken.clone(),
+            removed: makes.removed.clone(),
+            stood_on: makes.stood_on.clone(),
+            ..Step::default()
+        }
+    }
+}
+
+/// The lead's level a leg's `team` names: the level, or the highest level of the leader's team (the smoke's G-2 rule: the lead trains to
+/// the level of what it meets).
+fn team_level(team: &Team) -> Result<u8, String> {
+    if let Some(level) = team.level {
+        return Ok(level);
+    }
+    let leader = team.leader.as_deref().ok_or("a team names a leader or a level")?;
+    let data = firered_native_prototype::core::Data::source();
+    let trainer = data.trainers.values().find(|t| t.key == leader).ok_or_else(|| format!("{leader} is no trainer of the game"))?;
+    trainer.party.iter().map(|p| p.1).max().ok_or_else(|| format!("{leader} has no team"))
+}
+
+/// Reads `route file#id`: with a state in, the leg `id`'s `makes`; without, the seed `id`'s legs' `makes` in order over a new game.
+fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe, String> {
+    let (file, id) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
+    let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
+    let leg = |l: &str| route.legs.iter().find(|x| x.id == l).ok_or_else(|| format!("{file} has no leg {l}"));
+    let (legs, seed) = if has_state_in {
+        (vec![id.to_string()], None)
+    } else {
+        let seed = route.seeds.iter().find(|s| s.id == id).ok_or_else(|| format!("{file} has no seed {id}"))?;
+        (seed.apply.clone(), Some(seed))
+    };
+    let mut recipe = Recipe {
+        about: format!("{} of {file}", if seed.is_some() { "seed" } else { "leg" }),
+        leg: id.to_string(),
+        seed: 1,
+        starter: None,
+        money: None,
+        steps: Vec::new(),
+        party: None,
+        lead_level: None,
+        place: None,
+        healed_at: None,
+    };
+    let (mut level, mut place, mut party): (Option<u8>, Option<String>, Option<Vec<Give>>) = (None, None, None);
+    for l in &legs {
+        let makes = &leg(l)?.makes;
+        recipe.steps.push(step_of(makes, &format!("leg {l}")));
+        level = makes.team.as_ref().map(team_level).transpose()?.or(level);
+        place = makes.place.as_ref().map(|p| p.map.clone()).or(place);
+        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone() }).collect()).or(party);
+        recipe.money = makes.money.or(recipe.money);
+        recipe.healed_at = makes.healed_at.clone().or(recipe.healed_at.take());
+    }
+    if let Some(seed) = seed {
+        let kind = seed.lead.trim_start_matches("SPECIES_");
+        recipe.starter = starter::var_of(kind).map(|_| kind.to_string());
+        // The team a leg's `makes` names (the last leg that names one), else the seed's lead alone at the leg's level.
+        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new() }]));
+        if let Some(n) = seed.dex_owned {
+            recipe.steps.push(Step { beat: "the POKeDEX of the seed".into(), dex_owned: Some(n), ..Step::default() });
+        }
+        // The lead is at the level the legs before the seed left it, whichever team the legs named (a seed after K17 is not a K12 team).
+        recipe.lead_level = level;
+    } else if let Some(party) = party {
+        recipe.party = Some(party);
+    } else {
+        recipe.lead_level = level;
+    }
+    // The leg ends where its play would have left the player: the map's own spawn (the cell the game puts him on arriving).
+    if let Some(map) = place {
+        let m = world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("{map} is no map"))?;
+        recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1] });
+    }
+    Ok(recipe)
+}
+
+/// Where the marker of a made state is: `<state>.made.json`.
+pub fn marker_of(state: &Path) -> PathBuf {
+    state.with_extension("made.json")
+}
+
+/// The state out is a path the made state may be written to: never a save the game writes, never the state in, never a file that is not
+/// itself a made state (a real state of a chain must not be written over).
+fn check_out(from: &str, out: &Path) -> Result<(), String> {
+    let name = out.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if name.starts_with("native-state") || name.ends_with(".bak") || name.ends_with(".pending") {
+        return Err(format!("{name} is a name the game saves under"));
+    }
+    if from != "new" && same_file(Path::new(from), out) {
+        return Err("the state out is the state in".into());
+    }
+    if out.exists() && !marker_of(out).exists() {
+        return Err(format!("{} exists and is not a made state (no {})", out.display(), marker_of(out).display()));
+    }
+    Ok(())
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn hex(text: &str) -> Result<u16, String> {
+    u16::from_str_radix(text.trim_start_matches("0x").trim_start_matches("0X"), 16).map_err(|_| format!("{text} is not a hex number"))
+}
+
+/// The one rule of the recipe's steps: every row of every step goes through `apply`.
+struct Maker<'a> {
+    session: &'a mut Session,
+    world: &'a World,
+    actors: actors::Data,
+    scripts: field::Data,
+    /// What changed, a line each (the marker's `set`).
+    changes: Vec<String>,
+}
+
+impl Maker<'_> {
+    fn flag(&mut self, (name, number): &(String, String), on: bool) -> Result<(), String> {
+        let id = hex(number)?;
+        // The temporary flags (0x00 to 0x1F) are cleared at every map load, and a number past the saved flags is never saved.
+        if !(0x20..0x900).contains(&id) {
+            return Err(format!("{name} {number}: not a saved flag (0x020 to 0x8FF)"));
+        }
+        let events = &mut self.session.state.events;
+        let was = events.flag_get(id);
+        if on {
+            events.flag_set(id);
+        } else {
+            events.flag_clear(id);
+        }
+        if was != on {
+            self.changes.push(format!("{} {name} {number}", if on { "set" } else { "clear" }));
+        }
+        Ok(())
+    }
+
+    fn var(&mut self, (name, number, value): &(String, String, u16)) -> Result<(), String> {
+        let id = hex(number)?;
+        // 0x4000 to 0x400F are the temporary variables (cleared at every map load); 0x4100 and up are not saved.
+        if !(0x4010..0x4100).contains(&id) {
+            return Err(format!("{name} {number}: not a saved variable (0x4010 to 0x40FF)"));
+        }
+        let events = &mut self.session.state.events;
+        if events.var_get(id)? != *value {
+            events.var_set(id, *value)?;
+            self.changes.push(format!("var {name} {number} = {value}"));
+        }
+        Ok(())
+    }
+
+    fn item(&mut self, (name, count): &(String, u16)) -> Result<(), String> {
+        let id = self.session.data.id(name)?;
+        if self.session.state.bag.has(&self.session.data, id, *count) {
+            return Ok(());
+        }
+        let Session { data, state, .. } = &mut *self.session;
+        if !state.bag.add(data, &mut state.events, id, *count) {
+            return Err(format!("the bag cannot take {count} {name}"));
+        }
+        self.changes.push(format!("item {name} x{count}"));
+        Ok(())
+    }
+
+    /// FireRed's trainer flag of trainer number `n`: FLAG_TRAINER_FLAGS_START (0x500) + n, the one the game reads for "beaten".
+    fn trainer_flag(&mut self, number: u16, label: &str) -> Result<(), String> {
+        if number >= 768 {
+            return Err(format!("{label}: trainer {number} is past MAX_TRAINERS_COUNT"));
+        }
+        let id = 0x500 + number;
+        if !self.session.state.events.flag_get(id) {
+            self.session.state.events.flag_set(id);
+            self.changes.push(format!("trainer {label} beaten ({id:#x})"));
+        }
+        Ok(())
+    }
+
+    fn trainer(&mut self, key: &str) -> Result<(), String> {
+        let number = self
+            .session
+            .data
+            .trainers
+            .iter()
+            .find(|(_, t)| t.key == key)
+            .and_then(|(n, _)| n.parse::<u16>().ok())
+            .ok_or_else(|| format!("{key} is no trainer of the game"))?;
+        self.trainer_flag(number, key)
+    }
+
+    /// Every person of the map whose script battles a trainer (`Vm::peek_trainer`, as the field finds the trainers who see the player).
+    fn trainers_on(&mut self, map: &str) -> Result<(), String> {
+        let found: Vec<u16> = self
+            .actors
+            .maps
+            .get(map)
+            .ok_or_else(|| format!("{map} has no people"))?
+            .objects
+            .iter()
+            .filter_map(|o| field::Vm::start(&self.scripts, &o.script).ok()?.peek_trainer(&self.scripts))
+            .collect();
+        if found.is_empty() {
+            return Err(format!("{map} has no trainer to beat"));
+        }
+        for number in found {
+            self.trainer_flag(number, &format!("{map} #{number}"))?;
+        }
+        Ok(())
+    }
+
+    /// The object's own flag, set (a ball taken, a person removed: `removeobject` sets the flag the object's template names).
+    fn object(&mut self, map: &str, which: impl Fn(&actors::Object) -> bool, label: &str) -> Result<(), String> {
+        let flag = self
+            .actors
+            .maps
+            .get(map)
+            .and_then(|m| m.objects.iter().find(|o| which(o)))
+            .map(|o| o.flag)
+            .ok_or_else(|| format!("{map}: no {label}"))?;
+        if flag == 0 {
+            return Err(format!("{map}: {label} has no flag to set"));
+        }
+        if !self.session.state.events.flag_get(flag) {
+            self.session.state.events.flag_set(flag);
+            self.changes.push(format!("{label} on {map} gone ({flag:#x})"));
+        }
+        Ok(())
+    }
+
+    fn stood_on(&mut self, map: &str) -> Result<(), String> {
+        if !self.world.maps.iter().any(|m| m.id == map) {
+            return Err(format!("{map} is no map"));
+        }
+        if self.session.state.stood_on.insert(map.to_string()) {
+            self.changes.push(format!("stood on {map}"));
+        }
+        Ok(())
+    }
+
+    /// The POKeDEX holds `n` kinds caught: the lowest National numbers not yet caught, seen and caught as a catch marks them.
+    fn dex_owned(&mut self, n: u16) -> Result<(), String> {
+        let mut by_number: Vec<(u16, u16)> = self
+            .session
+            .data
+            .species
+            .keys()
+            .filter_map(|&s| firered_native_prototype::core::species_to_national_dex(s).map(|d| (d, s)))
+            .collect();
+        by_number.sort();
+        by_number.dedup_by_key(|(d, _)| *d);
+        let state = &mut self.session.state;
+        let mut owned = state.pokedex.count(true, true);
+        for (_, species) in by_number {
+            if owned >= n {
+                break;
+            }
+            if !state.pokedex.caught(species) {
+                state.pokedex.set_caught(species, 0)?;
+                owned += 1;
+            }
+        }
+        if owned < n {
+            return Err(format!("the POKeDEX has no {n} kinds to own"));
+        }
+        self.changes.push(format!("POKeDEX owns {owned}"));
+        Ok(())
+    }
+
+    fn step(&mut self, step: &Step) -> Result<(), String> {
+        let at = |e: String| format!("{}: {e}", step.beat);
+        for row in &step.flags {
+            self.flag(row, true).map_err(at)?;
+        }
+        for row in &step.clear {
+            self.flag(row, false).map_err(at)?;
+        }
+        for row in &step.vars {
+            self.var(row).map_err(at)?;
+        }
+        for row in &step.items {
+            self.item(row).map_err(at)?;
+        }
+        for key in &step.trainers {
+            self.trainer(key).map_err(at)?;
+        }
+        for map in &step.trainers_on {
+            self.trainers_on(map).map_err(at)?;
+        }
+        for (map, ball) in &step.taken {
+            let script = format!("_EventScript_{ball}");
+            self.object(map, |o| o.script.ends_with(&script), ball).map_err(at)?;
+        }
+        for (map, local) in &step.removed {
+            self.object(map, |o| o.local_id == *local, &format!("person {local}")).map_err(at)?;
+        }
+        for map in &step.stood_on {
+            self.stood_on(map).map_err(at)?;
+        }
+        if let Some(n) = step.dex_owned {
+            self.dex_owned(n).map_err(at)?;
+        }
+        Ok(())
+    }
+
+    /// The lead raised to `level` as the game's experience table says (`Pokemon::recalculate` works the level and the stats out of it).
+    fn lead_to(&mut self, level: u8) -> Result<(), String> {
+        let Session { data, state, .. } = &mut *self.session;
+        let lead = state.party.first_mut().ok_or("the state in has no team to train")?;
+        if lead.level >= level {
+            return Ok(());
+        }
+        let growth = data.kind_row(lead.species, lead.form).ok_or("Unsupported species")?.growth;
+        lead.experience = data.experience[growth][usize::from(level.min(100))];
+        lead.recalculate(data)?;
+        lead.hp = lead.stats[0];
+        self.changes.push(format!("lead Lv{level}"));
+        Ok(())
+    }
+
+    /// The team the recipe names, made as the game makes a Pokemon at a level (`Pokemon::create`: random IVs, the level's own moves) and
+    /// given as a script gives one (`State::give_mon`), with the machines' moves taught.
+    fn party(&mut self, gives: &[Give]) -> Result<(), String> {
+        let Session { data, state, .. } = &mut *self.session;
+        state.party.clear();
+        for give in gives {
+            let species = data.id(&give.species)?;
+            let mut mon = Pokemon::create(data, &mut state.rng, species, give.level, 32, None, OtId::Player, state.trainer_id)?;
+            for name in &give.teach {
+                let id = data.id(name)?;
+                if mon.moves.contains(&id) {
+                    continue;
+                }
+                let mut moves = mon.moves;
+                // The last slot: a free one first, else the newest of the level's own moves goes.
+                let slot = moves.iter().position(|&m| m == 0).unwrap_or(3);
+                moves[slot] = id;
+                mon.set_moves(data, moves);
+            }
+            let personality = mon.personality;
+            state.give_mon(data, mon)?;
+            state.pokedex.set_caught(species, personality)?;
+            self.changes.push(format!("team {} Lv{}", give.species, give.level));
+        }
+        Ok(())
+    }
+}
+
+/// Makes the state and returns the line that says what was made.
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+    check_out(from, out)?;
+    let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    // The game's own load, or a new Story game as NEW GAME starts one.
+    let mut game = Game::new(world, "pallet");
+    let mut session = if from == "new" {
+        game = Game::new_game(world, intro);
+        Session::new_game_made(&mut game, world, recipe.seed)?
+    } else {
+        let session = Session::open_with_seed(PathBuf::from(from), true, &mut game, world, recipe.seed);
+        if !session.error.is_empty() || !Path::new(from).is_file() {
+            return Err(format!("the state in {from} could not be read ({})", session.error));
+        }
+        session
+    };
+    let mut maker = Maker { session: &mut session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+    if let Some(kind) = &recipe.starter {
+        let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
+        let actors = actors::Data::source();
+        starter::record(&actors, &mut maker.session.state, var)?;
+        maker.changes.push(format!("starter {kind}"));
+    }
+    for step in &recipe.steps {
+        maker.step(step)?;
+    }
+    if let Some(gives) = &recipe.party {
+        maker.party(gives)?;
+    }
+    if let Some(level) = recipe.lead_level {
+        maker.lead_to(level)?;
+    }
+    if let Some(money) = recipe.money {
+        maker.session.state.money = money;
+        maker.changes.push(format!("money {money}"));
+    }
+    if let Some(center) = &recipe.healed_at {
+        let index = world.respawns.iter().position(|r| r.map.as_deref() == Some(center.as_str())).ok_or_else(|| format!("{center} is no healing place"))?;
+        maker.session.state.respawn = index as u16 + 1;
+        maker.changes.push(format!("healed last at {center}"));
+    }
+    let changes = std::mem::take(&mut maker.changes);
+    session.state.play = Some(Play::Story);
+    // Where the player stands: a cell the game's own terrain lets him stand on (the load asks the same).
+    if let Some(place) = &recipe.place {
+        let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
+        let cell = Cell(place.cell[0], place.cell[1]);
+        if !map.terrain_walkable(cell) {
+            return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
+        }
+        game.map = place.map.clone();
+        game.position = cell;
+        game.facing = Cell(place.facing[0], place.facing[1]);
+        game.elevation = world.map(&game.map).elevation(cell);
+        game.mount = None;
+        game.sky = None;
+    }
+    // What a load does after it, so the state is the one the game would hold: the shoes by the rules, the team healed.
+    session.follow_shoes(&mut game);
+    let data = &session.data;
+    session.state.heal_party(data)?;
+    session.write_made(out, &game)?;
+    let marker = serde_json::json!({
+        "made_by": "state-maker",
+        "recipe": recipe.leg,
+        "about": recipe.about,
+        "from": from,
+        "skipped_leg": skipped,
+        "bug": bug,
+        "build": env!("CARGO_PKG_VERSION"),
+        "set": changes,
+    });
+    std::fs::write(marker_of(out), serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn world() -> World {
+        World::load(Path::new("data/world.json")).unwrap()
+    }
+    fn intro() -> Intro {
+        Intro::load(Path::new("data/intro.json")).unwrap()
+    }
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fr3d-state-maker-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// FireRed's constants: every `#define NAME value` of the pinned decomp's headers, values worked out (names, `+`, `-`, parentheses).
+    fn firered_constants() -> HashMap<String, i64> {
+        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("reference/pokefirered"));
+        let mut raw: HashMap<String, String> = HashMap::new();
+        for file in ["opponents.h", "trainers.h", "flags.h", "vars.h"] {
+            let path = root.join("include/constants").join(file);
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("FireRed's {file} is read from the pinned decomp ({}): {e} (tools/fetch-reference.ps1, or FR3D_REFERENCE)", path.display()));
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("#define ") {
+                    let mut parts = rest.splitn(2, char::is_whitespace);
+                    if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+                        raw.insert(name.to_string(), value.split("//").next().unwrap().trim().to_string());
+                    }
+                }
+            }
+        }
+        fn eval(name: &str, raw: &HashMap<String, String>, out: &mut HashMap<String, i64>) -> Option<i64> {
+            if let Some(v) = out.get(name) {
+                return Some(*v);
+            }
+            let expr = raw.get(name)?.replace(['(', ')'], " ");
+            let (mut total, mut sign) = (0i64, 1i64);
+            for token in expr.split_whitespace() {
+                match token {
+                    "+" => sign = 1,
+                    "-" => sign = -1,
+                    t => {
+                        let v = match t.strip_prefix("0x") {
+                            Some(h) => i64::from_str_radix(h, 16).ok()?,
+                            None => t.parse::<i64>().ok().or_else(|| eval(t, raw, out))?,
+                        };
+                        total += sign * v;
+                    }
+                }
+            }
+            out.insert(name.to_string(), total);
+            Some(total)
+        }
+        let mut out = HashMap::new();
+        for name in raw.keys().cloned().collect::<Vec<_>>() {
+            eval(&name, &raw, &mut out);
+        }
+        out
+    }
+
+    /// Every flag and variable row of every seed is FireRed's: its name in flags.h / vars.h has the number the row says.
+    #[test]
+    fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
+        let constants = firered_constants();
+        let world = world();
+        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap())).collect();
+        // The game's own flags (game-flags.json) are FireRed's unused numbers under FireRed's name for them.
+        let own: Vec<_> = firered_native_prototype::game_flags::all().iter().map(|f| (f.firered.clone(), f.id())).collect();
+        for (leg, recipe) in &seeds {
+            for step in &recipe.steps {
+                for (name, number) in step.flags.iter().chain(&step.clear) {
+                    let id = i64::from(hex(number).unwrap());
+                    let firered = constants.get(name).copied().or_else(|| own.iter().find(|(n, _)| n == name).map(|(_, i)| i64::from(*i)));
+                    assert_eq!(firered, Some(id), "{leg}, {}: {name} {number}", step.beat);
+                }
+                for (name, number, _) in &step.vars {
+                    assert_eq!(constants.get(name).copied(), Some(i64::from(hex(number).unwrap())), "{leg}, {}: {name} {number}", step.beat);
+                }
+            }
+        }
+    }
+
+    /// Every seed names the lead's level the legs before it left it, and the lead is brought to it after the team is given (S01, P01 and P09
+    /// once got K12's team at its K12 level).
+    #[test]
+    fn every_seed_brings_the_lead_to_the_level_its_legs_left_it_at() {
+        let world = world();
+        for id in ["K13", "S01", "P01", "P09"] {
+            let recipe = route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap();
+            let level = recipe.lead_level.unwrap_or_else(|| panic!("seed {id} has no lead level"));
+            assert!(level > 5, "seed {id}: the lead is Lv{level}, the legs before it train past Lv5");
+            assert!(recipe.party.as_ref().is_some_and(|p| !p.is_empty()), "seed {id} names a team");
+        }
+        let (k13, p09) = (route_recipe("playtest-route.json#K13", false, &world).unwrap(), route_recipe("playtest-route.json#P09", false, &world).unwrap());
+        assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
+    }
+
+    /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
+    /// flags say the game has been played to the warden's HM04 and no further, the team and the bag are what the story gives, the player
+    /// stands where the recipe puts him, and the marker says it is made. The state in never being written, a made state is made again
+    /// the same, and the game's own save names are refused.
+    #[test]
+    fn the_k13_seed_is_made_and_loads_as_a_played_game() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("k13");
+        let out = dir.join("k13.json");
+        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", out.to_str().unwrap(), "--skipped-leg", "K08", "--bug", "BUG-00000000"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(run(&args, &world, &intro), Some(0));
+
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(out.clone(), true, &mut game, &world);
+        assert!(session.error.is_empty(), "{}", session.error);
+        let events = &session.state.events;
+        // The first field frame's own reset (EventScript_ResetAllMapFlags, field_screen.rs) is already done and saved: LOAD GAME skips it, so it
+        // cannot set again what the recipe cleared. The reset does hide OAK in a new game (FLAG_HIDE_OAK_IN_HIS_LAB 0x02B), and K13's OAK is shown.
+        assert!(session.actor_initialized, "a made state is saved as initialized");
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&out).unwrap()).unwrap()["actor_initialized"], true);
+        assert!(!events.flag_get(0x02b), "OAK is in his lab (FLAG_HIDE_OAK_IN_HIS_LAB clear), as the played game leaves him");
+        {
+            let mut fresh = Game::new_game(&world, &intro);
+            let fresh = Session::new_game_made(&mut fresh, &world, 1).unwrap();
+            assert!(fresh.state.events.flag_get(0x02b) && fresh.actor_initialized, "the reset script hides OAK in a new game, before any recipe");
+        }
+        // flags.h: FLAG_BADGE01_GET to FLAG_BADGE05_GET are SYS_FLAGS + 0x20 to + 0x24 (0x820 to 0x824); the sixth is MARSHBADGE's, the next leg's.
+        for badge in 0x820..=0x824 {
+            assert!(events.flag_get(badge), "badge {badge:#x}");
+        }
+        assert!(!events.flag_get(0x825), "SABRINA's badge is the next leg's");
+        // FLAG_GOT_HM04 0x23A (the warden), FLAG_GOT_POKE_FLUTE 0x23D, FLAG_RESCUED_MR_FUJI 0x23C: set; FLAG_GOT_TEA is the leg's own first beat.
+        for flag in [0x23a, 0x23d, 0x23c, 0x239] {
+            assert!(events.flag_get(flag), "flag {flag:#x}");
+        }
+        assert!(!events.flag_get(firered_constant("FLAG_GOT_TEA")), "the TEA is still to be had");
+        assert!(!events.flag_get(firered_constant("FLAG_SYS_GAME_CLEAR")));
+        let data = &session.data;
+        assert_eq!(session.state.party.iter().map(|m| (data.species_id_name(m.species), m.level)).collect::<Vec<_>>(), [("VENUSAUR".to_string(), 43), ("EEVEE".to_string(), 25)]);
+        assert!(session.state.party.iter().all(|m| m.hp == m.stats[0] && m.hp > 0), "healed");
+        assert!(session.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead knows CUT");
+        let has = |item: &str| session.state.bag.has(data, data.ids[item], 1);
+        assert!(has("ITEM_HM04") && has("ITEM_POKE_FLUTE") && has("ITEM_SILPH_SCOPE") && has("ITEM_TM06"));
+        assert!(!has("ITEM_GOLD_TEETH") && !has("ITEM_TEA"));
+        let spawn = world.maps.iter().find(|m| m.id == "safari_wardens_house").unwrap().spawn;
+        assert_eq!((game.map.as_str(), game.position), ("safari_wardens_house", Cell(spawn.0, spawn.1)));
+        assert_eq!(session.state.respawn, world.respawns.iter().position(|r| r.map.as_deref() == Some("fuchsia_center")).unwrap() as u16 + 1);
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
+        assert_eq!((marker["made_by"].as_str(), marker["skipped_leg"].as_str(), marker["bug"].as_str(), marker["recipe"].as_str()), (Some("state-maker"), Some("K08"), Some("BUG-00000000"), Some("K13")));
+        assert!(marker["set"].as_array().unwrap().len() > 100);
+
+        // Made again, it is the same state (the seed is the recipe's).
+        let again = dir.join("again.json");
+        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", again.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        assert_eq!(run(&args, &world, &intro), Some(0));
+        let state_of = |p: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["state"].clone();
+        assert_eq!(state_of(&out), state_of(&again));
+
+        // A made state is the state in of the next make, and is only read: the recipe's steps are the same a second time (no item twice).
+        let twice = dir.join("twice.json");
+        let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", twice.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let before = std::fs::read(&out).unwrap();
+        assert_eq!(run(&args, &world, &intro), Some(0));
+        assert_eq!(std::fs::read(&out).unwrap(), before, "the state in is not written");
+        assert_eq!(state_of(&out)["bag"], state_of(&twice)["bag"]);
+
+        // Refused: the game's own save names, the state in itself, a file that is not a made state.
+        for refused in [dir.join("native-state.json"), dir.join("native-state-2.json"), out.clone()] {
+            let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", refused.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            assert_eq!(run(&args, &world, &intro), Some(1), "{}", refused.display());
+        }
+        let real = dir.join("real.json");
+        std::fs::write(&real, b"a real state").unwrap();
+        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", real.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        assert_eq!(run(&args, &world, &intro), Some(1));
+        assert_eq!(std::fs::read(&real).unwrap(), b"a real state");
+        assert!(!dir.join("native-state.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The route file's own form (the runner's): a seed over a new game applies its legs' `makes` in order (a flag `state: clear` clears,
+    /// the lead's level by the leader's highest Pokemon, the POKeDEX's kinds), and a leg a bug blocked is made over the state in.
+    #[test]
+    fn the_route_file_forms_make_a_seed_and_a_skipped_leg() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("route");
+        let route = dir.join("route.json");
+        let leg = |id: &str, makes: serde_json::Value| serde_json::json!({"id": id, "title": id, "start": "NEW GAME", "after": null, "end": id, "written": false, "proofs": [], "makes": makes});
+        let doc = serde_json::json!({
+            "_about": "a test route",
+            "legs": [
+                leg("A", serde_json::json!({"flags": [{"name": "FLAG_BADGE01_GET", "number": "0x820"}], "vars": [], "items": [{"item": "ITEM_HM01", "quantity": 1}], "place": {"map": "pewter"}, "team": {"level": 9}})),
+                leg("B", serde_json::json!({"flags": [{"name": "FLAG_BADGE01_GET", "number": "0x820", "state": "clear"}, {"name": "FLAG_BADGE02_GET", "number": "0x821"}], "vars": [], "items": [], "team": {"leader": "TRAINER_LEADER_BROCK"}})),
+            ],
+            "seeds": [{"id": "S", "for_leg": "B", "from": "NEW GAME", "lead": "SPECIES_BULBASAUR", "apply": ["A", "B"], "made": true, "dex_owned": 10}],
+        });
+        std::fs::write(&route, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let spec = format!("{}#S", route.display());
+        let seed = dir.join("seed.json");
+        let args: Vec<String> = ["--make-state", spec.as_str(), "--out", seed.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        assert_eq!(run(&args, &world, &intro), Some(0));
+        let mut game = Game::new(&world, "pallet");
+        let loaded = Session::open(seed.clone(), true, &mut game, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert!(!loaded.state.events.flag_get(0x820) && loaded.state.events.flag_get(0x821), "B clears what A set, then sets its own");
+        // Brock's highest Pokemon is ONIX at 14 (FireRed's TRAINER_BROCK party): the lead trains to it.
+        assert_eq!(loaded.state.party.iter().map(|m| m.level).collect::<Vec<_>>(), [14]);
+        assert!(loaded.state.pokedex.count(true, true) >= 10);
+        assert_eq!(game.map, "pewter");
+        assert!(loaded.state.bag.has(&loaded.data, loaded.data.ids["ITEM_HM01"], 1));
+
+        // Leg A over that state (a leg a bug blocked): its flag is set again, the lead (already higher) is kept, and the marker says so.
+        let spec = format!("{}#A", route.display());
+        let skip = dir.join("skip.json");
+        let args: Vec<String> = ["--make-state", spec.as_str(), "--out", skip.to_str().unwrap(), "--from", seed.to_str().unwrap(), "--skipped-leg", "A", "--bug", "BUG-12345678"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(run(&args, &world, &intro), Some(0));
+        let mut game = Game::new(&world, "pallet");
+        let loaded = Session::open(skip.clone(), true, &mut game, &world);
+        assert!(loaded.error.is_empty() && loaded.state.events.flag_get(0x820) && loaded.state.party[0].level == 14);
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&skip)).unwrap()).unwrap();
+        assert_eq!((marker["skipped_leg"].as_str(), marker["bug"].as_str()), (Some("A"), Some("BUG-12345678")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn firered_constant(name: &str) -> u16 {
+        firered_constants()[name] as u16
+    }
+}

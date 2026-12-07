@@ -8742,6 +8742,43 @@ mod tests {
         assert!(b.log.iter().any(|l| l.ends_with("PIDGEY used RAZOR WIND!")), "{:?}", b.log);
     }
 
+    /// The owner's find of 2026-12-07 (a DIG's second turn still showed the menu): a battler locked into a move is never asked (battle_main.c
+    /// HandleTurnActionSelectionState 3118-3124: STATUS2_MULTIPLETURNS or STATUS2_RECHARGE). Every class of lock, from the first turn that
+    /// begins it: the charge-then-hit moves, the rampages, ROLLOUT and ICE BALL, UPROAR, BIDE and the recharge of HYPER BEAM. `double_auto` is
+    /// what the screens read to skip the menu.
+    #[test]
+    fn every_class_of_locked_move_is_chosen_for_the_player() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let classes: [(&str, &[&str]); 5] = [
+            ("charge", &["MOVE_DIG", "MOVE_FLY", "MOVE_DIVE", "MOVE_SOLAR_BEAM", "MOVE_SKULL_BASH", "MOVE_SKY_ATTACK", "MOVE_RAZOR_WIND"]),
+            ("rampage", &["MOVE_THRASH", "MOVE_PETAL_DANCE", "MOVE_OUTRAGE"]),
+            ("rollout", &["MOVE_ROLLOUT", "MOVE_ICE_BALL"]),
+            ("uproar and bide", &["MOVE_UPROAR", "MOVE_BIDE"]),
+            ("recharge", &["MOVE_HYPER_BEAM"]),
+        ];
+        let mut missing = Vec::new();
+        for (class, moves) in classes {
+            for m in moves {
+                if !runs_today(&all, m) {
+                    missing.push(format!("{class}: {m} is not built"));
+                    continue;
+                }
+                // Some seed lets the first turn start the lock (a rampage or a recharge needs its hit).
+                let locked = (1..60).any(|seed| {
+                    let (mut b, d2) = engine_battle(&d, &all, seed, &[m, "MOVE_GROWL"], &["MOVE_GROWL"]);
+                    b.mons[1].stats[0] = 999;
+                    b.mons[1].hp = 999;
+                    b.play(&d2, 0).is_ok() && b.mons[0].hp > 0 && b.menu_skipped(0)
+                });
+                if !locked {
+                    missing.push(format!("{class}: {m} never locks its user"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
     /// M3: HYPER BEAM: after a hit the next turn goes to "must recharge!" (no move, not asked), then the player
     /// chooses again; after a miss there is nothing to recharge. A flinch ends a charging move (CANCELLER_FLINCH).
     #[test]
@@ -11270,6 +11307,9 @@ mod tests {
             }
         }
         assert!(full, "no five-hit ROLLOUT in 40 seeds");
+        // The second hit's power is double the first's (Cmd_rolloutdamagecalculation).
+        let base = all.moves["MOVE_ROLLOUT"].power;
+        assert_eq!(rollout_power(base as u16, 3, false), 2 * rollout_power(base as u16, 4, false));
         // A flinch on the second turn: the timer and the lock go (the canceller's CancelMultiTurnMoves).
         let mut b = Battle::new(&d, 1);
         b.flags = 3;

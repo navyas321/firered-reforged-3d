@@ -1578,6 +1578,7 @@ pub(super) fn bow_clip_frame(f: f32) -> f32 {
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
+const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
 const LOSE_START: usize = 8;

@@ -593,12 +593,10 @@ pub(super) fn update(
                 run.phase = Phase::Stopping(at, s + dt);
             }
         }
-        Phase::Done | Phase::Stopped if ok => {
+        // The scene ends with its fanfare (evolution_scene.c: the end waits for IsFanfareTaskInactive): a button before the new kind's cry
+        // and the fanfare are over goes on only once they are, so the map's song never starts under or after it.
+        Phase::Done | Phase::Stopped if ok && may_close(evo.cues.fanfare_waits, sound.sounds.fanfare_waiting()) => {
             evo.run = None;
-            // The fanfare is always heard: a button before the new kind's cry was over plays it now.
-            if evo.cues.fanfare_waits {
-                sound.sounds.hook("evolved");
-            }
             evo.cues = Cues::default();
             evo.just_closed = true;
             hand.by_key();
@@ -606,6 +604,11 @@ pub(super) fn update(
         Phase::Done | Phase::Stopped => {}
     }
     fanfare_after_cry(&mut evo.cues, &mut sound);
+}
+
+/// Whether the scene may close on a button: the new kind's fanfare is not still to come (it follows the cry) or playing.
+fn may_close(fanfare_to_come: bool, fanfare_playing: bool) -> bool {
+    !fanfare_to_come && !fanfare_playing
 }
 
 /// FireRed plays the fanfare when the new kind's cry is over.
@@ -1150,6 +1153,34 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The end fanfare belongs inside the scene: a button closes it only when the fanfare is neither still to come (after the new kind's
+    /// cry) nor playing, so the map's song and the player's control come back after it, never over it.
+    #[test]
+    fn the_scene_closes_only_after_its_fanfare() {
+        assert!(!may_close(true, false), "the cry is still sounding: the fanfare is to come");
+        assert!(!may_close(false, true), "the fanfare is playing");
+        assert!(may_close(false, false));
+    }
+
+    /// With no sound device and no sound files (a PC without sound, a file missing) neither the cry nor the fanfare may hold the scene for
+    /// good: both are timed by the game's clock from the table's lengths, so they clear on their own and the scene can close.
+    #[test]
+    fn without_any_sound_the_scene_still_closes() {
+        let mut sound = SoundPlayer::new(std::path::PathBuf::from("no-such-sound-folder"), true);
+        let mut cues = Cues { fanfare_waits: true, ..Cues::default() };
+        sound.sounds.cry(25, CryMode::Normal, 0);
+        fanfare_after_cry(&mut cues, &mut sound);
+        assert!(!cues.fanfare_waits, "a cry that cannot sound is not waited for: the fanfare follows at once");
+        sound.sounds.fanfare(259);
+        let mut frames = 0;
+        while !may_close(cues.fanfare_waits, sound.sounds.fanfare_waiting()) {
+            sound.sounds.advance(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 60 * 60, "the fanfare never ends without a sound device");
+        }
+        assert!(frames > 0 && !sound.sounds.fanfare_waiting());
+    }
 
     #[test]
     fn firered_s_three_lines() {

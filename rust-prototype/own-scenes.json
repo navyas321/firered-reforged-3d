@@ -106,7 +106,8 @@
     {"name": "FLAG_SILPH_2F_DOOR_1", "number": "0x27A", "access": "read"},
     {"name": "FLAG_HIDE_SILPH_CO_5F_CARD_KEY", "number": "0x192", "access": "read"},
     {"name": "FLAG_FOUGHT_ZAPDOS", "number": "0x2BF", "access": "read"},
-    {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "access": "read"}
+    {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "access": "read"},
+    {"name": "SE_CLICK", "number": "30", "access": "constant"}
   ],
   "people": [
     {
@@ -610,6 +611,10 @@
       "built": true,
       "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, Hoenn linked and GROUDON and KYOGRE both met (caught or beaten: their own flags)): RAYQUAZA stands in the roof of the Trainer Tower, a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 70, the level of the design (Emerald's own: 70). Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_RAYQUAZA); run from, it is there the next time."
     },
+    {"id": "MEW_PLAQUE", "map": "vermilion", "at": [24, 30], "facing": "west", "kind": "OBJ_EVENT_GFX_CLIPBOARD", "local_id": 760, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}], "script": "OwnScene_Pier_Plaque", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): a plaque on the Vermilion pier with the hint (plain words: braillemessage is not in the runner yet)."},
+    {"id": "MEW_TRUCK", "map": "ssanne_exterior", "at": [32, 12], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_TRUCK", "local_id": 761, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": false}], "script": "OwnScene_MewTruck", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the truck in the empty dock's one narrow way; STRENGTH pushes it one tile south (mew_truck.rs: its script is pushable)."},
+    {"id": "MEW_TRUCK_MOVED", "map": "ssanne_exterior", "at": [32, 13], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_TRUCK", "local_id": 762, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": true}], "script": "OwnScene_MewTruck_Moved", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the truck where the push left it, there whenever the dock is entered after (not pushable again)."},
+    {"id": "MEW_SWITCH", "map": "ssanne_exterior", "at": [32, 12], "facing": "north", "kind": "OBJ_EVENT_GFX_MEW_SWITCH", "local_id": 763, "when": [{"rule": "extra_legends", "set": true}, {"flag": "FLAG_SYS_NATIONAL_DEX", "set": true}, {"flag": "FLAG_GAME_MEW_TRUCK_MOVED", "set": true}], "script": "OwnScene_MewSwitch", "built": true, "why": "D-570(1) (the Mew truck, Modern and Custom only, after the National POKeDEX): the small statue under the truck: FireRed's own Mansion question, and the one flag LEGEND_MEW waits for."},
     {
       "id": "LEGEND_MEW",
       "map": "pokemon_mansion_b1f",
@@ -617,10 +622,10 @@
       "facing": "south",
       "kind": "OBJ_EVENT_GFX_MEW",
       "local_id": 237,
-      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_FOUGHT_MEWTWO", "set": true }, { "flag": "FLAG_GAME_LEGEND_MEW", "set": false }],
+      "when": [{ "rule": "extra_legends", "set": true }, { "flag": "FLAG_GAME_MEW_SWITCH", "set": true }, { "flag": "FLAG_GAME_LEGEND_MEW", "set": false }],
       "script": "OwnScene_Legend_MEW",
       "built": true,
-      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only, after MEWTWO is caught or beaten (FLAG_FOUGHT_MEWTWO)): MEW stands in Pokemon Mansion B1F, the room of the last diary (September 1st), a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_MEW); run from, it is there the next time."
+      "why": "PX-12, POKEDEX-every-kind-in-one-game.md section 5 (0.24.0, Modern and Custom only; since D-570(1) after the secret switch under the Mew truck on the S.S. ANNE's empty dock, mew_truck.rs, in place of MEWTWO): MEW stands in Pokemon Mansion B1F, the room of the last diary (September 1st), a fixed legendary battle (StartLegendaryBattle: the blur and MUS_VS_LEGEND) at level 30, the design's. Beaten or caught it is gone for good (D-134, FLAG_GAME_LEGEND_MEW); run from, it is there the next time."
     },
     {
       "id": "LEGEND_CELEBI",
@@ -1733,6 +1738,13 @@
         "return"
       ]
     },
+    {"label": "OwnScene_Pier_Plaque", "commands": ["lock", "msgbox OwnScene_Text_MewPlaque, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewTruck", "commands": ["lock", "msgbox OwnScene_Text_MewTruck, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewTruck_Moved", "commands": ["lock", "msgbox OwnScene_Text_MewTruckMoved, MSGBOX_DEFAULT", "release", "end"]},
+    {"label": "OwnScene_MewSwitch", "commands": ["lock", "goto_if_set FLAG_GAME_MEW_SWITCH, OwnScene_MewSwitch_Done", "msgbox OwnScene_Text_MewSwitch, MSGBOX_YESNO", "goto_if_eq VAR_RESULT, NO, OwnScene_MewSwitch_Done", "playse SE_CLICK", "setflag FLAG_GAME_MEW_SWITCH", "release", "end"]},
+    {"label": "OwnScene_MewSwitch_Done", "commands": ["release", "end"]},
+    {"label": "OwnScene_Vermilion_DockCheck", "commands": ["specialvar VAR_RESULT, MewDockOpen", "goto_if_eq VAR_RESULT, 0, OwnScene_Vermilion_ShipSetSail", "msgbox OwnScene_Text_MewDockOpen, MSGBOX_DEFAULT", "closemessage", "releaseall", "end"]},
+    {"label": "OwnScene_Vermilion_ShipSetSail", "commands": ["msgbox VermilionCity_Text_TheShipSetSail, MSGBOX_DEFAULT", "goto OwnScene_Vermilion_ShipSetSail_Resume"]},
     {
       "label": "OwnScene_Oak_Johto_Declined",
       "commands": [
@@ -1860,6 +1872,11 @@
     {"label": "OwnScene_Text_OakGaveTotodile", "line": "{PLAYER} obtained a TOTODILE!"},
     {"label": "OwnScene_Text_StoneSellerHello", "line": "Welcome to the INDIGO PLATEAU.\\nYou beat the LEAGUE! Then you\\nshould see these stones."},
     {"label": "OwnScene_Text_StoneSellerBye", "line": "A stone is nothing without its\\nKEY STONE. Good luck!"},
+    {"label": "OwnScene_Text_MewPlaque", "line": "THE SHIP SAILS ON.\\nWHAT IT LEFT BEHIND,\\pONLY GREAT STRENGTH\\nCAN MOVE."},
+    {"label": "OwnScene_Text_MewDockOpen", "line": "The ship set sail.\\pBut the dock is empty now.\\nLook around, if you like."},
+    {"label": "OwnScene_Text_MewTruck", "line": "A big TRUCK is parked here.\\pIt looks heavy."},
+    {"label": "OwnScene_Text_MewTruckMoved", "line": "The TRUCK is parked here.\\nIt will not move again."},
+    {"label": "OwnScene_Text_MewSwitch", "line": "A secret switch!\\pPress it?"},
     {"label": "OwnScene_Text_OakJohtoDeclined", "line": "OAK: I see. They will\\nwait for you."}
   ],
   "hooks": [
@@ -1878,6 +1895,7 @@
     {"label": "CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist", "to": "OwnScene_Lab_SecondFossil", "at_text": "CinnabarIsland_PokemonLab_ExperimentRoom_Text_HaveYouAFossilForMe", "resume": "OwnScene_Lab_SecondFossil_Resume"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_GiveCelioSapphire", "to": "OwnScene_Celio_AtLink", "at_text": "OneIsland_PokemonCenter_1F_Text_ManagedToLinkWithHoennThankYou", "resume": "OwnScene_Celio_AtLink_Resume"},
     {"label": "OneIsland_PokemonCenter_1F_EventScript_CelioGiveBillFact", "to": "OwnScene_Celio_Talk", "at_text": "OneIsland_PokemonCenter_1F_Text_CelioHearingRumorsAboutYou", "resume": "OwnScene_Celio_Talk_Resume"},
-    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"}
+    {"label": "PokedexRating_EventScript_NormalIntro", "to": "OwnScene_Oak_Johto"},
+    {"label": "VermilionCity_EventScript_CheckSeagallopPresentTrigger", "to": "OwnScene_Vermilion_DockCheck", "at_text": "VermilionCity_Text_TheShipSetSail", "resume": "OwnScene_Vermilion_ShipSetSail_Resume"}
   ]
 }
