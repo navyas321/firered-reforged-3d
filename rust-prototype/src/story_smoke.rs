@@ -243,6 +243,7 @@ pub(super) fn chain() -> Vec<&'static Beat> {
         .chain(story_smoke_marsh::BEATS.iter())
         .chain(story_smoke_volcano::BEATS.iter())
         .chain(story_smoke_league::BEATS.iter())
+        .chain(story_smoke_rainbow::BEATS.iter())
         .chain(story_smoke_after::BEATS.iter())
         .collect()
 }
