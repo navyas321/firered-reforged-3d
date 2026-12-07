@@ -80,6 +80,34 @@ def test_a_ladder_on_a_warp_moves_onto_it_and_any_other_is_taken_away():
     assert area_rules.ladder_moves([dict(centre=(7.0, 6.0))], warps[:1])[0] == {}
 
 
+def test_a_ladder_sits_in_the_hole_of_let_s_go_s_own_ground_not_on_its_models_middle():
+    """G4 (the owner: Mt. Moon's ladder looks off-centre to its hole): the hole's middle is read from the ground's own missing samples, and the ladder
+    moves by the model's lean only (to the middle of its hole); the warp is the cell that hole lies in."""
+    res = 4
+    # one opening of 4 x 4 samples, and a lone one elsewhere
+    holes = [[False] * 40 for _ in range(40)]
+    for j in range(22, 26):
+        for i in range(18, 22):
+            holes[j][i] = True
+    holes[2][2] = True                                    # a lone hole sample elsewhere is a hole of its own
+    anchors = area_rules.hole_anchors(holes, res)
+    assert len(anchors) == 2
+    (hx, hz, n) = max(anchors, key=lambda a: a[2])
+    assert n == 16
+    assert abs(hx - (sum((i + 0.5) / res - 0.5 for i in range(18, 22)) / 4)) < 1e-9 and abs(hz - (sum((j + 0.5) / res - 0.5 for j in range(22, 26)) / 4)) < 1e-9
+    # A ladder whose model middle leans 0.3 east and 0.2 south of its hole, the warp on the hole's cell.
+    ladder = dict(centre=(hx + 0.3, hz + 0.2))
+    cell = (round(hx), round(hz))
+    moves, bare = area_rules.ladder_moves([ladder], [(cell, 'mt_moon_b1f')], anchors=anchors)
+    assert moves[0][0] == cell and bare == []
+    dx, dz = moves[0][1]
+    assert abs(dx + 0.3) < 1e-9 and abs(dz + 0.2) < 1e-9, "the move takes out the lean only: the ladder ends on the hole's middle"
+    # With no hole near, the model's middle moves onto the warp as before.
+    far = area_rules.ladder_moves([dict(centre=(30.0, 30.0))], [((30, 30), 'x')], anchors=anchors)[0]
+    assert abs(far[0][1][0]) < 1e-9 and abs(far[0][1][1]) < 1e-9
+    assert area_rules.ladder_foot(dict(centre=(1.0, 1.0)), anchors) == (1.0, 1.0)
+
+
 def test_cull_takes_a_ladder_unless_it_was_kept():
     fm = made_map(['.....'] * 3)
     a = part('ladder', (1, 1), ('ladder001_r023d01',), key=(0, 1))
