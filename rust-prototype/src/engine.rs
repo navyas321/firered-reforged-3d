@@ -8685,6 +8685,39 @@ mod tests {
         assert!(done, "TAKE DOWN never hit");
     }
 
+    /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
+    /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
+    #[test]
+    fn every_added_move_the_engine_plays_shows_an_attack_animation_for_both_sides() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let names: Vec<String> = battle::modern_table()["added_moves"].as_object().unwrap().keys().cloned().collect();
+        let (mut played, mut missing) = (0, Vec::new());
+        for m in &names {
+            if !claims(&all, m, true) {
+                continue;
+            }
+            for foe_uses in [true, false] {
+                let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
+                let (mut b, d2) = engine_battle(&d, &all, 4, mine, theirs);
+                b.split = true;
+                let side = u8::from(foe_uses);
+                if b.play(&d2, 0).is_err() {
+                    missing.push(format!("{m}: the engine stopped"));
+                    continue;
+                }
+                let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
+                if shown {
+                    played += 1;
+                } else {
+                    missing.push(format!("{m} (foe {foe_uses}): {:?}", b.log));
+                }
+            }
+        }
+        assert!(played > 100, "{played} added moves were played");
+        assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
+    }
+
     /// A played battle on the new engine with some of the whole data's moves added to today's 52.
     fn engine_battle(d: &battle::Data, all: &BattleData, seed: u32, mine: &[&str], theirs: &[&str]) -> (Battle, battle::Data) {
         let mut d = d.clone();
