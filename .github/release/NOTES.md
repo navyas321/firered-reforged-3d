@@ -6,25 +6,21 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.17.0: the story to the League and beyond, all at once
+### What's new in 0.17.3: move animations without the black box, and the play-test fixes
 
-This release carries everything built so far, also what is not yet fully played through. The list at the end says which parts have not been checked in play yet; they are fixed in 0.17.x releases.
+- **Move animations**: the black or red box beside Let's Go's move effects is gone. No white veil stays over the battle after a move, and WATER PULSE's blue holds with its rings, as in FireRed. THUNDER SHOCK, THUNDERBOLT, THUNDER and RAZOR LEAF draw their closing sparks and leaves on their last sound.
+- **Status looks**: every status plays FireRed's own look (paralysis, burn, freeze, sleep, poison, confusion, infatuation and more), trapping moves play each turn, and LEECH SEED drains.
+- **Boxes**: boxed Pokémon show as 3D portraits, SUMMARY works for a boxed Pokémon, and RELEASE follows FireRed's checks. Under Modern, in-game trades can take a Pokémon straight from the boxes.
+- **Buildings**: one S.S. ANNE at the berth; thin walls inside every building, as in Let's Go; buildings sit on their own doors, and Bill's Sea Cottage is a cottage. SLOWBRO's tail no longer reaches into the house.
+- **Battles**: the trainer row has no lone button, the EXP. SHARE line waits for A, and forgetting a move takes one press and a YES/NO.
+- **Story**: trainers spot RED before scripted events start, in FireRed's order, so the Nugget Bridge Rocket scene plays through. Scene text names who is speaking.
+- **Menus**: lists scroll so the chosen row stays above the text box; the Poké Mart shows how many you have in the bag.
+- **Pokémon**: the NIDORAN line's eyes are drawn whole.
 
-- **Story stretch 5** (#427): the POKé FLUTE to the SOULBADGE: the Cycling Road, Routes 12 to 18, Fuchsia City, the Safari Zone game, KOGA.
-- **Story stretches 6, 7 and 8**: Saffron, Silph Co. and the MARSHBADGE; Routes 19 to 21, Seafoam, Cinnabar and the VOLCANOBADGE; the Viridian Gym, Victory Road, the League, the Hall of Fame and the credits.
-- **The Sevii Islands 4 to 7**, the RUBY and the SAPPHIRE, Cape Brink, breeding and eggs, the Trainer Tower with its time board.
-- **MEWTWO and the end**: MEWTWO and its stones, the roaming RAIKOU, ENTEI and SUICUNE, LATIAS and LATIOS, the legendary places.
-- **After the League (Let's Go)**: the Master Trainers, one per kind.
-- **Move animations remade**: every move's animation, with variety and big moments.
-- **Day and night**: the cycle, the sky and the lights.
-- **Pokémon**: shiny Pokémon, wild size and aura, the JUDGE, the EV chart and Pokérus, a Pokémon that follows you, low and high flight.
-- **Before 0.17.0's story**: Mega Evolution part 2 (the Key Stone and the starters' stones), SURF and STRENGTH without HMs and riding on water, RUNNING SHOES by preset, the Route 5 Day Care and the Move Deleter, the VS SEEKER and rematches, the FAME CHECKER, abilities in both forms.
-- **Look and feel**: the look of Celadon, Lavender, Rock Tunnel and the Rocket Hideout; look fixes (Route 3, the Diglett rim, released rooms); the camera never inside foliage; less stutter when changing areas; walk clips timed to the feet.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new music, the move effects, the new places' scenery and rooms, and the egg pictures once.
+**Not yet verified in play (fixed in 0.18.x):** story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers; flight and day and night.
 
-**Not yet verified in play (fixed in 0.17.x):** story stretch 5 past the Rocket Hideout lift; story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers (built, never played); the move animations at the battle camera (EMBER and SURF draw too small); following Pokémon, flight and day and night (built, never played); the Pokémon Tower's look (black floor), Route 17, the S.S. ANNE outside, Route 24's ledges; the short stutter from Pallet Town onto Route 1; some wild Pokémon's feet still slide when they walk; 32 of the game's own checks that still fail (named in the release's pull request, none of them a crash); Brilliant Diamond's models (the Setup row is there, its import is not switched on yet).
-
-**Next:** 0.17.1 brings the look of Victory Road, the Indigo Plateau and the League; 0.17.2 the fixes of everything above.
+**Next:** 0.18.0 brings Let's Go's trade scene, RIDE and REGISTER reworked, more rooms on the road to Lavender, night light in battles, a smoother camera at edges and a sleeping SNORLAX.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
