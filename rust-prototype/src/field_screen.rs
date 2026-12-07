@@ -3022,7 +3022,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>),
+    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3043,7 +3043,9 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
+    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open (a screen with
+    // no start menu has no prompt to wait for).
+    if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
@@ -5401,6 +5403,16 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
                         }
                         "CloseLink" => {}
+                        // The save prompt before a link (start_menu.c Field_AskSaveTheGame, task50_save_game): FireRed's own SAVE dialog opens over the
+                        // field, the script waits (`waitstate`), and VAR_RESULT says TRUE when a game was saved, FALSE when the player said no.
+                        "Field_AskSaveTheGame" => {
+                            // A screen with no start menu (a test rig, a headless run) has no dialog to save in: the answer is NO.
+                            if let Some(menu) = start_menu.as_mut() {
+                                menu.open_save_for_script(&mut session);
+                                return Ok(());
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
                         "NameRaterWasNicknameChanged" => {
@@ -8278,6 +8290,7 @@ mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -9135,6 +9148,8 @@ mod no_save_tests {
         Chooser,
         /// No script at all: the player stands free in the field (the menu may open).
         Free,
+        /// The Cable Club's save prompt (`special Field_AskSaveTheGame`): SAVE's question is up over the field, the script waiting on it.
+        Save,
     }
 
     struct Rig {
@@ -9191,6 +9206,7 @@ mod no_save_tests {
         session.state.money += 1;
         let label = match case {
             Case::Chooser => ("PalletTown_RivalsHouse_EventScript_GroomMon", "DAISY"),
+            Case::Save => ("CableClub_EventScript_TryEnterColosseum", ""),
             _ => ("PalletTown_EventScript_SignLadyShowSign", ""),
         };
         if !matches!(case, Case::Free) {
@@ -9262,6 +9278,7 @@ mod no_save_tests {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
                 Case::Free => n >= 4,
+                Case::Save => app.world().resource::<super::super::start_menu::StartMenu>().script_save,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
@@ -9328,6 +9345,49 @@ mod no_save_tests {
         };
         for key in super::super::gamepad::button_keys(ctx, button) {
             press(app, key);
+        }
+    }
+
+    /// The save prompt before a link (start_menu.c Field_AskSaveTheGame): the script's own SAVE question opens over the field and the script
+    /// waits; NO ends it with FALSE, so the attendant's own script says FireRed's "Please do visit again." and nothing is written; YES (and
+    /// the overwrite question that follows when a save is there) saves, and VAR_RESULT is TRUE.
+    #[test]
+    fn the_cable_club_save_prompt_asks_saves_on_yes_and_answers_false_on_no() {
+        for (pad, yes) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut rig = waiting(Case::Save);
+            {
+                let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+                assert!(menu.open && menu.asking == Some(true) && menu.save_ask.as_ref().is_some_and(|a| a.question() == "Would you like to save the game?"), "FireRed's question is up");
+            }
+            assert!(rig.app.world().resource::<Field>().active(), "the script waits on it");
+            if yes {
+                act(&mut rig.app, pad, Act::A);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "saved: TRUE");
+                assert!(rig.app.world().resource::<Session>().notice.is_some(), "the game was saved");
+            } else {
+                act(&mut rig.app, pad, Act::Right);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 0, "not saved: FALSE");
+                assert_eq!(std::fs::read(&rig.file).unwrap(), rig.before, "NO writes nothing");
+            }
+            let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+            assert!(!menu.open && !menu.script_save && menu.asking.is_none(), "the whole menu closes either way");
+            if !yes {
+                let mut said = Vec::new();
+                for n in 0..3000 {
+                    // The line is read before any key is pressed on it (the one that answered NO is gone), then as the script plays on.
+                    if let Some((_, pages, at)) = &rig.app.world().resource::<Simulation>().game.dialogue {
+                        said.extend(pages.get(*at).cloned());
+                    }
+                    tick(&mut rig.app, n % 4 == 0);
+                    if !rig.app.world().resource::<Field>().active() && rig.app.world().resource::<Simulation>().game.dialogue.is_none() {
+                        break;
+                    }
+                }
+                assert!(said.iter().any(|l| l.contains("Please do visit again")), "{said:?}");
+            }
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
         }
     }
 
