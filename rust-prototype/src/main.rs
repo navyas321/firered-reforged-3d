@@ -16,6 +16,7 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
+mod task_stack;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -558,6 +559,8 @@ fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
 fn main() {
+    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
+    task_stack::init();
     let args: Vec<String> = std::env::args().collect();
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
