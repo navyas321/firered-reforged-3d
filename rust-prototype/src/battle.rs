@@ -7068,6 +7068,36 @@ mod tests {
         }
     }
 
+    /// Two sides that cannot hurt each other (each knows only GROWL and TAIL WHIP, with their full PP) still reach an end: every turn spends
+    /// PP, and when it is gone both STRUGGLE (FireRed's HandleAction_UseMove: no usable move, gCurrentMove = MOVE_STRUGGLE; Showdown's
+    /// getMoveRequestData answers `struggle` when every move is out of PP). A trainer's battle and a wild one, played with nothing else, end
+    /// in under 200 turns, and no turn goes by with neither a PP spent nor a STRUGGLE.
+    #[test]
+    fn two_sides_that_cannot_hurt_each_other_end_in_under_200_turns() {
+        let data = Data::source();
+        for wild in [true, false] {
+            let mut b = Battle::new(&data, 5);
+            b.flags = 3;
+            b.is_wild = wild;
+            b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            let (mut turns, mut struggled) = (0, false);
+            while b.winner.is_none() && turns < 200 {
+                let before: u32 = b.mons.iter().flat_map(|m| m.pp.iter()).map(|&p| u32::from(p)).sum();
+                // A player picks a move with PP left, and with none left asks for the first (STRUGGLE).
+                let slot = b.mons[0].pp.iter().position(|&p| p > 0).unwrap_or(0);
+                b.play(&data, slot).unwrap_or_else(|e| panic!("wild {wild}, turn {turns}: {e}"));
+                let after: u32 = b.mons.iter().flat_map(|m| m.pp.iter()).map(|&p| u32::from(p)).sum();
+                struggled |= b.log.iter().any(|l| l.contains("used STRUGGLE!"));
+                assert!(after < before || struggled, "wild {wild}, turn {turns}: nothing spent, nothing struggled");
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "wild {wild}: no end in {turns} turns");
+            assert!(struggled, "wild {wild}: the end came without STRUGGLE");
+            assert!(turns < 200, "wild {wild}: {turns} turns");
+        }
+    }
+
     /// M3 AI (design section 5b, AI-2): every decision command and state the three scripts trainers use
     /// (`ai_roots`) can reach that `choose_as` does not run, with the moves whose lines reach it (a move's own
     /// `if_effect` / `if_move` branch; a stop on the common path counts for every move), most moves first. Run
