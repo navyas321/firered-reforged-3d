@@ -81,7 +81,25 @@ def test_every_table_an_importer_opens_beside_the_tools_is_staged():
                             f'{folder or "tools"}/{name} opens rust-prototype/{node.value}, which Setup does not stage'
 
 
+def test_an_empty_worktree_toolchain_falls_back_to_the_shared_one():
+    """A fresh worktree's tools/cargo and tools/rustup hold no toolchain: the payload must use the shared checkout's, not those empty folders."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        own = d / 'wt' / 'rust-prototype' / 'tools'
+        (own / 'cargo').mkdir(parents=True)
+        (own / 'rustup').mkdir(parents=True)
+        shared = d / 'src' / 'rust-prototype' / 'tools'
+        (shared / 'cargo' / 'bin').mkdir(parents=True)
+        (shared / 'rustup').mkdir(parents=True)
+        assert make_payload.toolchain_root(own, d / 'wt') == shared
+        (own / 'cargo' / 'bin').mkdir()
+        assert make_payload.toolchain_root(own, d / 'wt') == own
+        assert make_payload.toolchain_root(d / 'none', d / 'nowhere' / 'wt', shared=d / 'none2') is None
+
+
 if __name__ == '__main__':
+    test_an_empty_worktree_toolchain_falls_back_to_the_shared_one()
     test_every_staged_importer_finds_what_it_imports_and_runs()
     print('ok')
     test_every_table_an_importer_opens_beside_the_tools_is_staged()
