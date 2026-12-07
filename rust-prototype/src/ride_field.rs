@@ -142,7 +142,7 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
 
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
-pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>) {
+pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>, mounts: Query<(Entity, &models::Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) {
     // The boxes' Summary lends the party its copies (persistence::party_lent): nothing reads them as the player's team meanwhile.
     if session.party_lent {
         return;
@@ -153,6 +153,11 @@ pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Sessio
         sim.game.mount = None;
         return;
     }
+    // Its model failed to load (the file is there but will not open): no ride on nothing, the same rule as a missing file.
+    if mount.species == Mount::BICYCLE && models::mount_draw(&mounts, &children, &meshes).is_some_and(|d| d.failed) {
+        sim.game.mount = None;
+        return;
+    }
     let party: Vec<(u16, u32, u16)> = session.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
     if !mount.still_ridden(&party) {
         sim.game.mount = None;
@@ -160,13 +165,21 @@ pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Sessio
 }
 
 /// FireRed's line for SELECT with nothing on it (data/event_scripts.s Text_BagItemCanBeRegistered, said by EventScript_BagItemCanBeRegistered).
-pub(super) const NOTHING_REGISTERED: &str = "An item in the BAG can be registered to SELECT for easy use.";
+pub(super) fn nothing_registered(select: &str) -> String {
+    format!("An item in the BAG can be registered to {select} for easy use.")
+}
+
+/// The SELECT button as the device in use names it (D-565, #575): View (Create) on a controller, N on the keyboard. A text that says SELECT
+/// says this instead, so a controller's player reads the button that is under the thumb.
+pub(super) fn select_name(pad: &super::gamepad::Pad) -> &'static str {
+    if pad.shows_pad() { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "N" }
+}
 
 /// What the SELECT key does in the field (item_menu.c UseRegisteredKeyItemOnField): the key item on SELECT is used as the BAG's USE
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The
 /// BICYCLE is the rider's ask (FieldUseFunc_Bike), a rod casts or is refused (FieldUseFunc_Rod), the rest answer as USE does.
 /// Returns the ask the BICYCLE makes.
-fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, picker: &mut SelectPicker) -> Option<Ask> {
+fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, picker: &mut SelectPicker, select: &str) -> Option<Ask> {
     // An item no longer in the bag comes off SELECT.
     for id in session.state.registered() {
         if !session.state.bag.has(&session.data, id, 1) {
@@ -176,7 +189,7 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
     let list = session.state.registered();
     match list.as_slice() {
         [] => {
-            sim.game.dialogue = Some((String::new(), vec![NOTHING_REGISTERED.to_string()], 0));
+            sim.game.dialogue = Some((String::new(), vec![nothing_registered(select)], 0));
             None
         }
         // One item: FireRed's own SELECT, at once.
@@ -272,6 +285,7 @@ pub(super) fn handle(
     (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
     (team, bag, boxes, mut fishing, roamers, mut itemfinder, mut seeker, mut fame): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>, ResMut<vs_seeker_scene::VsSeekerScene>, ResMut<super::fame_screen::FameScreen>),
     (mut picker, mut state): (ResMut<SelectPicker>, Local<(riding::Button, Option<riding::Press>)>),
+    pad: Res<super::gamepad::Pad>,
 ) {
     picker.just_closed = false;
     // The keys of the field (SELECT, the ride button) act only where the field takes keys, with no screen up, as FireRed's field controls.
@@ -300,7 +314,7 @@ pub(super) fn handle(
         }
     } else if keys.just_pressed(KeyCode::KeyN) && free {
         // SELECT (the registered items): the key is N, View (a tap) on a controller.
-        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut picker);
+        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut picker, select_name(&pad));
     }
     // The ride button (D-565, RIDE only): X, Y on a controller. A press rides your Pokemon (the card's RIDE, from the field) or gets off.
     // A press is let go or held out between two steps as well as standing still: its answer waits for the step to end.
@@ -638,5 +652,24 @@ mod tests {
         assert!(g.mount.is_none(), "the same use gets him off");
         let g = route(Ask::Bicycle, &some, "viridian_center", None);
         assert!(g.mount.is_none() && g.dialogue.is_some(), "indoors FireRed's line, bicycle or not");
+    }
+
+    /// The owner's find (0.17.3, LT): the SELECT line names the button the player holds, never the word SELECT: View on a controller (Create on a
+    /// PlayStation one), N on the keyboard.
+    #[test]
+    fn the_select_line_names_the_button_of_the_device_in_use() {
+        let keyboard = super::super::gamepad::Pad::default();
+        assert_eq!(select_name(&keyboard), "N");
+        let mut pad = super::super::gamepad::Pad::default();
+        pad.active = true;
+        pad.connected = true;
+        assert_eq!(select_name(&pad), "View");
+        pad.style = super::super::gamepad::Style::PlayStation;
+        assert_eq!(select_name(&pad), "Create");
+        for button in ["N", "View", "Create"] {
+            let line = nothing_registered(button);
+            assert_eq!(line, format!("An item in the BAG can be registered to {button} for easy use."));
+            assert!(!line.contains("SELECT"), "{line}");
+        }
     }
 }

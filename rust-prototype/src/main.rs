@@ -12,6 +12,8 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod ride_field;
+mod field_fx_draw;
+mod field_move_use;
 mod follow_field;
 mod surf_field;
 mod flight_field;
@@ -1606,12 +1608,15 @@ fn main() {
         })
         .init_resource::<follow_field::Follow>()
         .init_resource::<follow_field::DayCareScene>()
+        .init_resource::<field_fx_draw::FxState>()
+        .add_systems(Update, field_fx_draw::update.after(field_screen::update))
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
         .add_systems(Update, models::follower_model.after(follow_field::observe))
         .add_systems(Update, models::follower_ball.after(follow_field::observe).after(models::update))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
+        .add_systems(Update, field_move_use::drive.after(advance).before(surf_field::drive))
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))

@@ -15,6 +15,10 @@ use bevy::prelude::*;
 use firered_native_prototype::list_move::{Shape, Wrap, YES_NO, answer};
 use firered_native_prototype::core::Pokemon;
 
+/// A button of the panel (the row, the ITEM menu, the HM list) as a mouse target: its place in that list.
+#[derive(Component, Clone, Copy)]
+pub(super) struct Hit(pub usize);
+
 /// The actions of the panel, in FireRed's order. There is no CANCEL (B goes back) and no NICKNAME (its own button, NICKNAME_KEY).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
@@ -28,8 +32,10 @@ pub(super) enum Action {
     /// a follower (Rules::following_pokemon), after ITEM.
     Follow,
     WalkAlone,
-    /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES, listed after SUMMARY as FireRed lists it.
+    /// A field move the Pokemon knows (field_move.rs): its number in FIELD_MOVES. Not a button of the row since D-588: they are the HM menu's rows.
     Field(usize),
+    /// HM (D-588, owner 12-07): one button after SUMMARY on a Pokemon with a usable field move; A opens `Mode::HmMenu`, the list of them.
+    Hm,
 }
 pub(super) const ACTIONS: [Action; 2] = [Action::Summary, Action::Item];
 /// NICKNAME's own key on the list (RT on a controller, keys_for): it opens the name entry for the highlighted Pokemon.
@@ -61,6 +67,7 @@ impl Action {
             Action::Follow => "FOLLOW",
             Action::WalkAlone => "WALK ALONE",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
+            Action::Hm => "HM",
         }
     }
 }
@@ -80,6 +87,8 @@ pub(super) enum Mode {
     Actions(usize),
     /// ITEM's small menu (`ITEM_MENU`), with the highlighted row.
     ItemMenu(usize),
+    /// HM's small list (D-588): the highlighted Pokemon's usable field moves (`Team::hm_moves`), with the highlighted row.
+    HmMenu(usize),
     /// "{mon} is already holding one {item}. Would you like to switch the two items?" (YES highlighted when true).
     SwitchAsk(bool),
     /// The Summary on a page.
@@ -122,6 +131,8 @@ pub(super) struct Team {
     /// The choices of the highlighted Pokemon's card, set each frame by `controls` (SUMMARY, its field moves, SWITCH, NICKNAME,
     /// CANCEL); empty until then, which reads as `ACTIONS`.
     pub actions: Vec<Action>,
+    /// The field moves (their numbers in FIELD_MOVES) of the highlighted Pokemon's HM menu, set each frame with `actions`.
+    pub hm_moves: Vec<usize>,
     /// The highlighted move on the Summary's MOVES page (SU-2): its numbers and line show under the four.
     pub move_cursor: usize,
     /// SELECT on the MOVES page picked this move (a place in the list of known moves) up to be switched with another (SwapMonMoveSlots).
@@ -202,6 +213,7 @@ impl Mode {
     pub(super) fn shape(&self) -> Option<Shape> {
         match self {
             Mode::Actions(_) | Mode::ItemMenu(_) => Some(ACTIONS_SHAPE),
+            Mode::HmMenu(_) => Some(Shape::Column),
             Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_) => Some(YES_NO),
             Mode::List | Mode::Choose => Some(Shape::Column),
             _ => None,
@@ -415,6 +427,7 @@ impl Team {
                 // A choice that is not in the row (the row changed under the press) goes back to the cards, as CANCEL did.
                 None => self.mode = Mode::List,
                 Some(Action::Field(k)) => return Effect::FieldMove(k),
+                Some(Action::Hm) => self.mode = Mode::HmMenu(0),
                 Some(Action::Summary) => {
                     self.mode = Mode::Summary(0);
                     self.move_cursor = 0;
@@ -453,6 +466,22 @@ impl Team {
             }
             (Mode::ItemMenu(_), Press::Back) => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Item).unwrap_or(0)),
             (Mode::ItemMenu(_), _) => {}
+            // HM's list (D-588): a column of the usable field moves; A uses the highlighted one through the one path, B goes back to HM.
+            (Mode::HmMenu(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let (Some(d), Some(shape)) = (press.dir(), shape) {
+                    *i = shape.step(*i, self.hm_moves.len().max(1), d, Wrap::Stops);
+                }
+            }
+            (Mode::HmMenu(i), Press::Confirm) => {
+                let at = actions.iter().position(|a| *a == Action::Hm).unwrap_or(0);
+                let chosen = self.hm_moves.get(*i).copied();
+                self.mode = Mode::Actions(at);
+                if let Some(k) = chosen {
+                    return Effect::FieldMove(k);
+                }
+            }
+            (Mode::HmMenu(_), Press::Back) => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Hm).unwrap_or(0)),
+            (Mode::HmMenu(_), _) => {}
             // SU-1: LB and RB (Q and E) and left and right turn the tabs; up and down go to the team's previous and next
             // Pokemon (on the MOVES page they move the highlighted move instead: `step_move`).
             (Mode::Summary(p), Press::Left | Press::Prev) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
@@ -644,6 +673,7 @@ pub(super) fn controls(
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
     (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
+    hits: Query<(&Interaction, &Hit), Changed<Interaction>>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
@@ -774,10 +804,21 @@ That is a truly impeccable name!"));
     if team.mode != Mode::Summary(1) {
         team.judge = false;
     }
-    for (key, press) in KEY_PRESSES {
-        if !keys.just_pressed(key) {
+    // The mouse (D-588): pointing at a button of the row, the ITEM menu or the HM list highlights it, a click is A.
+    let mut presses: Vec<Press> = KEY_PRESSES.iter().filter(|(key, _)| keys.just_pressed(*key)).map(|(_, press)| *press).collect();
+    for (interaction, hit) in &hits {
+        if *interaction == Interaction::None {
             continue;
         }
+        match &mut team.mode {
+            Mode::Actions(i) | Mode::ItemMenu(i) | Mode::HmMenu(i) => *i = hit.0,
+            _ => continue,
+        }
+        if *interaction == Interaction::Pressed {
+            presses.push(Press::Confirm);
+        }
+    }
+    for press in presses {
         if mode_press(&mut team, press, &mut session, &battle) {
             break;
         }
@@ -839,6 +880,21 @@ That is a truly impeccable name!"));
     if team.actions != listed {
         team.actions = listed;
     }
+    let techniques = firered_native_prototype::field_move::on_card(&session.data, &session.state);
+    let moves = session.state.party.get(team.cursor).map(|m| card_moves(&session.data, m, &techniques)).unwrap_or_default();
+    if team.hm_moves != moves {
+        team.hm_moves = moves;
+    }
+}
+
+/// The field moves of the card's HM menu (D-588): the Pokemon's own, then the player's techniques that are chosen on a card (FLY), each once.
+pub(super) fn card_moves(data: &firered_native_prototype::core::Data, m: &Pokemon, techniques: &[usize]) -> Vec<usize> {
+    if m.is_egg {
+        return Vec::new();
+    }
+    let own = firered_native_prototype::field_move::listed(data, m);
+    let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
+    own.into_iter().chain(extra).collect()
 }
 
 /// The card's choices for a Pokemon as FireRed lists them (party_menu.c SetPartyMonFieldSelectionActions): SUMMARY, the field
@@ -849,10 +905,10 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
     if m.is_egg {
         return list;
     }
-    let own = firered_native_prototype::field_move::listed(data, m);
-    // The player's own techniques that need a card to be chosen from (FLY), after the Pokemon's own field moves, each once.
-    let extra: Vec<usize> = techniques.iter().copied().filter(|k| !own.contains(k)).collect();
-    list.extend(own.into_iter().chain(extra).map(Action::Field));
+    // D-588: every usable field move is one HM button, never a button of its own, so the row cannot grow.
+    if !card_moves(data, m, techniques).is_empty() {
+        list.push(Action::Hm);
+    }
     list.push(Action::Item);
     // FP-1: FOLLOW, or WALK ALONE on the one that follows (None: the rules have no follower).
     match follow {
@@ -902,11 +958,27 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         fm::Doer::Lent(species) => Some(species),
         fm::Doer::Team(_) => None,
     });
+    let modern = session.state.rules().no_hms();
+    use super::field_move_use::{begin, Then};
     team.note = if fm::badge_missing(&session.state, k) {
         line(fm::CANT_USE_UNTIL_NEW_BADGE)
+    } else if modern && fm::technique(k).is_some_and(|t| t.wired) && who.is_none() {
+        // D-583: under Modern a technique is used only when it is on: the badge AND its HM in the bag.
+        line(fm::CANT_USE_HERE)
     } else if k == fm::CUT {
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
+            Some(tree) if modern => {
+                let object = tree.object.local_id;
+                match who {
+                    // D-585: its line first, then FireRed's effect script (field_move_use.rs).
+                    Some(who) if begin(field, s, session, k, who, Then::Script { effect: "EventScript_FldEffCut", object }) => {
+                        team.close();
+                        None
+                    }
+                    _ => line(fm::CANT_USE_HERE),
+                }
+            }
             Some(tree) => {
                 field.field_move = Some((tree.object.local_id, slot));
                 field.field_lent = lent;
@@ -922,6 +994,16 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // field-effect entry (EventScript_FldEffRockSmash) with this Pokemon's slot, on either preset. Else FireRed's "Can't use that here."
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_ROCK_SMASH_ROCK") {
+            Some(rock) if modern => {
+                let object = rock.object.local_id;
+                match who {
+                    Some(who) if begin(field, s, session, k, who, Then::Script { effect: "EventScript_FldEffRockSmash", object }) => {
+                        team.close();
+                        None
+                    }
+                    _ => line(fm::CANT_USE_HERE),
+                }
+            }
             Some(rock) => {
                 field.field_move = Some((rock.object.local_id, slot));
                 field.field_lent = lent;
@@ -963,6 +1045,13 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // SetUpFieldMove_Flash (fldeff_flash.c): only in a cave, and not while it is lit. Else FireRed's line (DisplayCantUseFlashMessage).
         // Otherwise the card closes and the Pokemon's scene plays; its release lights the cave (field_screen.rs, FldEff_UseFlash).
         match (firered_native_prototype::flash::set_up(s.world.map(&s.game.map), &session.state), species) {
+            (Ok(()), Some(_)) if modern => match who {
+                Some(who) if begin(field, s, session, k, who, Then::Flash) => {
+                    team.close();
+                    None
+                }
+                _ => line(fm::CANT_USE_HERE),
+            },
             (Ok(()), Some(species)) => {
                 let target = s.game.position.offset(s.game.facing);
                 field.fx = Some(field_screen::FieldMoveFx::new(slot, species, fm::move_id(&session.data, k), target));
@@ -980,7 +1069,11 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // the card's own Pokemon (it knows SURF, or the card would not list it).
         let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match (firered_native_prototype::surf::card(&s.world, &s.game), who) {
-            (Ok(()), Some(who)) if super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
+            (Ok(()), Some(who)) if modern && begin(field, s, session, k, who, Then::Surf) => {
+                team.close();
+                None
+            }
+            (Ok(()), Some(who)) if !modern && super::surf_field::begin(field, s, &session.data, &session.state.party, who) => {
                 team.close();
                 None
             }
@@ -992,7 +1085,11 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // its release is the climb (surf_field.rs). Else FireRed's "Can't use that here." FireRed original: the card's own Pokemon does it.
         let who = if session.state.rules().no_hms() { who } else { Some(fm::Doer::Team(team.cursor)) };
         match who {
-            Some(who) if firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
+            Some(who) if modern && firered_native_prototype::waterfall::card(&s.world, &s.game) && begin(field, s, session, k, who, Then::Waterfall) => {
+                team.close();
+                None
+            }
+            Some(who) if !modern && firered_native_prototype::waterfall::card(&s.world, &s.game) && super::surf_field::begin_waterfall(field, s, &session.data, &session.state.party, who) => {
                 team.close();
                 None
             }
@@ -1018,7 +1115,14 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
         // words for that. Else "Can't use that here."
         let ahead = s.game.position.offset(s.game.facing);
         let boulder = field.actors.actors.iter().any(|a| a.present && a.at == ahead && a.object.script == "EventScript_StrengthBoulder");
-        if s.game.surf.is_none() && boulder { line(fm::STRENGTH_IN_USE) } else { line(fm::CANT_USE_HERE) }
+        match who {
+            // D-585: the line and the scene (field_move_use.rs); the push stays always on.
+            Some(who) if s.game.surf.is_none() && boulder && begin(field, s, session, k, who, Then::Strength) => {
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else {
         line(fm::NOT_BUILT)
     };
@@ -1319,21 +1423,60 @@ mod tests {
         let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
         let list = card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None);
-        assert_eq!(list, vec![Action::Summary, Action::Field(field_move::CUT), Action::Item]);
-        assert_eq!(list[1].label(), "CUT");
+        assert_eq!(list, vec![Action::Summary, Action::Hm, Action::Item]);
+        assert_eq!(list[1].label(), "HM");
+        assert_eq!(card_moves(&d, &m, &[]), vec![field_move::CUT]);
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
         assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[], None), vec![Action::Summary, Action::Item]);
         // A technique the player has that is chosen from a card (FLY) is listed after the Pokemon's own field moves, once.
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Field(field_move::FLY), Action::Item]);
+        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None), vec![Action::Summary, Action::Hm, Action::Item]);
+        assert_eq!(card_moves(&d, &m, &[field_move::FLY]), vec![field_move::FLY]);
         m.moves = [d.ids["MOVE_FLY"], 0, 0, 0];
-        assert_eq!(card_actions(&d, &m, super::super::ride_field::Entry::None, &[field_move::FLY], None).iter().filter(|a| **a == Action::Field(field_move::FLY)).count(), 1);
+        assert_eq!(card_moves(&d, &m, &[field_move::FLY]).iter().filter(|k| **k == field_move::FLY).count(), 1);
         let mut t = Team::default();
         t.open_at(false);
         t.actions = list;
+        t.hm_moves = vec![field_move::CUT, field_move::FLY];
         t.press(Press::Confirm, 1, "SKY");
         assert_eq!(t.mode, Mode::Actions(0));
         t.press(Press::Right, 1, "SKY");
-        assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::FieldMove(field_move::CUT));
+        // A on HM opens the list of the moves, a column; B backs out to the card on HM; A on a move is the field move.
+        assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::None);
+        assert_eq!((t.mode.clone(), t.shape()), (Mode::HmMenu(0), Some(Shape::Column)));
+        t.press(Press::Back, 1, "SKY");
+        assert_eq!(t.mode, Mode::Actions(1));
+        t.press(Press::Confirm, 1, "SKY");
+        t.press(Press::Down, 1, "SKY");
+        assert_eq!(t.mode, Mode::HmMenu(1));
+        assert_eq!(t.press(Press::Confirm, 1, "SKY"), Effect::FieldMove(field_move::FLY));
+    }
+
+    /// D-588: the row is SUMMARY, HM, ITEM, FOLLOW or WALK ALONE: never more than four buttons whatever field moves the Pokemon knows or
+    /// the player's techniques add (RIDE or GET OFF, a fifth, is the mount's own button and not a move). A Pokemon with none has no HM.
+    #[test]
+    fn the_row_never_has_more_than_four_buttons_whatever_the_moves() {
+        use firered_native_prototype::{core, field_move};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let all: Vec<usize> = (0..field_move::FIELD_MOVES.len()).collect();
+        let ids: Vec<u16> = all.iter().map(|k| field_move::move_id(&d, *k)).collect();
+        for n in 0..=4usize {
+            let mut moves = [0u16; 4];
+            for (slot, id) in ids.iter().take(n).enumerate() {
+                moves[slot] = *id;
+            }
+            m.moves = moves;
+            for techniques in [vec![], vec![field_move::FLY], all.clone()] {
+                for follow in [None, Some(false), Some(true)] {
+                    let row = card_actions(&d, &m, super::super::ride_field::Entry::None, &techniques, follow);
+                    assert!(row.len() <= 4, "{n} moves, {techniques:?}, {follow:?}: {row:?}");
+                    assert!(!row.iter().any(|a| matches!(a, Action::Field(_))), "no field move is a button of the row");
+                    let any = !card_moves(&d, &m, &techniques).is_empty();
+                    assert_eq!(row.contains(&Action::Hm), any, "HM shows only with a usable field move");
+                }
+            }
+        }
     }
 
     /// FOLLOW from the POKéMON screen, then RED walks from Pallet Town up over the edge onto Route 1: after every step the Pokemon stands on

@@ -41,6 +41,8 @@ pub(super) struct Follow {
     pub trail: Trail,
     /// The model key of the Pokemon chosen (None: nobody follows under these rules, or nobody is chosen).
     pub key: Option<String>,
+    /// Its party slot (D-589: a field move it does is done by this model itself, not by a second one).
+    pub slot: Option<usize>,
     /// Why it is not drawn (None: it is).
     pub hidden: Option<Hidden>,
     /// Where and how it is drawn now; None while put away.
@@ -105,11 +107,24 @@ pub(super) fn observe(
     let party = &session.state.party;
     let rule = session.state.rules().following_pokemon();
     let who = firered_native_prototype::follower::who(party).map(|i| &party[i]);
+    follow.slot = firered_native_prototype::follower::who(party).filter(|_| rule);
     follow.key = who.filter(|_| rule).map(|m| models::species_form_key(&session.data, m.species, m.form));
     let (model, height, stride) = match (&catalog, &follow.key) {
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
+    // How far behind it walks: its own size, so no kind overlaps RED (follower::gap_for).
+    let gap = match (&catalog, &follow.key) {
+        (Some(c), Some(key)) if model => {
+            // `size` is written for scenery things only (a Pokemon entry has none), so the drawn envelope (scaled, in the world's
+            // units) is the footprint; a kind without one is judged by half its drawn height.
+            let s = c.size(key);
+            let env = c.turn_envelope(key).map(|e| e.0).or_else(|| (s.x == 0. && s.z == 0.).then(|| c.height(key) / 2.));
+            follower::gap_for([s.x, s.y, s.z], env)
+        }
+        _ => follower::GAP,
+    };
+    follow.trail.set_gap(gap);
     let view = Scene {
         rule,
         mon: who,

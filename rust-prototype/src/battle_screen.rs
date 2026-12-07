@@ -112,12 +112,27 @@ pub(super) struct ItemMove {
 /// How many items the BAG's buttons show at a time.
 pub(super) const BAG_PAGE: usize = 6;
 
-/// The items a battle's BAG lists in a pocket, as (item, how many), in the bag's order (CH-1): every item the pocket holds,
-/// as FireRed's battle BAG does (GoToBagMenu with ITEMMENULOCATION_BATTLE): what each one does is `item_use::battle_bag`'s
-/// rule. A SAFARI BALL is listed only in a Safari battle, which this game does not have yet.
+/// The items a battle's BAG lists in a pocket, as (item, how many), in the bag's order (CH-1): only the items that have a
+/// battle use (the item's decomp `battleUsage` is set: balls, medicines, X items, the POKe FLUTE, the BERRY POUCH that opens
+/// the berries with a battle use). An item with none (TMs, key items, held items, most berries) is not listed (owner's
+/// ask 2026-12-07); what each listed one does is `item_use::battle_bag`'s rule. A SAFARI BALL is listed only in a Safari
+/// battle, which this game does not have yet.
 pub(super) fn battle_items(session: &super::persistence::Session, pocket: usize) -> Vec<(u16, u16)> {
     let safari = session.data.ids.get("ITEM_SAFARI_BALL").copied();
-    super::bag_screen::items(session, pocket).into_iter().filter(|(id, _)| Some(*id) != safari).collect()
+    super::bag_screen::items(session, pocket)
+        .into_iter()
+        .filter(|(id, _)| Some(*id) != safari && firered_native_prototype::item_use::battle_bag(&session.data, *id) != firered_native_prototype::item_use::BattleBag::NoUse)
+        .collect()
+}
+
+/// The pocket a left or right press moves to from `from` (`step` is 1 or BAG_POCKETS - 1): the KEY ITEMS pocket is skipped
+/// when no key item has a battle use (no POKe FLUTE, no BERRY POUCH carried), so it never shows an empty list.
+pub(super) fn next_pocket(session: &super::persistence::Session, from: usize, step: usize) -> usize {
+    let mut at = (from + step) % BAG_POCKETS;
+    if at == 1 && battle_items(session, 1).is_empty() {
+        at = (at + step) % BAG_POCKETS;
+    }
+    at
 }
 
 /// The POKe BALLS pocket's pocket number.
@@ -1594,7 +1609,8 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel
             .spawn((
                 ForgetPanel,
-                Node { display: Display::None, column_gap: px(FORGET_COLUMN_GAP), padding: UiRect::all(px(FORGET_PAD)), margin: UiRect::bottom(px(10)), ..default() },
+                // The compare panel gives way (clips) when the room is short, so the buttons under it stay on the screen above the bar.
+                Node { display: Display::None, column_gap: px(FORGET_COLUMN_GAP), padding: UiRect::all(px(FORGET_PAD)), margin: UiRect::bottom(px(10)), flex_shrink: 1., min_height: px(0), overflow: Overflow::clip(), ..default() },
                 BackgroundColor(super::ui_tokens::BATTLE_INFO_FILL.with_alpha(super::ui_tokens::BATTLE_GLASS)),
                 BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)),
             ))
@@ -1645,7 +1661,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         // The team chooser (D-42): one button per slot, in two rows of three.
         // Six equal cards, two columns of three, as the arrows step them (`SLOT_SHAPE`, across then down): slots 0, 2, 4 on the left
         // and 1, 3, 5 on the right. A slot with no Pokemon is an empty card of the same size, so the grid stays even.
-        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), ..default() })).with_children(|row| {
+        panel.spawn((SlotRow, Node { display: Display::None, column_gap: px(SLOT_GAP), flex_shrink: 0., ..default() })).with_children(|row| {
             for first in 0..2 {
                 row.spawn(Node { flex_grow: 1., flex_basis: px(0), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(SLOT_GAP), ..default() }).with_children(|column| {
                     for slot in (first..6).step_by(2) {
@@ -1655,21 +1671,21 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             }
         });
         // The BAG (0.10.0 S-7): one page of its list, then BACK.
-        panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
+        panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,flex_shrink:0.,..default()})).with_children(|row| {
             for i in 0..BAG_PAGE {
                 battle_button(row, Action::BagItem(i), "");
             }
             battle_button(row, Action::BagBack, "");
         });
         // "Use next POKéMON?": YES and NO.
-        panel.spawn((NextRow, Node { display: Display::None, ..super::ui_parts::choice_node(NEXT_SHAPE) })).with_children(|row| {
+        panel.spawn((NextRow, Node { display: Display::None, flex_shrink: 0., ..super::ui_parts::choice_node(NEXT_SHAPE) })).with_children(|row| {
             battle_button(row, Action::UseNext(true), "");
             battle_button(row, Action::UseNext(false), "");
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         // One row of five equal cards, the new move's the far right.
         panel
-            .spawn((LearnRow, Node { display: Display::None, grid_template_columns: RepeatedGridTrack::minmax(5, MinTrackSizingFunction::Px(0.), MaxTrackSizingFunction::Fraction(1.)), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
+            .spawn((LearnRow, Node { display: Display::None, flex_shrink: 0., grid_template_columns: RepeatedGridTrack::minmax(5, MinTrackSizingFunction::Px(0.), MaxTrackSizingFunction::Fraction(1.)), ..super::ui_parts::choice_node(Shape::Grid(5)) }))
             .with_children(|row| {
                 for choice in 0..5 {
                     let action = Action::Forget(choice);
@@ -1970,9 +1986,9 @@ pub(super) fn controls(
             } else if super::bag_screen::in_pouch(b.pocket) {
                 // A pouch is one list: no pockets to change (B goes back).
             } else if keys.just_pressed(KeyCode::ArrowLeft) {
-                b.pocket = (b.pocket + BAG_POCKETS - 1) % BAG_POCKETS;
+                b.pocket = next_pocket(&session, b.pocket, BAG_POCKETS - 1);
             } else if keys.just_pressed(KeyCode::ArrowRight) {
-                b.pocket = (b.pocket + 1) % BAG_POCKETS;
+                b.pocket = next_pocket(&session, b.pocket, 1);
             }
             if (b.pocket, b.cursors[b.pocket]) != before {
                 b.note = None;
@@ -3159,6 +3175,41 @@ mod tests {
         let back = super::card_slide(share, false, 1. / 60.);
         assert!(back < 1. && back > 0.8, "the next send-out brings it back by an ease: {back}");
         assert_eq!(super::card_slide(back, false, 5.), 0.);
+    }
+
+    /// The owner's find (0.17.3 on, "Forget EMBER?" on the handheld): the compare panel pushed YES and NO down under the footer bar. The panels
+    /// that can be tall (the compare panel) clip and give way; every row of buttons keeps its own height (it does not shrink, so it never
+    /// moves out of the safe area, which ends above the hint bar by the stage's bottom padding), and the bar and the fixed rows fit under the
+    /// handheld's height with room left for the panel.
+    #[test]
+    fn the_compare_panel_gives_way_and_the_button_rows_never_do() {
+        use super::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.insert_resource(Screen::new(true));
+        app.update();
+        let world = app.world_mut();
+        let compare = world.query_filtered::<&Node, With<ForgetPanel>>().single(world).unwrap().clone();
+        assert_eq!((compare.overflow, compare.flex_shrink, compare.min_height), (Overflow::clip(), 1., px(0)), "the compare panel clips and gives way");
+        let rows: Vec<(&str, f32)> = vec![
+            ("YES/NO", world.query_filtered::<&Node, With<NextRow>>().single(world).unwrap().flex_shrink),
+            ("moves", world.query_filtered::<&Node, With<LearnRow>>().single(world).unwrap().flex_shrink),
+            ("team", world.query_filtered::<&Node, With<SlotRow>>().single(world).unwrap().flex_shrink),
+            ("bag", world.query_filtered::<&Node, With<BagRow>>().single(world).unwrap().flex_shrink),
+            ("text box", world.query_filtered::<&Node, With<LogBox>>().single(world).unwrap().flex_shrink),
+        ];
+        for (what, shrink) in rows {
+            assert_eq!(shrink, 0., "{what}: a row of buttons (or the text box) never shrinks, so it never leaves the safe area");
+        }
+        // At the shortest layout the game takes (the handheld's 16:10 and 16:9 both give at least 720 layout pixels) the fixed rows
+        // (text box, YES / NO, the bar's room) leave the compare panel at least its smallest, one line of each column.
+        let t = super::super::ui_tokens::BATTLE_TEXT_PAD;
+        let fixed = 2. * t.1 + log_box_height(2) + super::super::ui_tokens::BATTLE_STAGE_GAP + super::super::ui_tokens::BATTLE_BUTTON_HEIGHT + super::super::ui_tokens::BATTLE_STAGE_BOTTOM;
+        let smallest_panel = 2. * FORGET_PAD + 14. + 30. + FORGET_NUMBERS_SIZE * 1.2;
+        let top_cards = 20. + stage_stack_heights()[1];
+        assert!(720. - fixed - top_cards >= smallest_panel, "{fixed} + {top_cards} + {smallest_panel} must fit 720");
     }
 
     /// The owner's find (0.17.2 on): a message of two lines ("PIDGEOTTO grew to" / "LV. 32!", "Foe GOLDEEN" / "used SPLASH!") showed only its first.
@@ -4456,22 +4507,19 @@ mod tests {
         };
         let note = |screen: &super::Screen| screen.bag.as_ref().and_then(|b| b.note.clone());
         let (turn, lines) = (screen.battle.turn, screen.battle.log.len());
-        // No battle use: every item of the table without one is listed, and answers with FireRed's own words.
-        pick(&mut screen, &mut s, 0, "ITEM_REPEL");
-        assert_eq!(note(&screen).as_deref(), Some("REPEL is selected."));
+        // No battle use: not listed at all (owner's ask 2026-12-07), so there is no row to choose.
+        let listed = |s: &Sess, pocket: usize, name: &str| super::battle_items(s, pocket).iter().any(|(i, _)| *i == s.data.ids[name]);
+        assert!(!listed(&s, 0, "ITEM_REPEL") && !listed(&s, 0, "ITEM_TM01") && listed(&s, 0, "ITEM_POTION"));
         // A battle use not built in the engine: FireRed's line, nothing used, no turn.
         pick(&mut screen, &mut s, 0, "ITEM_POKE_DOLL");
         assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"));
         assert_eq!((held(&s, "ITEM_POKE_DOLL"), held(&s, "ITEM_REPEL"), screen.battle.turn, screen.battle.log.len(), screen.team.is_none()), (1, 1, turn, lines, true));
-        // The KEY ITEMS pocket lists the TM CASE (no battle use) and the BERRY POUCH ("Open").
-        pick(&mut screen, &mut s, 1, "ITEM_TM_CASE");
-        assert_eq!(note(&screen).as_deref(), Some("TM CASE is selected."));
+        // The KEY ITEMS pocket lists only the BERRY POUCH ("Open"): the TM CASE has no battle use.
+        assert!(!listed(&s, 1, "ITEM_TM_CASE") && listed(&s, 1, "ITEM_BERRY_POUCH"));
         pick(&mut screen, &mut s, 1, "ITEM_BERRY_POUCH");
         assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(4), "the pouch's own list");
-        assert_eq!(super::battle_items(&s, 4).len(), 2);
-        pick(&mut screen, &mut s, 4, "ITEM_POMEG_BERRY");
-        assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"), "inside the pouch a berry with no battle use is Oak's line");
-        assert_eq!((held(&s, "ITEM_POMEG_BERRY"), screen.battle.turn, screen.team.is_none()), (1, turn, true));
+        assert_eq!(super::battle_items(&s, 4).len(), 1, "a berry with no battle use is not listed");
+        assert!(!listed(&s, 4, "ITEM_POMEG_BERRY"));
         // B goes back to the KEY ITEMS, not out of the BAG; the pouch is never the pocket the BAG opens on.
         screen.act(Action::BagBack, &mut s);
         assert_eq!(screen.bag.as_ref().map(|b| b.pocket), Some(1));
@@ -4489,6 +4537,47 @@ mod tests {
         assert_eq!(held(&s, "ITEM_POTION"), potions - 1);
         assert!(screen.battle.mons[0].hp > 1 && screen.bag.is_none(), "healed, and the BAG closed");
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
+    }
+
+    /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
+    /// its pocket exactly when its decomp `battleUsage` is set (the SAFARI BALL aside), none of the key items without one
+    /// shows, and a POKe BALL thrown from the filtered list among unusable items still catches.
+    #[test]
+    fn the_battle_bag_lists_only_items_with_a_battle_use() {
+        let mut s = session(Some(0));
+        let safari = s.data.ids["ITEM_SAFARI_BALL"];
+        let ids: Vec<u16> = s.data.items.keys().copied().collect();
+        let mut checked = 0;
+        for id in ids {
+            let Some(pocket) = s.data.pocket(id) else { continue };
+            if pocket > 2 {
+                continue;
+            }
+            let usage = s.data.items[&id].fields.get("battleUsage").and_then(|v| v.as_u64()).unwrap_or(0);
+            {
+                let Sess { data, state, .. } = &mut s;
+                let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+                bag.add(data, events, id, 1);
+            }
+            let listed = super::battle_items(&s, pocket).iter().any(|(i, _)| *i == id);
+            assert_eq!(listed, usage != 0 && id != safari, "item {id} (pocket {pocket}, battleUsage {usage})");
+            // Taken out again: a pocket holds so many kinds, and a full one would refuse the kinds that come after (the table's order is random).
+            {
+                let Sess { data, state, .. } = &mut s;
+                state.bag.remove(data, id, 1);
+            }
+            checked += 1;
+        }
+        assert!(checked > 100, "the table was walked ({checked})");
+        // The real path: balls among a REPEL, a TM and a POTION; the first ball row throws and catches.
+        carry(&mut s, &[("ITEM_POKE_BALL", 5), ("ITEM_GREAT_BALL", 2)]);
+        let mut screen = wild_screen(&s, true);
+        screen.bag_memory.pocket = 2;
+        screen.act(Action::Bag, &mut s);
+        let row = super::battle_items(&s, 2).iter().position(|(i, _)| *i == s.data.ids["ITEM_POKE_BALL"]).expect("POKe BALL listed");
+        screen.act(Action::BagItem(row), &mut s);
+        assert!(screen.bag.is_none() && screen.battle.caught, "{:?}", screen.battle.log);
+        assert_eq!(held(&s, "ITEM_POKE_BALL"), 4);
     }
 
     /// OAK's "Keep your eyes on your POKeMON's HP." (gText_KeepAnEyeOnHP): FireRed's first battle says it at the first POTION, before the
