@@ -266,6 +266,9 @@ def read_kind(romfs, row):
         r = B.typetree(ro)
         rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
         mo = B.ref(ro, r['m_Mesh'])
+        if mo is None:
+            report['skipped_renderers'].append('%s: its mesh is in a bundle that is not loaded' % rname)
+            continue
         mesh = mo.read()
         mtt = B.typetree(mo)
         h = MeshHandler(mesh)

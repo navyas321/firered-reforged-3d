@@ -119,3 +119,19 @@ def test_a_table_with_other_names_is_noted_and_the_models_are_still_written(tmp_
     assert bi.finish('romfs', str(tmp_path), [152], [row(152)], bu) == 0
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert 'kind_numbers' in report['notes'] and report['written'] == 1
+
+
+def test_a_female_look_that_cannot_be_read_is_listed_and_the_normal_model_stays(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    good = bu.read_kind
+
+    def read_kind(romfs, r):
+        if int(r['Sex']) == 1:
+            raise AttributeError("'NoneType' object has no attribute 'read'")
+        return good(romfs, r)
+    bu.read_kind = read_kind
+    cat = [dict(row(152), ModelScale=1, WalkSpeed=1, RunSpeed=2), dict(row(152, 0, 1, 0, 'pm0152_01_00'), ModelScale=1, WalkSpeed=1, RunSpeed=2)]
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 0
+    manifest = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())
+    assert [e['key'] for e in manifest] == ['bd0152'] and 'female' in manifest[0]['looks_not_made']
+    assert os.listdir(tmp_path / 'models' / 'bd0152') == ['bd0152.glb']

@@ -70,13 +70,20 @@ def finish(romfs, out, kinds, catalog, bu):
     for v in variants:
         try:
             made, clips, speed, missing = {}, None, {}, []
+            lost = {}
             for look, row, _ in st.files_of(v):
-                sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
-                lacking = [r for r in bc.REQUIRED if r not in chosen]
-                if lacking or not meshes:
-                    raise ValueError('%s: %s' % (look, ('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read'))
-                data, report = br.write_model(sk, meshes, materials, chosen)
-                br.parse_glb(data)
+                try:
+                    sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                    lacking = [r for r in bc.REQUIRED if r not in chosen]
+                    if lacking or not meshes:
+                        raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
+                    data, report = br.write_model(sk, meshes, materials, chosen)
+                    br.parse_glb(data)
+                except Exception as ex:
+                    if look == 'normal':
+                        raise ValueError('normal: %s: %s' % (type(ex).__name__, ex))
+                    lost[look] = '%s: %s' % (type(ex).__name__, ex)      # a shiny or female look that cannot be read is listed; the normal one stays
+                    continue
                 made[look] = data
                 if look == 'normal':
                     clips, missing = report, rep['missing_roles']
@@ -89,6 +96,8 @@ def finish(romfs, out, kinds, catalog, bu):
                     f.write(data)
             e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'])), speed)
             e['missing_roles'] = missing
+            if lost:
+                e['looks_not_made'] = lost
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal
             failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
