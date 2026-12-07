@@ -1334,9 +1334,15 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
             break;
         }
         let owed = |screen: &super::battle_screen::Screen, places: [usize; 2]| places.into_iter().find(|&b| screen.battle.replacement_owed.get(b).copied().unwrap_or(false));
+        // The trainer's own replacement (OpponentHandleChoosePokemon: GetMostSuitableMonToSwitchInto, the first able one if none): FireRed's
+        // every double trainer has two Pokemon, so this stands for a battle of the data that gives one a third (the replacement is built
+        // as FireRed has it, not refused).
         if let Some(b) = owed(screen, [1, 3]) {
-            screen.error = format!("battler {b}'s trainer has another Pokemon to send in: a foe's replacement is not built (R-2 B-9, every double trainer has two)");
-            break;
+            bring_double_foe(field, screen, session, b);
+            if !screen.error.is_empty() {
+                break;
+            }
+            continue;
         }
         if owed(screen, [0, 2]).is_some() {
             // The first of the places is asked; the next is asked when this one is filled.
@@ -1362,6 +1368,31 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
         && screen.battle.exp_owed.is_empty()
     {
         screen.double_begin();
+    }
+}
+
+/// A double battle's foe place `b` fell and the trainer has another Pokemon: the one FireRed's choice makes
+/// (`engine::double_foe_replacement`, the first able one in party order when the engine's data is not there) comes in, saying
+/// "TRAINER sent out X!" (BattleScript_FaintedMonSendOutNew), and is seen in the POKeDEX.
+fn bring_double_foe(field: &Field, screen: &mut super::battle_screen::Screen, session: &mut Session, b: usize) {
+    let slot = match firered_native_prototype::engine::active() {
+        Some(all) => firered_native_prototype::engine::double_foe_replacement(&mut screen.battle, all, b).unwrap_or_else(|e| {
+            eprintln!("[battle] the trainer's choice: {e}");
+            None
+        }),
+        None => screen.battle.reserve(1).first().copied(),
+    };
+    let Some(slot) = slot.or_else(|| screen.battle.reserve(1).first().copied()) else {
+        screen.error = format!("battler {b} is owed a replacement and its trainer has nobody to send in");
+        return;
+    };
+    let next = screen.battle.party_order[1][slot].clone();
+    if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", next.species.to_ascii_uppercase())).copied() {
+        let _ = session.state.pokedex.set_seen(kind, next.personality);
+    }
+    let line = format!("{} sent out {}!", field.trainer_label, next.shown_name());
+    if let Err(e) = screen.battle.replace_double(&screen.data, b, slot, line) {
+        screen.error = e;
     }
 }
 
@@ -10932,6 +10963,77 @@ mod twins_battle_tests {
         assert!(!screen.battle.case6_due, "case 6 ran once the place was filled");
         assert!(screen.error.is_empty(), "{}", screen.error);
         assert!(screen.double_pick.is_some(), "the next turn's choices begin");
+    }
+
+    /// B-9 (the board's `doubles-foe-replacements`), from the data: how many Pokemon each double battle's trainer has. FireRed's every
+    /// double trainer that is in a script (the 26 couples and twins, with their VS SEEKER rematch teams 2 to 4: trainers.h doubleBattle,
+    /// each party two) has exactly two, and a Trainer Tower double floor's foes are two (trainer_tower.rs `every_double_floor_has_two_foes_and_no_reserve`), so no foe place
+    /// ever has a replacement to send in; the placeholders of Ruby and Sapphire (TRAINER_RS_*, INTERVIEWER, TATE_LIZA, SR_AND_JR, OLD_COUPLE)
+    /// are no battle of the game's. The count is what keeps `bring_double_foe` a path no shipped battle takes.
+    #[test]
+    fn every_double_trainer_of_the_data_has_two_pokemon_and_a_tower_double_floor_two_foes() {
+        let data = firered_native_prototype::core::Data::source();
+        let placeholders = ["INTERVIEWER", "LEADER_TATE_LIZA", "SR_AND_JR", "RS_TWINS", "RS_YOUNG_COUPLE", "OLD_COUPLE", "RS_SIS_AND_BRO"];
+        let (mut real, mut wrong) = (0, Vec::new());
+        for (key, t) in &data.trainers {
+            if !t.double || placeholders.iter().any(|p| key.ends_with(p)) {
+                continue;
+            }
+            real += 1;
+            if t.party.len() != 2 {
+                wrong.push(format!("{key}: {} Pokemon", t.party.len()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(real, 26, "the 14 couples and twins of FireRed's scripts, with their rematch teams");
+    }
+
+    /// A double battle's foe place that fell is refilled as FireRed has it (OpponentHandleChoosePokemon, GetMostSuitableMonToSwitchInto's
+    /// double branch): the trainer sends in the party Pokemon its choice makes (a third, here, which the data's trainers never have),
+    /// saying "TRAINER sent out X!"; the fallen one stays down in its party place; it is the place's Pokemon from now on and seen in the POKeDEX.
+    /// The choice weighs the candidates against ONE of the player's battlers, `Random() & BIT_FLANK`, the other when that one is absent:
+    /// a FIRE left battler and a GRASS right one, a GRASS candidate that has WATER GUN and a WATER one that has EMBER, so absent left picks
+    /// the WATER one (it is weighed against the GRASS) and absent right picks the GRASS one.
+    #[test]
+    fn a_double_foe_place_that_fell_is_refilled_by_firereds_choice() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (absent, expect_water) in [(0usize, true), (2usize, false)] {
+            let mut game = Game::new(&world, "route8");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            let mut party = pair(&mut session);
+            party.push(pair(&mut session).remove(0));
+            session.state.party = party;
+            let mut field = Field::new(0);
+            let mut screen = Screen::new(false);
+            start_double_battle(&mut field, &mut screen, &mut session, 484).unwrap();
+            let (fire, water, grass) = (10u8, 11u8, 12u8);
+            screen.battle.mons[0].types = [fire, fire];
+            screen.battle.mons[2].types = [grass, grass];
+            // Two more for the trainer, behind the twins' two.
+            let mut with = |types: [u8; 2], moves: &str| {
+                let mut m = screen.battle.party_order[1][0].clone();
+                m.hp = m.stats[0].max(1);
+                (m.types, m.moves, m.pp) = (types, vec![moves.to_string()], vec![25]);
+                m
+            };
+            let (a_grass, b_water) = (with([grass, grass], "MOVE_WATER_GUN"), with([water, water], "MOVE_EMBER"));
+            screen.battle.party_order[1].push(a_grass);
+            screen.battle.party_order[1].push(b_water);
+            // Place 1 fell, and the player's battler `absent` is gone, so the choice is weighed against the other.
+            screen.battle.mons[1].hp = 0;
+            screen.battle.replacement_owed[1] = true;
+            screen.battle.absent[absent] = true;
+            let before = screen.battle.party_active[1];
+            bring_double_foe(&field, &mut screen, &mut session, 1);
+            assert!(screen.error.is_empty(), "{}", screen.error);
+            let slot = screen.battle.party_active[1];
+            let want = if expect_water { 3 } else { 2 };
+            assert_eq!(slot, want, "absent battler {absent}: the {} one comes in", if expect_water { "WATER" } else { "GRASS" });
+            assert!(screen.battle.mons[1].hp > 0 && !screen.battle.replacement_owed[1], "the place is filled");
+            assert_eq!(screen.battle.party_order[1][before].hp, 0, "the one that fell stays down in its party place");
+            assert!(screen.battle.log.iter().any(|l| l.contains(" sent out ") && l.starts_with(field.trainer_label.as_str())), "its send-out line: {:?}", screen.battle.log);
+            assert!(screen.battle.case6_due, "case 6 runs once every place is filled");
+        }
     }
 }
 
