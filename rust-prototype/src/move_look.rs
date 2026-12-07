@@ -104,9 +104,9 @@ pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Asse
         }
         // (Not loaded yet: asked again next frame; `get_mut` also marks the asset modified, so only a loaded one is asked.)
         let Some(img) = images.get(h) else { continue };
-        let grey = matches!(img.texture_descriptor.format, bevy::render::render_resource::TextureFormat::R8Unorm | bevy::render::render_resource::TextureFormat::Rg8Unorm);
+        let may_be_grey = img.data.is_some();
         done.insert(h.id());
-        if grey {
+        if may_be_grey {
             if let Some(img) = images.get_mut(h) {
                 move_kit::widen_grey(img);
             }

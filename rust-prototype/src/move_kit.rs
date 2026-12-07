@@ -175,17 +175,33 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
-/// A grey picture (a PNG with one channel, as three of Setup's 307 are) loads as R8 or RG8, and a texture sampled so has only a red channel
-/// (green and blue are 0): drawn added in a type's colour it leaves a red cast where the picture is bright (the owner, THUNDERBOLT: "a little
-/// red leftover"). It is made an RGBA picture of the same grey (and its alpha, when it has one). True when the image was changed.
+/// A picture whose light is in its RED channel alone (Let's Go's effect pictures are single-channel textures read as grey: 234 of Setup's 307
+/// are RGBA with green and blue empty, three more are one-channel PNGs that load as R8 or RG8): drawn added in a type's colour (yellow for
+/// THUNDERBOLT) it multiplies to red only, a red cast over the whole effect (the owner: "a little red leftover"). It is made the same grey in
+/// all three channels (and keeps its alpha, when it has one). True when the image was changed.
 pub(super) fn widen_grey(image: &mut Image) -> bool {
     use bevy::render::render_resource::TextureFormat as F;
+    let Some(data) = image.data.as_mut() else { return false };
+    if matches!(image.texture_descriptor.format, F::Rgba8Unorm | F::Rgba8UnormSrgb) {
+        // RGBA with nothing in green and blue but something in red: the red is the grey.
+        let (mut red, mut other) = (0u8, 0u8);
+        for p in data.chunks(4) {
+            red = red.max(p[0]);
+            other = other.max(p[1]).max(p[2]);
+        }
+        if other > 3 || red <= 3 {
+            return false;
+        }
+        for p in data.chunks_mut(4) {
+            (p[1], p[2]) = (p[0], p[0]);
+        }
+        return true;
+    }
     let step = match image.texture_descriptor.format {
         F::R8Unorm => 1,
         F::Rg8Unorm => 2,
         _ => return false,
     };
-    let Some(data) = image.data.as_ref() else { return false };
     let out: Vec<u8> = data.chunks(step).flat_map(|p| [p[0], p[0], p[0], if step == 2 { p[1] } else { 255 }]).collect();
     image.data = Some(out);
     image.texture_descriptor.format = F::Rgba8UnormSrgb;
@@ -590,7 +606,11 @@ mod tests {
         let mut with_alpha = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![90, 40], TextureFormat::Rg8Unorm, RenderAssetUsages::default());
         assert!(widen_grey(&mut with_alpha) && with_alpha.data.as_deref() == Some(&[90, 90, 90, 40][..]));
         let mut rgba = picture("soft", 1);
-        assert!(!widen_grey(&mut rgba), "an RGBA picture is left as it is");
+        assert!(!widen_grey(&mut rgba), "a kit picture (white) is left as it is");
+        let mut red_only = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![0, 0, 0, 255, 200, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        assert!(widen_grey(&mut red_only) && red_only.data.as_deref() == Some(&[0, 0, 0, 255, 200, 200, 200, 255][..]), "light in red alone is grey");
+        let mut coloured = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![200, 90, 10, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        assert!(!widen_grey(&mut coloured), "a picture with its own colour is left as it is");
         // The door: a blended key never wears a picture without alpha, whichever path asks.
         for name in ["lg:fxpt_0_ring001_m", "lg:fxpt_3_blur005_m", "lg:anything"] {
             assert_eq!(key_of(Some(name), 0, false, [1., 0.5, 0.], 1.), key_of(Some("soft"), 0, false, [1., 0.5, 0.], 1.), "{name}");
