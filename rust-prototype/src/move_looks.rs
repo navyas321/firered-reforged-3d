@@ -893,4 +893,41 @@ mod tests {
         assert_eq!(anchor("target.center"), Some(Anchor { user: false, joint: "center".into() }));
         assert_eq!(anchor("them.center"), None);
     }
+
+    /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
+    /// look when it is a signature move of move-big.json or its forms (move-o1.json) are not the plain hit alone and no other move has
+    /// exactly that list; it SHARES a family look when another move has the same forms; it falls to the GENERIC hit when its only form
+    /// is `splat`, the plain hit, and move-big has no look for it. The number of generic moves is printed and may only go down.
+    #[test]
+    fn the_generic_hit_count_only_goes_down() {
+        use std::collections::HashMap;
+        let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
+        let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
+        let moves = o1["moves"].as_object().unwrap();
+        assert_eq!(moves.len(), 536);
+        let forms = |m: &serde_json::Value| -> Vec<String> { m["forms"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect() };
+        let mut by_forms: HashMap<Vec<String>, usize> = HashMap::new();
+        for m in moves.values() {
+            *by_forms.entry(forms(m)).or_default() += 1;
+        }
+        let (mut own, mut family, mut generic) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, m) in moves {
+            let f = forms(m);
+            if big["moves"].get(id).is_some() {
+                own.push(id.clone());
+            } else if f == ["splat"] {
+                generic.push(id.clone());
+            } else if by_forms[&f] == 1 {
+                own.push(id.clone());
+            } else {
+                family.push(id.clone());
+            }
+        }
+        generic.sort();
+        println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
+        assert_eq!(own.len() + family.len() + generic.len(), 536);
+        // Today's count (0.19.0): the ceiling falls as moves get looks of their own; it never rises.
+        const GENERIC_TODAY: usize = 29;
+        assert!(generic.len() <= GENERIC_TODAY, "{} moves fall to the generic hit, more than {GENERIC_TODAY}: {generic:?}", generic.len());
+    }
 }
