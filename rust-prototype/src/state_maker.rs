@@ -228,6 +228,8 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         if let Some(n) = seed.dex_owned {
             recipe.steps.push(Step { beat: "the POKeDEX of the seed".into(), dex_owned: Some(n), ..Step::default() });
         }
+        // The lead is at the level the legs before the seed left it, whichever team the legs named (a seed after K17 is not a K12 team).
+        recipe.lead_level = level;
     } else if let Some(party) = party {
         recipe.party = Some(party);
     } else {
@@ -541,7 +543,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     if let Some(gives) = &recipe.party {
         maker.party(gives)?;
     }
-    if let (Some(level), None) = (recipe.lead_level, &recipe.party) {
+    if let Some(level) = recipe.lead_level {
         maker.lead_to(level)?;
     }
     if let Some(money) = recipe.money {
@@ -656,7 +658,7 @@ mod tests {
     fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
         let constants = firered_constants();
         let world = world();
-        let seeds: HashMap<String, Recipe> = ["K13"].iter().map(|id| (id.to_string(), route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap())).collect();
+        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap())).collect();
         // The game's own flags (game-flags.json) are FireRed's unused numbers under FireRed's name for them.
         let own: Vec<_> = firered_native_prototype::game_flags::all().iter().map(|f| (f.firered.clone(), f.id())).collect();
         for (leg, recipe) in &seeds {
@@ -671,6 +673,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every seed names the lead's level the legs before it left it, and the lead is brought to it after the team is given (S01, P01 and P09
+    /// once got K12's team at its K12 level).
+    #[test]
+    fn every_seed_brings_the_lead_to_the_level_its_legs_left_it_at() {
+        let world = world();
+        for id in ["K13", "S01", "P01", "P09"] {
+            let recipe = route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap();
+            let level = recipe.lead_level.unwrap_or_else(|| panic!("seed {id} has no lead level"));
+            assert!(level > 5, "seed {id}: the lead is Lv{level}, the legs before it train past Lv5");
+            assert!(recipe.party.as_ref().is_some_and(|p| !p.is_empty()), "seed {id} names a team");
+        }
+        let (k13, p09) = (route_recipe("playtest-route.json#K13", false, &world).unwrap(), route_recipe("playtest-route.json#P09", false, &world).unwrap());
+        assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
