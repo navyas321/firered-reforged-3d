@@ -466,6 +466,23 @@ def fill_gap_sounds(mid, parts, length):
     return copies
 
 
+# The 29 moves whose script draws nothing but the plain hit splat took the generic hit (the census test in src/move_looks.rs counts them).
+# Each now plays forms of our own kit that say what the move IS, built only from the rows of move-parts.json (no new art): the first form
+# is the move's own sign, the second the way it lands. A form the script already draws (the splat) keeps the script's own row.
+OWN_FORMS = {
+    'MOVE_BIDE': ['glow_user', 'splat'], 'MOVE_BODY_SLAM': ['dust', 'splat'], 'MOVE_BOUNCE': ['feathers', 'dust'],
+    'MOVE_CIRCLE_THROW': ['whirl', 'splat'], 'MOVE_DOUBLE_HIT': ['fist', 'star'], 'MOVE_DOUBLE_SLAP': ['fist', 'dust'],
+    'MOVE_ENDEAVOR': ['glow_user', 'star'], 'MOVE_FAINT_ATTACK': ['smoke', 'slash'], 'MOVE_FLAIL': ['star', 'embers'],
+    'MOVE_FLY': ['feathers', 'splat'], 'MOVE_FORCE_PALM': ['ring', 'glow'], 'MOVE_LOW_KICK': ['foot', 'dust'],
+    'MOVE_LOW_SWEEP': ['foot', 'whirl'], 'MOVE_PECK': ['horn', 'splat'], 'MOVE_PLAY_ROUGH': ['sparkles', 'fist'],
+    'MOVE_POUND': ['fist', 'splat'], 'MOVE_PURSUIT': ['slash', 'splat'], 'MOVE_QUICK_ATTACK': ['needle', 'splat'],
+    'MOVE_RAPID_SPIN': ['whirl', 'dust'], 'MOVE_ROCK_CLIMB': ['rocks', 'foot'], 'MOVE_ROLLING_KICK': ['foot', 'rocks'],
+    'MOVE_ROLLOUT': ['rocks', 'dust'], 'MOVE_SKY_UPPERCUT': ['fist', 'ring'], 'MOVE_STRENGTH': ['fist', 'rocks'],
+    'MOVE_SUBMISSION': ['whirl', 'fist'], 'MOVE_TACKLE': ['dust', 'star'], 'MOVE_TAKE_DOWN': ['dust', 'shards'],
+    'MOVE_THIEF': ['sparkles', 'slash'], 'MOVE_VITAL_THROW': ['whirl', 'star'],
+}
+
+
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
     """The parts, the hit and the length a FireRed move plays: its script's pictures as the table's parts, the type's signature, the
     step's own pieces; the wind-up and aftermath lengthen the look and never cut the script's own (MO-16)."""
@@ -495,6 +512,17 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
     if not order:
         order = [('glow', '')]
         seen[('glow', '')] = ['', 0, 1, [0]]
+    if mid in OWN_FORMS:
+        kept = {key[0]: key for key in order}
+        order = []
+        for f in OWN_FORMS[mid]:
+            if f in kept:
+                order.append(kept[f])
+                continue
+            key = (f, json.dumps(forms[f], sort_keys=True))
+            fr = 0 if forms[f]['path'] in ('travel', 'arc', 'homing', 'at_user', 'inward') else max(1, last // 4)
+            seen[key] = ['', fr, 1, [fr]]
+            order.append(key)
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
     if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
         extras += wave_pieces(hit_f, typ, lang, k)

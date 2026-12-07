@@ -927,7 +927,7 @@ mod tests {
         println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
         assert_eq!(own.len() + family.len() + generic.len(), 536);
         // Today's count (0.19.0): the ceiling falls as moves get looks of their own; it never rises.
-        const GENERIC_TODAY: usize = 29;
+        const GENERIC_TODAY: usize = 0;
         assert!(generic.len() <= GENERIC_TODAY, "{} moves fall to the generic hit, more than {GENERIC_TODAY}: {generic:?}", generic.len());
     }
 }
