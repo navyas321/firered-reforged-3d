@@ -117,6 +117,12 @@ enum Step {
     /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
     /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
     TourAll,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=status`): a Story game with a poisoned CHARMANDER and an ANTIDOTE in the bag, on Route 1's grass.
+    SetupPoison,
+    /// The BAG's own rows to the ANTIDOTE, then A on it and A on USE (the team chooser opens; the Pokemon is chosen by the next step).
+    UseAntidote,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=trainerlook`): a Story game on Route 3 with BEN not yet fought (his sight runs: he walks up to the player).
+    SetupTrainer,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=capture`): one picture at each place a list names (the census's world-look records): the file `FR3D_CAPTURE_LIST`,
     /// a line per picture `name|map|x|y`, each placed and pictured as `<name>.png`.
     Capture,
@@ -192,6 +198,12 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("trainerlook") {
+            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 0, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("status") {
+            return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("capture") {
             return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, max_frames: 2_000_000, ..default() };
@@ -397,6 +409,29 @@ fn look45_script() -> Vec<Step> {
         }
         v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
+    v
+}
+
+/// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
+/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (no assertion:
+/// the owner's report is a look).
+fn trainer_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(40), Step::Shot("ride-trainer-01-before")];
+    for n in 2..=7 {
+        v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
+    }
+    v.extend([Step::GrassUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
+    v
+}
+
+/// 0.18.0 (owner asks of 2026-12-07, `FR3D_RIDE_SMOKE=status`): a poisoned CHARMANDER goes through a wild battle, the team screen is opened (its
+/// card must say PSN: the badge) and pictured, then ANTIDOTE is used on it from the BAG in the field (it must be cured and not asleep). Pictures
+/// ride-status-*.png. Written to confirm or clear the two reports first: nothing is fixed until a run shows the fault.
+fn status_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupPoison, Step::Wait(60), Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Shot("ride-status-01-battle"), Step::EndBattle, Step::Wait(60)];
+    v.extend([Step::Check("status: still poisoned after the battle"), Step::OpenCard(0), Step::Wait(30), Step::Check("status: the team screen's card says PSN"), Step::Shot("ride-status-02-team"), Step::Back(3), Step::Wait(20)]);
+    v.extend([Step::UseAntidote, Step::Wait(60), Step::Shot("ride-status-03-chooser"), Step::Press(KeyCode::Space), Step::Wait(90), Step::Shot("ride-status-04-used"), Step::Dismiss, Step::Wait(30),
+        Step::Check("status: ANTIDOTE cures the poison and nothing else")]);
     v
 }
 
@@ -961,6 +996,69 @@ pub(super) fn drive(
             let hm = data.ids["ITEM_HM02"];
             let _ = state.bag.add(data, &mut state.events, hm, 1);
             s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SetupPoison => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_ANTIDOTE"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            // Poisoned (STATUS1_POISON), as a battle leaves a Pokemon.
+            state.party[0].status |= 1 << 3;
+            s.place("route1", Cell(11, 8), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::UseAntidote => {
+            let item = session.data.ids["ITEM_ANTIDOTE"];
+            let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
+            if !beat {
+                return;
+            }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.sub {
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
+                }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
+                4..=60 if !on_item => {
+                    keys.press(KeyCode::KeyE);
+                    sm.sub += 1;
+                }
+                4..=60 => sm.sub = 100,
+                100 | 101 => {
+                    keys.press(KeyCode::Space);
+                    sm.sub += 1;
+                }
+                _ => sm.next(),
+            }
+        }
+        Step::Check(name) if name.starts_with("status: ") => {
+            let m = &session.state.party[0];
+            let (ok, detail) = match name {
+                "status: still poisoned after the battle" => (m.status & (1 << 3) != 0, format!("status {:#x}", m.status)),
+                "status: the team screen's card says PSN" => (super::pokemon_screen::card_status(m) == Some("PSN"), format!("status {:#x} word {:?}", m.status, super::pokemon_screen::card_status(m))),
+                "status: ANTIDOTE cures the poison and nothing else" => (m.status & 0xff == 0, format!("status {:#x} (sleep is bits 0-2, poison bit 3)", m.status)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
+        Step::SetupTrainer => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
             sm.next();
         }
         Step::SetupFollower => {

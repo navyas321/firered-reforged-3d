@@ -1383,6 +1383,64 @@
       "written": true,
       "kind_of_run": "foot-slide",
       "covers": "tools/letsgo/foot_slide.py over the made models: one record per played clip whose slide is over 6 cm (signature: model and clip)"
+    },
+    {
+      "id": "C15",
+      "title": "Y on the team screen opens the BOXES on a controller",
+      "item": "Owner find, still present on 0.17.3 (receipts 2026-12-06; #481 says NOT fixed)",
+      "written": true,
+      "mode": "pad-smoke",
+      "arguments": [
+        "--pad-smoke"
+      ],
+      "env": {},
+      "covers": "the pad smoke whole; its check 'Y on the POKeMON screen opens the BOXES' names the conditions that failed"
+    },
+    {
+      "id": "C16",
+      "title": "The poison badge on the team screen after a battle; ANTIDOTE used in the field",
+      "item": "Owner finds 'verify first' (receipts 2026-12-06): the purple badge missing after a battle; ANTIDOTE seemed to put a Pokemon to sleep",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "status"
+      },
+      "covers": "a poisoned CHARMANDER through a wild battle, the team screen's card says PSN (pictured), then ANTIDOTE from the BAG: cured, not asleep"
+    },
+    {
+      "id": "C17",
+      "title": "A trainer's walk-up and battle: no shoes of another character model",
+      "item": "Owner find C9 (receipts 2026-12-06): shoes of another character model in a trainer battle",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "trainerlook"
+      },
+      "covers": "BEN's sight on Route 3: stills of the walk-up and of the battle's opening, for the look read (no assertion)"
+    },
+    {
+      "id": "C18",
+      "title": "The BICYCLE is visible, run against a copy of the owner's install assets",
+      "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "bicycle"
+      },
+      "assets_copy_of": "C:/Users/navya/AppData/Local/Programs/FireRed Reforged 3D",
+      "covers": "the bicycle smoke on a copy of the installed assets (the install itself is never run or written), with its stills"
     }
   ]
 }

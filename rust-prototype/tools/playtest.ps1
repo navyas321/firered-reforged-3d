@@ -1122,6 +1122,15 @@ function Write-ReadList {
         } elseif ($name -match '__story-\d+[.]png$') {
             $kind = 'still'
             $expect = "Leg $leg at the beat '$beat' on $($m.map): the place and scene that beat names, drawn whole and right (ground, buildings, people, water, the player standing on a walkable cell)."
+        } elseif ($leg -eq 'C17') {
+            $kind = 'still'
+            $expect = "A trainer's walk-up or battle opening (BEN, Route 3): the trainer and the player only; no shoes or feet of another character model standing beside or inside either."
+        } elseif ($leg -eq 'C18') {
+            $kind = 'still'
+            $expect = "The player on the BICYCLE, on the owner's own assets: the bicycle is visible (wheels, frame) under the rider and moves with him."
+        } elseif ($leg -eq 'C16') {
+            $kind = 'still'
+            $expect = "The team screen after a battle with a poisoned CHARMANDER: the purple PSN badge beside its name; or the antidote's chooser and result."
         } else {
             $kind = 'still'
             $expect = "Picture $name of the run $($m.run) (leg or check $leg): the screen the smoke named it for, drawn whole and right."
@@ -1757,12 +1766,21 @@ function Invoke-OneCheck($Rr, $Build) {
             if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
         }
     }
+    $assetsForRun = "$($Build.assets)"
+    $copyOf = "$(Pick $raw @('assets_copy_of') '')"
+    if ($copyOf) {
+        # A COPY of the owner's installed assets (the install itself is never run or written): the run's own folder, removed after.
+        $copyRoot = Join-Path $dir 'assets-copy'
+        if (-not (Test-Path -LiteralPath (Join-Path $copyRoot 'assets'))) { & robocopy.exe (Join-Path $copyOf 'assets') (Join-Path $copyRoot 'assets') /E /NFL /NDL /NJH /NJS /NP | Out-Null }
+        $assetsForRun = $copyRoot
+    }
     try {
-        & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $Build.assets -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds $RunTimeout | Out-Null
+        & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $assetsForRun -RunDir $buildDir -Name $name -Commit $stamp -TimeoutSeconds $RunTimeout | Out-Null
     } catch {
         $passed = $false
         $message = "$($_.Exception.Message)"
     } finally {
+        if ($copyOf -and (Test-Path -LiteralPath (Join-Path $dir 'assets-copy'))) { Remove-Item -LiteralPath (Join-Path $dir 'assets-copy') -Recurse -Force -ErrorAction SilentlyContinue }
         foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
     }
     $res = Get-CheckResult $dir $mode
