@@ -7098,6 +7098,37 @@ mod tests {
         }
     }
 
+    /// The same, with a trainer who has a bench and the AI to switch (no move of the one in front touches the player, the first case of
+    /// AI_TrySwitchOrUseItem): over the whole battle it never withdraws on two turns running, and the battle still ends in under 200 turns.
+    #[test]
+    fn a_trainer_with_a_bench_never_switches_twice_running_and_the_battle_ends() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        for level in [Level::Expert, Level::Seasoned] {
+            let mut b = Battle::new(&data, 9);
+            b.flags = 3;
+            b.is_wild = false;
+            b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level };
+            b.foe_label = "TRAINER TEST".into();
+            b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+            b.foe_bench = vec![kind(&data, "Caterpie", 15, &["MOVE_STRING_SHOT"]), kind(&data, "Weedle", 15, &["MOVE_STRING_SHOT"])];
+            let (mut turns, mut last_switched, mut switches) = (0, false, 0);
+            while b.winner.is_none() && turns < 200 {
+                let slot = b.mons[0].pp.iter().position(|&p| p > 0).unwrap_or(0);
+                b.play(&data, slot).unwrap_or_else(|e| panic!("{level:?}, turn {turns}: {e}"));
+                let switched = b.log.iter().any(|l| l.contains("withdrew"));
+                assert!(!(switched && last_switched), "{level:?}: switched on turns {} and {turns} with nothing changed", turns - 1);
+                switches += usize::from(switched);
+                last_switched = switched;
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "{level:?}: no end in {turns} turns ({switches} switches)");
+            assert!(switches > 0, "{level:?}: the trainer never switched, so the rule was not tried");
+            assert!(turns < 200, "{level:?}: {turns} turns");
+        }
+    }
+
     /// M3 AI (design section 5b, AI-2): every decision command and state the three scripts trainers use
     /// (`ai_roots`) can reach that `choose_as` does not run, with the moves whose lines reach it (a move's own
     /// `if_effect` / `if_move` branch; a stop on the common path counts for every move), most moves first. Run
