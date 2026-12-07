@@ -1892,7 +1892,18 @@ pub(super) fn drive(
             sm.step = 124;
             sm.wait = 20;
         }
+        124 if evo.run.is_some() => {
+            // The press came while the cry or the fanfare still sounded: the scene stays until the fanfare ends, then the next press ends it.
+            eprintln!("evolution order: scene open at frame {}, fanfare playing {}", sound.sounds.frames60, sound.sounds.fanfare_waiting());
+            if !sound.sounds.fanfare_waiting() {
+                keys.press(KeyCode::Space);
+            }
+            sm.wait = 20;
+        }
         124 => {
+            let fanfare = sound.sounds.waits.last().copied();
+            eprintln!("evolution order: scene closed at frame {}, fanfare {:?}", sound.sounds.frames60, fanfare);
+            sm.check("the scene closed after the fanfare ended", !sound.sounds.fanfare_waiting() && fanfare.is_some_and(|f| f.ended <= sound.sounds.frames60), format!("{fanfare:?}"));
             sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
             // FireRed's sounds, in its order: the old kind's cry, the intro (263), the new kind's cry, the fanfare (259).
             use firered_native_prototype::sound::{CryMode, Request, song_number};

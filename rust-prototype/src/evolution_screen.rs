@@ -642,12 +642,10 @@ pub(super) fn update(
                 run.phase = Phase::Stopping(at, s + dt);
             }
         }
-        Phase::Done | Phase::Stopped if ok => {
+        // The scene ends with its fanfare (evolution_scene.c: the end waits for IsFanfareTaskInactive): a button before the new kind's cry
+        // and the fanfare are over goes on only once they are, so the map's song never starts under or after it.
+        Phase::Done | Phase::Stopped if ok && may_close(evo.cues.fanfare_waits, sound.sounds.fanfare_waiting()) => {
             evo.run = None;
-            // The fanfare is always heard: a button before the new kind's cry was over plays it now.
-            if evo.cues.fanfare_waits {
-                sound.sounds.hook("evolved");
-            }
             evo.cues = Cues::default();
             evo.just_closed = true;
             hand.by_key();
@@ -655,6 +653,11 @@ pub(super) fn update(
         Phase::Done | Phase::Stopped => {}
     }
     fanfare_after_cry(&mut evo.cues, &mut sound);
+}
+
+/// Whether the scene may close on a button: the new kind's fanfare is not still to come (it follows the cry) or playing.
+fn may_close(fanfare_to_come: bool, fanfare_playing: bool) -> bool {
+    !fanfare_to_come && !fanfare_playing
 }
 
 /// FireRed plays the fanfare when the new kind's cry is over.
@@ -1165,6 +1168,15 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The end fanfare belongs inside the scene: a button closes it only when the fanfare is neither still to come (after the new kind's
+    /// cry) nor playing, so the map's song and the player's control come back after it, never over it.
+    #[test]
+    fn the_scene_closes_only_after_its_fanfare() {
+        assert!(!may_close(true, false), "the cry is still sounding: the fanfare is to come");
+        assert!(!may_close(false, true), "the fanfare is playing");
+        assert!(may_close(false, false));
+    }
 
     #[test]
     fn firered_s_three_lines() {
