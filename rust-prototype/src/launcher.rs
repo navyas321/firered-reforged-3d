@@ -324,9 +324,15 @@ pub(super) fn mouse(
     answers: Query<(&Interaction, &DialogAnswer), Changed<Interaction>>,
     mut moved: MessageReader<bevy::window::CursorMoved>,
     mut launcher: ResMut<Launcher>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
     let l = &mut *launcher;
     let moving = moved.read().count() > 0;
+    // Nothing is chosen, or kept, while the loading screen is up (title_gate.rs, ST-3).
+    if !super::title_gate::allows(gate.as_deref()) {
+        l.click = false;
+        return;
+    }
     for (interaction, answer) in &answers {
         if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
             continue;
@@ -375,9 +381,14 @@ pub(super) fn controls(
     mut launcher: ResMut<Launcher>,
     mut p: ResMut<Preferences>,
     s: Res<Simulation>,
+    gate: Option<Res<super::title_gate::TitleGate>>,
 ) {
     let l = &mut *launcher;
     let clicked = std::mem::take(&mut l.click);
+    // A key pressed while the loading screen is up does nothing and is not kept (title_gate.rs, ST-3).
+    if !super::title_gate::allows(gate.as_deref()) {
+        return;
+    }
     let right = buttons.just_pressed(MouseButton::Right);
     let fresh = l.just_changed;
     l.just_changed = false;
@@ -574,7 +585,7 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
 
 
 /// Draws the launcher while it is open, and RETURN TO TITLE's question over the game.
-pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>, gate: Option<Res<super::title_gate::TitleGate>>) {
+pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>) {
     let l = &mut *launcher;
     if !l.open && l.question.is_none() {
         if let Some(root) = l.root.take() {
@@ -584,10 +595,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    // Nothing of the title is drawn until the first full frame is ready (title_gate.rs).
-    if !super::title_gate::allows(gate.as_deref()) {
-        return;
-    }
+    // The title is drawn under the cover while the gate is held (title_gate.rs, ST-2): what is warmed is what will be shown.
     let list = entries(l.newest, l.any_file);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
