@@ -2426,13 +2426,24 @@ impl Player {
                 if let Some(at) = self.hit_at.take() {
                     eprintln!("[hit] the bar starts {:.0} ms after the hit sound and the blink (FireRed: {} frames, {:.0} ms)", (self.wall - at) * 1000., HIT_BLINK_FRAMES, HIT_BLINK_SECS * 1000.);
                 }
-                let frames = (self.t * 60.) as u32;
-                let hp = show::bar_value(*max, *from, *to, frames);
-                if let Some(b) = self.boxes[*side].as_mut() {
-                    b.hp = hp;
-                    b.max = *max;
+                // FireRed drains the bar after the whole animation, its blends undone (Move_BRICK_BREAK darkens the background and
+                // brings it back inside the script): a look still blending the screen holds the bar, and the bar's frames count from then.
+                let blending = self.look.as_ref().is_some_and(|l| {
+                    let over = firered_native_prototype::move_tasks::blends_over_secs(&l.move_id, firered_native_prototype::move_tasks::turn_index(&l.move_id, l.turn));
+                    l.t < over.min(l.length)
+                });
+                if blending {
+                    self.t = 0.;
+                    false
+                } else {
+                    let frames = (self.t * 60.) as u32;
+                    let hp = show::bar_value(*max, *from, *to, frames);
+                    if let Some(b) = self.boxes[*side].as_mut() {
+                        b.hp = hp;
+                        b.max = *max;
+                    }
+                    hp == *to
                 }
-                hp == *to
             }
             Beat::Recall(side, ball) => {
                 self.at(before, 0., Ask::Hook("recall"));
@@ -4445,6 +4456,38 @@ fainted!".into(), id: None },
         let prize = at(&|b| matches!(b, Beat::Prize { .. }));
         assert!(matches!(beats[prize], Beat::Prize { waits: true, .. }), "FireRed's prize string waits for a press: {beats:?}");
         assert!(!beats[prize..].iter().any(|b| matches!(b, Beat::Wait(_) | Beat::Message(..))), "no pause after the page that waited: {beats:?}");
+    }
+
+    /// The owner's find of 2026-12-07 (BRICK BREAK darkens the screen "after a move ends"): FireRed's script darkens the background in the
+    /// third punch's wind-up and brings it back before the animation ends, and the bar drains after. So in the real path the screen is dark
+    /// while the wind-up plays, with the bar untouched, and is back to normal when the bar first moves.
+    #[test]
+    fn brick_break_s_darkening_is_over_before_the_bar_drains() {
+        use firered_native_prototype::move_tasks::{evaluate, Ctx, SIDES};
+        let ctx = Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 };
+        let mut p = Player::default();
+        p.begin(vec![
+            Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_BRICK_BREAK".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+            Beat::UntilHit,
+            Beat::Bar { side: 1, from: 100, to: 40, max: 100 },
+            Beat::Choose,
+        ]);
+        // `begin` starts the player afresh (its boxes too): the foe's box is put after it.
+        p.boxes[1] = Some(BoxMon { side: 1, name: "FOE".into(), species: "SPECIES_RATTATA".into(), level: 5, hp: 100, max: 100, status: 0, form: None });
+        let (mut dark_seen, mut drained_at) = (false, None);
+        for _ in 0..1200 {
+            p.step(1. / 60., false, false);
+            let hp = p.boxes[1].as_ref().map_or(100, |b| b.hp);
+            let tint = p.look.as_ref().map_or(0., |l| evaluate("MOVE_BRICK_BREAK", 0, &ctx, l.t * 60., false, 150.).tint[3]);
+            if hp == 100 && tint > 0.05 {
+                dark_seen = true;
+            }
+            if hp < 100 && drained_at.is_none() {
+                drained_at = Some(tint);
+            }
+        }
+        assert!(dark_seen, "the screen darkens in the wind-up while the bar waits");
+        assert!(drained_at.is_some_and(|t| t <= 0.002), "the screen is normal when the bar first moves: {drained_at:?}");
     }
 
     /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.

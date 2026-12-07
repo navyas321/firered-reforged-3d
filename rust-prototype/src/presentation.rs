@@ -1937,6 +1937,24 @@ fn door_bodies(m: &firered_native_prototype::Map, world: &firered_native_prototy
     }
     out
 }
+/// A hole broken through a building's wall (the robbed house's back, Cerulean): three cells of ragged stone, as the room inside draws them
+/// (rooms::BROKEN_WALL_HEIGHTS), laid out from the face far enough to stand clear of a Let's Go building's wall, with a dark gap behind them
+/// that the wall's own picture never covers.
+fn spawn_hole(c: &mut Commands, a: &Art, ground: Option<&models::Heights>, d: &super::world_fill::KitDoor) {
+    let (fx, fz) = d.face;
+    let y = ground.map_or(0., |g| g.at(fx, fz));
+    let out = Vec3::new(-d.into.0 as f32, 0., -d.into.1 as f32);
+    let along = Vec3::new(out.z.abs(), 0., out.x.abs());
+    let size = |w: f32, h: f32, t: f32| along * w + Vec3::Y * h + (Vec3::ONE - along - Vec3::Y) * t;
+    let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
+    let top = firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().fold(0., f32::max);
+    block(c, a, at(0., top / 2., HOLE_OUT - 0.02), size(3., top, 0.04), DARK);
+    for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
+        block(c, a, at(k as f32 - 1., h / 2., HOLE_OUT + 0.15), size(1., h, 0.3), STONE);
+    }
+}
+/// How far out from the face of a building the hole's stone starts (cells): past the thin wall of the Let's Go model standing there.
+const HOLE_OUT: f32 = 0.35;
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
@@ -1949,6 +1967,12 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
     const DEEP: f32 = 0.16;
     // SF-4: an entry a Let's Go building stands on has that building's own door.
     let doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
+    // 0.18.0 (#532): a warp in a building's outside wall makes an opening in the drawn model. A hole's row is kept even where a Let's Go
+    // building stands on it (that building has a door of its own, but its wall is whole there): the rubble is laid proud of the model's wall.
+    let holes = super::world_fill::hole_rows(m, &|id| world.map(id).indoor, &|c| firered_native_prototype::rooms::is_broken_wall_warp(world, m, c));
+    for d in holes.iter().filter(|h| !doors.iter().any(|d| d.cell == h.cell)) {
+        spawn_hole(c, a, ground, d);
+    }
     // BL-3283: the building the door is in, over the blocked cells behind its face (the area's trees, which the import
     // leaves off these cells, never stand through it).
     for cell in door_bodies(m, world, drawn) {
@@ -1978,12 +2002,9 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
         // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
         let wide = WIDE + (d.span.len() as f32 - 1.);
-        // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door: three cells of ragged stone, as the
-        // room inside draws them, and the way through open between them and the ground (rooms::BROKEN_WALL_HEIGHTS).
+        // A warp FireRed's story broke through a wall (the robbed house's back, Cerulean) is a hole, not a door.
         if firered_native_prototype::rooms::is_broken_wall_warp(world, m, d.cell) {
-            for (k, h) in firered_native_prototype::rooms::BROKEN_WALL_HEIGHTS.into_iter().enumerate() {
-                block(c, a, at(k as f32 - 1., h / 2., 0.15), size(1., h, 0.3), STONE);
-            }
+            spawn_hole(c, a, ground, &d);
             continue;
         }
         let fill = if d.door { WOOD } else { DARK };
