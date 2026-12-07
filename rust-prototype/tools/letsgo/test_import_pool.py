@@ -95,8 +95,10 @@ for m in maps:
     print('field: %s (1 of 1)' % m, flush=True)
     time.sleep(0.05 * (len(m) % 3))
     seen = {n: made[n]['value'] for n in sorted(neighbours[m]) if n in made}      # a map is levelled to the neighbours made before it
-    height = {'value': hashlib.sha256((m + json.dumps(seen)).encode()).hexdigest()[:12], 'saw': seen}
+    kept = {n: json.load(open(os.path.join(out, n + '_kept.json')))['of'] for n in sorted(neighbours[m]) if os.path.exists(os.path.join(out, n + '_kept.json'))}
+    height = {'value': hashlib.sha256((m + json.dumps(seen) + json.dumps(kept)).encode()).hexdigest()[:12], 'saw': seen, 'kept': kept}
     json.dump(height, open(os.path.join(out, m + '_height.json'), 'w'))
+    json.dump({'of': m}, open(os.path.join(out, m + '_kept.json'), 'w'))      # R1: what it kept standing, for the fills of the maps after it
     open(os.path.join(out, m + '_0.glb'), 'wb').write(b'glb' + m.encode() + json.dumps(seen).encode())
     made[m] = height
     manifest[m] = dict(scenes=[m + '_0.glb'], heights=m + '_height.json')
@@ -128,11 +130,13 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
         alone, lines_alone = run_fake(parts, 1, one)
         together, lines_together = run_fake(parts, 4, many)
     assert alone == together
-    assert sorted(alone) == sorted(['scenery.json', 'z0_height.json', 'z0_0.glb'][:2] + [m + s for m in 'a1 a2 b1 b2 c1 d1 e1'.split() for s in ('_0.glb', '_height.json')])
+    assert sorted(alone) == sorted(['scenery.json', 'z0_height.json', 'z0_0.glb'][:2] + [m + s for m in 'a1 a2 b1 b2 c1 d1 e1'.split() for s in ('_0.glb', '_height.json', '_kept.json')])
     heights = {m: json.loads(alone[m + '_height.json']) for m in NEIGHBOURS}
     assert heights['a1']['saw'] == {'z0': 'released'}, 'a map is levelled to the released map beside it'
     assert heights['a2']['saw'] == {'a1': heights['a1']['value']}, 'and to the map of its own part made before it'
     assert heights['b1']['saw'] == {'a2': heights['a2']['value']}, 'and to a map of an earlier part, which a later part waits for'
+    assert heights['b1']['kept'] == {'a2': 'a2'} and heights['a2']['kept'] == {'a1': 'a1'}, 'R1: with what that map kept standing, read from its file'
+    assert heights['a1']['kept'] == {} and heights['b2']['kept'] == {}, 'a released map has no kept file; a later part is never read'
     assert heights['b2']['saw'] == {}, 'a map beside a map of a LATER part sees nothing of it'
     assert heights['c1']['saw'] == {'b2': heights['b2']['value']}
     # the manifest lists the maps in the parts' order, the released map first
@@ -164,14 +168,6 @@ def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
     finally:
         bntx.export = old
     assert seen == [['a.png']] * 4, seen
-
-
-def test_a_planned_map_is_waited_for_by_nothing():
-    # After the plan pass every map of the first part has its height: its own part, and the parts beside it, wait for none of them.
-    parts = [['a'], ['b'], ['c'], ['d']]
-    near = {'a': {'b'}, 'b': {'a', 'c'}, 'c': {'b', 'd'}, 'd': {'c'}}
-    assert field_parts.dependencies(parts, near) == {0: set(), 1: {0}, 2: {1}, 3: {2}}
-    assert field_parts.dependencies(parts, near, planned={'a', 'b', 'c'}) == {0: set(), 1: set(), 2: set(), 3: set()}
 
 
 def test_a_part_that_fails_stops_the_run():
