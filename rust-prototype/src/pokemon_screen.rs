@@ -1059,7 +1059,7 @@ pub(super) fn draw(
                                     }
                                     // The rows that fit the panel above the text box (list_window.rs), the window sliding with the cursor.
                                     let height = super::list_window::layout_height(window.width(), window.height());
-                                    let fixed = t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP;
+                                    let fixed = super::list_window::reminder_fixed();
                                     let at_once = super::list_window::rows_in(super::list_window::panel_room(height, fixed), list.len(), t::ROW_H, t::CARD_ROW_GAP);
                                     let top = super::list_window::window_top(cursor, at_once, list.len());
                                     let (above, below) = super::list_window::hints(top, at_once, list.len());
@@ -1082,7 +1082,15 @@ pub(super) fn draw(
                                 Mode::Teach(new_id, cursor) | Mode::RememberForget(new_id, cursor) => {
                                     // The four old moves and the NEW one as the MOVES page's rows, the focused one marked; "do not learn" is B, or A on NEW.
                                     let ids = [m.moves[0], m.moves[1], m.moves[2], m.moves[3], new_id];
-                                    for (k, id) in ids.iter().enumerate() {
+                                    // The rows that fit above the text box with the compare panel under them (list_window.rs), the window sliding with the cursor.
+                                    let height = super::list_window::layout_height(window.width(), window.height());
+                                    let at_once = super::list_window::rows_in(super::list_window::panel_room(height, super::list_window::forget_fixed()), ids.len(), super::list_window::move_row_h(), t::CARD_ROW_GAP);
+                                    let first = super::list_window::window_top(cursor, at_once, ids.len());
+                                    let (above, below) = super::list_window::hints(first, at_once, ids.len());
+                                    if let Some(h) = above {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
+                                    }
+                                    for (k, id) in ids.iter().enumerate().skip(first).take(at_once) {
                                         let new = k == 4;
                                         low.spawn((
                                             Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), padding: UiRect::axes(px(t::MOVE_ROW_PAD.0), px(t::MOVE_ROW_PAD.1)), ..default() },
@@ -1104,6 +1112,9 @@ pub(super) fn draw(
                                             let colour = if new { t::INK } else { t::pp_colour(t::pp_state(m.pp[k], max_pp(data, m, k)), false, t::INK) };
                                             r.spawn(kit.text(t::NUMBER, count, colour));
                                         });
+                                    }
+                                    if let Some(h) = below {
+                                        low.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
                                     }
                                     // One compare panel: FORGET the focused old move, LEARN the new one, two aligned columns.
                                     let compare = forget_compare(data, m, new_id, cursor);

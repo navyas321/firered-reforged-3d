@@ -42,6 +42,23 @@ pub fn panel_room(height: f32, fixed: f32) -> f32 {
     (text_box_top(height) - list_top() - 2. * t::PANEL_PAD - fixed).max(0.)
 }
 
+/// A row of the move lists in the Pokemon panel (type chip, name, PP) with its padding.
+pub fn move_row_h() -> f32 {
+    t::TYPE_CHIP_H.max(t::ROW_NAME.size * 1.3) + 2. * t::MOVE_ROW_PAD.1
+}
+
+/// What stands in the Pokemon panel besides the move reminder's rows: the picture, the description's three lines and the gaps.
+pub fn reminder_fixed() -> f32 {
+    t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP
+}
+
+/// What stands in the Pokemon panel besides the forget list's rows: the name, and the compare panel (FORGET and LEARN columns: the
+/// heading, the name with its chip, the numbers, FireRed's two-line description, the gaps).
+pub fn forget_fixed() -> f32 {
+    let compare = t::CARD_ROW_GAP + t::NUMBER.size * 1.3 + t::TYPE_CHIP_H.max(t::ROW_NAME.size * 1.3) + t::NUMBER.size * 1.3 + 2. * t::BODY_SMALL.size * 1.3 + 3. * t::CARD_ROW_GAP;
+    t::DETAIL_NAME.size * 1.3 + 2. * t::PANEL_ROW_GAP + compare
+}
+
 /// `rows_shown` for any `room` (a list in a panel): the same one rule, so every list screen scrolls the same way.
 pub fn rows_in(room: f32, len: usize, row_h: f32, gap: f32) -> usize {
     let all = fit(room, row_h, gap);
@@ -77,6 +94,39 @@ mod tests {
 
     /// For every cursor position of every list length, at 16:9 and at narrower windows, the cursor row lies inside
     /// the screen's list area, wholly above the text box, with its "more below" line also above it.
+    /// Every list screen, with the longest list each can hold, at every window size: the list's last row (and its hint lines) ends above the
+    /// text box (the message box and the hint bar stand from there down), and no row is taller than its panel's room unless it is the one row
+    /// always shown (the panel clips). Each line is the screen's own row height, gap and what else stands in its panel, as its draw code gives
+    /// them to `rows_in` / `rows_shown`.
+    #[test]
+    fn every_list_screen_ends_above_the_text_box_with_its_longest_list() {
+        // (screen, row height, gap, what else stands in its panel (None: the list stands on the screen), longest list)
+        let screens: [(&str, f32, f32, Option<f32>, usize); 8] = [
+            ("move reminder", t::ROW_H, t::CARD_ROW_GAP, Some(reminder_fixed()), 120),
+            ("forget a move", move_row_h(), t::CARD_ROW_GAP, Some(forget_fixed()), 5),
+            ("BAG pockets and TM case", t::ROW_H, t::GAP_CARDS, None, 99),
+            ("shop", t::ROW_H, t::GAP_CARDS, None, 99),
+            ("fame checker", t::ROW_H, t::GAP_CARDS, None, 40),
+            ("party cards", t::CARD_H, t::GAP_CARDS, None, 30),
+            ("PC box list", t::CARD_H, t::GAP_CARDS, None, 30),
+            ("pokedex page", t::ROW_H, t::GAP_DEX_ROWS, None, 8),
+        ];
+        for (w, h) in [(1280., 720.), (1920., 1080.), (1024., 768.), (800., 600.), (1366., 768.), (1280., 1024.), (1920., 800.)] {
+            let height = layout_height(w, h);
+            for (name, row_h, gap, fixed, longest) in screens {
+                for len in 1..=longest {
+                    let (rows, start) = match fixed {
+                        Some(f) => (rows_in(panel_room(height, f), len, row_h, gap), list_top() + 2. * t::PANEL_PAD + f),
+                        None => (rows_in(text_box_top(height) - list_top(), len, row_h, gap), list_top()),
+                    };
+                    let hints = if len > rows { 2. * (HINT_H + gap) } else { 0. };
+                    let end = start + rows as f32 * row_h + (rows - 1) as f32 * gap + hints;
+                    assert!(end <= text_box_top(height) + 0.01 || rows == 1, "{name} at {w}x{h}, {len} rows: the list ends at {end}, the text box starts at {}", text_box_top(height));
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_list_in_a_panel_never_runs_past_its_room() {
         for room in [120., 200., 330., 480., 700.] {
