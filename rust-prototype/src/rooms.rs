@@ -185,12 +185,13 @@ pub enum CellKind {
 /// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
 /// MB_NORMAL or its collision bits are set.
 pub fn is_fixture(map: &Map, c: Cell) -> bool {
-    map.in_bounds(c) && (map.behavior(c) != 0 || (map.cell(c) >> 10) & 3 != 0)
+    // Read as shipped: a gate a script opens (setmetatile) is still the room's fixture, so the room keeps its Let's Go look.
+    map.in_bounds(c) && (map.behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
 /// The metatile of a cell and its tileset's folder.
 pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
-    let mid = map.cell(c) & 0x3ff;
+    let mid = map.shipped_cell(c) & 0x3ff;
     let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
     (ts, mid)
 }
@@ -1011,6 +1012,38 @@ pub fn built(map: &Map) -> bool {
 mod tests {
     use super::*;
     use crate::World;
+
+    /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's
+    /// `setmetatile` (SURGE's beams going from shut to half to gone) changed the cells the room is matched on, a fixture then had a metatile
+    /// with no row in the kind table, the plan was incomplete and the gym fell back to plain blocks. The room is matched on the map as it
+    /// shipped: through the real scripts (the beams on, the first switch, the second switch) the room's plan stays complete and the same.
+    #[test]
+    fn a_script_s_setmetatile_never_changes_the_room_the_map_is_matched_on() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut w = world();
+        let m = w.maps.iter_mut().find(|m| m.source == "VermilionCity_Gym").unwrap();
+        let before = format!("{:?}", plan(m).pieces);
+        assert!(plan(m).complete() && room(m).is_some(), "the gym is a room the plan completes as shipped");
+        let mut changed = 0;
+        for label in ["VermilionCity_Gym_EventScript_SetBeamsOn", "VermilionCity_Gym_EventScript_SetOneBeamOff", "VermilionCity_Gym_EventScript_SetBeamsOff"] {
+            let mut vm = Vm::start(&field, label).unwrap();
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => {
+                        m.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(plan(m).complete(), "{label}: the room is still complete (missing {:?}, unclear {:?})", plan(m).missing, plan(m).unclear);
+            assert_eq!(format!("{:?}", plan(m).pieces), before, "{label}: the room's pieces are the shipped ones");
+        }
+        assert!(changed >= 10, "the scripts changed the gates' cells ({changed})");
+    }
 
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
