@@ -102,6 +102,9 @@ pub(super) struct LooksSmoke {
     made_now: u32,
     move_worst: f32,
     real_look: Option<String>,
+    /// `--battle-looks-modern` with `--battle-looks-only MOVE_X`: the lead's one move is that added move, MODERN BATTLES on, BATTLE SCENES FULL (the owner's
+    /// own rules): the REAL turn (the key, the engine, the director) must show that move's look (the SEED BOMB find, 2026-12-07).
+    modern: Option<String>,
     failures: Vec<String>,
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
     recipes: BTreeMap<String, u32>,
@@ -183,6 +186,7 @@ impl LooksSmoke {
             pictures: named.is_some() || sheet,
             sheet,
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
+            modern: args.iter().any(|a| a == "--battle-looks-modern").then(|| only.clone().unwrap_or_default().split(',').next().unwrap_or_default().trim().to_string()).filter(|m| !m.is_empty()),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
@@ -283,6 +287,11 @@ pub(super) fn drive(
         if !sm.pictures && !sm.shiny && !sm.size_proof && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
+        if let Some(id) = sm.modern.clone() {
+            if sm.real_look.as_deref() != Some(id.as_str()) {
+                failures.push(format!("the real turn of {id} under MODERN BATTLES showed {:?}, not its look", sm.real_look));
+            }
+        }
         let passed = failures.is_empty();
         let frame_stats = {
             let mut v = sm.frame_ms.clone();
@@ -349,7 +358,7 @@ pub(super) fn drive(
                 return;
             }
             {
-                let mut rules = firered_native_prototype::core::Rules::firered();
+                let mut rules = if sm.modern.is_some() { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() };
                 // `--battle-looks-scenes full|plain|off`: the O2 strips (MO-26); without it the run is FireRed's own (PLAIN).
                 let args: Vec<String> = std::env::args().collect();
                 if let Some(v) = args.iter().position(|a| a == "--battle-looks-scenes").and_then(|i| args.get(i + 1)) {
@@ -360,6 +369,12 @@ pub(super) fn drive(
                 let persistence::Session { data, state, .. } = &mut *session;
                 if let Some(m) = state.party.first_mut() {
                     m.set_moves(data, data.initial_moves(m.species, m.level));
+                    if let Some(id) = sm.modern.clone() {
+                        match data.ids.get(&id) {
+                            Some(n) => m.set_moves(data, [*n, 0, 0, 0]),
+                            None => sm.failures.push(format!("{id} is not a move of the game's data")),
+                        }
+                    }
                 }
             }
             // `--battle-looks-at MAP:X:Y`: where the battle is fought (a place with no clear strip of ground gets the far stage).
