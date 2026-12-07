@@ -67,6 +67,13 @@ jobs:
         run: python3 .github/scripts/check_wording.py
       - name: The project's licence is the published text
         run: python3 .github/scripts/check_licence.py
+      - name: Rule 19 - an importer change names its one real importer run
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 .github/scripts/check_rule19.py --test
+          python3 .github/scripts/check_rule19.py "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
       - name: Is a build needed?
         id: decide
         env:

@@ -1,6 +1,7 @@
 ## Summary
 - What changed:
 - Why:
+- Rule 19: (importer changes only: the log or folder of the one real importer run; delete the line otherwise)
 
 ## Test checklist
 - [ ] **Build:** `build.ps1 -Release` (and `cargo test --release` + `cargo build --release` in `installer/` if it changed), exit 0
