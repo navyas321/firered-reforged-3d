@@ -3738,5 +3738,40 @@ mod foe_hiding_tests {
             assert!(!foe_is_here(None, key, at, player), "no foe, nobody is hidden");
         }
     }
+
+    /// C9, through the world: the root of the foe who walked up is set hidden the way `update` sets it (`foe_is_here`), and every mesh under it, the
+    /// shoes, a prop in his hand and a part under that, is not drawn: a mesh is drawn only while no ancestor is hidden, and none of them sets itself
+    /// visible (a child that did would show his shoes at the camera beside the stage's person).
+    #[test]
+    fn hiding_the_foe_hides_every_mesh_of_his_tree_shoes_and_props_included() {
+        let mut world = bevy::ecs::world::World::new();
+        let player = Vec3::new(10., 0., 6.);
+        let foe = "tr0083_00_bugcatcher";
+        let person = |world: &mut bevy::ecs::world::World, key: &str, at: Vec3| {
+            let hidden = foe_is_here(Some(foe), key, at, player);
+            let root = world.spawn((Character::new(key, Role::Npc(1)), if hidden { Visibility::Hidden } else { Visibility::Inherited })).id();
+            let body = world.spawn((Name::new("body"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(root))).id();
+            let shoes = world.spawn((Name::new("shoes"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(body))).id();
+            let prop = world.spawn((Name::new("ball in hand"), Visibility::Inherited, ChildOf(body))).id();
+            let part = world.spawn((Name::new("ball part"), Mesh3d(Handle::default()), Visibility::Inherited, ChildOf(prop))).id();
+            (hidden, [body, shoes, part])
+        };
+        let drawn = |world: &bevy::ecs::world::World, mut e: Entity| loop {
+            if *world.entity(e).get::<Visibility>().unwrap() == Visibility::Hidden {
+                return false;
+            }
+            match world.entity(e).get::<ChildOf>() {
+                Some(p) => e = p.parent(),
+                None => return true,
+            }
+        };
+        for (key, at) in [(foe, Vec3::new(10., 0., 7.)), (foe, Vec3::new(21., 0., -14.)), ("tr0071_00_clerkm", Vec3::new(10., 0., 7.))] {
+            let (hidden, meshes) = person(&mut world, key, at);
+            for m in meshes {
+                assert_eq!(drawn(&world, m), !hidden, "{key} at {at:?}: {:?}", world.entity(m).get::<Name>());
+                assert_ne!(*world.entity(m).get::<Visibility>().unwrap(), Visibility::Visible, "a mesh that sets itself visible would show through a hidden root");
+            }
+        }
+    }
 }
 
