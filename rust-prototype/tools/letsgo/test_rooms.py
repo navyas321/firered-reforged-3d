@@ -680,6 +680,18 @@ class Rules(unittest.TestCase):
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
         self.assertTrue(t["stop pad"]["panel"].startswith("panel_"))
 
+    def test_the_deck_rail_is_not_hung_inboard_of_the_models_own_rail(self):
+        # D-699: the model's rail runs round a box from (-1, -4) to (6, 4) on the deck plane. The bow edge at (2, 1) -> (2, 2) lies inside it:
+        # dropped. The deck edge at (20, 1) -> (20, 2), where the model has no rail near, is kept; so is every edge when it has no rail.
+        import import_letsgo_rooms as r
+        walk = {(2, 1), (20, 1)}
+        floor = walk | {(2, 2), (20, 2)}
+        own = [(-1.0, -4.0), (6.0, -4.0), (6.0, 4.0), (-1.0, 4.0), (2.0, -4.0), (2.0, 4.0)]
+        kept = r.rail_edges(walk, set(), floor, own)
+        self.assertEqual(kept, [[20, 1, 2]], "the edge inboard of the model's rail is dropped, the one with no rail near is kept")
+        self.assertEqual(len(r.rail_edges(walk, set(), floor, [])), 2, "no rail of its own: every edge is hung")
+        self.assertEqual(r.rail_edges(walk, {(20, 2)}, floor, own), [], "a piece of the plan's is never hung")
+
 
 if __name__ == "__main__":
     unittest.main()
