@@ -509,6 +509,12 @@ pub fn drawn_doors(m: &Map, indoor: &dyn Fn(&str) -> bool, drawn: &[Cell]) -> Ve
     doors
 }
 
+/// 0.18.0 (#532): the rows of the kit's door table that are a hole broken through a wall (`is_hole` on the row's entry tile), whether or not a Let's
+/// Go building stands on them: a warp in a building's outside wall makes an opening in what is drawn there.
+pub fn hole_rows(m: &Map, indoor: &dyn Fn(&str) -> bool, is_hole: &dyn Fn(Cell) -> bool) -> Vec<KitDoor> {
+    kit_doors(m, indoor).into_iter().filter(|d| is_hole(d.cell)).collect()
+}
+
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
 /// face and beside it in the face's row, over blocked cells that are no tree, fence or sign, no further than `BODY_REACH`
 /// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
@@ -722,6 +728,28 @@ pub fn people_in_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.18.0 (#532): every warp in a building's outside wall (a broken wall) is an opening drawn in the model there, whether or not a Let's Go
+    /// building stands on its cell: each such warp is a row of `hole_rows`, and the buildings' own cells never drop it.
+    #[test]
+    fn every_outside_wall_warp_is_a_drawn_opening_even_under_a_lets_go_building() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let mut seen = 0;
+        for m in world.maps.iter() {
+            let is_hole = |c: Cell| firered_native_prototype::rooms::is_broken_wall_warp(&world, m, c);
+            let holes = hole_rows(m, &indoor, &is_hole);
+            for x in m.warps.iter().filter(|x| is_hole(x.at)) {
+                let row = holes.iter().find(|d| d.members.contains(&x.at) || d.cell == x.at);
+                assert!(row.is_some(), "{} {:?}: a warp in an outside wall with no opening drawn", m.id, x.at);
+                // Every cell of the row covered by a Let's Go building: the kit's own doors drop it, the hole rows do not.
+                let covered: Vec<Cell> = row.unwrap().span.iter().chain(row.unwrap().members.iter()).copied().collect();
+                assert!(drawn_doors(m, &indoor, &covered).iter().all(|d| d.cell != row.unwrap().cell), "{}: the kit drops the row (the hole keeps it)", m.id);
+                seen += 1;
+            }
+        }
+        assert!(seen >= 1, "the robbed house's hole is an outside-wall warp");
+    }
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
     #[test]
