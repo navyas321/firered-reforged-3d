@@ -79,6 +79,7 @@ pub mod status_looks;
 pub mod move_sounds;
 pub mod move_tasks;
 pub mod roam;
+pub mod cutaway;
 pub mod follower;
 pub mod roamer;
 pub mod shops;
