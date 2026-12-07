@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -243,6 +243,7 @@ pub(super) fn chain() -> Vec<&'static Beat> {
         .chain(story_smoke_marsh::BEATS.iter())
         .chain(story_smoke_volcano::BEATS.iter())
         .chain(story_smoke_league::BEATS.iter())
+        .chain(story_smoke_rainbow::BEATS.iter())
         .collect()
 }
 
