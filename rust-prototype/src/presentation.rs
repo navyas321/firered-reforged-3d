@@ -148,7 +148,11 @@ macro_rules! timed {
 #[derive(Component)]
 pub(super) struct Deferred(Handle<Scene>);
 /// How many deferred pieces get their scene in one frame during a crossing (each one is a whole glTF scene).
-pub(super) const PIECES_PER_FRAME: usize = 24;
+pub(super) const PIECES_PER_FRAME: usize = 8;
+/// 0.18.0 (area-change stutter, crossing frames 24-171 ms): how many of the pieces made AHEAD of a border (hidden, nothing to see pop in) get their
+/// scene in one frame. A kit scene costs several ms to make (171 ms over 24 was about 7 ms each); two a frame keeps the frame near its 4 ms rule
+/// and the walk to a border is long enough to finish them.
+pub(super) const AHEAD_PIECES_PER_FRAME: usize = 2;
 /// Spawns a piece of the map being made: with its scene now, or (in a border's crossing) with the scene to be added later.
 fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
     if DEFER.with(|d| d.get()) {
@@ -3260,7 +3264,7 @@ fn people_ahead(
     out
 }
 /// Makes the kit pieces and the people of the maps the player is walking toward (`SceneAhead`): the pieces of one map a frame, hidden,
-/// their scenes given `PIECES_PER_FRAME` a frame nearest the player first, the people's models `PEOPLE_AHEAD_PER_FRAME` a frame
+/// their scenes given `AHEAD_PIECES_PER_FRAME` a frame nearest the player first, the people's models `PEOPLE_AHEAD_PER_FRAME` a frame
 /// nearest first (`tree_plan`, as the border trees).
 pub(super) fn build_ahead_scenery(
     mut c: Commands,
@@ -3286,11 +3290,11 @@ pub(super) fn build_ahead_scenery(
         ahead.clear();
         ahead.frame = cur.clone();
     }
-    // Of the pieces made that wait for their scenes, the nearest PIECES_PER_FRAME get them now.
+    // Of the pieces made that wait for their scenes, the nearest AHEAD_PIECES_PER_FRAME get them now.
     if !waiting.is_empty() {
         let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
         list.sort_by(|x, y| x.0.total_cmp(&y.0));
-        for (_, e, scene) in list.into_iter().take(PIECES_PER_FRAME) {
+        for (_, e, scene) in list.into_iter().take(AHEAD_PIECES_PER_FRAME) {
             c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
         }
     }
