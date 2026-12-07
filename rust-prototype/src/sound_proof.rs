@@ -25,7 +25,7 @@ pub(super) const NOT_CHECKED: [&str; 7] = [
     "each move's own sounds (its animation's) are played by move_sounds.rs and proved by their own log (battle_director.rs's tests and the looks smoke), not by these lines",
     "the later bounces of a thrown ball (SE_BALL_BOUNCE_2 to 4)",
     "the experience bar's sound (SE_EXP) until WS-7",
-    "the low-HP beep's loop until WS-8 (only that it is asked and then stopped)",
+    "that the low-HP beep loops (WS-8): the requests show it asked and then stopped, as a loop is; its repeat is proved by sound.rs's mixer test and Setup's test_import_sound.py, not by a battle",
     "whether a send-out's cry is NORMAL or WEAK (its HP and status are not in the lines)",
     "the side a sound is panned to (the request log keeps no pan for an effect)",
 ];
