@@ -8721,7 +8721,11 @@ mod tests {
                     continue;
                 }
                 let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
+                // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
+                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"));
                 if shown {
+                    played += 1;
+                } else if no_effect {
                     played += 1;
                 } else {
                     missing.push(format!("{m} (foe {foe_uses}): {:?}", b.log));
