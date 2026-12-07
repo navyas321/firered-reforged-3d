@@ -1790,7 +1790,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $json = Join-Path $dir 'foot-slide.json'
         if (-not (Test-Path -LiteralPath (Join-Path $models 'slice-models.json'))) { return @{ verdict = "${cid}: NOT A RESULT, the made models are not at $models"; record = ''; passed = $false; env_fault = $true } }
         $hold = Enter-PcLock -Slot heavy -Job "playtest $cid foot slide"
-        try { $null = & python.exe -I $tool $models --out $json --md (Join-Path $dir 'foot-slide.md') 2>&1 | Out-String } finally { Exit-PcLock $hold }
+        try { $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; $null = & python.exe -I $tool $models --out $json --md (Join-Path $dir 'foot-slide.md') 2>&1 | Out-String; $ErrorActionPreference = $ea } finally { Exit-PcLock $hold }
         $doc = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
         if (-not $doc) { return @{ verdict = "${cid}: NOT A RESULT, the measure left no foot-slide.json in $dir"; record = ''; passed = $false; env_fault = $true } }
         $bound = [double]$doc.summary.bound_cm
