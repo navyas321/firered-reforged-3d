@@ -385,6 +385,13 @@ def bare_face(m, x, z, spots):
     return False
 
 
+def bare_cell(x, z, spots):
+    """world_fill.rs bare_cell: under FACE_SHOWN of the whole cell is under the kit trees' crowns (no invisible walls)."""
+    band = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
+    hit = sum(1 for sx, sz in band if any(math.hypot((sx + 0.5) / SUB - 0.5 - s[0], (sz + 0.5) / SUB - 0.5 - s[1]) <= r for s, r in spots))
+    return bool(band) and hit / len(band) < wall_faces.FACE_SHOWN
+
+
 def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
     """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows (D-260: and a kit tree's cell whose crown
     leaves a side one meets it from bare)."""
@@ -401,7 +408,7 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
                 continue
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
                 on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
-                if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and bare_face(m, x, z, spots)):
+                if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and (bare_cell(x, z, spots) or bare_face(m, x, z, spots))):
                     continue
             if cover(x, z) >= 0.5:
                 continue

@@ -145,6 +145,20 @@ pub fn bare_face(m: &Map, x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
     })
 }
 
+/// Blocks-draw-something rule: whether a kit tree's blocked cell has under FACE_SHOWN of its whole area under the kit
+/// trees' crowns (a tree at the map's border, or one spot short of its 2x2 block, leaves the cell open to the eye).
+pub fn bare_cell(x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
+    let (mut n, mut hit) = (0, 0);
+    for sx in 0..SUB {
+        for sz in 0..SUB {
+            let p = Vec2::new(x as f32 - 0.5 + (sx as f32 + 0.5) / SUB as f32, z as f32 - 0.5 + (sz as f32 + 0.5) / SUB as f32);
+            n += 1;
+            hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
+        }
+    }
+    (hit as f32 / n as f32) < FACE_SHOWN
+}
+
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
 /// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`); `kinds`:
@@ -158,7 +172,7 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && bare_face(m, x, z, &spots)) {
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && (bare_cell(x, z, &spots) || bare_face(m, x, z, &spots))) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
@@ -1049,6 +1063,25 @@ mod tests {
             assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
         }
         assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+    }
+
+    /// No invisible walls: a blocked kit-tree cell under less than half a crown (a lone cell at the map's edge) is filled.
+    #[test]
+    fn a_blocked_tree_cell_no_crown_reaches_is_filled() {
+        assert!(bare_cell(5, 5, &[]), "no crown, bare");
+        assert!(!bare_cell(5, 5, &[(Vec2::new(5., 5.), 1.2)]), "a crown over the cell covers it");
+        assert!(bare_cell(5, 5, &[(Vec2::new(7., 5.), 0.8)]), "a crown two cells away leaves it bare");
+        // Fixture: two blocked tree cells on the corners of one 2x2 block, so the tree stands between them and
+        // crowns less than half of a corner cell with a small crown kind.
+        let mut m = map(&["X.", ".X"], vec![0x0e; 4]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        let spots = kit_tree_spots(&m, &[], true, 3);
+        let f = fillers(&m, &|_, _| 0., true, &[], true, 3);
+        for (x, z) in [(0, 0), (1, 1)] {
+            assert_eq!(bare_cell(x, z, &spots) || bare_face(&m, x, z, &spots), f.iter().any(|c| c.0 == Cell(x, z)), "cell {x},{z}: drawn exactly when the crown leaves it bare");
+        }
+        let thin = [(Vec2::new(0.5, 0.5), 0.3)];
+        assert!(bare_cell(1, 1, &thin), "a thin crown leaves the corner cell bare");
     }
 
     #[test]

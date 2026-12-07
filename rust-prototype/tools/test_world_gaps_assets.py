@@ -36,7 +36,8 @@ def report(assets):
 
 def counts(m):
     # D-260: an invisible wall is a blocked cell with a side one meets it from that nothing drawn covers (wall_faces.py): none on any map.
-    return dict(invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
+    # No invisible walls: a blocked cell nothing drawn covers (report section (a)) is a gap on every map; the known list is empty.
+    return dict(blocked_not_drawn=len(m['blocked_not_drawn']), invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
                 doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
                 ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
                 ledges_without_drop=sum(1 for x in m['ledges'] if x['drop'] < 0.45),
