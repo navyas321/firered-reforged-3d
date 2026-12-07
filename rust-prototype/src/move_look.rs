@@ -92,6 +92,28 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
     c.insert_resource(kit);
 }
 
+/// Makes every grey Let's Go picture an RGBA one once it has loaded (move_kit::widen_grey): a one-channel picture is sampled as red only.
+pub(super) fn widen_grey_pictures(kit: Option<Res<Kit>>, mut images: ResMut<Assets<Image>>, mut done: Local<std::collections::HashSet<AssetId<Image>>>) {
+    let Some(kit) = kit else { return };
+    if done.len() >= kit.external.len() {
+        return;
+    }
+    for h in kit.external.values() {
+        if done.contains(&h.id()) {
+            continue;
+        }
+        // (Not loaded yet: asked again next frame; `get_mut` also marks the asset modified, so only a loaded one is asked.)
+        let Some(img) = images.get(h) else { continue };
+        let grey = matches!(img.texture_descriptor.format, bevy::render::render_resource::TextureFormat::R8Unorm | bevy::render::render_resource::TextureFormat::Rg8Unorm);
+        done.insert(h.id());
+        if grey {
+            if let Some(img) = images.get_mut(h) {
+                move_kit::widen_grey(img);
+            }
+        }
+    }
+}
+
 /// Let's Go's effect models the dressed rows ask for, loaded at the game's start (O4); empty without Let's Go.
 #[derive(Resource, Default)]
 pub(super) struct LookScenes(pub HashMap<String, Handle<Scene>>);

@@ -164,6 +164,8 @@ const ALPHA_STEPS: f32 = 6.;
 
 /// The key of a picture, frame, blend, colour and opacity (None when the opacity steps to nothing: it is not drawn).
 pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
+    // THE ONE RULE at the one door every material is asked at: no path, however it got its picture, can blend one with no alpha.
+    let picture = picture_for(picture, add);
     let a = (alpha.clamp(0., 1.) * ALPHA_STEPS).round() as u8;
     if a == 0 {
         return None;
@@ -171,6 +173,23 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
     let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
+}
+
+/// A grey picture (a PNG with one channel, as three of Setup's 307 are) loads as R8 or RG8, and a texture sampled so has only a red channel
+/// (green and blue are 0): drawn added in a type's colour it leaves a red cast where the picture is bright (the owner, THUNDERBOLT: "a little
+/// red leftover"). It is made an RGBA picture of the same grey (and its alpha, when it has one). True when the image was changed.
+pub(super) fn widen_grey(image: &mut Image) -> bool {
+    use bevy::render::render_resource::TextureFormat as F;
+    let step = match image.texture_descriptor.format {
+        F::R8Unorm => 1,
+        F::Rg8Unorm => 2,
+        _ => return false,
+    };
+    let Some(data) = image.data.as_ref() else { return false };
+    let out: Vec<u8> = data.chunks(step).flat_map(|p| [p[0], p[0], p[0], if step == 2 { p[1] } else { 255 }]).collect();
+    image.data = Some(out);
+    image.texture_descriptor.format = F::Rgba8UnormSrgb;
+    true
 }
 
 /// A crescent in the XY plane, a claw's mark: an arc of 130 degrees, thick in the middle and sharp at both ends.
@@ -557,5 +576,35 @@ mod tests {
         }
         assert_eq!(core_picture(None), None, "a plain piece has a plain core");
         assert_eq!(core_picture(Some("puff")), Some("puff"), "a kit picture's core is its own");
+    }
+
+    /// The owner's find of 2026-12-07 (THUNDERBOLT keeps "a little red leftover" after the box fix): a grey Let's Go picture loads as one channel
+    /// and is sampled as red only. `widen_grey` makes it RGBA of the same grey, and the census: every blended draw's material key, for any
+    /// picture the rows can wear, is a kit picture's key (the rule is at the door `key_of`, so no path can skip it), every kit-or-dressed
+    /// picture a row names is known, and the grey is no longer red.
+    #[test]
+    fn no_picture_is_drawn_red_or_boxed_by_any_path() {
+        let mut grey = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![0, 200], TextureFormat::R8Unorm, RenderAssetUsages::default());
+        assert!(widen_grey(&mut grey));
+        assert_eq!(grey.data.as_deref(), Some(&[0, 0, 0, 255, 200, 200, 200, 255][..]));
+        let mut with_alpha = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![90, 40], TextureFormat::Rg8Unorm, RenderAssetUsages::default());
+        assert!(widen_grey(&mut with_alpha) && with_alpha.data.as_deref() == Some(&[90, 90, 90, 40][..]));
+        let mut rgba = picture("soft", 1);
+        assert!(!widen_grey(&mut rgba), "an RGBA picture is left as it is");
+        // The door: a blended key never wears a picture without alpha, whichever path asks.
+        for name in ["lg:fxpt_0_ring001_m", "lg:fxpt_3_blur005_m", "lg:anything"] {
+            assert_eq!(key_of(Some(name), 0, false, [1., 0.5, 0.], 1.), key_of(Some("soft"), 0, false, [1., 0.5, 0.], 1.), "{name}");
+        }
+        // Every row's every part (the file's own, undressed) wears a kit picture or none.
+        let looks = firered_native_prototype::move_looks::looks();
+        for (id, row) in &looks.moves {
+            for p in &row.parts {
+                let name = match p {
+                    firered_native_prototype::move_looks::Piece::Emitter(e) => Some(e.picture.as_str()),
+                    firered_native_prototype::move_looks::Piece::Mesh(m) => m.picture_name(),
+                };
+                assert!(name.is_none_or(|n| n == "type" || PICTURES.iter().any(|(p, _)| *p == n)), "{id}: a part wears {name:?}, which is not a kit picture");
+            }
+        }
     }
 }
