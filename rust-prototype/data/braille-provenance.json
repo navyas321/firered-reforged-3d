@@ -1,0 +1,10 @@
+{
+  "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+  "sources": {
+    "graphics/fonts/braille.png": "339ac5d816dc294cdf2068dfae0442b282a8cb13f44de19f1dd244d02bdad2cc",
+    "graphics/interface/std_menu.pal": "8aca71fd3f8b735f6317b14f6c686b34963599091500ea7a9f24c4b3cc9098d4",
+    "graphics/fonts/down_arrow_3.png": "6d22457d2ac781e1a38e4793b38de820b42f64c634d711d9139400296c00a85e",
+    "src/text.c": "5696f49443eeaaac74b530421ac7f0cbfc71996c557399583788111c322dd80c"
+  },
+  "glyphs": 64
+}

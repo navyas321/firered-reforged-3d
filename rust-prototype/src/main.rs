@@ -62,6 +62,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod braille_window;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -1486,6 +1487,7 @@ fn main() {
         .init_resource::<ride_field::SelectPicker>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
@@ -2471,6 +2473,10 @@ fn hud(
     let split = s.game.dialogue.as_ref().filter(|_| !p.menu).map(|(name, lines, i)| field_hud::speaker_split(name, &lines[*i], session.state.player_name(), session.state.rival_name()));
     if let Some((_, rest)) = &split {
         body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
+    }
+    // A braille sign's page is drawn from FireRed's own braille font by braille_window, not as text.
+    if s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).is_some_and(|page| firered_native_prototype::braille::cells_of(page).is_some()) {
+        body.clear();
     }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {

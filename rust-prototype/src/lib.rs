@@ -33,6 +33,7 @@ pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
 pub mod easy_chat_flow;
+pub mod braille;
 pub mod link_answers;
 pub mod tower_sets;
 pub mod trainer_tower;

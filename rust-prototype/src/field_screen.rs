@@ -291,6 +291,8 @@ pub(super) struct Field {
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): the lists it asks are the field's own, as the PC's are.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
+    /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
+    pub(super) braille_cursor: Option<(u16, u16)>,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -509,6 +511,7 @@ impl Field {
             pc: Default::default(),
             item_pc: None,
             easy_chat: None,
+            braille_cursor: None,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -638,6 +641,7 @@ impl Field {
         self.pc.clear();
         self.item_pc = None;
         self.easy_chat = None;
+        self.braille_cursor = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
     }
@@ -2761,9 +2765,7 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     field.entering = false;
     mirror(session, game);
     game.script_locked = false;
-    // A place that is reachable but closed for now says so (own_words::CLOSED_FOR_NOW); any other end says the story's line.
-    let line = firered_native_prototype::own_words::closed_line(error).unwrap_or(ENDS_EARLY);
-    game.dialogue = Some(("Original field script".into(), vec![line.into()], 0));
+    game.dialogue = Some(("Original field script".into(), vec![ENDS_EARLY.into()], 0));
 }
 
 /// GetLeadMonFriendship's bands (field_specials.c:163).
@@ -4436,6 +4438,19 @@ pub(super) fn update(
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
                     }
+                    // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame with the text in the braille font (the cells as
+                    // braille patterns); the script waits for its button by itself.
+                    Host::BrailleMessage(address) => {
+                        let lines = firered_native_prototype::braille::encode(field.data.text(address)?)?;
+                        field.speaker = String::new();
+                        simulation.game.dialogue = Some((String::new(), vec![firered_native_prototype::braille::page(&lines)], 0));
+                        field.message_ack = false;
+                    }
+                    // ScrCmd_getbraillestringwidth (scrcmd.c 1570-1578): 16 pixels a cell of the widest line, in VAR_0x8004.
+                    Host::BrailleWidth(address) => {
+                        let lines = firered_native_prototype::braille::encode(field.data.text(address)?)?;
+                        session.state.events.var_set(0x8004, firered_native_prototype::braille::width(&lines))?;
+                    }
                     Host::CloseMessage => {
                         simulation.game.dialogue = None;
                         field.last_page.clear();
@@ -4750,6 +4765,11 @@ pub(super) fn update(
                         }
                         // ShowEasyChatMessage (easy_chat.c 276): the saved words of the type VAR_0x8004 (the profile is the one the game keeps) as
                         // a message the script's `waitmessage` waits for.
+                        // BrailleCursorToggle (field_specials.c 2478-2492): VAR_0x8006 0 puts the cursor at x = VAR_0x8004 + 27, y = VAR_0x8005; 1 takes it away.
+                        "BrailleCursorToggle" => {
+                            let events = &session.state.events;
+                            field.braille_cursor = if events.var_get(0x8006)? == 0 { Some((events.var_get(0x8004)? + 27, events.var_get(0x8005)?)) } else { None };
+                        }
                         "ShowEasyChatMessage" => {
                             if session.state.events.var_get(0x8004)? == firered_native_prototype::easy_chat_flow::TYPE_PROFILE {
                                 let table = firered_native_prototype::easy_chat::EasyChat::source();
@@ -7767,21 +7787,6 @@ mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (a warp that spins in) ends with the plain
-    /// "closed for now" line, never the story's line and never nothing.
-    #[test]
-    fn an_unbuilt_place_says_it_is_closed_for_now() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let mut session = Session::open(Default::default(), false, &mut game, &world);
-        let mut field = Field::new(0);
-        field.script_label = "CableClub_EventScript_UnionRoom".into();
-        field.before = Some(session.state.clone());
-        game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original command warpspinenter");
-        assert!(!game.script_locked && !field.active());
-        assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
-    }
     /// Review row 10: when the player's Pokemon faints in a WILD battle and another can go on, FireRed asks "Use next POKéMON?"
     /// (BattleScript_HandleFaintedMon; a trainer's battle goes straight to the party screen). YES opens the party screen
     /// (or sends the only one), NO tries to run: away when it can, else "Can't escape!" and the party screen.
@@ -8520,6 +8525,8 @@ mod chooser_tests {
         pub(super) dark: Vec<String>,
         /// The kind in the traded slot when the scene's last line waited for A: still the one sent (the C swaps when A ends it).
         at_a: Option<u16>,
+        /// Where a braille sign's cursor was put, in order (BrailleCursorToggle).
+        pub(super) cursors: Vec<(u16, u16)>,
     }
 
     /// The player walks up to the person whose script is `script` and presses A (`Game::interact`), then plays the talk to its end:
@@ -8551,6 +8558,7 @@ mod chooser_tests {
     fn play(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
         let mut dark = Vec::new();
+        let (mut cursors, mut cursor) = (Vec::new(), None);
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             {
@@ -8563,6 +8571,11 @@ mod chooser_tests {
             // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
             app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
             app.update();
+            let now = app.world().resource::<Field>().braille_cursor;
+            if now != cursor {
+                cursors.extend(now);
+                cursor = now;
+            }
             if app.world().resource::<Field>().active() {
                 started = true;
             }
@@ -8647,7 +8660,7 @@ mod chooser_tests {
             }
             let sim = app.world().resource::<Simulation>();
             if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
-                return Talk { said, dark, at_a };
+                return Talk { said, dark, at_a, cursors };
             }
         }
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
@@ -8661,7 +8674,7 @@ mod chooser_tests {
         let mut app = app_in("SevenIsland_House_Room1", &[("CHARMANDER", 8)], &[], &[]);
         let said = talk(&mut app, "SevenIsland_House_Room1_EventScript_OldWoman", &[], Pick::Cancel).said.join("
 ");
-        assert!(said.contains("I may not look like much now") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+        assert!(said.contains("I may not look like much now"), "{said}");
         assert_eq!(app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "ValidateEReaderTrainer: 1, no trainer");
     }
     /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
@@ -8675,24 +8688,22 @@ mod chooser_tests {
             talk(&mut app, script, answers, Pick::Cancel).said.join("
 ")
         };
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         let union = said("Common_EventScript_UnionRoomAttendant", &[]);
-        assert!(union.contains("Wireless") && union.contains("not connected properly") && !union.contains(closed), "{union}");
+        assert!(union.contains("Wireless") && union.contains("not connected properly"), "{union}");
         let wireless = said("Common_EventScript_WirelessClubAttendant", &[0]);
-        assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
+        assert!(wireless.contains("TEALA"), "{wireless}");
         let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
-        assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
+        assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again"), "{direct}");
     }
     /// The wireless link tries, behind the adapter the game never has: with the search ended by no partner (LINKUP_FAILED), FireRed's own
     /// scripts ask for a leader again and, on the third choice, say "Please do visit again."; never the closed line.
     #[test]
     fn a_link_leader_search_that_finds_no_partner_asks_again_and_ends_with_the_attendants_goodbye() {
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         // 0 joins, 1 leads, 2 leaves: lead (no partner), join (no partner), leave.
         for first in [1, 0] {
             let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[], &[]);
             let said = run_script(&mut app, "CableClub_EventScript_ChooseLinkLeaderFrom2", &[first, 2], Pick::Cancel).said.join("\n");
-            assert!(said.contains("LEADER") && said.contains("Please do visit again") && !said.contains(closed), "{said}");
+            assert!(said.contains("LEADER") && said.contains("Please do visit again"), "{said}");
         }
     }
 
@@ -8701,11 +8712,10 @@ mod chooser_tests {
     /// ends in "come again". The berry check of the BERRY CRUSH service: no berry, FireRed's "must have at least one BERRY".
     #[test]
     fn the_minigame_attendant_checks_the_team_and_the_bag_as_firered_does() {
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         let go = |team: &[(&str, u8)], script: &str, answers: &[u16]| {
             let mut app = app_in("TwoIsland_JoyfulGameCorner", team, &[], &[]);
             let said = run_script(&mut app, script, answers, Pick::Cancel).said.join("\n");
-            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(!said.contains(ENDS_EARLY), "{said}");
             (said, app.world().resource::<Session>().state.events.var_get(0x8004).unwrap())
         };
         // POKéMON JUMP: a CHARMANDER may enter (the chooser opens, B leaves it), a SNORLAX may not (the rule is explained when asked).
@@ -8736,9 +8746,35 @@ mod chooser_tests {
 
     /// The boards of the Joyful Game Corner and of Cerulean's House 5 as a game never played shows them: FireRed's own words with every record 0,
     /// up until A or B closes the window and the script ends (releaseall).
+    /// A braille sign of the Dotted Hole (SixIsland_DottedHole_1F scripts): `braillemessage` puts the text in the dialogue frame in the braille
+    /// font and the script waits for the button; the cells are the `.braille "UP$"` string's, never a line of the story's.
+    #[test]
+    fn a_braille_sign_shows_its_cells_and_waits_for_the_button() {
+        let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "SixIsland_DottedHole_B1F_EventScript_BrailleUp", &[], Pick::Cancel).said;
+        let page = |text: &str| firered_native_prototype::braille::page(&firered_native_prototype::braille::encode(text).unwrap());
+        assert_eq!(said, vec![page("UP$")], "the cells of UP");
+        let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
+        assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// The Ruby Path's B5F sign (MtEmber_RubyPath_B5F scripts, `braillemessage_wait`): each of its seven lines is shown, its width asked
+    /// (16 pixels a cell) and the blinking cursor put after it at x = width + 27, y = VAR_0x8005 (130) until the button; the last line only waits.
+    #[test]
+    fn the_ruby_paths_braille_sign_puts_its_cursor_after_each_line() {
+        let mut app = app_in("MtEmber_RubyPath_B5F", &[("CHARMANDER", 8)], &[], &[]);
+        let talk = run_script(&mut app, "MtEmber_RubyPath_B5F_EventScript_BrailleMessage", &[], Pick::Cancel);
+        assert_eq!(talk.said.len(), 8, "{:?}", talk.said);
+        let lines = ["Braille_Text_Everything", "Braille_Text_HasMeaning1", "Braille_Text_Existence", "Braille_Text_HasMeaning2", "Braille_Text_BeingAlive", "Braille_Text_HasMeaning3", "Braille_Text_HaveDreams"];
+        let field = firered_native_prototype::field::Data::source();
+        let widths: Vec<u16> = lines.iter().map(|l| firered_native_prototype::braille::width(&firered_native_prototype::braille::encode(field.text(field.labels[*l]).unwrap()).unwrap())).collect();
+        assert_eq!(talk.cursors, widths.iter().map(|w| (w + 27, 130)).collect::<Vec<_>>());
+        assert!(app.world().resource::<Field>().braille_cursor.is_none(), "the cursor is gone when the script ends");
+    }
+
     #[test]
     fn the_record_boards_show_a_game_never_played_and_close_on_a_button() {
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         for (map, script, words) in [
             ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowPokemonJumpRecords", "POKéMON JUMP RECORDS"),
             ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowDodrioBerryPickingRecords", "DODRIO BERRY-PICKING RECORDS"),
@@ -8746,7 +8782,7 @@ mod chooser_tests {
         ] {
             let mut app = app_in(map, &[("CHARMANDER", 8)], &[], &[]);
             let said = run_script(&mut app, script, &[], Pick::Cancel).said.join("\n");
-            assert!(said.contains(words) && !said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(said.contains(words) && !said.contains(ENDS_EARLY), "{said}");
             assert!(said.contains(": 0") || said.contains("0.00 Times/sec."), "{said}");
         }
     }
@@ -8757,7 +8793,7 @@ mod chooser_tests {
     fn the_mystery_gift_man_with_no_card_goes_on_to_his_thank_you() {
         let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "CableClub_EventScript_MysteryGiftMan", &[], Pick::Cancel).said.join("\n");
-        assert!(said.contains("MYSTERY GIFT") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+        assert!(said.contains("MYSTERY GIFT"), "{said}");
     }
 
     /// The answers that fill the four places of an Easy Chat screen with `words` (names of plain words), from the first place (`from` is where
@@ -8784,12 +8820,11 @@ mod chooser_tests {
     #[test]
     fn the_mystery_event_club_woman_takes_a_profile_made_on_the_easy_chat_screen() {
         let table = firered_native_prototype::easy_chat::EasyChat::source();
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         let go = |answers: &[u16]| {
             let mut app = app_in("PewterCity_PokemonCenter_1F", &[("CHARMANDER", 8)], &[], &[]);
             let said = talk(&mut app, "MysteryEventClub_EventScript_Woman", answers, Pick::Cancel).said.join("
 ");
-            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(!said.contains(ENDS_EARLY), "{said}");
             (said, app)
         };
         // YES to her question (0), the first place (0), MISC. (group 15: row 14) and its first word, then OK (row 6) and YES (0).
@@ -8825,7 +8860,7 @@ mod chooser_tests {
         answers.extend([6, 0]);
         let said = run_script(&mut app, "EventScript_Questionnaire", &answers, Pick::Cancel).said.join("
 ");
-        assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+        assert!(!said.contains(ENDS_EARLY), "{said}");
         assert!(app.world().resource::<Session>().state.events.flag_get(0x839), "FLAG_SYS_MYSTERY_GIFT_ENABLED: {said}");
     }
 
@@ -8838,7 +8873,7 @@ mod chooser_tests {
         for (to, harbour) in [(4, "FourIsland_Harbor"), (9, "NavelRock_Harbor"), (10, "BirthIsland_Harbor"), (8, "CinnabarIsland")] {
             let mut app = app_in("OneIsland_Harbor", &[("CHARMANDER", 8)], &[], &[(0x8004, 1), (0x8006, to)]);
             let said = run_script(&mut app, "EventScript_SetSail", &[], Pick::Cancel).said.join("\n");
-            assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(!said.contains(ENDS_EARLY), "{said}");
             let sim = app.world().resource::<Simulation>();
             assert_eq!(world.map(&sim.game.map).source, harbour, "sailed to place {to}");
         }
@@ -9696,7 +9731,7 @@ mod no_save_tests {
                 // NO is FALSE and the script gives up; YES saved and the search that follows (TryBattleLinkup, TryTradeLinkup) finds no partner
                 // (LINKUP_FAILED): the same goodbye, and never the closed line.
                 assert!(said.iter().any(|l| l.contains("Please do visit again")), "{said:?}");
-                assert!(!said.iter().any(|l| l.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE)), "{said:?}");
+                assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
             }
             let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
         }
