@@ -1412,12 +1412,27 @@ raised its {stat}!"), r);
     Ok(())
 }
 
+/// FireRed writes "Player" where the save's own name goes in the two lines that end a trainer battle (sText_PlayerDefeatedLinkTrainerTrainer1,
+/// sText_PlayerWhiteoutAgainstTrainer: they are the link battle's words, with no name to fill). Every expansion of a battle string takes the
+/// save's name in that place (the owner's 0.17.4 find: "it says Player defeated").
+pub fn name_the_player(text: &str, player: &str) -> String {
+    text.replace("{B_PLAYER_NAME}", player).replace("Player defeated", &format!("{player} defeated")).replace("Player lost", &format!("{player} lost"))
+}
+
+/// The line that ends a trainer battle by `id` (STRINGID_PLAYERDEFEATEDTRAINER1 or STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER's second page): the
+/// save's name and the trainer's "{class} {name}" in their places, its first page's line break kept.
+pub fn trainer_end_line(win: bool, player: &str, trainer: &str) -> String {
+    let (head, tail) = if win { ("Player defeated", "") } else { ("Player lost against", "") };
+    format!("{}
+{trainer}!{tail}", name_the_player(head, player))
+}
+
 /// A FireRed battle string's pages, as the text says them (battle_message.c; the table of the engine's data): "\\p" ends a page,
 /// "\\n" and "\\l" are line breaks, "{B_PLAYER_NAME}" is `player`. OAK's lessons in the first battle (battle_message.c
 /// 507-515: gText_ForPetesSake, gText_InflictingDamageIsKey, gText_WinEarnsPrizeMoney and the rest) are such strings.
 pub fn string_pages(id: &str, player: &str) -> Vec<String> {
     let Some(raw) = active().and_then(|all| all.strings.get(id)) else { return Vec::new() };
-    page_waits(&raw.replace("{B_PLAYER_NAME}", player)).into_iter().map(|(page, _)| page.replace("\\n", "\n").replace("\\l", "\n")).collect()
+    page_waits(&name_the_player(raw, player)).into_iter().map(|(page, _)| page.replace("\\n", "\n").replace("\\l", "\n")).collect()
 }
 
 /// A string's pages as FireRed's text printer shows them, each with whether it waits for the button: the string is split at
@@ -8746,6 +8761,31 @@ mod tests {
         }
         assert!(seen.is_empty(), "{seen:#?}");
     }
+    /// The owner's 0.17.4 find ("Player defeated Lt. Surge"): every battle string that holds {B_PLAYER_NAME}, or FireRed's own "Player" where
+    /// a name goes, is said with the save's name ("ASH") and never with the word; and the two lines that end a trainer battle too.
+    #[test]
+    fn every_battle_string_with_the_player_in_it_says_the_saves_name() {
+        let (_d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let mut held = 0;
+        for (id, raw) in &all.strings {
+            if !(raw.contains("{B_PLAYER_NAME}") || raw.contains("Player ")) {
+                continue;
+            }
+            held += 1;
+            let said = name_the_player(raw, "ASH");
+            assert!(said.contains("ASH"), "{id}: {said}");
+            assert!(!said.contains("Player") && !said.contains("{B_PLAYER_NAME}"), "{id}: {said}");
+        }
+        assert!(held >= 10, "the census saw {held} strings");
+        assert_eq!(trainer_end_line(true, "ASH", "LT.SURGE"), "ASH defeated
+LT.SURGE!");
+        assert_eq!(trainer_end_line(false, "ASH", "LT.SURGE"), "ASH lost against
+LT.SURGE!");
+        assert_eq!(string_pages("STRINGID_PLAYERDEFEATEDTRAINER1", "ASH")[0], "ASH defeated
+{B_TRAINER1_CLASS} {B_TRAINER1_NAME}!");
+    }
+
     /// A played battle on the new engine with some of the whole data's moves added to today's 52.
     fn engine_battle(d: &battle::Data, all: &BattleData, seed: u32, mine: &[&str], theirs: &[&str]) -> (Battle, battle::Data) {
         let mut d = d.clone();
