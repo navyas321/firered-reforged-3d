@@ -11,6 +11,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// differed from it (build.rs).
 pub const COMMIT: &str = env!("FR3D_COMMIT");
 
+/// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket: the one place a tool
+/// reads which build a game file is, without starting it (tools/exe-stamp.ps1 `Get-ExeStamp` finds this text).
+/// Nothing else says it; no script computes or types a stamp.
+#[used]
+pub static BUILD_STAMP_BLOCK: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
+
 /// Each smoke's flag and its result file, next to the exe.
 pub const RESULTS: [(&str, &str); 25] = [
     ("--smoke", "smoke-result.json"),
@@ -51,6 +57,8 @@ pub fn started() -> u64 {
 /// early (a panic, a hang that is killed) leaves no result at all.
 pub fn clear(base: &Path, args: &[String]) {
     started();
+    // The linker keeps the stamp text only if something reads it.
+    std::hint::black_box(BUILD_STAMP_BLOCK);
     for (flag, file) in RESULTS {
         if args.iter().any(|a| a == flag) {
             let _ = std::fs::remove_file(base.join(file));
@@ -89,6 +97,11 @@ mod tests {
         assert_eq!(out["started"], started());
         assert!(started() > 1_700_000_000_000, "milliseconds since 1970");
         assert_eq!(stamp(b"not json"), b"not json");
+    }
+
+    #[test]
+    fn the_exe_carries_its_stamp_in_one_readable_block() {
+        assert_eq!(BUILD_STAMP_BLOCK, format!("FR3D-BUILD-STAMP[{COMMIT}]"));
     }
 
     #[test]

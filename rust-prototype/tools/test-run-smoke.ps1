@@ -1,9 +1,10 @@
 # Proves tools/run-smoke.ps1 never takes an old or foreign result for this run's. An old "all passed"
 # result file from this very build is planted in the run's folder before each case. A run that crashes,
-# a run that writes nothing, a result from another build, a result from before the run and a fresh passing
-# result written outside the run's folder must each fail; a fresh passing result from this build in the
-# run's folder must pass. A result from a build with uncommitted changes must fail without -Quick (the
-# quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+# a run that writes nothing, a result from before the run and a fresh passing result written outside the
+# run's folder must each fail; a fresh passing result in the run's folder must pass. The build is what the
+# exe says (tools/exe-stamp.ps1; the test makes a file that carries a stamp, as the game's exe does): a run reads
+# it before it starts, names nothing else, and writes it into the result as build_stamp. A build with
+# uncommitted changes must fail without -Quick (the quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
@@ -21,7 +22,6 @@ function Save([string]$path, [string]$commit, [int64]$started) {
 switch ($Do) {
     'crash' { exit 101 }
     'nothing' { exit 0 }
-    'other-build' { Save $Result '0000000000000000000000000000000000000000' $now; exit 0 }
     'old-start' { Save $Result $Commit ($now - 3600000); exit 0 }
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
@@ -43,15 +43,22 @@ switch ($Do) {
 exit 2
 '@ | Set-Content -Encoding ascii $stub
 $shell = (Get-Command powershell.exe).Source
-$commit = 'test-build-1'
+. (Join-Path $PSScriptRoot 'exe-stamp.ps1')
+# A file that carries a stamp the way the game's exe does (src/smoke_report.rs); the stamp is made here, never typed.
+function New-StampFile([string]$Stamp) {
+    $f = Join-Path $top ('carrier-' + [guid]::NewGuid().ToString('N') + '.bin')
+    [IO.File]::WriteAllBytes($f, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$Stamp] padding"))
+    return $f
+}
+$commit = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
 $wrong = @()
 $slotsWas = $env:FR3D_GAME_SLOTS
 try {
     # 'lost-early' is 'lost-once' with the pause after a start in force: the game has ended before the pause
     # is over, as a real lost start does, and its exit code must still be read.
-    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three', 'abort', 'alloc'
+    $cases = 'crash', 'nothing', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three', 'abort', 'alloc'
     foreach ($case in $cases) {
-        $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
+        $stamp = if ($case -like 'dirty*') { "$commit-dirty-" + $commit.Substring(0, 12) } else { $commit }
         $do = if ($case -like 'dirty*') { 'pass' } elseif ($case -eq 'lost-early') { 'lost-once' } else { $case }
         $quick = @{ Quick = ($case -eq 'dirty-quick') }
         if ($case -eq 'lost-early') { $quick.StartGapMs = 1500 }
@@ -61,7 +68,7 @@ try {
         $why = ''
         try {
             $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $do, '-Commit', $stamp)
-            $out = & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick
+            $out = & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -StampFrom (New-StampFile $stamp) -TimeoutSeconds 60 @quick
             # BL-3081: a run started again after a lost device says so; an ordinary pass says it was not.
             $again = [int]$out.device_lost_retries
             if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
@@ -71,6 +78,8 @@ try {
                 $inFile = Get-Content -Raw $out.result_file | ConvertFrom-Json
                 if ([string]$inFile.device_lost_retries -ne [string]$again) { throw "the result file says device_lost_retries '$($inFile.device_lost_retries)', the runner $again" }
                 if (-not $inFile.passed -or $inFile.commit -ne $stamp) { throw 'the result file lost the game''s own fields' }
+                # The build the exe said it was, in the object and in the file.
+                if ($out.build_stamp -ne $stamp -or $inFile.build_stamp -ne $stamp) { throw "build_stamp is '$($out.build_stamp)' / '$($inFile.build_stamp)', the exe said '$stamp'" }
                 # The slot taken and the count, in the object and in the file.
                 $wantSlots = if ($env:FR3D_GAME_SLOTS) { & $runner -Mode check -SlotCountFor $env:FR3D_GAME_SLOTS } else { 2 }
                 if ([string]$out.slots -ne [string]$wantSlots -or [string]$inFile.slots -ne [string]$wantSlots) { throw "slots is '$($out.slots)' / '$($inFile.slots)', not $wantSlots" }
@@ -89,6 +98,24 @@ try {
         }
         if ($case -eq 'alloc' -and -not $passed -and $why -notmatch 'OUT OF MEMORY') { $wrong += "alloc: the allocation line must be reported as out of memory ($why)" }
     }
+    # Reading the stamp out of a file: found in the first chunk, found across the boundary of two chunks, and '' for a
+    # file that holds none (a build from before the stamp); a missing file is an error, never an empty answer.
+    $big = Join-Path $top 'big.bin'
+    $pad = New-Object byte[] (8MB - 10)
+    $mark = [Text.Encoding]::ASCII.GetBytes("FR3D-BUILD-STAMP[$commit]")
+    $fs = [IO.File]::Create($big); $fs.Write($pad, 0, $pad.Length); $fs.Write($mark, 0, $mark.Length); $fs.Write($pad, 0, 100); $fs.Dispose()
+    $none = Join-Path $top 'none.bin'
+    [IO.File]::WriteAllBytes($none, [Text.Encoding]::ASCII.GetBytes('FR3D-BUILD-STAMP[ not a stamp'))
+    $gone = ''
+    try { $null = Get-ExeStamp (Join-Path $top 'no-such.bin') } catch { $gone = $_.Exception.Message }
+    $readOk = ((Get-ExeStamp (New-StampFile $commit)) -eq $commit) -and ((Get-ExeStamp $big) -eq $commit) -and ((Get-ExeStamp $none) -eq '') -and ($gone -match 'no such file')
+    Write-Output ('{0,-12} {1}' -f 'read stamp', $(if ($readOk) { 'read from the file, across a chunk boundary; none = empty; a missing file is an error' } else { 'WRONG' }))
+    if (!$readOk) { $wrong += 'Get-ExeStamp did not read the stamp out of the files' }
+    # An exe with no stamp is refused unless -Unstamped says it is an old build.
+    $refusedNoStamp = $false
+    try { & $runner -Mode launcher-smoke -Exe $shell -Arguments @('--launcher-smoke') -StampFrom $none -InPlace -TimeoutSeconds 30 | Out-Null } catch { $refusedNoStamp = $_.Exception.Message -match 'carries no build stamp' }
+    Write-Output ('{0,-12} {1}' -f 'no stamp', $(if ($refusedNoStamp) { 'refused' } else { 'NOT refused' }))
+    if (!$refusedNoStamp) { $wrong += 'an exe with no stamp was not refused' }
     # The game count (FR3D_GAME_SLOTS): 2 with no variable, a whole number from 1 to 8 as it is, anything else 2.
     # Read through the runner's own function (-SlotCountFor); no game is started.
     $parse = [ordered]@{ '' = 2; '1' = 1; '2' = 2; '3' = 3; '8' = 8; ' 4 ' = 4; '0' = 2; '9' = 2; '-1' = 2; 'x' = 2; '3x' = 2; '2.5' = 2; '99999' = 2 }
@@ -116,12 +143,12 @@ Remove-Item $mine -Force
 ('{"passed":true,"commit":"' + $Commit + '","started":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '}') | Set-Content -Encoding ascii $Result
 '@ | Set-Content -Encoding ascii $slow
     $jobs = 1..5 | ForEach-Object {
-        Start-Job -ArgumentList $runner, $shell, $slow, (Join-Path $top "slot$_"), $alive, $commit -ScriptBlock {
-            param($runner, $shell, $slow, $dir, $alive, $commit)
+        Start-Job -ArgumentList $runner, $shell, $slow, (Join-Path $top "slot$_"), $alive, $commit, (New-StampFile $commit) -ScriptBlock {
+            param($runner, $shell, $slow, $dir, $alive, $commit, $carrier)
             New-Item -ItemType Directory -Force $dir | Out-Null
             $res = Join-Path $dir 'team-smoke-result.json'
             try {
-                & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $slow, '-Result', $res, '-Commit', $commit, '-Alive', $alive) -RunDir $dir -InPlace -Commit $commit -TimeoutSeconds 60 | Out-Null
+                & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $slow, '-Result', $res, '-Commit', $commit, '-Alive', $alive) -RunDir $dir -InPlace -StampFrom $carrier -TimeoutSeconds 60 | Out-Null
                 'passed'
             } catch { 'failed: ' + $_.Exception.Message }
         }
@@ -139,7 +166,7 @@ Remove-Item $mine -Force
     $would = @('-NoProfile', '-Command', "Set-Content -Path '$mark' -Value 1")
     foreach ($case in @(@{ Name = 'no test flag'; Extra = @('--pad-prompts') }, @{ Name = 'fullscreen'; Extra = @('--launcher-smoke', '--fullscreen') }, @{ Name = 'joined flags'; Extra = @('--battle-flow-smoke,refused') })) {
         $refused = $false
-        try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Commit $stamp -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
+        try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
     }
@@ -176,4 +203,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'
+Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'
