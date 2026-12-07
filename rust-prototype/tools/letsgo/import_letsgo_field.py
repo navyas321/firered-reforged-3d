@@ -1464,7 +1464,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
-                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk)
+                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True)
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))

@@ -59,7 +59,7 @@ pub const FLAGS: std::ops::RangeInclusive<u16> = 0x4A7..=0x4AF;
 /// D-570(1): 0x0E7 and 0x0E8 (the Mew truck moved, the secret switch pressed).
 /// 0.23.0 (SV-12 to SV-14): 0x0E0 to 0x0E5, the three starters CELIO gave, the two fossils taken in Ruin Valley and the event tickets (0x0C2 to 0x0DF are left
 /// for the work of the other branches; the scan finds a false hit on 0x0C8, 0x0D3, 0x0DC and 0x0DE).
-pub const EXTRA_FLAGS: [u16; 40] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6, 0x0E7, 0x0E8];
+pub const EXTRA_FLAGS: [u16; 43] = [0x0AF, 0x0B0, 0x0B1, 0x0B2, 0x0B3, 0x0B4, 0x0B5, 0x0B7, 0x0B8, 0x0B9, 0x0BA, 0x0BB, 0x0BC, 0x0BD, 0x0BE, 0x0C0, 0x0C1, 0x0C2, 0x0C4, 0x0C5, 0x0C6, 0x0C7, 0x0C9, 0x0CA, 0x0CB, 0x0CC, 0x0CD, 0x0CE, 0x0CF, 0x0D0, 0x0D1, 0x0E0, 0x0E1, 0x0E2, 0x0E3, 0x0E4, 0x0E5, 0x0E6, 0x0E7, 0x0E8, 0x0E9, 0x0EA, 0x0EB];
 /// Whether a number is one of the game's own flags' places (the range or the list beside it).
 pub fn is_reserved_flag(n: u16) -> bool {
     FLAGS.contains(&n) || EXTRA_FLAGS.contains(&n)
@@ -287,7 +287,7 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
 /// The own specials (0.25.0 MT-4 .. MT-7): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
 /// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself.
 pub const OWN_SPECIAL_BASE: u16 = 0xF000;
-pub const OWN_SPECIALS: [&str; 9] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle", "MewDockOpen"];
+pub const OWN_SPECIALS: [&str; 12] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle", "MewDockOpen", "MegaRuleOn", "PartyHasFullFriendship", "PartyHasAerodactyl"];
 
 /// A person's conditions with their numbers.
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
@@ -1395,7 +1395,7 @@ mod tests {
             assert_eq!(u32::from(core.ids[&n.name]), term(&n.name).unwrap().0, "{}", n.name);
             seen += 1;
         }
-        assert_eq!(seen, 20, "the KEY STONE, twelve stones, the four fossils, the two tickets and the METAL COAT or PRISM SCALE the later scenes name");
+        assert_eq!(seen, 23, "the KEY STONE, fifteen stones, the four fossils, the two tickets and the METAL COAT or PRISM SCALE the later scenes name");
     }
 
     fn has(core: &CoreData, state: &State, item: &str) -> bool {
@@ -1459,6 +1459,48 @@ mod tests {
         }
         assert_eq!(late.events.var_get(step).unwrap(), 5);
         assert!(talk(&field, &core, &actor_data, &mut world, &mut late, &waits.map, &waits.script).is_none(), "he is gone once they are given");
+    }
+
+    /// D-579: under FireRed original (the MEGA EVOLUTION rule off) no person who gives the KEY STONE or a stone is there, whatever FireRed's
+    /// flags hold; under Modern each of the 15 stones and the KEY STONE has a giver in the scenes.
+    #[test]
+    fn the_mega_stones_come_only_with_the_mega_evolution_rule_and_all_fifteen_have_a_source() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let mut sources = HashSet::new();
+        for p in file().people.iter().filter(|p| p.id.starts_with("MEGA_STONE_") || p.id.starts_with("MEGA_GIFT_STONE_") || p.id == "HIDEOUT_GIOVANNI_WAITS" || p.id == "MEWTWO_STONES") {
+            let script = file().scripts.iter().find(|s| s.label == p.script).unwrap();
+            for c in &script.commands {
+                if let Some(item) = c.strip_prefix("checkitemspace ").and_then(|c| c.split(',').next()) {
+                    sources.insert(item.to_string());
+                }
+            }
+            // Everything FireRed's flags and variables could hold is set, and the person still is not there without the rule.
+            let mut fr = game(&core, Rules::firered(), &[], 0, 1);
+            for w in &p.when {
+                if let (Some(f), Some(true)) = (&w.flag, w.set) {
+                    fr.events.flag_set(term(f).unwrap().0 as u16);
+                }
+            }
+            fr.events.var_set(term("VAR_GAME_MEGA_GIFT_STEP").unwrap().0 as u16, if p.id == "HIDEOUT_GIOVANNI_WAITS" { 0 } else { 5 }).ok();
+            assert!(talk(&field, &core, &actor_data, &mut world, &mut fr, &p.map, &p.script).is_none(), "{}: not there under FireRed original", p.id);
+        }
+        // Giovanni's own script after the battle gives nothing under FireRed original.
+        let mut fr = game(&core, Rules::firered(), &[], 0, 1);
+        fr.events.flag_set(0x500 + 348);
+        let mut vm = Vm::start(&field, "RocketHideout_B4F_EventScript_Giovanni").unwrap();
+        for _ in 0..256 {
+            if matches!(vm.run(&field, &core, &mut fr, 64).unwrap(), Step::End) {
+                break;
+            }
+        }
+        assert!(!has(&core, &fr, "ITEM_KEY_STONE") && !has(&core, &fr, "ITEM_VENUSAURITE"), "FireRed original: Giovanni gives no stone");
+        let stones: Vec<String> = crate::mega::KEYS.iter().map(|k| crate::mega::form_named(k).unwrap().stone.clone()).collect();
+        assert_eq!(stones.len(), 15);
+        for stone in stones.iter().chain(["ITEM_KEY_STONE".to_string()].iter()) {
+            let have = sources.contains(stone) || file().scripts.iter().any(|s| (s.label.starts_with("OwnScene_Hideout_Stone") || s.label.starts_with("OwnScene_MewtwoStones")) && s.commands.iter().any(|c| c.starts_with("checkitemspace ") && c.contains(stone.as_str())));
+            assert!(have, "{stone} has a giver under Modern");
+        }
     }
 
     /// MG-12a: the six people of the Fuchsia stretch each give their stone once, from a talk; they are there once the Hideout is won;

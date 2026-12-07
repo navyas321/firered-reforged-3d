@@ -536,7 +536,7 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -561,6 +561,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     bridge_move: with `bridge`, (dx, dz) in model units: every object one material of which is a bridge's moves by it before anything else
     (Route 24: Nugget Bridge is drawn by two models of one Let's Go frame, each registered at a root of its own; the second model's bridge pieces
     are moved onto the first model's root so that the two halves are one bridge, C37).
+    building: True for the scene of one building (a house, a Center, a gym): its materials carry `building` and the cutaway rule is the building's (cutaway.rs).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
     m = load_model(mdl_path)
@@ -859,6 +860,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 color = [min(1.0, 0.35 + 0.6 * v) for v in mat['colors']['Base_Color2']] + [1.0]
             shader = mat['shader'] or ''
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
+            if building and ex:
+                ex['building'] = 1      # C41: the field shader thins a building only where it hides RED, and never past `cutaway::BUILDING_MOST`
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)

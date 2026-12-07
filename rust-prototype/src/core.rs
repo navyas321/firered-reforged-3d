@@ -1377,14 +1377,30 @@ impl Slot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bag {
     pub pockets: Vec<Vec<Slot>>,
+    /// When each item was got and last used, and each pocket's sort (the BAG's X): kept in the save, empty in an older one.
+    #[serde(default)]
+    pub meta: BagMeta,
     /// NO BAG LIMIT (the Modern rows): a full pocket grows by a slot instead of refusing the item. Not saved; the
     /// session sets it from the rule each frame (`State::follow_bag_rule`).
     #[serde(skip)]
     pub unlimited: bool,
 }
+/// The BAG's own notes beside the slots (the slots' order is the player's own and is the pockets' order): a counter that ticks at every
+/// item got or used, the tick of each item's last get and last use, and the sort each pocket shows (0 your order, 1 recently got, 2 last
+/// used, 3 name, 4 type). An older save has none: every item is as old as the others and the order is the player's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BagMeta {
+    pub clock: u64,
+    pub got: std::collections::BTreeMap<u16, u64>,
+    pub used: std::collections::BTreeMap<u16, u64>,
+    pub sort: [u8; 5],
+}
+/// The sorts a pocket cycles through, and their names in the panel's header.
+pub const BAG_SORTS: [&str; 5] = ["YOUR ORDER", "RECENTLY GOT", "LAST USED", "NAME", "TYPE"];
 impl Default for Bag {
     fn default() -> Self {
         Self {
+            meta: BagMeta::default(),
             pockets: [42, 30, 13, 58, 43]
                 .iter()
                 .map(|&n| vec![Slot::default(); n])
@@ -1426,6 +1442,7 @@ impl Bag {
                 return false;
             }
             s.quantity += count;
+            self.stamp_got(item);
             return true;
         }
         let container = if p == 3 {
@@ -1460,6 +1477,27 @@ impl Bag {
             item,
             quantity: count,
         };
+        self.stamp_got(item);
+        true
+    }
+    fn stamp_got(&mut self, item: u16) {
+        self.meta.clock += 1;
+        self.meta.got.insert(item, self.meta.clock);
+    }
+    /// SELECT's move in the BAG (item_menu.c's move mode): the `from`th held item of a pocket goes to the `to`th place among the held ones, the
+    /// ones between shifting by one; the pocket's empty slots stay where they were. False for a place that is not there.
+    pub fn move_held(&mut self, pocket: usize, from: usize, to: usize) -> bool {
+        let Some(slots) = self.pockets.get_mut(pocket) else { return false };
+        let at: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].holds()).collect();
+        if from >= at.len() || to >= at.len() {
+            return false;
+        }
+        let mut held: Vec<Slot> = at.iter().map(|&i| slots[i].clone()).collect();
+        let one = held.remove(from);
+        held.insert(to, one);
+        for (i, slot) in at.into_iter().zip(held) {
+            slots[i] = slot;
+        }
         true
     }
     pub fn remove(&mut self, data: &Data, item: u16, count: u16) -> bool {
@@ -1479,6 +1517,8 @@ impl Bag {
         if s.quantity == 0 {
             s.item = 0;
         }
+        self.meta.clock += 1;
+        self.meta.used.insert(item, self.meta.clock);
         true
     }
 }
