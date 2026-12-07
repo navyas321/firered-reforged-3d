@@ -47,11 +47,28 @@ if (-not $Store) { $Store = $env:FR3D_DATA_STORE }
 if (-not $Store) { $Store = Join-Path (Split-Path -Parent $repo) 'game-data' }
 # Exactly what the stage below is made of: every tracked file outside src and tests (the compiled-in move-sounds.json and the like included).
 $tracked = @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'tests/*' } | Sort-Object)
-$lines = foreach ($f in $tracked) { "$f " + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $proto $f)).Hash.ToLower() }
+$lines = @(foreach ($f in $tracked) { "$f " + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $proto $f)).Hash.ToLower() })
+# The tools the importers run on: a different python, Pillow or gcc can make different data from the same files, so they are part of the hash.
+function Get-ToolLine($name, [scriptblock]$ask) { try { $v = @(& $ask 2>$null | Select-Object -First 1); "tool $name " + $(if ($v.Count -and $v[0]) { "$($v[0])" } else { 'none' }) } catch { "tool $name none" } }
+$lines += Get-ToolLine 'python' { python -I --version }
+$lines += Get-ToolLine 'pillow' { python -I -c 'import PIL; print(PIL.__version__)' }
+$lines += Get-ToolLine 'gcc' { gcc --version }
 $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))
 $h = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLower().Substring(0, 16)
 $out = Join-Path $Store $h
-if (Test-Path -LiteralPath "$out\data\world.json") { "FR3D_GAME_DATA=$out\data"; return }
+# A folder is a made one when its manifest is there and every file the manifest lists is there at its size (not just world.json: a half-copied or
+# cleaned folder is made again).
+function Test-Made($dir) {
+    $mf = Join-Path $dir 'manifest.json'
+    if (-not (Test-Path -LiteralPath $mf) -or -not (Test-Path -LiteralPath "$dir\data\world.json")) { return $false }
+    try { $m = Get-Content -LiteralPath $mf -Raw | ConvertFrom-Json } catch { return $false }
+    foreach ($f in @($m.files)) {
+        $item = Get-Item -LiteralPath (Join-Path "$dir\data" $f.file) -ErrorAction SilentlyContinue
+        if (-not $item -or $item.Length -ne $f.bytes) { return $false }
+    }
+    return $true
+}
+if (Test-Made $out) { "FR3D_GAME_DATA=$out\data"; return }
 
 New-Item -ItemType Directory -Force $Store | Out-Null
 # One maker at a time per hash.
@@ -59,17 +76,28 @@ $lock = "$out.lock"
 $waited = 0
 while ($true) {
     try { New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null; $PID | Set-Content -LiteralPath "$lock\pid" -Encoding ascii; break } catch {
-        # A lock whose maker is gone is broken.
-        $owner = if (Test-Path -LiteralPath "$lock\pid") { [int](Get-Content -LiteralPath "$lock\pid" -TotalCount 1) } else { 0 }
-        if ($owner -and -not (Get-Process -Id $owner -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue; continue }
+        # A lock whose maker is gone is broken: its pid names no process, or it has no pid file and is a minute old (its maker died between
+        # making the folder and writing the pid). Two waiters must not both break it, and the loser must not remove a lock the winner has made
+        # since: the lock is MOVED to a name of this process's own (one move wins, the other fails and waits), and only then deleted.
+        $pidFile = "$lock\pid"
+        $owner = if (Test-Path -LiteralPath $pidFile) { [int](Get-Content -LiteralPath $pidFile -TotalCount 1 -ErrorAction SilentlyContinue) } else { 0 }
+        $old = (Test-Path -LiteralPath $lock) -and ((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalSeconds -gt 60
+        $dead = if ($owner) { -not (Get-Process -Id $owner -ErrorAction SilentlyContinue) } else { $old }
+        if ($dead) {
+            $moved = "$lock.dead.$PID"
+            try { Rename-Item -LiteralPath $lock -NewName (Split-Path -Leaf $moved) -ErrorAction Stop; Remove-Item -LiteralPath $moved -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+            continue
+        }
         Start-Sleep -Seconds 5; $waited += 5
     }
-    if (Test-Path -LiteralPath "$out\data\world.json") { "FR3D_GAME_DATA=$out\data"; return }
+    if (Test-Made $out) { "FR3D_GAME_DATA=$out\data"; return }
     if ($waited -gt 2400) { throw "the lock $lock was held for 40 minutes; remove it if its maker is gone" }
 }
 try {
     # Another maker may have finished while this one waited for the lock.
-    if (Test-Path -LiteralPath "$out\data\world.json") { "FR3D_GAME_DATA=$out\data"; return }
+    if (Test-Made $out) { "FR3D_GAME_DATA=$out\data"; return }
+    # A folder that is there but not a made one (cleaned in part, or the manifest lost) is made again.
+    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
     $work = "$out.work"
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     $stage = Join-Path $work 'rust-prototype'

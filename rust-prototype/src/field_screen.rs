@@ -1378,9 +1378,15 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
             break;
         }
         let owed = |screen: &super::battle_screen::Screen, places: [usize; 2]| places.into_iter().find(|&b| screen.battle.replacement_owed.get(b).copied().unwrap_or(false));
+        // The trainer's own replacement (OpponentHandleChoosePokemon: GetMostSuitableMonToSwitchInto, the first able one if none): FireRed's
+        // every double trainer has two Pokemon, so this stands for a battle of the data that gives one a third (the replacement is built
+        // as FireRed has it, not refused).
         if let Some(b) = owed(screen, [1, 3]) {
-            screen.error = format!("battler {b}'s trainer has another Pokemon to send in: a foe's replacement is not built (R-2 B-9, every double trainer has two)");
-            break;
+            bring_double_foe(field, screen, session, b);
+            if !screen.error.is_empty() {
+                break;
+            }
+            continue;
         }
         if owed(screen, [0, 2]).is_some() {
             // The first of the places is asked; the next is asked when this one is filled.
@@ -1406,6 +1412,31 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
         && screen.battle.exp_owed.is_empty()
     {
         screen.double_begin();
+    }
+}
+
+/// A double battle's foe place `b` fell and the trainer has another Pokemon: the one FireRed's choice makes
+/// (`engine::double_foe_replacement`, the first able one in party order when the engine's data is not there) comes in, saying
+/// "TRAINER sent out X!" (BattleScript_FaintedMonSendOutNew), and is seen in the POKeDEX.
+fn bring_double_foe(field: &Field, screen: &mut super::battle_screen::Screen, session: &mut Session, b: usize) {
+    let slot = match firered_native_prototype::engine::active() {
+        Some(all) => firered_native_prototype::engine::double_foe_replacement(&mut screen.battle, all, b).unwrap_or_else(|e| {
+            eprintln!("[battle] the trainer's choice: {e}");
+            None
+        }),
+        None => screen.battle.reserve(1).first().copied(),
+    };
+    let Some(slot) = slot.or_else(|| screen.battle.reserve(1).first().copied()) else {
+        screen.error = format!("battler {b} is owed a replacement and its trainer has nobody to send in");
+        return;
+    };
+    let next = screen.battle.party_order[1][slot].clone();
+    if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", next.species.to_ascii_uppercase())).copied() {
+        let _ = session.state.pokedex.set_seen(kind, next.personality);
+    }
+    let line = format!("{} sent out {}!", field.trainer_label, next.shown_name());
+    if let Err(e) = screen.battle.replace_double(&screen.data, b, slot, line) {
+        screen.error = e;
     }
 }
 
@@ -2666,44 +2697,6 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
-pub(super) const STORY_END_LINE: &str =
-    "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
-
-/// G-4 (ST-8): where the built story ends, a row per stretch, not a line of code: the badge that ends the stretch (1 the
-/// BOULDERBADGE, 2 the CASCADEBADGE, 3 the THUNDERBADGE, 4 the RAINBOWBADGE), the map whose arrival says the line, the game's own flag that remembers it was
-/// said, the line, and whether the stretch is in the game. Only the furthest built stretch is said (its rows: a stretch with
-/// two far ends has a row for each, the same badge, a flag each), once a row, in a Story game; FireRed's own blocked ways do the rest.
-pub(super) struct StoryEnd {
-    pub badge: u16,
-    pub place: &'static str,
-    pub said: &'static str,
-    pub line: &'static str,
-    pub built: bool,
-}
-pub(super) const STORY_ENDS: [StoryEnd; 5] = [
-    // 0.10.0 (S-9, Y-12): the first step onto Route 3, the road on from Pewter City.
-    StoryEnd { badge: 1, place: "route3", said: "FLAG_GAME_STORY_END_SAID_BOULDER", line: STORY_END_LINE, built: true },
-    // 0.12.0 (G-4): the story plays on to the CASCADEBADGE and Bill's scene (his S.S. TICKET), so the line moves to the first
-    // step onto Route 5, the first map only the ticket opens (Cerulean's south exit); Route 3's row is no longer said.
-    StoryEnd { badge: 2, place: "route5", said: "FLAG_GAME_STORY_END_SAID_CASCADE", line: STORY_END_LINE, built: true },
-    // 0.13.0 (T-8): the story plays on through Route 5, the Underground Path, Route 6, Vermilion with the S.S. ANNE and its Gym to
-    // the THUNDERBADGE, so Route 5's row is no longer said. The world of this stretch ends where its way on starts: Route 9,
-    // the first map east of Cerulean City (the road to Rock Tunnel and Lavender Town). Its first CUT tree stands at (2, 8), two
-    // cells in from the west edge, which a player holding HM01 (the S.S. ANNE's gift) and the CASCADEBADGE can cut: the way on is open, the story
-    // after it is not in the game. The other way out, Route 11's east end onto Route 12, is FireRed's own blocked way (the
-    // sleeping SNORLAX at its (14, 70), which only the POKe FLUTE of a later stretch wakes), so it needs no line.
-    StoryEnd { badge: 3, place: "route9", said: "FLAG_GAME_STORY_END_SAID_THUNDER", line: STORY_END_LINE, built: true },
-    // 0.15.0 (R-11): the CASCADEBADGE's Route 5 row went the same way for the THUNDERBADGE; this stretch (the Pokemon Tower, Lavender Town,
-    // Rock Tunnel, Mr. Fuji and the POKe FLUTE, then the RAINBOWBADGE) is in the game, so Route 9's row is no longer said. The
-    // world of this stretch ends where the two sleeping SNORLAX stood: the first map past each is the next stretch's (the Cycling
-    // Road and the south). Route 12's SNORLAX at (14, 70) blocks the road south to Route 13 (Route 12's `down` connection); Route
-    // 16's at (31, 13) blocks the road west of Celadon City to Route 17 (Route 16's `down` connection, the Cycling Road). Once
-    // the FLUTE has woken a SNORLAX the way is open, so arriving on Route 13 or on Route 17 says the line once (a flag each).
-    // Saffron City's four gates open to the TEA (0.19.0: SAFFRON_BUILT).
-    StoryEnd { badge: 4, place: "route13", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13", line: STORY_END_LINE, built: true },
-    StoryEnd { badge: 4, place: "route17", said: "FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17", line: STORY_END_LINE, built: true },
-];
-
 /// Saffron City is built (0.19.0, story stretch 6): its four gates (Route 5's south gate, Route 6's north, Route 7's east, Route 8's
 /// west) run FireRed's own scripts: the guard refuses without the TEA ("Oh, wait there, the road's closed.") and, with it, takes it
 /// and opens all four (VAR_MAP_SCENE_ROUTE5_ROUTE6_ROUTE7_ROUTE8_GATES 1). While it is false (a build without the city) each gate gives
@@ -2725,24 +2718,6 @@ pub(super) fn saffron_gate_in(label: String, built: bool) -> String {
         Some((_, closed)) => (*closed).to_string(),
         None => label,
     }
-}
-
-/// The row due on arriving on `map`, from `rows`: the furthest built row only, in a Story game, its badge won, its line
-/// not said before.
-fn story_end_in<'a>(rows: &'a [StoryEnd], map: &str, state: &firered_native_prototype::core::State) -> Option<&'a StoryEnd> {
-    // The furthest built stretch: the highest badge among the built rows; its rows (one a far end) are the ones that speak.
-    let furthest = rows.iter().filter(|r| r.built).map(|r| r.badge).max()?;
-    let row = rows.iter().find(|r| r.built && r.badge == furthest && r.place == map)?;
-    (map == row.place
-        && state.play() == firered_native_prototype::core::Play::Story
-        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + row.badge - 1)
-        && !state.events.flag_get(firered_native_prototype::game_flags::id(row.said)))
-    .then_some(row)
-}
-
-/// Whether arriving on `map` is the moment for the story's end-for-now line (STORY_ENDS).
-fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> Option<&'static StoryEnd> {
-    story_end_in(&STORY_ENDS, map, state)
 }
 
 /// The line a player reads when a script ends early (Y-11).
@@ -3537,11 +3512,6 @@ pub(super) fn update(
             field.pc.clear();
             field.teleporter.clear();
             field.departure.clear();
-            // S-9 (Y-12): where this release's story ends, the game says so, once.
-            if let Some(row) = story_ends_here(&cur_cell.0, &session.state).filter(|_| simulation.game.dialogue.is_none()) {
-                session.state.events.flag_set(firered_native_prototype::game_flags::id(row.said));
-                simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
-            }
         }
         // One step: a cell on, or a finished ledge jump (FireRed counts the jump as one step: two cells straight over a
         // ledge tile). Every step counter below goes through this one detection.
@@ -3567,6 +3537,29 @@ pub(super) fn update(
             && field.waiting.is_none()
             && !replay.active
         {
+            // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
+            {
+                let here = simulation.game.map.clone();
+                let source = simulation.world.map(&here).source.clone();
+                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                    Ok(step) => {
+                        use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        let (cell, metatile) = match step {
+                            IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
+                            IceStep::Breaks(c) => (Some(c), ICE_HOLE),
+                            IceStep::Nothing => (None, 0),
+                        };
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
+                            m.set_metatile(cell, metatile, false);
+                            simulation.dirty = true;
+                        }
+                    }
+                    Err(e) => {
+                        session.error = format!("Original ice step unavailable: {e}");
+                        return;
+                    }
+                }
+            }
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
@@ -5527,6 +5520,42 @@ pub(super) fn update(
                             }
                             return Ok(());
                         }
+                        // OverworldWhiteOutGetMoneyLoss (overworld.c 271): STR_VAR_1 is the money the whiteout takes, for Text_WhitedOutLostMoney.
+                        "OverworldWhiteOutGetMoneyLoss" => {
+                            let loss = firered_native_prototype::specials_rest::whiteout_money_text(&session.state);
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = loss;
+                            }
+                        }
+                        // GetMartClerkObjectId (field_specials.c 1794): the local id of the clerk of this Mart.
+                        "GetMartClerkObjectId" => {
+                            let source = simulation.world.map(&simulation.game.map).source.clone();
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::specials_rest::mart_clerk_object(&source))?;
+                        }
+                        // StickerManGetBragFlags (field_specials.c 1733): VAR_0x8004 to 0x8006 the three counts, and the result's three bits.
+                        "StickerManGetBragFlags" => {
+                            let (result, [clears, eggs, wins]) = firered_native_prototype::specials_rest::sticker_man_brags(&session.state);
+                            for (var, value) in [(0x8004, clears), (0x8005, eggs), (0x8006, wins)] {
+                                session.state.events.var_set(var, value)?;
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), result)?;
+                        }
+                        // UpdateLoreleiDollCollection (field_specials.c 2512): her dolls appear as the HALL OF FAME is entered again and again.
+                        "UpdateLoreleiDollCollection" => {
+                            for flag in firered_native_prototype::specials_rest::lorelei_dolls_shown(session.state.hall_of_fame_entries()) {
+                                session.state.events.flag_clear(flag);
+                            }
+                        }
+                        // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
+                        "SetIcefallCaveCrackedIceMetatiles" => {
+                            let here = simulation.game.map.clone();
+                            if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                    m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
+                                }
+                                simulation.dirty = true;
+                            }
+                        }
                         "NullFieldSpecial"
                         | "SetUpTrainerMovement"
                         | "ShowTrainerIntroSpeech"
@@ -6752,103 +6781,6 @@ mod sighting_turn_tests {
 #[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
-
-    /// S-9 (Y-12), moved by G-4, T-8 and R-11: the end-for-now line is due on Route 13 and on Route 17 (the first maps past the two
-    /// sleeping SNORLAX) in a Story game with the RAINBOWBADGE, once on each; not before the badge, not elsewhere (not on Route 3, 5 or
-    /// 9 with the earlier badges, not on Route 12 or 16 where the SNORLAX sleep, not in Bill's cottage), not in Free play.
-    #[test]
-    fn the_story_says_where_it_ends_for_now_once() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "pewter");
-        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
-        let st = &mut session.state;
-        let (said13, said17) = (firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
-        for far in ["route13", "route17"] {
-            assert!(story_ends_here(far, st).is_none(), "{far}: not before the badge");
-        }
-        for n in 0..3 {
-            st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + n);
-        }
-        for old in ["route3", "route5", "route9"] {
-            assert!(story_ends_here(old, st).is_none(), "{old} says nothing once the RAINBOWBADGE's stretch is in");
-        }
-        for far in ["route13", "route17"] {
-            assert!(story_ends_here(far, st).is_none(), "{far}: not before the RAINBOWBADGE");
-        }
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
-        for old in ["route3", "route5", "route9", "route12", "route16", "route25_sea_cottage"] {
-            assert!(story_ends_here(old, st).is_none(), "{old}: no line");
-        }
-        assert_eq!(story_ends_here("route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"), "today's end: Route 13");
-        assert_eq!(story_ends_here("route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"), "and Route 17");
-        st.events.flag_set(said13);
-        assert!(story_ends_here("route13", st).is_none(), "once on Route 13");
-        assert!(story_ends_here("route17", st).is_some(), "Route 17 has its own flag");
-        st.events.flag_set(said17);
-        assert!(story_ends_here("route17", st).is_none(), "once on Route 17");
-        st.play = Some(firered_native_prototype::core::Play::Free);
-        st.events.flag_clear(said13);
-        assert!(story_ends_here("route13", st).is_none(), "not in Free play");
-    }
-
-    /// G-4: the story's end is the table's furthest built stretch. With the RAINBOWBADGE's stretch built, Route 3, Route 5 and Route 9 say
-    /// nothing any more and Routes 13 and 17 say the line after the fourth badge, once each; with it not built, before the badge's
-    /// stretch is in the game, the old row (Route 9, the THUNDERBADGE) stands; every row's flag is the game's own.
-    #[test]
-    fn only_the_furthest_built_stretch_says_where_the_story_ends() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for row in &STORY_ENDS {
-            assert!(world.maps.iter().any(|m| m.id == row.place), "{} is in the world", row.place);
-            let _ = firered_native_prototype::game_flags::id(row.said);
-        }
-        // The built rows are the table's first ones, so the furthest stretch is the last badge's: today the RAINBOWBADGE's, with its two
-        // far ends (Route 13 past the Route 12 SNORLAX, Route 17 past the Route 16 SNORLAX).
-        let built = STORY_ENDS.iter().take_while(|r| r.built).count();
-        assert!(STORY_ENDS[built..].iter().all(|r| !r.built), "no built row after one that is not");
-        let last = STORY_ENDS.iter().filter(|r| r.built).map(|r| r.badge).max();
-        assert_eq!(last, Some(4), "today's end: the RAINBOWBADGE's stretch");
-        let mut ends: Vec<&str> = STORY_ENDS.iter().filter(|r| r.built && Some(r.badge) == last).map(|r| r.place).collect();
-        ends.sort();
-        assert_eq!(ends, ["route13", "route17"]);
-        let all = STORY_ENDS.each_ref().map(|r| StoryEnd { built: true, ..*r });
-        // The THUNDERBADGE's stretch last (the RAINBOWBADGE's two rows not built): Route 9 says it, 0.13.0's end.
-        let without_rainbow = [
-            StoryEnd { built: true, ..STORY_ENDS[0] },
-            StoryEnd { built: true, ..STORY_ENDS[1] },
-            StoryEnd { built: true, ..STORY_ENDS[2] },
-            StoryEnd { built: false, ..STORY_ENDS[3] },
-            StoryEnd { built: false, ..STORY_ENDS[4] },
-        ];
-        // And the CASCADEBADGE's last: Route 5, 0.12.0's.
-        let without_thunder = [
-            StoryEnd { built: true, ..STORY_ENDS[0] },
-            StoryEnd { built: true, ..STORY_ENDS[1] },
-            StoryEnd { built: false, ..STORY_ENDS[2] },
-            StoryEnd { built: false, ..STORY_ENDS[3] },
-            StoryEnd { built: false, ..STORY_ENDS[4] },
-        ];
-        let mut game = firered_native_prototype::Game::new(&world, "pewter");
-        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
-        let st = &mut session.state;
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
-        assert!(story_end_in(&all, "route3", st).is_none(), "Route 3's row is no longer said");
-        assert!(story_end_in(&all, "route5", st).is_none(), "not before the CASCADEBADGE");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 1);
-        assert!(story_end_in(&all, "route25_sea_cottage", st).is_none(), "not said in the cottage");
-        assert!(story_end_in(&all, "route5", st).is_none(), "Route 5's row is no longer said once the later stretches are built");
-        assert_eq!(story_end_in(&without_thunder, "route5", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_CASCADE"), "0.12.0's end, while the stretch is not built");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 2);
-        assert!(story_end_in(&all, "route9", st).is_none(), "Route 9's row is no longer said once the RAINBOWBADGE's stretch is built");
-        assert_eq!(story_end_in(&without_rainbow, "route9", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_THUNDER"), "0.13.0's end: the old row stands while the stretch is not built");
-        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "Route 13 says nothing while the stretch is not built");
-        assert!(story_end_in(&all, "route13", st).is_none(), "not before the RAINBOWBADGE");
-        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG + 3);
-        assert_eq!(story_end_in(&all, "route13", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
-        assert_eq!(story_end_in(&all, "route17", st).map(|r| r.said), Some("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE17"));
-        assert!(story_end_in(&without_rainbow, "route13", st).is_none(), "an unbuilt row says nothing");
-        st.events.flag_set(firered_native_prototype::game_flags::id("FLAG_GAME_STORY_END_SAID_RAINBOW_ROUTE13"));
-        assert!(story_end_in(&all, "route13", st).is_none(), "once");
-    }
 
     /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
     /// any other script is left as it is (the table names FireRed's scripts, and the own script each gives); this build has the city.
@@ -11039,6 +10971,77 @@ mod twins_battle_tests {
         assert!(!screen.battle.case6_due, "case 6 ran once the place was filled");
         assert!(screen.error.is_empty(), "{}", screen.error);
         assert!(screen.double_pick.is_some(), "the next turn's choices begin");
+    }
+
+    /// B-9 (the board's `doubles-foe-replacements`), from the data: how many Pokemon each double battle's trainer has. FireRed's every
+    /// double trainer that is in a script (the 26 couples and twins, with their VS SEEKER rematch teams 2 to 4: trainers.h doubleBattle,
+    /// each party two) has exactly two, and a Trainer Tower double floor's foes are two (trainer_tower.rs `every_double_floor_has_two_foes_and_no_reserve`), so no foe place
+    /// ever has a replacement to send in; the placeholders of Ruby and Sapphire (TRAINER_RS_*, INTERVIEWER, TATE_LIZA, SR_AND_JR, OLD_COUPLE)
+    /// are no battle of the game's. The count is what keeps `bring_double_foe` a path no shipped battle takes.
+    #[test]
+    fn every_double_trainer_of_the_data_has_two_pokemon_and_a_tower_double_floor_two_foes() {
+        let data = firered_native_prototype::core::Data::source();
+        let placeholders = ["INTERVIEWER", "LEADER_TATE_LIZA", "SR_AND_JR", "RS_TWINS", "RS_YOUNG_COUPLE", "OLD_COUPLE", "RS_SIS_AND_BRO"];
+        let (mut real, mut wrong) = (0, Vec::new());
+        for (key, t) in &data.trainers {
+            if !t.double || placeholders.iter().any(|p| key.ends_with(p)) {
+                continue;
+            }
+            real += 1;
+            if t.party.len() != 2 {
+                wrong.push(format!("{key}: {} Pokemon", t.party.len()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(real, 26, "the 14 couples and twins of FireRed's scripts, with their rematch teams");
+    }
+
+    /// A double battle's foe place that fell is refilled as FireRed has it (OpponentHandleChoosePokemon, GetMostSuitableMonToSwitchInto's
+    /// double branch): the trainer sends in the party Pokemon its choice makes (a third, here, which the data's trainers never have),
+    /// saying "TRAINER sent out X!"; the fallen one stays down in its party place; it is the place's Pokemon from now on and seen in the POKeDEX.
+    /// The choice weighs the candidates against ONE of the player's battlers, `Random() & BIT_FLANK`, the other when that one is absent:
+    /// a FIRE left battler and a GRASS right one, a GRASS candidate that has WATER GUN and a WATER one that has EMBER, so absent left picks
+    /// the WATER one (it is weighed against the GRASS) and absent right picks the GRASS one.
+    #[test]
+    fn a_double_foe_place_that_fell_is_refilled_by_firereds_choice() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (absent, expect_water) in [(0usize, true), (2usize, false)] {
+            let mut game = Game::new(&world, "route8");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            let mut party = pair(&mut session);
+            party.push(pair(&mut session).remove(0));
+            session.state.party = party;
+            let mut field = Field::new(0);
+            let mut screen = Screen::new(false);
+            start_double_battle(&mut field, &mut screen, &mut session, 484).unwrap();
+            let (fire, water, grass) = (10u8, 11u8, 12u8);
+            screen.battle.mons[0].types = [fire, fire];
+            screen.battle.mons[2].types = [grass, grass];
+            // Two more for the trainer, behind the twins' two.
+            let mut with = |types: [u8; 2], moves: &str| {
+                let mut m = screen.battle.party_order[1][0].clone();
+                m.hp = m.stats[0].max(1);
+                (m.types, m.moves, m.pp) = (types, vec![moves.to_string()], vec![25]);
+                m
+            };
+            let (a_grass, b_water) = (with([grass, grass], "MOVE_WATER_GUN"), with([water, water], "MOVE_EMBER"));
+            screen.battle.party_order[1].push(a_grass);
+            screen.battle.party_order[1].push(b_water);
+            // Place 1 fell, and the player's battler `absent` is gone, so the choice is weighed against the other.
+            screen.battle.mons[1].hp = 0;
+            screen.battle.replacement_owed[1] = true;
+            screen.battle.absent[absent] = true;
+            let before = screen.battle.party_active[1];
+            bring_double_foe(&field, &mut screen, &mut session, 1);
+            assert!(screen.error.is_empty(), "{}", screen.error);
+            let slot = screen.battle.party_active[1];
+            let want = if expect_water { 3 } else { 2 };
+            assert_eq!(slot, want, "absent battler {absent}: the {} one comes in", if expect_water { "WATER" } else { "GRASS" });
+            assert!(screen.battle.mons[1].hp > 0 && !screen.battle.replacement_owed[1], "the place is filled");
+            assert_eq!(screen.battle.party_order[1][before].hp, 0, "the one that fell stays down in its party place");
+            assert!(screen.battle.log.iter().any(|l| l.contains(" sent out ") && l.starts_with(field.trainer_label.as_str())), "its send-out line: {:?}", screen.battle.log);
+            assert!(screen.battle.case6_due, "case 6 runs once every place is filled");
+        }
     }
 }
 

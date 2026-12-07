@@ -424,7 +424,11 @@ def untyped(rows):
 
 
 def write(path, text):
-    """LF endings on every system, so the committed provenance reads the same in CI."""
+    """LF endings on every system, so the committed provenance reads the same in CI. A file that already holds this text (whatever its line
+    endings: a checkout makes CRLF ones) is left alone: rewriting it as LF made git list a tracked file as changed after a run that changed nothing."""
+    path = Path(path)
+    if path.is_file() and path.read_bytes().replace(b'\r\n', b'\n') == (text + '\n').encode('utf-8'):
+        return
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text + '\n')
 

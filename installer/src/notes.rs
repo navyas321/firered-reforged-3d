@@ -362,21 +362,37 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     }
 }
 
-/// Whether the group's files are not all there although its note says it was made: the Let's Go scenery's manifest (`assets/letsgo/scenery.json`)
-/// names a scene file, or the height file of a map whose ground the game draws itself, that is not on disk. The same rule the game draws by
-/// (rust-prototype models.rs `entry_left_out`), so what Setup repairs is what the game's start-up line says is missing.
+/// Whether the group's files are not all there although its note says it was made: a file its manifest names is not on disk.
+/// The Let's Go scenery's manifest (`assets/letsgo/scenery.json`) names scene files and the height file of a map whose ground the
+/// game draws itself (the same rule the game draws by, rust-prototype models.rs `entry_left_out`, so what Setup repairs is what the
+/// game's start-up line says is missing); the rooms' (`assets/letsgo/rooms/rooms.json`) names each room's scene, rail and
+/// textures; the models' (`assets/models/slice-models.json`) names each model's file and its shiny file, the Pokémon's
+/// being the entries with a `dex`, the people's and things' the rest.
 fn files_missing(dir: &Path, r: &Recipe) -> bool {
-    if r.group != "letsgo_scenery" {
-        return false;
-    }
     let assets = dir.join("assets");
-    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return false };
-    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
-    manifest.as_object().into_iter().flatten().any(|(_, e)| {
-        let scenes = e["scenes"].as_array().into_iter().flatten().filter_map(|s| s["path"].as_str()).any(|p| !assets.join(p).is_file());
-        let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
-        scenes || ground
-    })
+    let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let gone = |p: Option<&str>| p.is_some_and(|p| !assets.join(p).is_file());
+    match r.group.as_str() {
+        "letsgo_scenery" => manifest("letsgo/scenery.json").is_some_and(|m| {
+            m.as_object().into_iter().flatten().any(|(_, e)| {
+                let scenes = e["scenes"].as_array().into_iter().flatten().any(|s| gone(s["path"].as_str()));
+                let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
+                scenes || ground
+            })
+        }),
+        "letsgo_rooms" => manifest("letsgo/rooms/rooms.json").is_some_and(|m| {
+            m["rooms"].as_object().into_iter().flatten().any(|(_, room)| {
+                let mut paths = vec![room["scene"]["path"].as_str(), room["scene"]["rail"]["path"].as_str(), room["scene"]["rail_cap"]["path"].as_str()];
+                paths.extend(room.as_object().into_iter().flatten().map(|(_, part)| part["texture"].as_str()));
+                paths.into_iter().any(|p| gone(p))
+            })
+        }),
+        "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
+            let pokemon = r.group == "letsgo_pokemon";
+            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        }),
+        _ => false,
+    }
 }
 
 /// The state of every group in the install folder: its note's rows against the table's, or what its
@@ -463,7 +479,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
             State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
             State::CanBeImproved(_) => Some(s.adds()),
-            State::Damaged => Some(vec!["the scenery files this install is missing".to_string()]),
+            State::Damaged => Some(vec![format!("the {} files this install is missing", match r.group.as_str() {
+                "letsgo_scenery" => "scenery",
+                "letsgo_rooms" => "room",
+                "letsgo_pokemon" => "Pokémon",
+                "letsgo_people" => "people",
+                _ => "game",
+            })]),
             _ => None,
         })
         .flatten()
@@ -693,6 +715,47 @@ mod tests {
         assert!(stale_line(&status(&dir), "Let's Go").is_some_and(|l| l.contains("scenery files")));
         std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The rooms, the Pokémon and the people hold up to the same rule as the scenery: a note that says made, a manifest that names a file
+    /// that is not there, and the group is made again; each group by its own manifest (the models' file holds both the Pokémon, with a `dex`,
+    /// and the people).
+    #[test]
+    fn a_group_whose_manifest_names_a_missing_file_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","rows":[{rows}],"version":"0.18.1","date":"2026-12-07","counts":"","sources":{sources}}}"#, r.group));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        put("letsgo/rooms/rooms.json", r#"{"rooms": {"a": {"scene": {"path": "letsgo/rooms/a.glb"}}, "b": {"floor": {"texture": "letsgo/rooms/b.png"}}}}"#);
+        put("models/slice-models.json", r#"[{"key": "pika", "file": "models/pika.glb", "dex": 25, "shiny_file": "models/pika_s.glb"}, {"key": "red", "file": "models/red.glb"}]"#);
+        let all_files = ["letsgo/rooms/a.glb", "letsgo/rooms/b.png", "models/pika.glb", "models/pika_s.glb", "models/red.glb"];
+        for f in all_files {
+            put(f, "x");
+        }
+        let states = |dir: &Path| status(dir).into_iter().filter(|(r, _, _)| r.from == "Let's Go").map(|(r, s, _)| (r.group, s)).collect::<Vec<_>>();
+        let damaged = |dir: &Path| states(dir).into_iter().filter(|(_, s)| *s == State::Damaged).map(|(g, _)| g).collect::<Vec<_>>();
+        assert!(!damaged(&dir).iter().any(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())), "every file is there: none is damaged");
+        for (gone, group) in [("letsgo/rooms/a.glb", "letsgo_rooms"), ("letsgo/rooms/b.png", "letsgo_rooms"), ("models/pika.glb", "letsgo_pokemon"), ("models/pika_s.glb", "letsgo_pokemon"), ("models/red.glb", "letsgo_people")] {
+            std::fs::remove_file(dir.join("assets").join(gone)).unwrap();
+            let d = damaged(&dir);
+            assert_eq!(d.iter().filter(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())).collect::<Vec<_>>(), [&group.to_string()], "{gone}");
+            assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
+            put(gone, "x");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
