@@ -830,11 +830,15 @@ pub(super) fn translate(
     let mut fresh: Vec<(Entity, Source)> = down.into_iter().filter(|k| !pad.held.contains_key(k)).collect();
     fresh.sort_by_key(|(e, s)| (e.to_bits(), format!("{s:?}")));
     let mut pad_style = None;
+    // The last button seen (owner's Y that does not open the BOXES): each press's button as the pad sent it (an unmapped one reads Other(n))
+    // and the key it became on this screen, in the input trail, so one trail from his pad says which button Y is.
+    let mut seen: Vec<String> = Vec::new();
     for k in fresh {
         if let Ok((_, gamepad)) = pads.get(k.0) {
             pad_style = Some(style_of(gamepad));
         }
         let mut mapped = keys_for(ctx, k.1, p.battle_slice, &mut pad.row);
+        seen.push(format!("pad button {:?} on {:?} -> keys {:?}", k.1, ctx, mapped));
         if ctx == Ctx::Menu {
             if let Some(i) = mapped.iter().position(|key| super::option_screen::all().any(|r| r.key == *key)) {
                 pad.option_pick = Some(mapped.remove(i));
@@ -844,6 +848,9 @@ pub(super) fn translate(
             keys.press(*key);
         }
         pad.held.insert(k, mapped);
+    }
+    if !seen.is_empty() {
+        write_trail(&mut pad.trail, &mut pad.trail_lines, &p.path, &seen);
     }
 
     // Prompt mode follows the device in use (input_gate); button names follow the controller last used.

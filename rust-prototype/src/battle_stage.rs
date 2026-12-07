@@ -1900,6 +1900,15 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
     let double = screen.battle.double;
+    // D-577: a room's battle stands where RED does, or centred in the room's largest free rectangle, or takes the indoor far set (never a squeezed or forced row).
+    if map.indoor {
+        let place = strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::room_place(red, Layout::red_local(double), way, double, g, (map.width() as i32, map.height() as i32)));
+        eprintln!("[battle-strip] {} ({}): room {:?}", map.id, map.map_type, place);
+        return match place {
+            battle_strip::RoomPlace::Fits(f) | battle_strip::RoomPlace::Recentred(f) => Some(f),
+            battle_strip::RoomPlace::Far => None,
+        };
+    }
     let (frame, forced) = place_for(map, p.letsgo_scenery, scenery, red, way, double, person.map(|(at, _)| Vec2::new(at[0], at[1])));
     let found = Some(frame);
     eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, if forced {
@@ -2413,6 +2422,7 @@ pub(super) fn hud_style(
         match kind {
             battle_screen::CardPart::Card(_) => {
                 node.padding = UiRect::all(px(geo.pad));
+                node.align_items = battle_screen::card_align(on);
                 bg.0 = card_color;
             }
             battle_screen::CardPart::Half(_) => {
@@ -2858,6 +2868,67 @@ mod tests {
         assert!((frame.from_stage(local.eye()) - layout.eye()).length() < 1e-3);
         // The versus shot's set is the far stage.
         assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
+    }
+
+    /// D-577 (owner 0.18.0, a small S.S. ANNE cabin: the stage in a corner, a wall and a bed in view, the foe off screen): the one rule of every room, over
+    /// every room map and every (cell, way) RED can stand in, a single and a double battle. A battle either fits where RED stands, is recentred in the
+    /// room's largest free rectangle, or takes the indoor far set; whichever it is, the row's whole footprint is free ground (no wall or furniture in
+    /// it, so none between the camera and the stage), and no row is squeezed below 0.7 or forced.
+    #[test]
+    fn every_room_battle_fits_is_recentred_or_takes_the_far_set_and_never_stands_in_a_wall() {
+        use firered_native_prototype::{Cell, World};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
+        let (mut rooms, mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize, 0usize);
+        let (mut rooms_far, mut cabin_fit, mut cabin_recentred, mut cabin_far) = (Vec::new(), 0usize, 0usize, 0usize);
+        for map in world.maps.iter().filter(|m| m.indoor) {
+            rooms += 1;
+            let size = (map.width() as i32, map.height() as i32);
+            let mut classes = [0usize; 3];
+            strip_ground(map, false, &scenery, |g| {
+                for double in [false, true] {
+                    for z in 0..size.1 {
+                        for x in 0..size.0 {
+                            if !map.terrain_walkable(Cell(x, z)) {
+                                continue;
+                            }
+                            let red = Vec3::new(x as f32, 0., z as f32);
+                            for way in ways {
+                                let place = battle_strip::room_place(red, Layout::red_local(double), way, double, g, size);
+                                match place {
+                                    battle_strip::RoomPlace::Fits(f) | battle_strip::RoomPlace::Recentred(f) => {
+                                        assert!(f.scale >= 0.7 - 1e-6, "{}: a room's row is never squeezed below 0.7", map.id);
+                                        // The footprint (people, Pokemon, the camera at home) is free ground: nothing stands between the camera and the stage.
+                                        assert!(battle_strip::PASSES[..2].iter().any(|pass| battle_strip::fits_pass(f, double, g, pass)), "{}: the row stands in a wall", map.id);
+                                        if let battle_strip::RoomPlace::Fits(_) = place {
+                                            assert!((f.world(Layout::red_local(double)) - red).length() < 0.01, "{}: a battle that fits where RED stands never moves him", map.id);
+                                        }
+                                    }
+                                    battle_strip::RoomPlace::Far => {}
+                                }
+                                let k = match place { battle_strip::RoomPlace::Fits(_) => 0, battle_strip::RoomPlace::Recentred(_) => 1, battle_strip::RoomPlace::Far => 2 };
+                                classes[k] += 1;
+                            }
+                        }
+                    }
+                }
+            });
+            fit += classes[0];
+            recentred += classes[1];
+            far += classes[2];
+            if map.id.starts_with("ssanne") {
+                (cabin_fit, cabin_recentred, cabin_far) = (cabin_fit + classes[0], cabin_recentred + classes[1], cabin_far + classes[2]);
+            }
+            if classes[2] > 0 && classes[0] + classes[1] == 0 {
+                rooms_far.push(map.id.clone());
+            }
+        }
+        eprintln!("rooms {rooms}: {fit} (cell, way, size) fit where RED stands, {recentred} recentred, {far} take the far set; S.S. ANNE {cabin_fit}/{cabin_recentred}/{cabin_far}; rooms always far: {}", rooms_far.len());
+        eprintln!("rooms that always take the far set: {rooms_far:?}");
+        assert!(rooms > 100, "the census reads the rooms: {rooms}");
+        assert!(fit > 0 && recentred > 0, "a big room fits where RED stands and a cramped one is recentred: {fit}/{recentred}");
+        assert!(far > 0, "a room too small for the footprint takes the far set");
     }
 
     /// 0.17.2 (the owner: Viridian Forest, Mt. Moon and the towers stood on the generic outdoor stage): the census of every map's land-encounter

@@ -1784,7 +1784,8 @@ impl Player {
                         let m = big_moments::moment("crit").expect("move-big.json has the critical hit");
                         self.clock.arm(m.hold, 0.);
                         self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.2), side });
-                        if !self.faints_after_this_hit(side) {
+                        // D-581: a critical hit leaves no glow on the ground either (only a burnt patch is ever left).
+                        if !self.faints_after_this_hit(side) && big_moments::is_burn_mark(&m.mark) {
                             self.leave_marks(vec![(m.mark.clone(), 1.0)], side, String::new());
                         }
                     }
@@ -1967,7 +1968,7 @@ impl Player {
             b.armed = true;
             let (hold, mark, marks_side, step, kind, own) = (b.mv.as_ref().map_or(0, |m| m.hold), b.mv.as_ref().map(|m| m.mark.clone()), b.target, b.step, b.kind.clone(), b.mv.is_some());
             self.clock.arm(hold, 0.);
-            let marks = firered_native_prototype::big_moments::marks_for(step, &kind, mark.as_deref().filter(|_| own));
+            let marks = firered_native_prototype::big_moments::hit_marks(step, &kind, mark.as_deref().filter(|_| own));
             if !self.faints_after_this_hit(marks_side) {
                 self.leave_marks(marks, marks_side, kind);
             }
