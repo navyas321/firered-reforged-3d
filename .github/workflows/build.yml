@@ -173,7 +173,8 @@ jobs:
         run: |
           $version = (Get-Content ../VERSION).Trim()
           # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
-          if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION ${version}: versions stay below 1.0 until the project is declared stable." }
+          # After 1.0.0 (D-574) a beta is X.Y.Z-beta.N and goes out as a prerelease; a stable needs the owner's OK, which release.sh asks for.
+          if ($version -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "VERSION ${version} is not X.Y.Z or X.Y.Z-beta.N." }
           # The two programs carry the same version (the release pull request bumps all three).
           foreach ($toml in 'Cargo.toml', '../installer/Cargo.toml') {
             $crate = (Select-String -Path $toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
@@ -491,6 +492,10 @@ jobs:
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-pc-lock.ps1
 
+      - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-playtest.ps1
+
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
           python tools/test_release_page.py
@@ -576,7 +581,8 @@ jobs:
         run: |
           $exe = "dist/$env:SETUP_EXE"
           if (-not (Test-Path $exe)) { throw "missing $exe" }
-          gh release create "$env:GITHUB_REF_NAME" $exe --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md
+          $pre = if ($env:GITHUB_REF_NAME -match '-beta\.\d+$') { '--prerelease' } else { $null }
+          gh release create "$env:GITHUB_REF_NAME" $exe --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md $pre
           if ($LASTEXITCODE) { throw 'gh release create failed' }
 
   # A release tag that names the tested file in its message ("sha256: <hex>"): the Setup file built and
@@ -591,11 +597,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: The tag matches VERSION, and VERSION is below 1.0
+      - name: The tag matches VERSION, and VERSION is X.Y.Z or X.Y.Z-beta.N
         run: |
           version=$(tr -d '[:space:]' < VERSION)
           [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag $GITHUB_REF_NAME does not match VERSION ($version)."; exit 1; }
-          [[ "${version%%.*}" -lt 1 ]] || { echo "VERSION $version: versions stay below 1.0 until the project is declared stable."; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo "VERSION $version is not X.Y.Z or X.Y.Z-beta.N."; exit 1; }
       - name: Publish the tested Setup file
         env:
           GH_TOKEN: ${{ github.token }}

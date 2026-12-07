@@ -19,6 +19,39 @@ DELTAS=(0,1,4,9,16,25,36,49,-64,-49,-36,-25,-16,-9,-4,-1)
 CAP_SECONDS=120  # the longest entry is 51 s
 TAIL_FLOOR=4     # a sample this small or smaller is silence
 TAIL_FRAMES=256  # the cut keeps this many frames after the last audible one
+CHUNK=256        # frames rendered at a time
+REPEAT_MIN=2048  # an effect whose second pass is this many frames longer than its first (62 ms) loops (WS-8)
+FADE=512         # frames (16 ms) at a repeat's end that are blended so it joins without a click (as import_music.py)
+
+def end_frame(Renderer,pak,loops,cap):
+    """The exact frame a song stops after `loops` full passes (no fade), or None for one that does not end within `cap` frames: found by
+    chunks, then frame by frame through the last chunk (import_music.py's rule)."""
+    r=Renderer(pak,0,loop_count=loops,fade_ms=0);frames=0
+    while not r.ended and frames<cap:
+        r.render(CHUNK);frames+=CHUNK
+    ended=bool(r.ended);r.close()
+    if not ended:return None
+    r=Renderer(pak,0,loop_count=loops,fade_ms=0);done=0
+    while done<frames-CHUNK:
+        r.render(CHUNK);done+=CHUNK
+    while True:
+        r.render(1)
+        if r.ended:break
+        done+=1
+    r.close()
+    return done
+
+def join_repeat(pcm,once,twice):
+    """`pcm` is a song rendered twice through (`twice` frames, stereo 16-bit; the first pass ends at `once`). The notes keep their own phase across the
+    repeat, so jumping from the second pass's end to the first pass's end would click: the second pass's last FADE frames are blended into the first
+    pass's last frames, and the jump lands on the sample that always came next. Returns the changed samples."""
+    a=array.array('h',pcm)
+    for i in range(FADE):
+        t=(i+1)/FADE
+        for c in (0,1):
+            at,of=2*(twice-FADE+i)+c,2*(once-FADE+i)+c
+            a[at]=round(a[at]*(1-t)+a[of]*t)
+    return a.tobytes()
 
 def unpack_cry(rom,wave_offset):
     """The samples (signed 8-bit values) of one delta-packed wave, as the game's own decoder makes them
@@ -71,7 +104,7 @@ def main():
     song_table=symbols['gSongTable']-0x08000000
     cry_table=symbols['gCryTable']-0x08000000
     out=pathlib.Path(args.out);out.mkdir(parents=True,exist_ok=True)
-    for old in out.glob('*.wav'):old.unlink()
+    for old in (*out.glob('*.wav'),*out.glob('*.loop.json')):old.unlink()
     provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revision':REV,'rom_sha1':sha,'effects':{},'cries':{},'failed':[]}
 
     # ---- cries: no renderer needed
@@ -112,21 +145,38 @@ def main():
             ended=bool(r.ended);r.close()
             if not ended:raise ValueError('does not end')
             pcm=b''.join(chunks)
+            # WS-8: a song whose track holds a loop (a GOTO) is written with its loop points, as a theme is (import_music.py): rendered twice through,
+            # the repeat marked in se-<number>.loop.json, and the game plays it until it is stopped. Told by a second pass that runs longer.
+            repeat=None
+            second=0;r2=Mp2kRenderer(pak,0,loop_count=2,fade_ms=0)
+            while not r2.ended and second<cap:
+                r2.render(CHUNK);second+=CHUNK
+            r2.close()
+            if second-frames>=REPEAT_MIN and second<cap:
+                once,twice=end_frame(Mp2kRenderer,pak,1,cap),end_frame(Mp2kRenderer,pak,2,cap)
+                if once is not None and twice is not None and twice-once>=REPEAT_MIN:
+                    r3=Mp2kRenderer(pak,0,loop_count=2,fade_ms=0);parts=[];done=0
+                    while done<twice:
+                        n=min(CHUNK,twice-done);parts.append(r3.render(n));done+=n
+                    r3.close()
+                    pcm=join_repeat(b''.join(parts),once,twice);frames=twice;repeat=(once,twice)
             a=array.array('h',pcm);peak=max((max(a),-min(a))) if len(a) else 0
             if peak>=32767:raise ValueError('clipped')
             # A song's data may run on past its last note (the Poke Flute's is 51 s of which 7.1 s sound): what
             # follows the last audible frame, but a short tail, is silence and is cut.
             loud=next((i for i in range(len(a)-1,-1,-1) if abs(a[i])>TAIL_FLOOR),None)
-            if loud is not None:
+            if loud is not None and repeat is None:
                 keep=min(frames,loud//2+1+TAIL_FRAMES)
                 pcm=pcm[:keep*4];frames=keep
             path=out/f'se-{number}.wav';write_wav(path,2,MP2K_SAMPLE_RATE,pcm)
-            provenance['effects'][str(number)]={'player':player,'seconds':round(frames/MP2K_SAMPLE_RATE,3),'peak':peak,'silent':peak<100,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+            if repeat is not None:
+                path.with_suffix('.loop.json').write_text(json.dumps({'repeat_start':repeat[0],'repeat_end':repeat[1],'sample_rate':MP2K_SAMPLE_RATE}))
+            provenance['effects'][str(number)]={'player':player,'seconds':round(frames/MP2K_SAMPLE_RATE,3),'peak':peak,'silent':peak<100,'repeat':repeat,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
         except (ValueError,AssertionError,struct.error) as e:
             provenance['failed'].append({'kind':'effect','number':number,'why':str(e)})
             print(f'sound {number}: {e}',file=sys.stderr)
     fx=provenance['effects'];silent=[n for n,v in fx.items() if v['silent']]
-    provenance['counts']={'effects_and_fanfares':len(fx),'silent_in_the_original':silent,'cries':len(provenance['cries']),'failed':len(provenance['failed'])}
+    provenance['counts']={'effects_and_fanfares':len(fx),'silent_in_the_original':silent,'looping':[n for n,v in fx.items() if v['repeat']],'cries':len(provenance['cries']),'failed':len(provenance['failed'])}
     pathlib.Path(args.provenance).write_text(json.dumps(provenance,indent=1))
     print(f"sounds: {len(fx)} effects and fanfares rendered ({len(silent)} silent in the original), {len(provenance['cries'])} of {CRY_COUNT} cries unpacked, {len(provenance['failed'])} failed")
 

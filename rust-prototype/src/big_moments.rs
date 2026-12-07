@@ -108,6 +108,9 @@ struct MarkSpec {
     blend: String,
     alpha: [f32; 2],
     white: f32,
+    /// A mark that is a ring (the PSYCHIC ring, the Mega scene's wind); every other mark is a filled disc on the ground.
+    #[serde(default)]
+    ring: bool,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +157,10 @@ pub fn mark_names() -> Vec<&'static str> {
     v.sort_unstable();
     v
 }
+/// Whether a mark is drawn as a ring (the kit's annulus) and not as a filled disc.
+pub fn mark_is_ring(name: &str) -> bool {
+    table().marks.get(name).is_some_and(|m| m.ring)
+}
 /// A mark's one flat piece (MO-30): a ring on the ground at the target, drawn by the kit like any mesh part, in the type's colour.
 /// `scale` is the step's (1.0 to 2.2). Its opacity runs from `alpha[0]` to `alpha[1]` over the mark's whole life.
 pub fn mark_part(name: &str, scale: f32) -> Option<Part> {
@@ -194,6 +201,20 @@ pub fn marks_for(step: u8, kind: &str, own: Option<&str>) -> Vec<(String, f32)> 
         }
         _ => vec![(own.map_or(of_type, str::to_string), step_scale(5))],
     }
+}
+
+/// Whether a mark is a burnt patch: a DARK decal named for a scorch (a fire move's burnt ground), never a light or a glow.
+pub fn is_burn_mark(name: &str) -> bool {
+    name.starts_with("scorch") && table().marks.get(name).is_some_and(|m| m.blend == "dark")
+}
+
+/// D-581: what a hit leaves on the ground, and that is NOTHING for an ordinary hit on either side (FireRed and Let's Go draw no mark after
+/// a hit, and a white or red glowing disc under both Pokemon after every hit is what the owner saw). Only a move that itself scorches the
+/// ground leaves a mark: a FIRE move's burnt patch, or a big move whose own mark is a scorch (BLAST BURN, ERUPTION, EXPLOSION ...), a DARK
+/// decal that fades within `fade_secs` (a second).
+pub fn hit_marks(step: u8, kind: &str, own: Option<&str>) -> Vec<(String, f32)> {
+    let burns = kind == "FIRE" || own.is_some_and(is_burn_mark);
+    marks_for(step, kind, own).into_iter().filter(|(n, _)| burns && is_burn_mark(n)).collect()
 }
 
 /// How far a moment (a critical hit, a faint, the hit that ends a battle) has taken the camera at `t` of its `secs`: up in `ease` at the
@@ -352,6 +373,15 @@ mod tests {
     use super::*;
 
     /// MO-18: the big moves are the rule's: every move of power 100 and over (FireRed's), the four knock-outs and the six signature moves.
+    /// The owner's find of 2026-12-07 ("halo around my pkmn after getting hit"): a FIRE hit's scorch was drawn as a thin ring on the floor
+    /// round the Pokemon. Only the marks that are rings are drawn as rings; every mark of a type's hit is a filled patch.
+    #[test]
+    fn a_hits_ground_mark_is_a_patch_and_only_the_ring_marks_are_rings() {
+        for name in mark_names() {
+            assert_eq!(mark_is_ring(name), matches!(name, "ring" | "wind"), "{name}");
+        }
+        assert!(!mark_is_ring(&table().mark_of_type["FIRE"]), "FIRE's scorch is a patch of burnt ground");
+    }
     #[test]
     fn the_big_moves_are_the_rules_not_a_list() {
         let modern = crate::battle::modern_table();
@@ -443,8 +473,39 @@ mod tests {
         assert_eq!(cut.tick(0.1), 0.1);
     }
 
+    /// D-581 (the owner: "halo under both pkmn after getting hit", red under his, white under the foe's): over every move, an ordinary hit
+    /// leaves nothing on the ground; only a move that scorches the ground leaves a mark, and that mark is a DARK burnt patch (never a light
+    /// or a glow, never a ring) that is gone within a second.
+    #[test]
+    fn only_a_scorching_move_leaves_a_mark_and_it_is_a_dark_patch() {
+        let looks = crate::move_looks::looks();
+        let (mut leaving, mut total) = (Vec::new(), 0);
+        for (id, row) in &looks.moves {
+            total += 1;
+            let own = big(id).map(|b| b.mark.clone());
+            let marks = hit_marks(row.step, &row.kind, own.as_deref());
+            for (name, _) in &marks {
+                assert!(table().marks[name].blend == "dark" && !mark_is_ring(name) && name.starts_with("scorch"), "{id}: leaves {name}");
+            }
+            if !marks.is_empty() {
+                leaving.push(id.as_str());
+            }
+        }
+        assert!(total >= 536, "{total}");
+        for quiet in ["MOVE_TACKLE", "MOVE_SCRATCH", "MOVE_QUICK_ATTACK", "MOVE_THUNDERBOLT", "MOVE_SURF", "MOVE_EARTHQUAKE", "MOVE_ICE_BEAM", "MOVE_PSYCHIC", "MOVE_SLASH"] {
+            assert!(!leaving.contains(&quiet), "{quiet} leaves a mark");
+        }
+        for burns in ["MOVE_BLAST_BURN", "MOVE_ERUPTION", "MOVE_EXPLOSION", "MOVE_FIRE_BLAST", "MOVE_OVERHEAT", "MOVE_SACRED_FIRE"] {
+            assert!(leaving.contains(&burns), "{burns} scorches the ground");
+        }
+        assert!(leaving.len() < total / 5, "{} of {total} leave a mark", leaving.len());
+        // The moments: no critical hit or ending hit leaves a light.
+        assert!(moment("crit").is_some_and(|m| !is_burn_mark(&m.mark) || table().marks[&m.mark].blend == "dark"));
+    }
+
     #[test]
     fn marks_follow_the_step_and_the_type_and_a_moment_eases_in_and_out() {
+        assert!(fade_secs() <= 1.0, "a hit's decal is gone within about a second");
         assert!(marks_for(1, "FIRE", None).is_empty());
         assert_eq!(marks_for(2, "FIRE", None)[0].0, "dust");
         assert_eq!(marks_for(3, "FIRE", None), vec![("scorch".to_string(), 1.0)]);

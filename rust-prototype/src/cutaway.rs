@@ -1,0 +1,92 @@
+//! The camera's fade of what hides RED (S-12), and C41 of the playtest list (owner 12-05, receipts 12-06 #9): the cutaway of a building took
+//! the roof and wall off a house beside RED (Route 5's gate) and showed its empty inside. The rule, one for the field shader
+//! (shaders/letsgo_field.wgsl, `F_BUILDING`) and for this table test:
+//!
+//! - a piece is faded only where it lies between the eye and RED's head along the line from one to the other (`between`), within a
+//!   strip round that line (`radius`), and above the ground line 1.2 under his head (`above`);
+//! - a building's piece (the importer's `building` extra) uses a strip 0.45 of the scenery's and never thins past 60 percent: it is seen
+//!   through, never opened, and a house beside him (off the line) is not touched at all;
+//! - the camera-lens clearing of a bush or a crown (level with the eye) does not apply to a building: a house is never cleared whole.
+//! Indoors the fade is off (letsgo_material::fade: strength 0), so a house RED is inside is never opened by it.
+
+/// The scenery's strip round the line from the eye to the head (letsgo_material.rs FADE_RADIUS).
+pub const FADE_RADIUS: f32 = 1.7;
+/// How much of a building's strip the scenery's is (the shader's 0.45).
+pub const BUILDING_STRIP: f32 = 0.45;
+/// The most a piece thins: scenery, and a building (the shader's 0.85 and 0.6).
+pub const SCENERY_MOST: f32 = 0.85;
+pub const BUILDING_MOST: f32 = 0.6;
+
+fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
+/// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building.
+pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool) -> f32 {
+    let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
+    let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let t = dot(rel, line) / dot(line, line).max(1e-4);
+    let c = t.clamp(0., 1.);
+    let off = ((p[0] - eye[0] - line[0] * c).powi(2) + (p[1] - eye[1] - line[1] * c).powi(2) + (p[2] - eye[2] - line[2] * c).powi(2)).sqrt();
+    let above = smoothstep(head[1] - 1.2, head[1] - 0.6, p[1]);
+    let radius = if building { FADE_RADIUS * BUILDING_STRIP } else { FADE_RADIUS };
+    let most = if building { BUILDING_MOST } else { SCENERY_MOST };
+    let near = 1. - smoothstep(0.6 * radius, radius, off);
+    let between = smoothstep(0.02, 0.1, t) * (1. - smoothstep(0.85, 0.95, t));
+    let mut amount = strength * above * near * between * most;
+    // Level with or above the camera and close to it (a bush over the lens, the camera in a crown): cleared whole, never a building.
+    if p[1] > eye[1] - 0.5 && !building {
+        let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+        amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
+    }
+    amount
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // RED's head at the origin of the street, the camera behind and above him (south, looking north).
+    const HEAD: [f32; 3] = [10., 1.15, 10.];
+    const EYE: [f32; 3] = [10., 3.2, 14.];
+
+    /// A point of a house roof/wall a given way along and off the line.
+    fn on_line(t: f32, side: f32, y: f32) -> [f32; 3] {
+        [EYE[0] + (HEAD[0] - EYE[0]) * t + side, y, EYE[2] + (HEAD[2] - EYE[2]) * t]
+    }
+
+    /// The cutaway takes only what hides RED and never opens a house he is not in: a house beside him, behind him or behind the camera
+    /// is not touched; one in his way is seen through (never past 60 percent); the scenery's own tree in the way thins more; a house's
+    /// piece level with the eye is not cleared whole as a bush is; indoors (strength 0) nothing is taken.
+    #[test]
+    fn a_building_thins_only_where_it_hides_red_and_never_opens() {
+        let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true);
+        // In his way: thinned, but see-through, not open.
+        let hiding = roof(0.5, 0.);
+        assert!(hiding > 0.3 && hiding <= BUILDING_MOST + 1e-4, "{hiding}");
+        // Beside him: a house a tile and a half off the line is not touched (the Route 5 gate's roof and wall).
+        assert_eq!(roof(0.5, 1.5), 0., "a house beside RED stays whole");
+        assert!(roof(0.5, 0.9) < hiding * 0.4, "the strip's edge thins little: {}", roof(0.5, 0.9));
+        // Behind him (past his head) and between the camera and nothing (at the eye): not touched.
+        assert_eq!(roof(1.1, 0.), 0., "behind RED");
+        assert_eq!(amount(EYE, HEAD, EYE, 1., true), 0., "at the camera's own place");
+        // (a roof piece 0.6 under the eye on the line is 0.06 of the way to him: the ramp is half up there, so it thins, rightly)
+        assert!(roof(0.0, 0.) > 0. && roof(0.0, 0.) < BUILDING_MOST, "just under the lens on the line: partly thinned");
+        // A wall's foot at the ground (the fade starts 1.2 under his head) is nearly untouched.
+        assert!(amount(EYE, HEAD, on_line(0.5, 0., 0.0), 1., true) < 0.05);
+        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., -0.5), 1., true), 0.);
+        // A tree on the same line thins more than a house (the old rule: up to 0.85) and has the wider strip.
+        let tree = amount(EYE, HEAD, on_line(0.5, 0., 2.6), 1., false);
+        assert!(tree > hiding && tree <= SCENERY_MOST + 1e-4);
+        assert!(amount(EYE, HEAD, on_line(0.5, 1.2, 2.6), 1., false) > 0.1, "a tree a tile off the line still thins");
+        // A piece level with the camera, close to it: a bush is cleared whole, a house is not.
+        let near_eye = [EYE[0] + 1.5, EYE[1], EYE[2]];
+        assert!(amount(EYE, HEAD, near_eye, 1., false) > 0.9);
+        assert_eq!(amount(EYE, HEAD, near_eye, 1., true), 0., "a building is never cleared whole");
+        // Indoors the fade is off.
+        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true), 0.);
+    }
+}

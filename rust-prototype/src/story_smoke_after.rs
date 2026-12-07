@@ -1,0 +1,88 @@
+//! The story smoke's last half (0.18.0, play test piece 8, legs P09 to P15): what a player does after the Hall of Fame and the islands, from the
+//! state the rainbow half leaves (`FR3D_STORY_AFTER=The SAPPHIRE handed to CELIO`). Keys only: each beat is known from what the game shows (the map
+//! the player stands on, a trainer beaten, a line said, the team), plus the fixed battles' own flags as the witness where a battle leaves no line
+//! (the same way story_smoke_volcano.rs knows ARTICUNO). Nothing is set or placed by hand.
+//!
+//! P09 MEWTWO in Cerulean Cave, P10 the League's second teams and the Hall of Fame again, P11 the Trainer Tower's roof, P12 ARTICUNO (its flag
+//! may already be set by the first visit; the beat then passes at once and the leg proves the way back), P13 Navel Rock and Birth Island, P14 one
+//! Master Trainer (master_trainers.rs, Route 4's), P15 MELTAN, the Power Plant's ball after the Hall of Fame (PR #458).
+use super::story_smoke::{Act, Beat, Goal, Seen, healthy};
+
+/// The League's second teams are the first's level or more: the lead trains to this before the Plateau.
+const SECOND_LEAGUE_LEVEL: u8 = 65;
+
+/// How many trainer battles the map has seen.
+fn fights(w: &Seen, map: &str) -> usize {
+    w.fought.iter().filter(|m| m.as_str() == map).count()
+}
+
+fn flag(w: &Seen, n: u16) -> bool {
+    w.session.state.events.flag_get(n)
+}
+
+pub(super) const BEATS: &[Beat] = &[
+    // ---- P09: Cerulean Cave's three floors, MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
+    Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Go("cerulean_cave_1f", None)] },
+    Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Go("cerulean_cave_2f", None)] },
+    Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Go("cerulean_cave_b1f", None)] },
+    Beat {
+        name: "MEWTWO fought (Cerulean Cave's three floors)",
+        reached: |w| flag(w, 0x2BC),
+        acts: &[Act::Talk("cerulean_cave_b1f", "Mewtwo")],
+    },
+    // ---- P10: the League again; its second teams (the Elite Four's and the Champion's levels are higher), then the Hall of Fame.
+    Beat {
+        name: "The lead trained for the League's second teams",
+        reached: |w| w.s.game.map == "indigo_center" && healthy(w.session) && w.session.state.party.first().is_some_and(|m| m.level >= SECOND_LEAGUE_LEVEL),
+        acts: &[Act::Go("indigo_center", None), Act::Heal("indigo_center"), Act::Train("victory_road_1f", Goal::Level(SECOND_LEAGUE_LEVEL), "indigo_center"), Act::Heal("indigo_center")],
+    },
+    Beat { name: "LORELEI beaten again", reached: |w| fights(w, "league_lorelei") > 0, acts: &[Act::Go("league_lorelei", None), Act::Talk("league_lorelei", "Lorelei")] },
+    Beat { name: "BRUNO beaten again", reached: |w| fights(w, "league_bruno") > 0, acts: &[Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
+    Beat { name: "AGATHA beaten again", reached: |w| fights(w, "league_agatha") > 0, acts: &[Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
+    Beat { name: "LANCE beaten again", reached: |w| fights(w, "league_lance") > 0, acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
+    Beat { name: "The Champion fought again", reached: |w| fights(w, "league_champion") > 0, acts: &[Act::Go("league_champion", None)] },
+    Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
+    // ---- P11: the Trainer Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
+    Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
+    Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
+    // ---- P12: ARTICUNO (the witness is the flag the first visit also sets; a state that has it passes at once).
+    Beat {
+        name: "ARTICUNO fought in the Seafoam Islands",
+        reached: |w| flag(w, 0x2BE),
+        acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
+    },
+    // ---- P13: Navel Rock and Birth Island (the tickets as the game gives them).
+    Beat { name: "Navel Rock's summit, LUGIA fought", reached: |w| flag(w, 0x2F2) || flag(w, 0x2F3), acts: &[Act::Go("navel_rock_summit_path_3f", None)] },
+    Beat {
+        name: "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
+        reached: |w| flag(w, 0x2E4),
+        acts: &[Act::Sail("birth_island_exterior", None), Act::Talk("birth_island", "Deoxys")],
+    },
+    // ---- P14: one Master Trainer (Route 4's, the first kind), beaten.
+    Beat {
+        name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
+        reached: |w| fights(w, "route4") > 0,
+        acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
+    },
+    // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame.
+    Beat {
+        name: "MELTAN met (PR #458)",
+        reached: |w| w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
+        acts: &[Act::Go("power_plant", None), Act::Take("PowerPlantMeltan")],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_beat_names_are_unique_and_none_is_empty() {
+        let mut names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
+        assert!(names.iter().all(|n| !n.is_empty()));
+        names.sort_unstable();
+        let total = names.len();
+        names.dedup();
+        assert_eq!(names.len(), total, "every beat name is its own");
+    }
+}

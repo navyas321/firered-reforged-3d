@@ -357,6 +357,11 @@ pub fn model_key(graphics: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+/// A Pokemon FireRed places asleep (the SNORLAX of Route 12 and 16, lying until the POKe FLUTE wakes it): the field draws it in its sleeping
+/// pose, held, eyes shut, and it never turns to the player. The one rule every such object goes through.
+pub fn lies_asleep(key: &str) -> bool {
+    key == "snorlax"
+}
 /// The catalog key the field draws a picture with, given the keys the player's models hold (`has`): the table's model,
 /// else the older import's model of that kind (`was`), else the table's key (not held: the stand-in).
 pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
@@ -425,6 +430,14 @@ mod tests {
         assert!(placed > 700, "{placed}");
         assert_eq!(total, 0);
     }
+    /// The sleeping SNORLAX of FireRed's maps: every placed object of that picture lies asleep, drawn by the snorlax model, and is not a person.
+    #[test]
+    fn every_placed_snorlax_lies_asleep() {
+        let actors = Actors::source();
+        let placed: Vec<&str> = actors.maps.values().flat_map(|m| m.objects.iter()).map(|o| o.graphics.as_str()).filter(|g| model_key(g).is_some_and(lies_asleep)).collect();
+        assert_eq!(placed.len(), 2, "Route 12's and Route 16's");
+        assert!(placed.iter().all(|g| *g == "OBJ_EVENT_GFX_SNORLAX" && !table().is_person(g)));
+    }
     /// BL-3184 (THINGS-not-people): the pictures FireRed places that are not people, on all of the game's maps: how many objects and
     /// maps each has (printed for the record), that none is a person, and what draws each. A graphic with no row is not a person
     /// either (a small neutral post draws it) and the PM-1 test above fails the build for one on a shipped map.
@@ -450,7 +463,7 @@ mod tests {
         }
         println!("THINGS: {total} objects");
         // The Sevii maps brought the rest: FireRed's map.json files place 178 balls (the game's own scenes add two), 58 boulders and 97 rocks.
-        assert_eq!(total, 395, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest");
+        assert_eq!(total, 396, "the things on the maps: 181 balls, 49 cut trees, 58 boulders, 97 rocks, 2 + 3 + 2 + 1 + 1 + 1 of the rest, and the Mew truck's plaque");
         // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
         for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
             assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");
@@ -594,7 +607,7 @@ mod tests {
         let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
         let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
         // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
-        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE"];
+        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK", "MEW_TRUCK", "MEW_SWITCH"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)); MEW_TRUCK and MEW_SWITCH: own people of the empty dock (D-570(1)); none is on a FireRed map
         for (name, row) in &t.kinds {
             assert!(placed.contains(name.as_str()) || scripted.contains(&format!("{PREFIX}{name}")) || to_come.contains(&name.as_str()), "{name}: no such kind on the maps");
             if let Some(pack) = &row.pack {

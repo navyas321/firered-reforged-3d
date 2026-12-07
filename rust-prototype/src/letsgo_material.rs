@@ -42,6 +42,8 @@ const F_EYE: u32 = 131072;
 const F_PAINTED_DARKS: u32 = 262144;
 /// The encounter grass's own pieces (their tufts are cleared off a battle's strip, BS-2).
 const F_GRASS: u32 = 524288;
+/// A building's own pieces (the importer's `building` extra): the camera's fade thins them by the building's rule (cutaway.rs, C41).
+const F_BUILDING: u32 = 1048576;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -595,6 +597,7 @@ pub(super) fn swap(
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
+        if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -721,8 +724,8 @@ pub(super) fn fade(
         let layout = super::battle_stage::Layout::of(&battle);
         let (red, foe) = (layout.person(0), layout.person(1));
         {
-            // (The main view's own eye, which holds for the battle: the clearing volume is written once.)
-            let lens = layout.eye();
+            // (The camera's own eye: the idle arc moves it round the battle, BC-8, and what stands between it and the foe thins out.)
+            let lens = if eye.is_finite() { eye } else { layout.eye() };
             (Vec3::new(lens.x, red.y, lens.z).extend(CLEAR_HALF_WIDTH), foe.extend(1.))
         }
     } else {
@@ -1042,6 +1045,31 @@ pub(super) fn tint_skies(
         material.extension.p.light_ref = light_ref * brightness;
         material.extension.p.white.y = now.stars as f32 / 64.;
     }
+}
+
+/// The models sit in the scene's light (`daynight::model_dim`): every person, Pokemon and tree material is drawn that much darker by
+/// the shader (`white.z`), so the floor that holds the models up at night does not make them glow against the ground. Written when the
+/// hour's value changes and onto every model material that does not have it yet.
+pub(super) fn dim_models(look: Res<super::daynight_scene::DayLook>, mut field: ResMut<Assets<FieldMaterial>>, mut seen: Local<(f32, usize)>) {
+    let want = (firered_native_prototype::daynight::model_dim(&look.0).clamp(0., 1.) * 64.).round() / 64.;
+    // Nothing to do while the value and the set of materials are as at the last pass (a new material changes the count).
+    if *seen == (want, field.len()) {
+        return;
+    }
+    let stale: Vec<AssetId<FieldMaterial>> = field
+        .iter()
+        .filter(|(_, m)| {
+            let p = &m.extension.p;
+            (p.kind == KIND_CHAR || p.kind == KIND_TREE || p.flags & F_FOLIAGE != 0) && p.white.z != want
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(m) = field.get_mut(id) {
+            m.extension.p.white.z = want;
+        }
+    }
+    *seen = (want, field.len());
 }
 
 pub(super) fn sky(
