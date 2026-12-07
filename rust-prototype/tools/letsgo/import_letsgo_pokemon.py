@@ -353,7 +353,13 @@ def main(romfs, only=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     models = os.path.join(root, 'assets', 'models')
     os.makedirs(models, exist_ok=True)
-    print('pokemon: sleep Z %s' % ('made' if sleep_z(romfs, models) else 'not made (no es001_nemuri.ptcl)'), flush=True)
+    # A missing or unreadable file only leaves the sleep Z out; it never stops the Pokemon import.
+    try:
+        made_z = sleep_z(romfs, models)
+    except Exception as e:
+        print('pokemon: sleep Z failed (%s: %s)' % (type(e).__name__, e), flush=True)
+        made_z = False
+    print('pokemon: sleep Z %s' % ('made' if made_z else 'not made (no es001_nemuri.ptcl)'), flush=True)
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     by_key = {e['key']: e for e in manifest}

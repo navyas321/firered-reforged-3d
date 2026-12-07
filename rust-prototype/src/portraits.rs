@@ -288,7 +288,9 @@ impl Portraits {
         }
         let failed = std::mem::take(&mut self.failed);
         let base = self.base;
-        let known = self.remembered();
+        // Only the kinds this set draws (and its extras) stay remembered: a long session never keeps the pictures of every kind it has seen.
+        let mut known = self.remembered();
+        known.retain(|k, _| keys.contains(k) || extra.contains(k));
         *self = Portraits { failed, base, known, ..default() };
         let mark = |c: &mut Commands, e: Entity| {
             if base > 0 { c.entity(e).insert(BoxPart); } else { c.entity(e).insert(PortraitPart); }

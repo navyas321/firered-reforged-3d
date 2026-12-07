@@ -110,10 +110,7 @@ pub(super) fn observe(
         battle: follower::battle_hides(battle.active, battle.integrated, director.directing(), director.player.over_field, follow.entrance == Some(follower::Entrance::Recalled)),
     };
     follow.hidden = follower::hidden(&scene);
-    if follow.logged != Some(follow.hidden) {
-        follow.logged = Some(follow.hidden);
-        eprintln!("[follow] put away: {:?} (script locked {}, battle {})", follow.hidden, s.game.script_locked, battle.active);
-    }
+    follow.logged = Some(follow.hidden);
     // It comes out of its ball and goes back into it over BALL_SECS; its look is kept while it shrinks.
     follow.out = follower::out_of_ball(follow.out, follow.hidden.is_none(), time.delta_secs());
     // Who fights first: the lead Pokemon able to battle, which is what the battle's own first slot is.

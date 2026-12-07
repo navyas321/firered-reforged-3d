@@ -14,6 +14,11 @@ const FADE_SECS: f32 = 0.4;
 /// Below this share it is not drawn at all.
 pub(super) const MIN_SHOWN: f32 = 0.02;
 
+/// Whether a touched Pokemon's battle starts now (C26): it has turned (`wait` is over), no battle runs and no menu or screen is up.
+fn contact_may_start(wait: f32, battle_active: bool, screens_up: bool) -> bool {
+    wait <= 0. && !battle_active && !screens_up
+}
+
 /// One step of `step` (a share of the whole fade) from `now` toward `target`, never past it.
 pub(super) fn ease_to(now: f32, target: f32, step: f32) -> f32 {
     if now < target { (now + step).min(target) } else { (now - step).max(target) }
@@ -303,7 +308,7 @@ pub(super) fn update(
         let wait = wait - time.delta_secs();
         roamers.contact = Some((id, wait));
         // No battle starts while a menu or screen is up: the turned Pokemon waits for it to close (C26).
-        if wait <= 0. && !battle.active && !up.0 {
+        if contact_may_start(wait, battle.active, up.0) {
             roamers.contact = None;
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level, r.legend));
             match (picked, party_slot) {
@@ -414,6 +419,20 @@ fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_nat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A touched Pokemon's battle starts only once it has turned, with no battle running and no screen up: with the BAG (or any menu) open the
+    /// turned Pokemon waits, and the battle starts on the frame the screen closes (the wild hand-over, C26).
+    #[test]
+    fn a_touch_with_a_screen_up_starts_no_battle_until_it_closes() {
+        let mut open = true;
+        for turn_done in [true] {
+            assert!(!contact_may_start(0., false, open), "the BAG is open: no battle under it");
+            assert!(!contact_may_start(0.5, false, false), "it has not turned yet");
+            assert!(!contact_may_start(0., true, false), "a battle is already running");
+            open = false;
+            assert!(contact_may_start(0., false, open) == turn_done, "the screen closed: the battle starts");
+        }
+    }
 
     /// C23: the picture's fade eases (one step at a time, never past its target, never a jump), and the foe of the running battle is not drawn.
     #[test]
