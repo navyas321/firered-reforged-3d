@@ -6,11 +6,12 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.18.0
+### What's new in 0.18.1
 
-- An automatic play test now walks the whole game, photographs every map and records the bugs it hits.
-- Routes now use the right ground textures.
-- Fixed a crash that could close the game while it was loading.
-- Smaller fixes and polish (3 more changes).
+- Every added modern move is checked to work in battle.
+- A move the game cannot fully play yet now fails cleanly instead of stopping the battle.
+- Play-test tooling only.
+- Doors and flying no longer drop you on a spot you can't walk from.
+- Smaller fixes and polish (6 more changes).
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.

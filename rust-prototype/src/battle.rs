@@ -2700,6 +2700,10 @@ pub struct Battle {
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
     pub end_order: Vec<usize>,
+    /// gBattlerByTurnOrder of the double turn being played (a snatch looks through it).
+    pub turn_order: Vec<usize>,
+    /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
+    pub action_number: usize,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -3142,6 +3146,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3307,6 +3313,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3459,6 +3467,8 @@ impl Battle {
             substitute_hp: [0; 4],
             perish_timer: [0; 4],
             end_order: vec![0, 1],
+            turn_order: Vec::new(),
+            action_number: 0,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -4543,9 +4553,11 @@ impl Battle {
     /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
     /// knows (STRUGGLE never is).
     pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
-        let other = opposite(side);
-        self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
-            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
+        self.battlers().any(|other| {
+            side_of(other) != side_of(side)
+                && self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
+                && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
+        })
     }
     /// Whether slot `i` of `side` is the move DISABLE shut off.
     fn is_disabled(&self, side: usize, i: usize) -> bool {
@@ -4916,10 +4928,11 @@ impl Battle {
         // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
         // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
         let all = engine_data()?;
-        if !crate::engine::claims(all, &id, self.split) {
-            return Err(format!("{id} is not on the battle engine yet"));
+        if crate::engine::claims(all, &id, self.split) {
+            crate::engine::run_move_or_fail(self, all, 1, slot, false, None)?;
+        } else {
+            crate::engine::move_failed(self, 1, slot, None, &format!("{id} is not on the battle engine yet"));
         }
-        crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
         if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             self.resolve_turn_faints(data, 1)?;
         } else {
@@ -5339,6 +5352,7 @@ impl Battle {
     }
     fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
         let all = engine_data()?;
+        self.turn_order = turn.order.clone();
         let out = self.double_turn_steps(all, &mut turn);
         let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
         if out.is_err() && stopped && self.winner.is_none() {
@@ -5378,10 +5392,11 @@ impl Battle {
             let kind = all.moves.get(&id).map(|m| m.target.clone()).unwrap_or_default();
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
+            self.action_number = turn.pos - 1;
             let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
-            crate::engine::run_move_at(self, all, actor, slot, later, at)?;
+            crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {
@@ -5674,9 +5689,6 @@ impl Battle {
             // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
             // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
             let all = engine_data()?;
-            if !crate::engine::claims(all, &id, self.split) {
-                return Err(format!("{id} is not on the battle engine yet"));
-            }
             // HandleAction_UseMove (battle_main.c 3994-3999): an ENCORE set earlier this turn takes hold now, as
             // long as the move is still in its slot; a locked move and STRUGGLE go first.
             let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slots[actor]).map(String::as_str) == Some(STRUGGLE) {
@@ -5684,7 +5696,11 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
-            crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
+            if crate::engine::claims(all, &id, self.split) {
+                crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
+            } else {
+                crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
+            }
             // A faint ends the turn's actions; the end of the turn and the faint are resolved after the loop
             // (resolve_turn_faints, BL-3144).
             if self.mons[0].hp == 0 || self.mons[1].hp == 0 {

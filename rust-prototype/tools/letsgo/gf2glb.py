@@ -503,6 +503,12 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     for comp in comps:
         key = (gi, min(comp))
         d = shift.get(key)
+        if d and len(d) == 6 and (d[2] != 1.0 or d[3] != 1.0):
+            # SF-14: (dx, dz, kx, kz, cx, cz): the building's footprint fit also scales it along an axis about (cx, cz) (model units)
+            for v in comp:
+                x, y, z = moved[v]
+                moved[v] = (d[4] + d[2] * (x - d[4]) + d[0], y, d[5] + d[3] * (z - d[5]) + d[1])
+            continue
         if not (d and (d[0] or d[1])):
             continue
         dy = 0.0

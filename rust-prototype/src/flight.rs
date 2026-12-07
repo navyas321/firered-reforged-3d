@@ -774,6 +774,39 @@ mod tests {
         }
     }
 
+    /// BUG-bb1e2fee: the walk the landing question counts into the robbed Cerulean house's back yard (the house door, the hole in its back
+    /// wall) is a walk the field's own step takes: from the street, north through the door and on to the hole, out into the yard.
+    #[test]
+    fn the_hole_in_the_robbed_house_is_walked_through() {
+        let w = world();
+        let mut g = Game::new(&w, "cerulean");
+        g.position = Cell(30, 12);
+        g.elevation = w.map("cerulean").elevation(g.position);
+        let mut log = Vec::new();
+        let walk = |g: &mut Game, d: Cell, steps: usize, log: &mut Vec<String>| {
+            for _ in 0..steps {
+                let before = (g.map.clone(), g.position);
+                for _ in 0..80 {
+                    g.tick(&w, Input { direction: Some(d), ..Input::default() });
+                    if g.motion.is_none() && g.turn_ticks == 0 && (g.map != before.0 || g.position != before.1) {
+                        break;
+                    }
+                }
+                log.push(format!("{d:?}: {:?} {:?} -> {} {:?} (elevation {}, collision {:?})", before.0, before.1, g.map, g.position, g.elevation, g.last_collision));
+            }
+        };
+        walk(&mut g, NORTH, 1, &mut log);
+        let into = (g.map.clone(), g.position);
+        // Inside: the way up the room to the hole, as the landing question's walk goes it (west 1, north 5, east 2, north 1).
+        walk(&mut g, WEST, 1, &mut log);
+        walk(&mut g, NORTH, 4, &mut log);
+        walk(&mut g, EAST, 2, &mut log);
+        walk(&mut g, NORTH, 1, &mut log);
+        assert_eq!((g.map.as_str(), g.position), ("cerulean", Cell(31, 7)), "in {into:?}:
+{}", log.join("
+"));
+    }
+
     /// FL-13: a flyer that is gone from under him puts him on the ground where he rose, never in the air or in a wall.
     #[test]
     fn he_is_never_stranded() {
