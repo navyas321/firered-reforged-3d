@@ -1501,6 +1501,19 @@ fn load_scenery() -> Scenery {
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
     scenery_from(&path)
 }
+/// Whether the install cannot draw a manifest entry: a scene file is not there, or the map's ground is the game's own (drawn from the height map)
+/// and its height file is not. The one rule `scenery_from` and the start-up line about a stale install both ask.
+fn entry_left_out(entry: &serde_json::Value, root: &std::path::Path) -> bool {
+    let files_missing = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str()).any(|p| !root.join(p).is_file());
+    let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
+    files_missing || ground_missing
+}
+/// The maps the manifest in the assets folder lists that the install cannot draw (none without a manifest: FireRed alone has no Let's Go scenery).
+pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
+}
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
@@ -1514,10 +1527,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
         // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
         // if every scene file is there, and (when the game draws its ground from the height map) the height file too; any other map is FireRed's blocks.
-        let scene_files = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str());
-        let files_missing = scene_files.into_iter().any(|p| !root.join(p).is_file());
-        let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
-        if files_missing || ground_missing {
+        if entry_left_out(entry, &root) {
             out.left_out.push(map.clone());
             continue;
         }
