@@ -1416,6 +1416,78 @@ fn load_scenery() -> Scenery {
     scenery_from(&path)
 }
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
+/// One map's height file (and its walls file) read and parsed (B4: the maps' files are parsed on scoped threads, `scenery_from`).
+fn heights_of(root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
+    let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let Some(h) = heights {
+        let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
+        let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        let trees = h["trees"].as_array().into_iter().flatten()
+            .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
+        let res = num("res").max(1);
+        let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+        let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
+        // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
+        let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let width = num("width");
+        for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
+            if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
+                if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
+                    *v = 0.;
+                }
+            }
+        }
+        let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
+            .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
+            .collect();
+        let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let water = h["water"].as_f64().map(|v| v as f32);
+        let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
+        let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let fills = h["fill"].as_array().map(|list| list.iter()
+            .filter(|f| f["drawn"].as_bool() == Some(true))
+            .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+            .collect());
+        let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+            .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+        let ponds = h["ponds"].as_array().into_iter().flatten()
+            .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+            .collect();
+        let buildings = h["buildings"].as_array().into_iter().flatten()
+            .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
+            .collect();
+        if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
+            let n = grid.len();
+            let cells = num("width") * num("height");
+            return Some(Heights {
+                res: res as f32, width: num("width"), height: num("height"), grid, trees,
+                holes: if holes.len() == n { holes } else { vec![] },
+                cover: if cover.len() == cells { cover } else { vec![] },
+                edge_tints,
+                floor_tint,
+                ground_tint,
+                water,
+                neighbour,
+                buildings,
+                fills,
+                grass_missing,
+                ponds,
+                walked_ground: h["walked_ground"].as_bool() == Some(true),
+            });
+        }
+    }
+    None
+}
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
@@ -1424,6 +1496,12 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     };
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
+    // B4 (LAUNCHER-STARTUP-whole-fix): the height files (45 files, 27 MB), once read one after another on the game's thread, are parsed on scoped threads.
+    let mut heights_by_map: std::collections::HashMap<String, Heights> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = manifest.as_object().into_iter().flatten().filter(|(_, e)| e["heights"].is_string())
+            .map(|(m, e)| (m.clone(), scope.spawn(|| heights_of(&root, e)))).collect();
+        jobs.into_iter().filter_map(|(m, j)| Some((m, j.join().ok()??))).collect()
+    });
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         let scenes = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
@@ -1464,73 +1542,8 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
             .collect();
         out.signs.insert(map.clone(), signs);
-        let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        if let Some(h) = heights {
-            let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
-            let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            let trees = h["trees"].as_array().into_iter().flatten()
-                .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
-            let res = num("res").max(1);
-            let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
-            let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
-            // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
-            let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-            let width = num("width");
-            for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
-                if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
-                    if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
-                        *v = 0.;
-                    }
-                }
-            }
-            let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
-                .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
-                .collect();
-            let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let water = h["water"].as_f64().map(|v| v as f32);
-            let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
-            let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let fills = h["fill"].as_array().map(|list| list.iter()
-                .filter(|f| f["drawn"].as_bool() == Some(true))
-                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
-                .collect());
-            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
-                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
-            let ponds = h["ponds"].as_array().into_iter().flatten()
-                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
-                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
-                .collect();
-            let buildings = h["buildings"].as_array().into_iter().flatten()
-                .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
-                .collect();
-            if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
-                let n = grid.len();
-                let cells = num("width") * num("height");
-                out.heights.insert(map.clone(), Heights {
-                    res: res as f32, width: num("width"), height: num("height"), grid, trees,
-                    holes: if holes.len() == n { holes } else { vec![] },
-                    cover: if cover.len() == cells { cover } else { vec![] },
-                    edge_tints,
-                    floor_tint,
-                    ground_tint,
-                    water,
-                    neighbour,
-                    buildings,
-                    fills,
-                    grass_missing,
-                    ponds,
-                    walked_ground: h["walked_ground"].as_bool() == Some(true),
-                });
-            }
+        if let Some(hs) = heights_by_map.remove(map) {
+            out.heights.insert(map.clone(), hs);
         }
     }
     out
