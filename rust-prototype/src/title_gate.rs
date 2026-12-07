@@ -62,7 +62,7 @@ pub fn asked(path: &str) {
 }
 
 /// Frames in a row with everything ready before the title is shown (the first full frame is then already drawn behind the veil).
-pub const CALM_FRAMES: u32 = 3;
+pub const CALM_FRAMES: u32 = 10;
 /// Seconds without anything new becoming ready after which the title opens on what is there (ST-6): a file that never lands cannot
 /// hold the game, and a slow disk that is still delivering is waited for.
 pub const NO_PROGRESS: f64 = 10.;
