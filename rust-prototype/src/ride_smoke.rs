@@ -454,7 +454,7 @@ pub(super) fn drive(
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
-    drawn: (Query<(Entity, &super::models::Character, &Visibility)>, Query<&Children>, Query<&InheritedVisibility, With<Mesh3d>>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1204,10 +1204,13 @@ pub(super) fn drive(
                 // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
-                    (state.is_some_and(|(ready, failed, all, seen)| ready && !failed && all > 0 && seen == all), format!("(ready, failed, meshes, seen) {state:?}"))
+                    // Read from the world, not from a picture: its meshes are all seen, and they stand at RED (the bicycle under him, within two metres).
+                    let at_red = state.is_some_and(|d| d.player.is_some_and(|p| d.root.distance(p) < 2.) && d.far < 3.);
+                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes) && at_red, format!("{state:?}"))
                 }
                 "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
-                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == species("SPECIES_ARCANINE") && m.slot == 1), format!("{:?}", s.game.mount)),
+                // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
+                "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "the ONIX's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 2, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "the AERODACTYL's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 3, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),

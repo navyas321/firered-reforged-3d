@@ -2583,18 +2583,30 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
-/// What the ridden mount's draw stands at: (its scene is ready, its load failed, meshes it holds, meshes the camera is allowed to see).
-/// None when no mount root exists. The smoke's "the bicycle is drawn" and `keep` (a mount that failed to load gets him off) read it.
-pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility)>, children: &Query<&Children>, meshes: &Query<&InheritedVisibility, With<Mesh3d>>) -> Option<(bool, bool, usize, usize)> {
-    let (entity, root, visibility) = roots.iter().find(|(_, r, _)| matches!(r.role, Role::Mount))?;
-    let (mut all, mut seen) = (0, 0);
+/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds and how
+/// many the camera may see, where it stands, how far the farthest of its meshes is from that, and where RED stands (None: no mount root).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MountDraw {
+    pub ready: bool,
+    pub failed: bool,
+    pub meshes: usize,
+    pub seen: usize,
+    pub root: Vec3,
+    pub far: f32,
+    pub player: Option<Vec3>,
+}
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
+    let (entity, root, visibility, at) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount))?;
+    let (mut all, mut seen, mut far) = (0, 0, 0f32);
     for child in children.iter_descendants(entity) {
-        if let Ok(inherited) = meshes.get(child) {
+        if let Ok((inherited, place)) = meshes.get(child) {
             all += 1;
             seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+            far = far.max(place.translation().distance(at.translation()));
         }
     }
-    Some((root.ready, root.failed, all, seen))
+    let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
+    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, root: at.translation(), far, player })
 }
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
@@ -3597,6 +3609,7 @@ mod attack_clip_tests {
         }
         assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
+}
 
 #[cfg(test)]
 mod mount_draw_tests {
@@ -3610,22 +3623,30 @@ mod mount_draw_tests {
         let mut world = World::new();
         let mut character = Character::new("thing_bicycle", Role::Mount);
         character.ready = true;
-        let root = world.spawn((character, Visibility::Inherited)).id();
+        let root = world.spawn((character, Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.))).id();
         let read = |world: &mut World| {
             world
-                .run_system_once(|roots: Query<(Entity, &Character, &Visibility)>, children: Query<&Children>, meshes: Query<&InheritedVisibility, With<Mesh3d>>| mount_draw(&roots, &children, &meshes))
+                .run_system_once(
+                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
+                        mount_draw(&roots, &children, &meshes)
+                    },
+                )
                 .unwrap()
         };
-        assert_eq!(read(&mut world), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
-        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, ChildOf(root))).id();
-        assert_eq!(read(&mut world), Some((true, false, 1, 1)), "a visible mesh under the mount is drawn");
+        let counts = |d: Option<MountDraw>| d.map(|d| (d.ready, d.failed, d.meshes, d.seen));
+        assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let d = read(&mut world).unwrap();
+        assert_eq!((d.meshes, d.seen), (1, 1), "a visible mesh under the mount is drawn");
+        assert!(d.far < 1. && d.root == Vec3::new(1., 0., 1.) && d.player.is_none(), "its meshes stand at the mount: {d:?}");
+        world.spawn((Character::new("red", Role::Player), Visibility::Inherited, GlobalTransform::from_xyz(1., 0., 1.)));
+        assert_eq!(read(&mut world).unwrap().player, Some(Vec3::new(1., 0., 1.)), "and RED's place is read too");
         world.entity_mut(root).insert(Visibility::Hidden);
-        assert_eq!(read(&mut world), Some((true, false, 1, 0)), "a hidden mount is not");
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a hidden mount is not");
         world.entity_mut(root).insert(Visibility::Inherited);
         world.entity_mut(mesh).insert(InheritedVisibility::HIDDEN);
-        assert_eq!(read(&mut world), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
+        assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
         world.entity_mut(root).get_mut::<Character>().unwrap().failed = true;
-        assert_eq!(read(&mut world).map(|s| s.1), Some(true), "a failed load is told");
+        assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
     }
-}
 }
