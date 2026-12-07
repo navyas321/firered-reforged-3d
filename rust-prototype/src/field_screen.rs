@@ -7267,7 +7267,7 @@ mod trainer_battle_tests {
         say_battle_end(&mut field, &mut screen, &session);
         let prize = session.data.trainer(102).unwrap().prize();
         assert!(said(&screen, "ASH defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
-        let got = format!(ASH got {}\nfor winning!", firered_native_prototype::money(prize));
+        let got = format!("ASH got {}\nfor winning!", firered_native_prototype::money(prize));
         assert_eq!(screen.battle.log.iter().filter(|l| **l == got).count(), 1, "{:?}", screen.battle.log);
         assert!(!said(&screen, "OAK: Hm! Excellent!"));
         // The first battle (the Oak-lab rival) won: OAK's lesson after the prize.
@@ -7275,7 +7275,7 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         say_battle_end(&mut field, &mut screen, &session);
         let at = |screen: &super::super::battle_screen::Screen, p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
-        assert!(at(&screen, ASH got ").is_some() && at(&screen, ASH got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
+        assert!(at(&screen, "ASH got ").is_some() && at(&screen, "ASH got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
         // Lost against RICK: out of usable POKéMON, then whom to.
         let (mut field, mut screen, session) = start(102, 0);
         screen.battle.winner = Some(1);
