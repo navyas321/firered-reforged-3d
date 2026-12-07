@@ -929,6 +929,8 @@ pub(super) fn draw(
                                         parts::type_chip(ty, &kit, x);
                                     }
                                 });
+                                // The reminder folds the stats lines away (its picture is small, D-590).
+                                if !matches!(team.mode, Mode::Remember(_)) {
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|hp| {
                                     hp.spawn(kit.text(t::NUMBER, "HP", t::INK_SOFT));
                                     parts::hp_bar(hp, m.hp, m.stats[0], None);
@@ -945,6 +947,7 @@ pub(super) fn draw(
                                     parts::exp_bar(xp, share, None);
                                     xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
                                 });
+                                }
                         };
                         // SKILLS with the EV chart (JE-3): the portrait over the stats on the left, and the right column is the identity, the
                         // ability and the chart, large and centred in what is left, so every line clears the help bar.
@@ -977,7 +980,14 @@ pub(super) fn draw(
                         if matches!(team.mode, Mode::Teach(..) | Mode::RememberForget(..)) {
                             p.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
                         } else {
-                            let size = if teaching.is_some() { t::COMPACT_DISC } else { disc_size(&team.mode) };
+                            let size = if teaching.is_some() {
+                                t::COMPACT_DISC
+                            } else if matches!(team.mode, Mode::Remember(_)) {
+                                // The list wins the space (D-590): the picture shrinks, never under REMINDER_DISC_MIN, and the stats lines fold away.
+                                super::list_window::reminder_disc(super::list_window::layout_height(window.width(), window.height()))
+                            } else {
+                                disc_size(&team.mode)
+                            };
                             p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
                                 parts::big_disc_sized(top, &kit, Some(portraits.picture_of(&server, team.cursor, &slot_key(data, m))), size);
                                 top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| identity(id));
@@ -1059,7 +1069,7 @@ pub(super) fn draw(
                                     }
                                     // The rows that fit the panel above the text box (list_window.rs), the window sliding with the cursor.
                                     let height = super::list_window::layout_height(window.width(), window.height());
-                                    let fixed = super::list_window::reminder_fixed();
+                                    let fixed = super::list_window::reminder_fixed(height);
                                     let at_once = super::list_window::rows_in(super::list_window::panel_room(height, fixed), list.len(), t::ROW_H, t::CARD_ROW_GAP);
                                     let top = super::list_window::window_top(cursor, at_once, list.len());
                                     let (above, below) = super::list_window::hints(top, at_once, list.len());

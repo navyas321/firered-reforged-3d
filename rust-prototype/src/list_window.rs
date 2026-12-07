@@ -47,9 +47,26 @@ pub fn move_row_h() -> f32 {
     t::TYPE_CHIP_H.max(t::ROW_NAME.size * 1.3) + 2. * t::MOVE_ROW_PAD.1
 }
 
-/// What stands in the Pokemon panel besides the move reminder's rows: the picture, the description's three lines and the gaps.
-pub fn reminder_fixed() -> f32 {
-    t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP
+/// The least picture the move reminder's panel keeps, and the rows it always shows (D-590: the list wins the space).
+pub const REMINDER_DISC_MIN: f32 = 96.;
+pub const REMINDER_ROWS_MIN: usize = 4;
+
+/// What stands in the Pokemon panel besides the move reminder's rows, for a picture of `disc`: the picture (its name and types beside it; the
+/// stats lines are folded away), the description's two lines and the gaps.
+pub fn reminder_fixed_with(disc: f32) -> f32 {
+    disc + t::PANEL_ROW_GAP + 2. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP
+}
+
+/// The reminder's picture: as large as COMPACT_DISC when the window is tall, shrinking (never under REMINDER_DISC_MIN) so that
+/// REMINDER_ROWS_MIN rows and their hint lines still fit.
+pub fn reminder_disc(height: f32) -> f32 {
+    let rows = REMINDER_ROWS_MIN as f32 * t::ROW_H + (REMINDER_ROWS_MIN - 1) as f32 * t::CARD_ROW_GAP + 2. * (HINT_H + t::CARD_ROW_GAP);
+    let total = text_box_top(height) - list_top() - 2. * t::PANEL_PAD;
+    (total - rows - reminder_fixed_with(0.)).clamp(REMINDER_DISC_MIN, t::COMPACT_DISC)
+}
+
+pub fn reminder_fixed(height: f32) -> f32 {
+    reminder_fixed_with(reminder_disc(height))
 }
 
 /// What stands in the Pokemon panel besides the forget list's rows: the name, and the compare panel (FORGET and LEARN columns: the
@@ -102,7 +119,7 @@ mod tests {
     fn every_list_screen_ends_above_the_text_box_with_its_longest_list() {
         // (screen, row height, gap, what else stands in its panel (None: the list stands on the screen), longest list)
         let screens: [(&str, f32, f32, Option<f32>, usize); 8] = [
-            ("move reminder", t::ROW_H, t::CARD_ROW_GAP, Some(reminder_fixed()), 120),
+            ("move reminder", t::ROW_H, t::CARD_ROW_GAP, Some(reminder_fixed(layout_height(w, h))), 120),
             ("forget a move", move_row_h(), t::CARD_ROW_GAP, Some(forget_fixed()), 5),
             ("BAG pockets and TM case", t::ROW_H, t::GAP_CARDS, None, 99),
             ("shop", t::ROW_H, t::GAP_CARDS, None, 99),
@@ -121,6 +138,12 @@ mod tests {
                     };
                     let hints = if len > rows { 2. * (HINT_H + gap) } else { 0. };
                     let end = start + rows as f32 * row_h + (rows - 1) as f32 * gap + hints;
+                    if name == "move reminder" && len >= REMINDER_ROWS_MIN {
+                        assert!(rows >= REMINDER_ROWS_MIN || reminder_disc(height) <= REMINDER_DISC_MIN, "{w}x{h}: the reminder shows {rows} rows");
+                        if (w, h) == (1280., 720.) {
+                            assert!(rows >= REMINDER_ROWS_MIN, "1280x720 shows at least four reminder rows, not {rows}");
+                        }
+                    }
                     assert!(end <= text_box_top(height) + 0.01 || rows == 1, "{name} at {w}x{h}, {len} rows: the list ends at {end}, the text box starts at {}", text_box_top(height));
                 }
             }
@@ -147,7 +170,7 @@ mod tests {
     fn the_move_reminder_s_rows_end_above_the_text_box_at_every_size() {
         for (w, h) in [(1280., 720.), (1920., 1080.), (1024., 768.), (800., 600.), (1366., 768.), (1280., 1024.)] {
             let height = layout_height(w, h);
-            let fixed = t::COMPACT_DISC + t::PANEL_ROW_GAP + 3. * t::BODY_SMALL.size * 1.3 + 2. * t::CARD_ROW_GAP;
+            let fixed = reminder_fixed(height);
             let room = panel_room(height, fixed);
             for len in 1..=60 {
                 let rows = rows_in(room, len, t::ROW_H, t::CARD_ROW_GAP);
