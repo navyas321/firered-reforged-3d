@@ -8,6 +8,7 @@ pub fn game_data(name: &str) -> std::path::PathBuf {
 }
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod warp_fx;
 pub mod swim;
 pub mod escape;
 pub mod photo;
