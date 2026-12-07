@@ -33,13 +33,13 @@ def cliff_face_cells(out, entry, fm):
     return sorted(found)
 
 
-def floating_props(out, entry, hj, ground):
+def floating_props(out, entry, hj, ground, kinds=('prop',), tol=None):
     """S-30: props (a lamp post, a bench, a plant) whose lowest part is more than PROP_ON_GROUND above or below the ground
     under it, in what the import wrote. Parts of one prop are stacked (area_rules.stacked)."""
     parts = {}
     for s in entry['scenes']:
         for path, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
-            if scenery_kinds.kind(mat) != 'prop':
+            if scenery_kinds.kind(mat) not in kinds:
                 continue
             parts.setdefault((os.path.basename(s['path']), path), []).append((mat, tri))
     props = []
@@ -67,12 +67,17 @@ def floating_props(out, entry, hj, ground):
     bad = []
     for group in area_rules.stacked(props):
         d = area_rules.prop_off_ground(dict(parts=group), ground)
+        if tol is not None and d is None:
+            base = min(group, key=lambda p: p['low'])
+            d = base['low'] - ground(*base['centre'])
+            d = d if abs(d) > tol else None
         if d is not None:
             base = min(group, key=lambda p: p['low'])
             bad.append((round(base['centre'][0], 1), round(base['centre'][1], 1), round(d, 2)))
     return sorted(bad)
 
 
+SEATED = 0.03   # 0.18.0 (C39): a placed tree, fence or prop stands on the fitted ground to within 3 cm (tiles are metres)
 WADE = 0.3     # CE-3: water drawn within this of the player's height, with no ground between, is water under the player
 
 
@@ -188,6 +193,7 @@ def counts(out, mid, entry, maps):
                 standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
                 no_door=[e['at'] for e in entries if tuple(e['at']) not in doored],
                 cliff_faces=cliff_face_cells(out, entry, fm), floating_props=floating_props(out, entry, hj, ground),
+                floating_scenery=floating_props(out, entry, hj, ground, kinds=('tree', 'fence', 'prop'), tol=SEATED),
                 risers=risers(fm, hj), hole_cells=hj.get('hole_cells', []), ladders=fit.get('ladders', []),
                 warps_without_ladder=fit.get('warps_without_ladder', []), cave=cave)
 
@@ -272,7 +278,7 @@ def main(argv):
             for cell in c['warps_without_ladder']:
                 detail.append(f'- {mid} warp {cell}: no ladder of Lets Go near it (MC-3 finding)')
             bad |= bool(c['hole_cells']) or bool(c['warps_without_ladder'])
-        bad |= bool(c['cliff_faces']) or bool(c['floating_props'])
+        bad |= bool(c['cliff_faces']) or bool(c['floating_props']) or bool(c['floating_scenery'])
         bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
     if detail:
         print()

@@ -530,7 +530,7 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, seat_things=False):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -620,6 +620,22 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     sz += pos[v][2]
                 sums[ci] = (sx, sz, len(comp))
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
+            runs = {}
+            if seat_things:
+                import seat as _seat
+                import scenery_kinds as _kinds
+                # 0.18.0 (C39, C44): the parts of one thing move together, a long fence object is laid between its ends' ground.
+                boxes, fence = [], []
+                for ci, comp in enumerate(comps):
+                    xs = [pos[v][0] for v in comp]; ys = [pos[v][1] for v in comp]; zs = [pos[v][2] for v in comp]
+                    boxes.append((min(xs), max(xs), min(zs), max(zs), min(ys), max(ys)))
+                    fence.append(False)
+                for poly in mesh['polys']:
+                    if _kinds.kind(m['materials'][poly['material']]['name'] or '') == 'fence':
+                        for r in {owner[v] for v in poly['faces']}:
+                            fence[r] = True
+                moved, runs = _seat.seat(boxes, fence, lift, _seat.gap(root))
+                dy = dict(enumerate(moved))
             bent = set()
             if thing_lift is not None and is_ground is not None:
                 solid = set()
@@ -647,7 +663,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if floor_face(name, ny):
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
-            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + (_seat.vertex_dy(owner[v], x, z, dy, runs) if runs else dy[owner[v]]), z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
