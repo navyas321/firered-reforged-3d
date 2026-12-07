@@ -459,6 +459,10 @@ impl BattleData {
             if crate::battle::modern_table()["moves"][id.as_str()]["pulse"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PULSE") {
                 mv.flags.push("FLAG_PULSE".into());
             }
+            // The simulator's punch flag, which IRON FIST reads under Modern.
+            if crate::battle::modern_table()["moves"][id.as_str()]["punch"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PUNCH") {
+                mv.flags.push("FLAG_PUNCH".into());
+            }
             // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
             if let Some(move_type) = move_type {
                 mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
