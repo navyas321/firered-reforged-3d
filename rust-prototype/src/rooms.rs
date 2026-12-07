@@ -2024,4 +2024,39 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
+
+    /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
+    /// beside its stairs), or on a cell the room marks. A census over every room that builds; the list of the others is printed whole.
+    #[test]
+    fn every_warp_of_a_room_shows_its_marker() {
+        let w = world();
+        let mut bad: Vec<String> = Vec::new();
+        let mut looked = 0;
+        for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
+            let p = plan(m);
+            if !p.complete() {
+                continue;
+            }
+            looked += 1;
+            let steps = stair_steps(m, &p);
+            for warp in &m.warps {
+                let c = warp.at;
+                let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+                let shown = p.openings.contains(&c)
+                    || p.door_cells.contains(&c)
+                    || p.door_mats.iter().any(|mat| mat.contains(&c))
+                    || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+                    || p.marked.contains(&c)
+                    || steps.iter().any(|(s, _)| *s == c)
+                    || near(&p.openings)
+                    || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
+                // The robbed Cerulean house's back wall is a hole by design, not a door (is_broken_wall_warp).
+                if !shown && !is_broken_wall_warp(&w, m, c) {
+                    bad.push(format!("{} warp at ({}, {}) to {}", m.id, c.0, c.1, warp.map));
+                }
+            }
+        }
+        assert!(looked > 0, "no room was looked at");
+        assert!(bad.is_empty(), "{} warps with nothing drawn on them, in {looked} rooms: {bad:#?}", bad.len());
+    }
 }

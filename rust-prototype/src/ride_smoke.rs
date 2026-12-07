@@ -113,6 +113,23 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=tourall`): the map tour. Every map reachable from the player's bedroom by warps and connections (read from the map
+    /// data, none listed by hand), each entered at its spawn cell and pictured from four sides and above (tour-<map>-n|e|s|w|top.png); the
+    /// runner makes one contact sheet per map from them. `FR3D_TOUR_FROM` and `FR3D_TOUR_COUNT` cut the list into batches.
+    TourAll,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=status`): a Story game with a poisoned CHARMANDER and an ANTIDOTE in the bag, on Route 1's grass.
+    SetupPoison,
+    /// The BAG's own rows to the ANTIDOTE, then A on it and A on USE (the team chooser opens; the Pokemon is chosen by the next step).
+    UseAntidote,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=trainerlook`): a Story game on Route 3 with BEN not yet fought (his sight runs: he walks up to the player).
+    SetupTrainer,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=capture`): one picture at each place a list names (the census's world-look records): the file `FR3D_CAPTURE_LIST`,
+    /// a line per picture `name|map|x|y`, each placed and pictured as `<name>.png`.
+    Capture,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=follower`): a Story game with a PIDGEY that follows him, on Route 1.
+    SetupFollower,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
+    SetHour(f32),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
 }
@@ -149,6 +166,17 @@ pub(super) struct RideSmoke {
     money: u32,
     /// Checks the script must have made to pass.
     min_checks: usize,
+    /// The hour the script holds (SetHour), for the clock checks.
+    hour: f32,
+    /// A cap on the frames of a run (0: the usual 30 000); the map tour is long.
+    max_frames: u32,
+    /// The map tour: the maps to visit, the place in the list, the maps pictured and the maps that could not be.
+    tour: Vec<String>,
+    tour_i: usize,
+    tour_reachable: usize,
+    tour_all: Vec<String>,
+    tour_reached: Vec<String>,
+    tour_failed: Vec<(String, String)>,
 }
 
 impl RideSmoke {
@@ -167,6 +195,27 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
+            return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("trainerlook") {
+            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 0, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("status") {
+            return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("capture") {
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, max_frames: 2_000_000, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
+            return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
+            return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
@@ -238,6 +287,8 @@ fn bicycle_script() -> Vec<Step> {
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
     v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
     v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
+    // The owner's photo (0.17.3): the rider on no bicycle in Vermilion City.
+    v.extend([Step::Place("vermilion", 26, 19, Cell(1, 0)), Step::Wait(90), Step::Shot("bike-05b-vermilion-still"), Step::RideHold(KeyCode::ArrowRight, "bike-05c-vermilion-riding")]);
     v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
     v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
@@ -363,6 +414,83 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
+/// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
+/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (no assertion:
+/// the owner's report is a look).
+fn trainer_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(40), Step::Shot("ride-trainer-01-before")];
+    for n in 2..=7 {
+        v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
+    }
+    v.extend([Step::GrassUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
+    v
+}
+
+/// 0.18.0 (owner asks of 2026-12-07, `FR3D_RIDE_SMOKE=status`): a poisoned CHARMANDER goes through a wild battle, the team screen is opened (its
+/// card must say PSN: the badge) and pictured, then ANTIDOTE is used on it from the BAG in the field (it must be cured and not asleep). Pictures
+/// ride-status-*.png. Written to confirm or clear the two reports first: nothing is fixed until a run shows the fault.
+fn status_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupPoison, Step::Wait(60), Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Shot("ride-status-01-battle"), Step::EndBattle, Step::Wait(60)];
+    v.extend([Step::Check("status: still poisoned after the battle"), Step::OpenCard(0), Step::Wait(30), Step::Check("status: the team screen's card says PSN"), Step::Shot("ride-status-02-team"), Step::Back(3), Step::Wait(20)]);
+    v.extend([Step::UseAntidote, Step::Wait(60), Step::Shot("ride-status-03-chooser"), Step::Press(KeyCode::Space), Step::Wait(90), Step::Shot("ride-status-04-used"), Step::Dismiss, Step::Wait(30),
+        Step::Check("status: ANTIDOTE cures the poison and nothing else")]);
+    v
+}
+
+/// 0.18.0 (play test C01, `FR3D_RIDE_SMOKE=follower`): a PIDGEY follows him; walked on Route 1 (it is drawn just behind him), across the
+/// border from Pallet Town, through a door, down a ledge, and into and out of a wild battle (put away, then back). Pictures ride-follower-*.png.
+fn follower_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
+    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
+        Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(80), Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+        Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
+    v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
+    v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
+        Step::EndBattle, Step::Wait(80), Step::Check("follower: back after the battle"), Step::Shot("ride-follower-06-after")]);
+    v
+}
+
+/// 0.18.0 (play test C03, `FR3D_RIDE_SMOKE=clock`): the clock stepped through its four parts (03:00 night, 06:00 dawn, 12:30 day, 19:00 dusk) on
+/// Route 1, each pictured (ride-clock-*.png) and checked (the light is the hour's, the game's clock stands at it), then the same four hours in the
+/// player's house, where the hour is ignored (the room's own light). The hour is held as the hidden `--hour` switch holds it (TD-16).
+fn clock_script() -> Vec<Step> {
+    let hours: [(f32, &str); 4] = [(3., "night"), (6., "dawn"), (12.5, "day"), (19., "dusk")];
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    for (h, name) in hours {
+        v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: outdoors"), Step::Shot(Box::leak(format!("ride-clock-route1-{name}").into_boxed_str())), Step::Wait(10)]);
+    }
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(60)]);
+    for (h, name) in hours {
+        v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: indoors"), Step::Shot(Box::leak(format!("ride-clock-home-{name}").into_boxed_str())), Step::Wait(10)]);
+    }
+    v
+}
+
+/// 0.18.0 (play test C12, `FR3D_RIDE_SMOKE=tour`): one tour run that pictures every place the imports changed: the 0.17.1 tour (Pokemon Tower,
+/// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
+/// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
+/// shows them all. The cells are open ('.') cells of each map's collision grid.
+fn tour_script() -> Vec<Step> {
+    let mut v = look45_script();
+    v.extend(look8_script());
+    const PLACES: [(&str, i32, i32, &str); 7] = [
+        ("vermilion", 24, 18, "ride-tour-01-vermilion-city"),
+        ("vermilion", 23, 30, "ride-tour-02-vermilion-harbour"),
+        ("vermilion", 23, 33, "ride-tour-03-the-pier"),
+        ("vermilion", 37, 26, "ride-tour-04-vermilion-east"),
+        ("route24", 8, 8, "ride-tour-05-route-24"),
+        ("route24", 15, 20, "ride-tour-06-route-24-bridge-end"),
+        ("route25", 12, 8, "ride-tour-07-route-25"),
+    ];
+    for (map, x, y, name) in PLACES {
+        v.push(Step::Place(map, x, y, Cell(0, -1)));
+        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+    }
+    v
+}
+
 /// 0.17.1, the look of stretch 8: the player placed in the middle of each changed place, once its scenery is fitted, and a picture
 /// (ride-look8-*.png): Route 22's west part with the League gate, Route 23 at four places along it, Victory Road's three floors, the Indigo
 /// Plateau and its Pokemon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame. The cells are open cells
@@ -436,6 +564,7 @@ pub(super) fn drive(
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
+    (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -464,7 +593,7 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > 30_000 {
+    if sm.frames > if sm.max_frames == 0 { 30_000 } else { sm.max_frames } {
         sm.check("finishes in time", false, format!("stopped at step {} {:?}", sm.at, sm.script.get(sm.at)));
         finish(sm, &mut exit, &session);
         return;
@@ -869,6 +998,259 @@ pub(super) fn drive(
             let hm = data.ids["ITEM_HM02"];
             let _ = state.bag.add(data, &mut state.events, hm, 1);
             s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SetupPoison => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_ANTIDOTE"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            // Poisoned (STATUS1_POISON), as a battle leaves a Pokemon.
+            state.party[0].status |= 1 << 3;
+            s.place("route1", Cell(11, 8), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::UseAntidote => {
+            let item = session.data.ids["ITEM_ANTIDOTE"];
+            let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
+            if !beat {
+                return;
+            }
+            let has_team = !session.state.party.is_empty();
+            let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+            match sm.sub {
+                0 => {
+                    keys.press(KeyCode::Enter);
+                    sm.sub = 1;
+                }
+                1 if !menu.open => keys.press(KeyCode::Enter),
+                1 if menu.current(has_team, has_dex) == Some(super::start_menu::Entry::Bag) => {
+                    keys.press(KeyCode::Space);
+                    sm.sub = 4;
+                }
+                1 => keys.press(KeyCode::ArrowDown),
+                4..=60 if !on_item => {
+                    keys.press(KeyCode::KeyE);
+                    sm.sub += 1;
+                }
+                4..=60 => sm.sub = 100,
+                100 | 101 => {
+                    keys.press(KeyCode::Space);
+                    sm.sub += 1;
+                }
+                _ => sm.next(),
+            }
+        }
+        Step::Check(name) if name.starts_with("status: ") => {
+            let m = &session.state.party[0];
+            let (ok, detail) = match name {
+                "status: still poisoned after the battle" => (m.status & (1 << 3) != 0, format!("status {:#x}", m.status)),
+                "status: the team screen's card says PSN" => (super::pokemon_screen::card_status(m) == Some("PSN"), format!("status {:#x} word {:?}", m.status, super::pokemon_screen::card_status(m))),
+                "status: ANTIDOTE cures the poison and nothing else" => (m.status & 0xff == 0, format!("status {:#x} (sleep is bits 0-2, poison bit 3)", m.status)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
+        Step::SetupTrainer => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SetupFollower => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            member(&mut session, "SPECIES_PIDGEY");
+            let persistence::Session { state, .. } = &mut *session;
+            let slot = state.party.len() - 1;
+            let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
+            s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("follower: ") => {
+            // Where it is drawn against where he is drawn (cells), and why not when it is not.
+            let him = [s.displayed.x, s.displayed.z];
+            let gap = follow.drawn.map(|d| ((d.at[0] - him[0]).powi(2) + (d.at[1] - him[1]).powi(2)).sqrt());
+            let near = gap.is_some_and(|g| (0.3..3.5).contains(&g));
+            let same_map = follow.trail.map() == s.game.map;
+            let (ok, detail) = match name {
+                "follower: drawn just behind him" => (near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                "follower: kept up across the map border" => (near && same_map, format!("gap {gap:?} trail map {} his map {} hidden {:?}", follow.trail.map(), s.game.map, follow.hidden)),
+                "follower: through a door" => (near && same_map, format!("gap {gap:?} trail map {} his map {} hidden {:?}", follow.trail.map(), s.game.map, follow.hidden)),
+                "follower: over a ledge" => (near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                "follower: put away in a battle" => (battle.active && follow.drawn.is_none(), format!("battle {} drawn {:?} hidden {:?}", battle.active, follow.drawn.is_some(), follow.hidden)),
+                "follower: back after the battle" => (!battle.active && near, format!("gap {gap:?} hidden {:?}", follow.hidden)),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
+        Step::Capture => {
+            if sm.tour.is_empty() && sm.tour_i == 0 && sm.tour_reachable == 0 {
+                let list = std::env::var("FR3D_CAPTURE_LIST").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+                sm.tour = list.lines().map(str::trim).filter(|l| l.split('|').count() == 4).map(str::to_string).collect();
+                sm.tour_reachable = sm.tour.len().max(1);
+                p.third_person = true;
+                p.wild_encounters = false;
+                p.roaming = false;
+                sm.t = 0;
+                return;
+            }
+            let Some(line) = sm.tour.get(sm.tour_i).cloned() else {
+                let ok = sm.tour_failed.is_empty();
+                sm.check("capture: every place was pictured", ok, format!("{} pictured, failed {:?}", sm.tour_reached.len(), sm.tour_failed));
+                sm.next();
+                return;
+            };
+            let parts: Vec<&str> = line.split('|').collect();
+            let (name, map) = (parts[0].to_string(), parts[1].to_string());
+            let cell = Cell(parts[2].parse().unwrap_or(0), parts[3].parse().unwrap_or(0));
+            if !s.world.maps.iter().any(|m| m.id == map) {
+                sm.tour_failed.push((name, format!("no map {map}")));
+                sm.tour_i += 1;
+                sm.t = 0;
+                return;
+            }
+            if sm.t == 1 {
+                s.place(&map, cell, Some(Cell(0, 1)));
+                p.angle = 0.;
+                p.pitch = 0.42;
+                sm.sub = 0;
+            } else if sm.t > 1 && sm.sub == 0 {
+                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
+                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
+                if ready {
+                    sm.sub = 1;
+                    sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > 1800 {
+                    sm.tour_failed.push((name, "its scenery was not loaded after 1800 frames".to_string()));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            } else if sm.sub == 1 {
+                let local = sm.t - sm.walked.unwrap_or(0) as u32;
+                if local == 12 {
+                    shot(sm, &mut c, &name);
+                } else if local >= 20 {
+                    sm.tour_reached.push(name);
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            }
+        }
+        Step::TourAll => {
+            let env_n = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
+            if sm.tour.is_empty() && sm.tour_i == 0 && sm.tour_reachable == 0 {
+                // The reachable set, read from the map data: from the bedroom over every warp and connection into a map the data has.
+                // Roots: the bedroom, every place FLY and a whiteout reach (the islands open to FLY), and the ferry's ports (the post-League islands).
+                let mut seen: Vec<String> = vec!["bedroom".to_string()];
+                let roots: Vec<String> = s.world.respawns.iter().flat_map(|r| [r.map.clone(), r.fly_map.clone()]).flatten()
+                    .chain(s.world.maps.iter().filter(|m| m.id.ends_with("_harbor")).map(|m| m.id.clone())).collect();
+                for r in roots {
+                    if !seen.contains(&r) && s.world.maps.iter().any(|m| m.id == r) {
+                        seen.push(r);
+                    }
+                }
+                let mut at = 0;
+                while at < seen.len() {
+                    let m = s.world.map(&seen[at]);
+                    let next: Vec<String> = m.warps.iter().map(|w| w.map.clone()).chain(m.connections.iter().map(|c| c.map.clone())).collect();
+                    for n in next {
+                        if !seen.contains(&n) && s.world.maps.iter().any(|m| m.id == n) {
+                            seen.push(n);
+                        }
+                    }
+                    at += 1;
+                }
+                seen.sort();
+                sm.tour_reachable = seen.len();
+                sm.tour_all = seen.clone();
+                let from = env_n("FR3D_TOUR_FROM").unwrap_or(0);
+                let count = env_n("FR3D_TOUR_COUNT").unwrap_or(usize::MAX);
+                sm.tour = seen.into_iter().skip(from).take(count).collect();
+                p.third_person = true;
+                p.wild_encounters = false;
+                p.roaming = false;
+                sm.t = 0;
+                return;
+            }
+            let Some(map) = sm.tour.get(sm.tour_i).cloned() else {
+                // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
+                let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
+                let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "reachable": sm.tour_all, "visited": sm.tour, "reached": sm.tour_reached,
+                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len() });
+                let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
+                let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
+                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed));
+                sm.next();
+                return;
+            };
+            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
+            let ready = |s: &Simulation, sm: &RideSmoke| {
+                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
+                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240)
+            };
+            const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
+            if sm.t == 1 {
+                let spawn = s.world.map(&map).spawn;
+                s.place(&map, spawn, Some(Cell(0, 1)));
+                p.angle = 0.;
+                p.pitch = 0.42;
+                sm.sub = 0;
+            } else if sm.t > 1 && sm.sub == 0 {
+                if ready(&s, sm) {
+                    sm.sub = 1;
+                    sm.cell_from = None;
+                    sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > 1800 {
+                    sm.tour_failed.push((map.clone(), "its scenery was not loaded after 1800 frames".to_string()));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                }
+            } else if sm.sub >= 1 {
+                // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
+                let base = sm.walked.unwrap_or(0) as u32;
+                let view = (sm.sub - 1) as usize;
+                let (name, angle, pitch) = VIEWS[view];
+                let local = sm.t - base - 14 * (sm.sub - 1);
+                if local == 1 {
+                    p.angle = angle;
+                    p.pitch = pitch;
+                } else if local == 12 {
+                    shot(sm, &mut c, &format!("tour-{map}-{name}"));
+                } else if local >= 14 {
+                    if sm.sub as usize == VIEWS.len() {
+                        sm.tour_reached.push(map.clone());
+                        sm.tour_i += 1;
+                        sm.t = 0;
+                        p.angle = 0.;
+                        p.pitch = 0.42;
+                    } else {
+                        sm.sub += 1;
+                    }
+                }
+            }
+        }
+        Step::SetHour(h) => {
+            pin.0 = Some(h);
+            sm.hour = h;
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("clock: ") => {
+            // The light is the hour's own outdoors and the room's light indoors; the game's clock stands at the held hour.
+            let want = if indoors.0 { firered_native_prototype::daynight::indoors() } else { firered_native_prototype::daynight::look_at(sm.hour) };
+            let secs = (sm.hour * 3600.) as u32;
+            let ok = day_look.0 == want && session.state.day_time == secs && indoors.0 == name.ends_with("indoors");
+            sm.check(name, ok, format!("hour {} clock {}s indoors {} light matches {}", sm.hour, session.state.day_time, indoors.0, day_look.0 == want));
             sm.next();
         }
         Step::Hold(k, frames) => {
