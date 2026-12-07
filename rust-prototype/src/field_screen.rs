@@ -7252,6 +7252,8 @@ mod trainer_battle_tests {
             let mut session = Session::open(Default::default(), false, &mut game, &world);
             let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
             session.state.party.push(mon);
+            // A save whose player chose a name of his own: every line says it, never "RED" or "Player".
+            session.state.player_name = Some("ASH".to_string());
             let mut field = Field::new(0);
             let mut screen = super::super::battle_screen::Screen::new(false);
             start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
