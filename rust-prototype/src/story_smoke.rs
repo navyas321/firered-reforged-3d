@@ -811,7 +811,7 @@ pub(super) fn drive(
         if sm.moment_wait[i] == MOMENT_FRAMES[i] {
             sm.moment_taken[i] = true;
             let shot = format!("{}.png", MOMENTS[i]);
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+            crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
             sm.note(format!("MOMENT {} (frame {})", MOMENTS[i], sm.frames));
             sm.shots.push(shot);
         }
@@ -973,7 +973,7 @@ pub(super) fn drive(
         sm.tm_frames += 1;
         if sm.tm_frames >= 10 {
             sm.tm_shot = true;
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-town-map.png")));
+            crate::flat_check::shoot(&mut c, path.with_file_name("story-town-map.png"));
             sm.shots.push("story-town-map.png".into());
             sm.note("the TOWN MAP is open (story-town-map.png)".into());
         }
@@ -987,7 +987,7 @@ pub(super) fn drive(
                 // The picture of the way he moves, taken in the middle of the sprint.
                 if sm.sprint.len() == SPRINT_STEPS / 2 {
                     let shot = format!("story-sprint-{:02}.png", sm.beat + 1);
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+                    crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
                     sm.shots.push(shot);
                 }
             }
@@ -1004,7 +1004,7 @@ pub(super) fn drive(
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
         let shot = format!("story-{:02}.png", sm.beat + 1);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+        crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.shots.push(shot);
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
         // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
@@ -1059,7 +1059,7 @@ pub(super) fn drive(
         sm.note(format!("STOPPED at {}: {why}", beat.name));
         let held_by = if field.script_label.is_empty() { act.clone() } else { field.script_label.clone() };
         sm.raise("beat-timeout", format!("beat-timeout|{}|{held_by}", s.game.map), format!("{}: {why}", beat.name), true);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
+        crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
         sm.shots.push("story-stopped.png".into());
         sm.finish_at = Some(sm.frames + 30);
         return;

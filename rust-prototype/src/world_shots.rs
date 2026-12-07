@@ -166,7 +166,8 @@ pub(super) fn drive(
         if w.since >= 0. {
             println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
             w.since = -1.;
-            exit.write(AppExit::Success);
+            // A flat picture among them is a failed capture (flat_check): the exit code says so.
+            exit.write(super::flat_check::exit_code());
         }
         return;
     };
@@ -219,9 +220,9 @@ pub(super) fn drive(
     if !w.taken && ready {
         let file = dir.join(format!("{}.png", shot.name));
         if shot.window {
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            crate::flat_check::shoot(&mut c, file);
         } else {
-            c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(file));
+            crate::flat_check::shoot_image(&mut c, target.0.clone(), file);
         }
         w.taken = true;
         w.since = 0.;
