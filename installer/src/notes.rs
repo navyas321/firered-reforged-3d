@@ -296,6 +296,9 @@ pub enum State {
     /// The rows the import lacks, in the table's order.
     CanBeImproved(Vec<Row>),
     MadeByNewer,
+    /// The note says it was made and is current, but files its own manifest names are not there (an install that lost some, a Setup that did not finish):
+    /// the group is made again.
+    Damaged,
 }
 
 impl State {
@@ -313,6 +316,7 @@ impl State {
             State::UpToDate => "up to date",
             State::CanBeImproved(_) => "can be improved",
             State::MadeByNewer => "made by a newer version",
+            State::Damaged => "files missing",
         }
     }
 }
@@ -358,6 +362,23 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     }
 }
 
+/// Whether the group's files are not all there although its note says it was made: the Let's Go scenery's manifest (`assets/letsgo/scenery.json`)
+/// names a scene file, or the height file of a map whose ground the game draws itself, that is not on disk. The same rule the game draws by
+/// (rust-prototype models.rs `entry_left_out`), so what Setup repairs is what the game's start-up line says is missing.
+fn files_missing(dir: &Path, r: &Recipe) -> bool {
+    if r.group != "letsgo_scenery" {
+        return false;
+    }
+    let assets = dir.join("assets");
+    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return false };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+    manifest.as_object().into_iter().flatten().any(|(_, e)| {
+        let scenes = e["scenes"].as_array().into_iter().flatten().filter_map(|s| s["path"].as_str()).any(|p| !assets.join(p).is_file());
+        let ground = e["ground"].as_str() == Some("firered") && !e["heights"].as_str().is_some_and(|p| assets.join(p).is_file());
+        scenes || ground
+    })
+}
+
 /// The state of every group in the install folder: its note's rows against the table's, or what its
 /// files show when it has no note. The number is the note's (frozen) recipe number, 0 without one.
 pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
@@ -375,6 +396,7 @@ fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
                 None => State::NotAdded,
                 Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
                 Some(n) => match r.missing(n) {
+                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
                     rows if rows.is_empty() => State::UpToDate,
                     rows => State::CanBeImproved(rows),
                 },
@@ -407,7 +429,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
     // A group that reads what another makes is made with it (`needs`), however long the chain.
     loop {
@@ -441,6 +463,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
             State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
             State::CanBeImproved(_) => Some(s.adds()),
+            State::Damaged => Some(vec!["the scenery files this install is missing".to_string()]),
             _ => None,
         })
         .flatten()
@@ -640,6 +663,37 @@ mod tests {
         for text in [&row.takes, &row.adds, &row.without] {
             assert!(readme.contains(text.as_str()), "the README must say: {text}");
         }
+    }
+
+    /// A group whose note says it is current but whose manifest names files that are gone is made again (the flat-world repair): through the files an
+    /// install holds, Setup's status says so, its plan lists the scenery (and the people that read it), and once the file is back nothing is made.
+    #[test]
+    fn a_current_group_with_a_scene_file_gone_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"},{"name":"update.nsp","size":3,"fingerprint":"def"}]"#;
+        let mut by_folder: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in recipes().iter().filter(|r| r.from == "Let's Go") {
+            let rows: Vec<String> = r.rows.iter().map(|row| format!("\"{}\"", row.id)).collect();
+            by_folder.entry(r.folder.clone()).or_default().push(format!(r#"{{"group":"{}","recipe":{},"version":"0.18.1","date":"2026-12-07","counts":"","rows":[{}],"sources":{sources}}}"#, r.group, r.recipe, rows.join(",")));
+        }
+        for (folder, notes) in by_folder {
+            std::fs::create_dir_all(dir.join(&folder)).unwrap();
+            std::fs::write(dir.join(&folder).join("import.json"), format!("[{}]", notes.join(","))).unwrap();
+        }
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
+        let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
+        std::fs::remove_file(dir.join("assets/letsgo/a_0.glb")).unwrap();
+        assert_eq!(scenery(&dir), State::Damaged);
+        assert!(names(to_make(&dir, "Let's Go", &both, false)).contains(&"letsgo_scenery".to_string()), "the plan lists the scenery");
+        assert!(stale_line(&status(&dir), "Let's Go").is_some_and(|l| l.contains("scenery files")));
+        std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
+        assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.

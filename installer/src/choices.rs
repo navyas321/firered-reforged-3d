@@ -130,7 +130,7 @@ pub fn ready(dir: &Path) -> Ready {
         return out;
     }
     let states = notes::status(dir);
-    let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_)));
+    let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_) | State::Damaged));
     let c = read(dir);
     if older("FireRed") {
         match &c.firered {
