@@ -520,6 +520,7 @@ pub(super) fn controls(
     (sim, mut escape, mut fishing, roamers, mut itemfinder, mut seeker): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>, ResMut<super::vs_seeker_scene::VsSeekerScene>),
     mut menu: ResMut<super::start_menu::StartMenu>,
     mut fame: ResMut<super::fame_screen::FameScreen>,
+    mut field: ResMut<super::field_screen::Field>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -616,6 +617,16 @@ pub(super) fn controls(
                 hand.by_key();
                 break;
             }
+        }
+        // The TOWN MAP (FieldUseFunc_TownMap, item_use.c): USE opens the town map screen; the BAG and the menu close, B on the map is the field.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) && current.is_some_and(|(id, _)| session.data.ids.get("ITEM_TOWN_MAP") == Some(&id)) {
+            field.town_map = 1;
+            menu.leave_for_field();
+            bag.open = false;
+            bag.just_closed = true;
+            bag.mode = Mode::List;
+            hand.by_key();
+            break;
         }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
