@@ -451,10 +451,13 @@ DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell u
 
 def building_clusters(parts, strict=False):
     """SF-14: the building parts side by side (their boxes within a quarter tile of each other) as one building: [[part]]. `strict`
-    (maps batch 1): the steps, thresholds and roofs a building draws with a `walk` material are its own too, when they touch it."""
+    (maps batch 1): the steps, thresholds and roofs a building draws with a `walk` material are its own too: each such part joins the one
+    building its box touches most (it never joins two buildings, and a `walk` part touching none is nobody's)."""
     # (a part the model draws as a prop but is as big as a house is one of its walls: the gate, lab and dojo parts of Saffron)
     solid = lambda p: p['kind'] in ('building', 'door') or (p['kind'] == 'prop' and max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= 1.5)
-    parts = [p for p in parts if solid(p) or (strict and p['kind'] == 'walk' and not world_fit.walk_through(p.get('path') or '') and 'fence' not in (p.get('path') or '').lower())]
+    walk = [p for p in parts if strict and p['kind'] == 'walk' and not world_fit.walk_through(p.get('path') or '') and 'fence' not in (p.get('path') or '').lower()
+            and max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) <= 8.0]
+    parts = [p for p in parts if solid(p)]
     parent = list(range(len(parts)))
 
     def find(i):
@@ -470,8 +473,14 @@ def building_clusters(parts, strict=False):
     out = {}
     for i, p in enumerate(parts):
         out.setdefault(find(i), []).append(p)
-    # a `walk` part alone (a path, a mat) is no building: only the ones that touch a building's parts are kept
-    return [c for c in out.values() if not strict or any(solid(p) for p in c)]
+
+    def overlap(a, b):
+        return max(0.0, min(a[1], b[1]) - max(a[0], b[0]) + 0.25) * max(0.0, min(a[3], b[3]) - max(a[2], b[2]) + 0.25)
+    for w in walk:
+        best = max(out.items(), key=lambda kv: max(overlap(w['bbox'], q['bbox']) for q in kv[1]), default=None)
+        if best is not None and max(overlap(w['bbox'], q['bbox']) for q in best[1]) > 0:
+            best[1].append(w)
+    return list(out.values())
 
 
 def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
