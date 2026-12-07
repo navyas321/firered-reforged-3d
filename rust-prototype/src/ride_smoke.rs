@@ -113,6 +113,8 @@ enum Step {
     UseFame,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=flight`): a Story game with a CHARIZARD in the team, the THUNDERBADGE and the HM of FLY in the bag.
     SetupFlight,
+    /// 0.18.0 (`FR3D_RIDE_SMOKE=clock`): hold the game's hour (the hidden `--hour` switch, set by the script) and let the light settle.
+    SetHour(f32),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
 }
@@ -149,6 +151,8 @@ pub(super) struct RideSmoke {
     money: u32,
     /// Checks the script must have made to pass.
     min_checks: usize,
+    /// The hour the script holds (SetHour), for the clock checks.
+    hour: f32,
 }
 
 impl RideSmoke {
@@ -170,6 +174,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
+            return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
@@ -366,6 +373,22 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
+/// 0.18.0 (play test C03, `FR3D_RIDE_SMOKE=clock`): the clock stepped through its four parts (03:00 night, 06:00 dawn, 12:30 day, 19:00 dusk) on
+/// Route 1, each pictured (ride-clock-*.png) and checked (the light is the hour's, the game's clock stands at it), then the same four hours in the
+/// player's house, where the hour is ignored (the room's own light). The hour is held as the hidden `--hour` switch holds it (TD-16).
+fn clock_script() -> Vec<Step> {
+    let hours: [(f32, &str); 4] = [(3., "night"), (6., "dawn"), (12.5, "day"), (19., "dusk")];
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    for (h, name) in hours {
+        v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: outdoors"), Step::Shot(Box::leak(format!("ride-clock-route1-{name}").into_boxed_str())), Step::Wait(10)]);
+    }
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(60)]);
+    for (h, name) in hours {
+        v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: indoors"), Step::Shot(Box::leak(format!("ride-clock-home-{name}").into_boxed_str())), Step::Wait(10)]);
+    }
+    v
+}
+
 /// 0.18.0 (play test C12, `FR3D_RIDE_SMOKE=tour`): one tour run that pictures every place the imports changed: the 0.17.1 tour (Pokemon Tower,
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
@@ -462,6 +485,7 @@ pub(super) fn drive(
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
+    (mut pin, day_look, indoors): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -895,6 +919,19 @@ pub(super) fn drive(
             let hm = data.ids["ITEM_HM02"];
             let _ = state.bag.add(data, &mut state.events, hm, 1);
             s.place("pallet", Cell(8, 16), Some(Cell(0, 1)));
+            sm.next();
+        }
+        Step::SetHour(h) => {
+            pin.0 = Some(h);
+            sm.hour = h;
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("clock: ") => {
+            // The light is the hour's own outdoors and the room's light indoors; the game's clock stands at the held hour.
+            let want = if indoors.0 { firered_native_prototype::daynight::indoors() } else { firered_native_prototype::daynight::look_at(sm.hour) };
+            let secs = (sm.hour * 3600.) as u32;
+            let ok = day_look.0 == want && session.state.day_time == secs && indoors.0 == name.ends_with("indoors");
+            sm.check(name, ok, format!("hour {} clock {}s indoors {} light matches {}", sm.hour, session.state.day_time, indoors.0, day_look.0 == want));
             sm.next();
         }
         Step::Hold(k, frames) => {
