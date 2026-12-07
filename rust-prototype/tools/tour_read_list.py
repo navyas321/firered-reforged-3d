@@ -135,6 +135,7 @@ def cmd_sheets(a):
         for r, ok, miss, g in items:
             sh = f"{r['id']}.jpg" if ok else 'MISSING: ' + ','.join(miss)
             lines.append(f"| {r['id']} ({r['name']}) | {r['kind']} | {sh} | {len(g) or ''} |")
+        os.makedirs(os.path.join(a.out, b), exist_ok=True)
         with open(os.path.join(a.out, b, 'INDEX.md'), 'w', encoding='utf-8', newline='\n') as f:
             f.write('\n'.join(lines) + '\n')
     tot = sum(1 for v in index.values() for it in v if it[1])
