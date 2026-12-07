@@ -76,6 +76,7 @@ mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod story_smoke;
+mod state_maker;
 mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
@@ -526,11 +527,14 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 31] = [
+const TEST_FLAGS: [&str; 32] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
     "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", gpu_watch::FORCE,
+    // The state-maker (state_maker.rs): no window, never the player's settings. Its other words (--out, --from, --skipped-leg, --bug) only
+    // ever come with it, so they are not test flags of their own.
+    "--make-state",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -625,6 +629,10 @@ fn main() {
             std::process::exit(1)
         }
     };
+    // 0.18.0 (the play test): `--make-state <route file>#<leg> --out <path>` makes a state a leg starts from, and ends, before any window.
+    if let Some(code) = state_maker::run(&args, &world, &intro) {
+        std::process::exit(code);
+    }
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
