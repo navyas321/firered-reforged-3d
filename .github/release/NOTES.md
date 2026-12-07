@@ -6,25 +6,26 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.17.0: the story to the League and beyond, all at once
+### What's new in 0.17.4: HMs done right, Let's Go trades, smarter trainers and your fixes
 
-This release carries everything built so far, also what is not yet fully played through. The list at the end says which parts have not been checked in play yet; they are fixed in 0.17.x releases.
+- **HMs**: a field move is done by your Pokemon that knows it (the one you picked, your follower, then the first that can), and under Modern the text says "{MON} used CUT!". When none knows it, a helper is lent: "A wild {MON} came to help!". Every HM has its own effect. The party card has one HM button that lists the moves you can use. HM moves can't be forgotten when learning a move; the Move Deleter still takes them.
+- **TM case**: HMs come first with their own look, numbers are two digits, and an HM can't be given away.
+- **Your name**: battle lines say your name ("ASH defeated ...") instead of "PLAYER", in single and double battles.
+- **Surge's gym**: pressing the first switch no longer turns the gym into plain blocks.
+- **Controls**: SELECT is the pad's View button (Create on PlayStation, N on the keyboard). LT hides the text box and never shows the SELECT line. SELECT holds four registered items; Y is RIDE only (no more HOLD for the BICYCLE).
+- **BAG**: fixed panel tracks, SELECT to reorder, X to sort, and in battle only items with a battle use show.
+- **Move reminder**: it closes after a move is learned, and long lists stay inside their panel.
+- **Followers**: big Pokemon like GYARADOS walk far enough behind RED that they no longer clip into him; they go into their ball at a battle's start and come out at its end.
+- **Trades**: in-game trades play Let's Go's own trade scene.
+- **Trainers**: smarter trainers under Modern (switches, items, sensible wild Pokemon), and a new trainer intro with ember streaks and one band of light.
+- **Battles**: the battle camera moves on smooth orbit paths; a room's battle fits the room; HP bars wait for a move's effects; POTION's HP rise animates; switch-in abilities play at their own beat; every added move has its own line and animation; the low-HP beep loops until it stops.
+- **Mega Evolution**: Mega Stones come only under the MEGA EVOLUTION rule, and every one of the 15 can be found.
+- **World**: water takes Let's Go's ripples, tint and shore band; 23 more rooms in Let's Go's pieces (Mansion, Celadon, Cinnabar lab, Silph 11F); Cerulean's robbed house has a ragged hole in its back wall; buildings fade only what hides RED; the Mew truck sits on the S.S. ANNE's empty dock; night lights a model's rim; the edge camera eases in.
+- **Stability**: the game survives a busy or lost graphics card and starts again.
+- **The GAME FREAK room**: a fifth desk for the 3D remake.
 
-- **Story stretch 5** (#427): the POKé FLUTE to the SOULBADGE: the Cycling Road, Routes 12 to 18, Fuchsia City, the Safari Zone game, KOGA.
-- **Story stretches 6, 7 and 8**: Saffron, Silph Co. and the MARSHBADGE; Routes 19 to 21, Seafoam, Cinnabar and the VOLCANOBADGE; the Viridian Gym, Victory Road, the League, the Hall of Fame and the credits.
-- **The Sevii Islands 4 to 7**, the RUBY and the SAPPHIRE, Cape Brink, breeding and eggs, the Trainer Tower with its time board.
-- **MEWTWO and the end**: MEWTWO and its stones, the roaming RAIKOU, ENTEI and SUICUNE, LATIAS and LATIOS, the legendary places.
-- **After the League (Let's Go)**: the Master Trainers, one per kind.
-- **Move animations remade**: every move's animation, with variety and big moments.
-- **Day and night**: the cycle, the sky and the lights.
-- **Pokémon**: shiny Pokémon, wild size and aura, the JUDGE, the EV chart and Pokérus, a Pokémon that follows you, low and high flight.
-- **Before 0.17.0's story**: Mega Evolution part 2 (the Key Stone and the starters' stones), SURF and STRENGTH without HMs and riding on water, RUNNING SHOES by preset, the Route 5 Day Care and the Move Deleter, the VS SEEKER and rematches, the FAME CHECKER, abilities in both forms.
-- **Look and feel**: the look of Celadon, Lavender, Rock Tunnel and the Rocket Hideout; look fixes (Route 3, the Diglett rim, released rooms); the camera never inside foliage; less stutter when changing areas; walk clips timed to the feet.
+**Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new music, the move effects, the new places' scenery and rooms, and the egg pictures once.
+**Not yet verified in play:** the rest of Vermilion City and the S.S. ANNE (0.18.0), the Sevii Islands, MEWTWO's end and the Master Trainers.
 
-**Not yet verified in play (fixed in 0.17.x):** story stretch 5 past the Rocket Hideout lift; story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers (built, never played); the move animations at the battle camera (EMBER and SURF draw too small); following Pokémon, flight and day and night (built, never played); the Pokémon Tower's look (black floor), Route 17, the S.S. ANNE outside, Route 24's ledges; the short stutter from Pallet Town onto Route 1; some wild Pokémon's feet still slide when they walk; 32 of the game's own checks that still fail (named in the release's pull request, none of them a crash); Brilliant Diamond's models (the Setup row is there, its import is not switched on yet).
-
-**Next:** 0.17.1 brings the look of Victory Road, the Indigo Plateau and the League; 0.17.2 the fixes of everything above.
-
-See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
+**Next:** 0.18.0 brings the S.S. ANNE and Vermilion rebuilt, Let's Go models for Saffron and Routes 19 and 20, more Let's Go rooms, the new loading screen, and a play test of every area.
