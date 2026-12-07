@@ -734,7 +734,25 @@ impl FriendshipEvent {
 pub fn soothe_bell_delta(delta: i16, bell: bool) -> i16 {
     if delta > 0 && bell { 150 * delta / 100 } else { delta }
 }
+/// SwapMonMoveSlots / SwapBoxMonMoveSlots (pokemon_summary_screen.c 3680): two of the four slots trade their move, their PP and their two PP
+/// UP bits, so a move keeps the PP it has and the PP UPs it was given. The same slot, or a slot past the four, changes nothing.
+pub fn swap_move_slots(moves: &mut [u16; 4], pp: &mut [u8; 4], pp_bonuses: &mut u8, a: usize, b: usize) -> bool {
+    if a == b || a > 3 || b > 3 {
+        return false;
+    }
+    moves.swap(a, b);
+    pp.swap(a, b);
+    let (ua, ub) = ((*pp_bonuses >> (2 * a)) & 3, (*pp_bonuses >> (2 * b)) & 3);
+    *pp_bonuses &= !((3 << (2 * a)) | (3 << (2 * b)));
+    *pp_bonuses |= (ua << (2 * b)) | (ub << (2 * a));
+    true
+}
+
 impl Pokemon {
+    /// Swaps the moves in slots `a` and `b` with their PP and PP UPs (`swap_move_slots`); false when nothing changed.
+    pub fn swap_moves(&mut self, a: usize, b: usize) -> bool {
+        swap_move_slots(&mut self.moves, &mut self.pp, &mut self.pp_bonuses, a, b)
+    }
     /// Puts `moves` in the four slots, each with its full PP by its slot's PP UPs (CalculatePPWithBonus, as
     /// SetMonMoveSlot gives a move its PP); an empty slot has none. A place that writes a Pokemon's moves whole takes
     /// this, so no move keeps the PP of the move that was there before.
@@ -1035,6 +1053,10 @@ pub struct BoxPokemon {
     pub is_egg: bool,
 }
 impl BoxPokemon {
+    /// Swaps the moves in slots `a` and `b` with their PP and PP UPs (`swap_move_slots`); false when nothing changed.
+    pub fn swap_moves(&mut self, a: usize, b: usize) -> bool {
+        swap_move_slots(&mut self.moves, &mut self.pp, &mut self.pp_bonuses, a, b)
+    }
     /// IsMonShiny for a Pokemon in a box.
     pub fn is_shiny(&self) -> bool {
         is_shiny(self.ot_id, self.personality)
@@ -1084,11 +1106,23 @@ impl BoxPokemon {
         Ok(mon)
     }
 }
+/// Where RELEASE takes a Pokémon from: a party slot, or a place (box, slot) of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseAt {
+    Party(usize),
+    Box(usize, usize),
+}
 /// Why a box action is refused (FireRed's lines, `boxes_line`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxRefusal {
     /// The last Pokémon that can fight would leave the party.
     LastFighter,
+    /// RELEASE of an EGG ("You can't release an EGG.").
+    Egg,
+    /// RELEASE of a Pokémon holding MAIL ("Please remove the MAIL.").
+    Mail,
+    /// RELEASE of the last Pokémon that knows SURF or DIVE: FireRed lets it go and gives it back.
+    HmUser,
     PartyFull,
     BoxFull,
     Empty,
@@ -1671,6 +1705,10 @@ pub struct State {
     /// gSaveBlock1Ptr->registeredItem (item_menu.c): the key item the BAG's REGISTER put on SELECT; 0 none. Absent in an older save.
     #[serde(default)]
     pub registered_item: u16,
+    /// D-565: the second to fourth items on SELECT (the BAG's REGISTER fills up to `REGISTER_SLOTS`, the first in `registered_item`, FireRed's own
+    /// field, so a save from before and FireRed's own meaning of it are kept). Absent in an older save: none.
+    #[serde(default)]
+    pub registered_more: Vec<u16>,
     /// gSaveBlock1Ptr->coins (coins.c; the Game Corner's COINS). Absent in a save made before the Game Corner: 0 coins.
     #[serde(default)]
     pub coins: u16,
@@ -2204,6 +2242,9 @@ pub enum PlayersScreen {
     Naming,
 }
 
+/// How many items SELECT holds (D-565: FireRed's one, and three more).
+pub const REGISTER_SLOTS: usize = 4;
+
 impl State {
     /// `self` is the snapshot taken when a script began (what an abandoned script goes back to); `now` is the game as a screen
     /// of the player's own inside that script has just left it. The things that screen works on are taken into the snapshot,
@@ -2584,6 +2625,7 @@ impl State {
             pc_items: starting_pc_items(),
             saved_music: 0,
             registered_item: 0,
+            registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
             safari_balls: 0,
@@ -2655,6 +2697,33 @@ impl State {
         self.rules.unwrap_or_else(Rules::modern)
     }
     /// NO BAG LIMIT: the bag takes the rule's value (called every frame by the session, and after a rule changes in a test).
+    /// The items on SELECT, in the order they were registered (D-565): the one rule every place that reads the registered items asks.
+    pub fn registered(&self) -> Vec<u16> {
+        std::iter::once(self.registered_item).chain(self.registered_more.iter().copied()).filter(|id| *id != 0).collect()
+    }
+    /// REGISTER and DESELECT (item_menu.c Task_ItemMenuAction_ToggleSelect, for up to `REGISTER_SLOTS`): an item on SELECT comes off it, any other goes
+    /// on it. False when SELECT is full and the item is not on it (nothing changes).
+    pub fn toggle_registered(&mut self, id: u16) -> bool {
+        let mut now = self.registered();
+        if let Some(at) = now.iter().position(|x| *x == id) {
+            now.remove(at);
+        } else if now.len() < REGISTER_SLOTS {
+            now.push(id);
+        } else {
+            return false;
+        }
+        self.set_registered(&now);
+        true
+    }
+    /// Takes an item off SELECT (it is no longer in the bag).
+    pub fn drop_registered(&mut self, id: u16) {
+        let now: Vec<u16> = self.registered().into_iter().filter(|x| *x != id).collect();
+        self.set_registered(&now);
+    }
+    fn set_registered(&mut self, list: &[u16]) {
+        self.registered_item = list.first().copied().unwrap_or(0);
+        self.registered_more = list.iter().skip(1).copied().collect();
+    }
     pub fn follow_bag_rule(&mut self) {
         self.bag.unlimited = self.rules().bag_unlimited();
     }
@@ -2714,6 +2783,76 @@ impl State {
         self.storage.boxes[box_id][index] = None;
         self.party.push(mon);
         Ok(Ok(self.party.len() - 1))
+    }
+    /// What RELEASE checks before it asks (pokemon_storage_system_tasks.c, Task_PokeStorageMain MENU_TEXT_RELEASE): the last Pokémon that can
+    /// fight stays (party only), an EGG cannot be released, nor a Pokémon holding MAIL. `None` when the question may be asked.
+    pub fn release_refusal(&self, data: &Data, at: ReleaseAt) -> Option<BoxRefusal> {
+        let (egg, held) = match at {
+            ReleaseAt::Party(slot) => {
+                let Some(m) = self.party.get(slot) else { return Some(BoxRefusal::Empty) };
+                if !self.fighter_left(slot, None) {
+                    return Some(BoxRefusal::LastFighter);
+                }
+                (m.is_egg, m.held_item)
+            }
+            ReleaseAt::Box(b, i) => {
+                let Some(Some(m)) = self.storage.boxes.get(b).and_then(|bx| bx.get(i)) else { return Some(BoxRefusal::Empty) };
+                (m.is_egg, m.held_item)
+            }
+        };
+        if egg {
+            return Some(BoxRefusal::Egg);
+        }
+        if held != 0 && crate::held_items::is_mail(data, held) {
+            return Some(BoxRefusal::Mail);
+        }
+        None
+    }
+    /// RunCanReleaseMon (pokemon_storage_system_data.c 784): a Pokémon that knows SURF or DIVE may go only when another Pokémon, in the party
+    /// or in any box, knows each of them it knows; else FireRed lets it go and gives it back ("Surprise!").
+    fn hm_user_left(&self, data: &Data, at: ReleaseAt) -> bool {
+        let (surf, dive) = (data.ids.get("MOVE_SURF").copied().unwrap_or(u16::MAX), data.ids.get("MOVE_DIVE").copied().unwrap_or(u16::MAX));
+        let knows = |moves: &[u16; 4], id: u16| moves.contains(&id);
+        let own = match at {
+            ReleaseAt::Party(slot) => self.party.get(slot).map(|m| m.moves),
+            ReleaseAt::Box(b, i) => self.storage.boxes.get(b).and_then(|bx| bx.get(i)).and_then(|m| m.as_ref().map(|m| m.moves)),
+        };
+        let Some(own) = own else { return true };
+        let (mut surf_only, mut dive_only) = (knows(&own, surf), knows(&own, dive));
+        if !(surf_only || dive_only) {
+            return true;
+        }
+        for (i, m) in self.party.iter().enumerate() {
+            if at != ReleaseAt::Party(i) {
+                surf_only &= !knows(&m.moves, surf);
+                dive_only &= !knows(&m.moves, dive);
+            }
+        }
+        for (b, bx) in self.storage.boxes.iter().enumerate() {
+            for (i, m) in bx.iter().enumerate() {
+                if let Some(m) = m.as_ref().filter(|_| at != ReleaseAt::Box(b, i)) {
+                    surf_only &= !knows(&m.moves, surf);
+                    dive_only &= !knows(&m.moves, dive);
+                }
+            }
+        }
+        !(surf_only || dive_only)
+    }
+    /// RELEASE (FireRed's box menu): gone for good unless one of `release_refusal`'s or RunCanReleaseMon's checks says no.
+    pub fn release(&mut self, data: &Data, at: ReleaseAt) -> Result<(), BoxRefusal> {
+        if let Some(r) = self.release_refusal(data, at) {
+            return Err(r);
+        }
+        if !self.hm_user_left(data, at) {
+            return Err(BoxRefusal::HmUser);
+        }
+        match at {
+            ReleaseAt::Party(slot) => {
+                self.party.remove(slot);
+            }
+            ReleaseAt::Box(b, i) => self.storage.boxes[b][i] = None,
+        }
+        Ok(())
     }
     /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
     pub fn swap_party_box(&mut self, data: &Data, slot: usize, box_id: usize, index: usize, keep: bool) -> Result<Result<(), BoxRefusal>, String> {
@@ -3665,7 +3804,57 @@ mod evolution_tests {
 
 #[cfg(test)]
 mod box_tests {
-    use super::{BoxRefusal, Data, OtId, Pokemon, State};
+    use super::{BoxRefusal, Data, OtId, Pokemon, ReleaseAt, State};
+
+    /// RELEASE's checks (pokemon_storage_system_tasks.c MENU_TEXT_RELEASE, RunCanReleaseMon), one rule for the party and the boxes: an EGG is
+    /// refused, MAIL is refused, the last fighter stays, and the last Pokemon that knows SURF or DIVE is "released" and comes back; with another
+    /// that knows it (party or box) it goes.
+    #[test]
+    fn release_follows_runcanreleasemon() {
+        let (data, mut s) = team(3);
+        let (surf, dive) = (data.ids["MOVE_SURF"], data.ids["MOVE_DIVE"]);
+        // An EGG, in the party and in a box.
+        s.party[1].is_egg = true;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::Egg));
+        s.party[1].is_egg = false;
+        let mut egg = s.party[2].clone();
+        egg.is_egg = true;
+        s.storage.boxes[0][0] = Some(egg.into());
+        assert_eq!(s.release(&data, ReleaseAt::Box(0, 0)), Err(BoxRefusal::Egg));
+        assert_eq!(s.storage.boxes[0][0].is_some(), true);
+        // MAIL.
+        s.party[1].held_item = data.ids["ITEM_RETRO_MAIL"];
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::Mail));
+        s.party[1].held_item = 0;
+        let mut mailed = s.party[2].clone();
+        mailed.held_item = data.ids["ITEM_RETRO_MAIL"];
+        s.storage.boxes[0][1] = Some(mailed.into());
+        assert_eq!(s.release(&data, ReleaseAt::Box(0, 1)), Err(BoxRefusal::Mail));
+        // The last Pokemon that can fight stays.
+        for m in s.party.iter_mut().skip(1) {
+            m.hp = 0;
+        }
+        assert_eq!(s.release(&data, ReleaseAt::Party(0)), Err(BoxRefusal::LastFighter));
+        for m in s.party.iter_mut() {
+            m.hp = 10;
+        }
+        // The last that knows SURF comes back; DIVE too; with a second that knows it, it goes.
+        s.party[1].moves[0] = surf;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::HmUser));
+        assert_eq!(s.party.len(), 3);
+        let mut other = s.party[2].clone();
+        other.moves[0] = surf;
+        s.storage.boxes[1][5] = Some(other.into());
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Ok(()));
+        assert_eq!(s.party.len(), 2);
+        s.party[1].moves[1] = dive;
+        assert_eq!(s.release(&data, ReleaseAt::Party(1)), Err(BoxRefusal::HmUser), "the box's one knows SURF, not DIVE");
+        // A boxed one is the same rule, and a box's own copy does not count for itself.
+        assert_eq!(s.release(&data, ReleaseAt::Box(1, 5)), Err(BoxRefusal::HmUser), "now the boxed one is the last that knows SURF");
+        s.party[0].moves[0] = surf;
+        assert_eq!(s.release(&data, ReleaseAt::Box(1, 5)), Ok(()), "a party member knows SURF too");
+        assert!(s.storage.boxes[1][5].is_none());
+    }
 
     fn team(n: usize) -> (Data, State) {
         let data = Data::source();
@@ -4250,5 +4439,30 @@ mod players_work_tests {
         healed.party[1].hp = 0;
         healed.heal_party(&data).unwrap();
         assert_eq!((healed.party[0].hp > 0, healed.party[1].hp), (true, 0));
+    }
+
+    /// SwapMonMoveSlots (pokemon_summary_screen.c 3680): two slots trade move, PP and PP UP bits, in a party Pokemon and in a boxed one.
+    #[test]
+    fn swapping_two_move_slots_carries_their_pp_and_pp_ups() {
+        let mut moves = [10, 20, 30, 40];
+        let mut pp = [35, 12, 0, 25];
+        // Slot 0 has one PP UP, slot 1 two, slot 3 three.
+        let mut ups = 0b11_00_10_01;
+        assert!(swap_move_slots(&mut moves, &mut pp, &mut ups, 0, 1));
+        assert_eq!((moves, pp, ups), ([20, 10, 30, 40], [12, 35, 0, 25], 0b11_00_01_10), "move, PP and the two PP UP bits go together");
+        assert!(swap_move_slots(&mut moves, &mut pp, &mut ups, 3, 0));
+        assert_eq!((moves, pp, ups), ([40, 10, 30, 20], [25, 35, 0, 12], 0b10_00_01_11));
+        let before = (moves, pp, ups);
+        assert!(!swap_move_slots(&mut moves, &mut pp, &mut ups, 2, 2), "the same slot changes nothing");
+        assert!(!swap_move_slots(&mut moves, &mut pp, &mut ups, 1, 4), "a slot past the four changes nothing");
+        assert_eq!((moves, pp, ups), before);
+        let data = Data::source();
+        let mut rng = Rng { state: 5, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_PIDGEY"], 20, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.moves = [10, 20, 30, 0];
+        mon.pp = [3, 9, 1, 0];
+        mon.pp_bonuses = 0b01;
+        assert!(mon.swap_moves(0, 2));
+        assert_eq!((mon.moves, mon.pp, mon.pp_bonuses), ([30, 20, 10, 0], [1, 9, 3, 0], 0b01_00_00));
     }
 }
