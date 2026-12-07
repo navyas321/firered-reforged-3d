@@ -684,6 +684,8 @@ pub(super) struct Scenery {
     /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
     /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
     pub berths: HashMap<String, Berth>,
+    /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
+    pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
@@ -1459,6 +1461,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if e["rides_ship"].as_bool() == Some(true) {
+                    out.rides_ship.entry(map.clone()).or_default().push(i);
                 }
                 if let (Some(x), Some(z), Some(length), Some(depth)) = (e["berth"]["at"][0].as_f64(), e["berth"]["at"][1].as_f64(), e["berth"]["length"].as_f64(), e["berth"]["depth"].as_f64()) {
                     out.berths.insert(map.clone(), Berth { scene: i, at: [x as f32, z as f32], length: length as f32, depth: depth as f32, top: e["berth"]["top"].as_f64().unwrap_or(0.) as f32 });

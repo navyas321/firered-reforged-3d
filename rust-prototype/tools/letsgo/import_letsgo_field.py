@@ -2010,6 +2010,35 @@ def _sea_level(path, mid):
         return None
     return max(flat) * SCALE
 
+def wrap_glb(src, dst, translation, yaw):
+    """The glb at `src` with a node over its scene that turns it by `yaw` about the vertical and moves it to `translation` (cells)."""
+    import struct
+    data = open(src, 'rb').read()
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    rest = data[20 + n:]
+    j['nodes'].append(dict(name='dock_door', translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+                           children=list(j['scenes'][0]['nodes'])))
+    j['scenes'][0]['nodes'] = [len(j['nodes']) - 1]
+    body = json.dumps(j, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest
+    open(dst, 'wb').write(out)
+
+
+def dock_door(out, mid, y, hull_north):
+    """S3: the dock's made door (import_letsgo_rooms.door_piece, the one of every cabin) on the edge between the gangway's last cell (32, 14) and
+    the hull (north side at z `hull_north`), facing north to the gangway, standing at height `y`."""
+    import import_letsgo_rooms as rooms
+    raw = os.path.join(out, '%s_door_raw.glb' % mid)
+    rooms.door_piece(raw, 1.0, 1.0)
+    dst = os.path.join(out, '%s_door.glb' % mid)
+    wrap_glb(raw, dst, (32.0, float(y), hull_north - 0.01), math.pi)
+    os.remove(raw)
+    return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (import_letsgo_rooms.door_piece): the dock door on the hull at the gangway',
+                rides_ship=True, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
 def make_exterior(mid, models, out):
     spec = HARBOURS[mid]
     base = plan()[spec['like']][0]['root']
@@ -2095,6 +2124,13 @@ def make_exterior(mid, models, out):
                     holes[cz * res + dj][cx * res + di] = False
         heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
+    # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
+    # with the ship and sails with her (`rides_ship`).
+    door = dock_door(out, mid, grid[sample_of(32, 14)[0]][sample_of(32, 14)[1]], SHIPS[mid]['berth'][1])
+    if door:
+        door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
+        extra.append(door)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))

@@ -117,7 +117,7 @@ pub(super) fn update(
         let want = if d.begun() { along(d.boat_offset()) } else { 0. };
         let mut found = false;
         for (scene, mut t) in &mut berthed {
-            if scene.0 == HARBOUR && scene.1 == b.scene {
+            if scene.0 == HARBOUR && (scene.1 == b.scene || scenery.rides_ship.get(HARBOUR).is_some_and(|r| r.contains(&scene.1))) {
                 t.translation.x += want - *applied;
                 found = true;
             }
