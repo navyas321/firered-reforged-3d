@@ -53,7 +53,7 @@ pub(super) const BEATS: &[Beat] = &[
     },
     Beat { name: "Healed at Saffron's Center", reached: |w| w.s.game.map == "saffron_center" && healthy(w.session), acts: &[Act::Go("saffron_center", None), Act::Heal("saffron_center")] },
     // ---- The Fighting Dojo: four BLACK BELTS and MASTER KOICHI, then one of the two fighters (the second waits for the League).
-    Beat { name: "The Fighting Dojo's five trainers beaten", reached: |w| all_beaten(w, "saffron_dojo"), acts: &[Act::Go("saffron_dojo", None), Act::Spar("saffron_dojo")] },
+    Beat { name: "The Fighting Dojo's five trainers beaten", reached: |w| all_beaten(w, "saffron_dojo"), acts: &[Act::Go("saffron_dojo", None), Act::Spar] },
     // FireRed's choice stays: the player takes HITMONLEE or HITMONCHAN (the script refuses the second ball, "better not get greedy"); the one
     // not taken is the second fighter that waits for the League (PX-4). The smoke takes the first ball's offer.
     Beat {
@@ -102,7 +102,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "saffron_gym",
         acts: &[Act::Go("saffron", None), Act::Heal("saffron_center"), Act::Go("saffron_gym", None)],
     },
-    Beat { name: "The Saffron Gym's seven trainers beaten", reached: |w| all_beaten_but_the_leader(w), acts: &[Act::Spar("saffron_gym")] },
+    Beat { name: "The Saffron Gym's seven trainers beaten", reached: |w| all_beaten_but_the_leader(w), acts: &[Act::Spar] },
     Beat {
         name: "SABRINA's MARSHBADGE and TM04",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 5) && has_item(w.session, "ITEM_TM04"),

@@ -80,7 +80,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The Game Corner's Rocket",
         reached: |w| w.fought.iter().any(|m| m.as_str() == "celadon_game_corner"),
-        acts: &[Act::Answer(true), Act::Go("celadon_game_corner", None), Act::Spar("celadon_game_corner")],
+        acts: &[Act::Answer(true), Act::Go("celadon_game_corner", None), Act::Spar],
     },
     Beat { name: "The switch behind the poster", reached: |w| said(w, "switch behind the poster"), acts: &[Act::Read("celadon_game_corner", "Poster")] },
     Beat {
@@ -99,7 +99,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "rocket_hideout_b4f" && w.s.game.position.0 >= 16,
         acts: &[Act::Go("rocket_hideout_elevator", None), Act::Floor("B4F"), Act::LiftDoor],
     },
-    Beat { name: "The two Rockets at the barrier", reached: |w| all_beaten(w, "rocket_hideout_b4f"), acts: &[Act::Spar("rocket_hideout_b4f")] },
+    Beat { name: "The two Rockets at the barrier", reached: |w| all_beaten(w, "rocket_hideout_b4f"), acts: &[Act::Spar] },
     Beat {
         name: "GIOVANNI's SILPH SCOPE",
         reached: |w| has_item(w.session, "ITEM_SILPH_SCOPE"),
@@ -116,7 +116,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| gone_count(w, "celadon_gym", "CutTree") >= 3,
         acts: &[Act::Meet("celadon_gym", "CutTree"), Act::Meet("celadon_gym", "CutTree"), Act::Meet("celadon_gym", "CutTree")],
     },
-    Beat { name: "The gym's trainers beaten", reached: |w| all_beaten(w, "celadon_gym"), acts: &[Act::Spar("celadon_gym")] },
+    Beat { name: "The gym's trainers beaten", reached: |w| all_beaten(w, "celadon_gym"), acts: &[Act::Spar] },
     Beat {
         name: "ERIKA's RAINBOWBADGE and TM19",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 3) && has_item(w.session, "ITEM_TM19"),
@@ -135,7 +135,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "MR. FUJI is rescued and brings the player home",
         reached: |w| w.s.game.map == "lavender_volunteer_house",
-        acts: &[Act::Spar("pokemon_tower_7f"), Act::Talk("pokemon_tower_7f", "MrFuji")],
+        acts: &[Act::Spar, Act::Talk("pokemon_tower_7f", "MrFuji")],
     },
     Beat { name: "MR. FUJI's POKe FLUTE", reached: |w| has_item(w.session, "ITEM_POKE_FLUTE"), acts: &[Act::Talk("lavender_volunteer_house", "MrFuji")] },
     // ---- Both SNORLAX.
