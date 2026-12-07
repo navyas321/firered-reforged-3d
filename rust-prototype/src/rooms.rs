@@ -850,6 +850,12 @@ const PORTHOLE_REACH: i32 = 3;
 fn ship_doors(map: &Map, out: &mut Plan) {
     let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
     let reach = reachable_floor(map, out);
+    // S7: an open cell nothing reaches (the kitchen's row 13, the 1F corridor's corners) is not room: wall mass, full height, not a pen.
+    let lost: Vec<Cell> = out.floor.iter().copied().filter(|c| map.terrain_walkable(*c) && !reach.contains(c)).collect();
+    for c in &lost {
+        out.floor.retain(|f| f != c);
+        out.walls.push(WallBox { rect: Rect::of_cell(*c), height: WALL_HIGH });
+    }
     let mut made: Vec<Piece> = Vec::new();
     let mut open: Vec<(Cell, Cell, Cell)> = Vec::new();
     let mut hung_away: Vec<Cell> = Vec::new();
@@ -1595,13 +1601,14 @@ mod tests {
     #[test]
     fn a_one_cell_wall_between_two_rooms_is_one_centred_partition() {
         let w = world();
-        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
+        let mut found = 0;
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
         let p = plan(m);
         let drawn = drawn_walls(m, &p);
         let cells: std::collections::HashSet<Cell> = p.walls.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| (*s - 1.).abs() < 0.01)).map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
         let open = |c: Cell| m.in_bounds(c) && !cells.contains(&c);
         let thin_pairs: Vec<Cell> = cells.iter().copied().filter(|c| open(c.offset(Cell(0, -1))) && open(c.offset(Cell(0, 1))) && !open(c.offset(Cell(1, 0))) && !open(c.offset(Cell(-1, 0)))).collect();
-        assert!(!thin_pairs.is_empty(), "the corridor has a one-cell wall between two rooms");
+        found += thin_pairs.len();
         for c in thin_pairs {
             let slabs: Vec<&WallBox> = drawn.iter().filter(|b| b.height != LEDGE && b.rect.covers(c) > 0.).collect();
             let hung = p.pieces.iter().any(|q| q.class == Class::Wall && q.cells.contains(&c));
@@ -1613,6 +1620,8 @@ mod tests {
                 assert!((r.centre()[1] - c.1 as f32).abs() < 1e-3 && (r.size()[1] - PARTITION).abs() < 1e-3, "{c:?}: centred, {PARTITION} thick: {r:?}");
             }
         }
+        }
+        assert!(found > 0, "the ship has a one-cell wall between two rooms");
     }
 
     /// Test 2: no piece covers more than half of a cell FireRed leaves open, except where one stands on it (FA-8);
@@ -1628,6 +1637,11 @@ mod tests {
                     let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = (p.floor.contains(&c) || p.water.contains(&c)) && on <= 0.5;
+                    // S7: a ship's open cell that no way through reaches is wall mass, not room.
+                    if m.terrain_walkable(c) && m.source.starts_with("SSAnne_") && !reachable_floor(m, &p).contains(&c) {
+                        assert!(!p.floor.contains(&c), "{} {:?}: unreachable but floor", m.source, c);
+                        continue;
+                    }
                     if m.terrain_walkable(c) {
                         assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
