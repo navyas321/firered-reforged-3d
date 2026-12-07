@@ -990,7 +990,15 @@ pub(super) fn drive(
             let env_n = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
             if sm.tour.is_empty() && sm.tour_i == 0 && sm.tour_reachable == 0 {
                 // The reachable set, read from the map data: from the bedroom over every warp and connection into a map the data has.
+                // Roots: the bedroom, every place FLY and a whiteout reach (the islands open to FLY), and the ferry's ports (the post-League islands).
                 let mut seen: Vec<String> = vec!["bedroom".to_string()];
+                let roots: Vec<String> = s.world.respawns.iter().flat_map(|r| [r.map.clone(), r.fly_map.clone()]).flatten()
+                    .chain(s.world.maps.iter().filter(|m| m.id.ends_with("_harbor")).map(|m| m.id.clone())).collect();
+                for r in roots {
+                    if !seen.contains(&r) && s.world.maps.iter().any(|m| m.id == r) {
+                        seen.push(r);
+                    }
+                }
                 let mut at = 0;
                 while at < seen.len() {
                     let m = s.world.map(&seen[at]);
