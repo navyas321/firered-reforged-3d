@@ -533,6 +533,19 @@ fn broken_wall(out: &mut Plan) {
         out.floor.push(Cell(3, 1));
     }
 }
+/// The floor a map is on, where its id says: "2f" is 2, "b1f" is -1, the Underground Path's tunnel is below its entrances. None for a map that is
+/// no floor of a building (the ground, a town).
+pub fn level_of(id: &str) -> Option<i32> {
+    if id.contains("underground_path_tunnel") {
+        return Some(-1);
+    }
+    if id.starts_with("underground_path_") {
+        return Some(0);
+    }
+    let part = id.split('_').find(|p| p.len() >= 2 && p.ends_with('f') && (p.starts_with('b') && p[1..p.len() - 1].chars().all(|c| c.is_ascii_digit()) && p.len() > 2 || p[..p.len() - 1].chars().all(|c| c.is_ascii_digit())))?;
+    let n: i32 = part.trim_start_matches('b').trim_end_matches('f').parse().ok()?;
+    Some(if part.starts_with('b') { -n } else { n })
+}
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -754,7 +767,10 @@ pub fn plan(map: &Map) -> Plan {
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 let landing = group.iter().copied().find(|&c| !blocked(c));
-                let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+                let by_name = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+                // Stairs point the way they go: where the stairs' own warp leads to a floor above or below this one, that decides.
+                let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
+                let up = group.iter().copied().filter_map(leads).find_map(|w| level_of(&w.map).zip(level_of(&map.id)).filter(|(a, b)| a != b).map(|(a, b)| a > b)).unwrap_or(by_name);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                     .unwrap_or(front);
@@ -1984,5 +2000,28 @@ mod tests {
         let city = w.maps.iter().find(|m| m.id == "cerulean").unwrap();
         assert!(is_broken_wall_warp(&w, city, Cell(10, 8)) && !is_broken_wall_warp(&w, city, Cell(10, 11)));
         assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
+    }
+
+    /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.
+    #[test]
+    fn stairs_point_the_way_they_go() {
+        assert_eq!((level_of("pewter_museum_2f"), level_of("mt_moon_b1f"), level_of("route4"), level_of("underground_path_tunnel")), (Some(2), Some(-1), None, Some(-1)));
+        assert_eq!(level_of("underground_path_north_entrance"), Some(0));
+        let w = world();
+        let mut wrong: Vec<String> = Vec::new();
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let (up, _) = q.stairs.unwrap();
+                for warp in m.warps.iter().filter(|x| q.cells.iter().any(|c| (c.0 - x.at.0).abs() + (c.1 - x.at.1).abs() <= 1)) {
+                    if let (Some(a), Some(b)) = (level_of(&warp.map), level_of(&m.id)) {
+                        if a != b && (a > b) != up {
+                            wrong.push(format!("{} {} drawn {} but leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }
