@@ -127,8 +127,8 @@ pub(super) struct LooksSmoke {
     /// `--battle-looks-late`: the one still of `--battle-looks-when hit` is taken a little after the hit (a library emitter made at
     /// the hit has drawn nothing yet at the hit itself).
     late: bool,
-    /// `--battle-looks-times 0.1,0.4,0.7`: stills at these game seconds after the move began (not at the look's own moments: a look
-    /// that waits for its attacker's clip shows nothing at its own start), at the game's own pace.
+    /// `--battle-looks-times 0.1,0.4,0.7`: stills at these game seconds after the move's first look began (not at the look's own
+    /// moments: a look that waits for its attacker's clip shows nothing at its own start), at the game's own pace.
     times: Vec<f32>,
     since: f32,
     times_done: usize,
@@ -198,6 +198,37 @@ impl LooksSmoke {
             since: 0.,
             times_done: 0,
             ..default()
+        }
+    }
+}
+
+/// Whether the next timed still (`--battle-looks-times`) is due: the clock has reached the time of the next one not yet taken. The caller takes
+/// at most one a frame (the engine saves one picture of a window per frame and skips the rest), so the stills come out in order, one file each.
+fn still_due(since: f32, times: &[f32], done: usize) -> bool {
+    done < times.len() && since >= times[done]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_due;
+
+    /// A run asks for N stills; frames pass, one picture at most per frame is taken; N distinct pictures are taken, in order, whatever the clock
+    /// held when the look began (the move's first look can begin long after the move was started: the clock then starts late, and every still is
+    /// due at once, the case that wrote one file of twelve).
+    #[test]
+    fn n_stills_asked_n_pictures_taken_one_a_frame() {
+        let times: Vec<f32> = (0..12).map(|i| 0.049 + 0.097 * i as f32).collect();
+        for head_start in [0.0f32, 0.5, 18.0] {
+            let (mut since, mut done, mut taken_frames) = (head_start, 0usize, Vec::new());
+            for frame in 0..400 {
+                since += 0.009;
+                if still_due(since, &times, done) {
+                    taken_frames.push(frame);
+                    done += 1;
+                }
+            }
+            assert_eq!(done, 12, "head start {head_start}: {done} of 12 stills taken");
+            assert!(taken_frames.windows(2).all(|w| w[1] > w[0]), "head start {head_start}: two stills in one frame {taken_frames:?}");
         }
     }
 }
@@ -786,6 +817,10 @@ pub(super) fn drive(
             }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
+                    // The moves' stills are timed from the first look's first frame (the turn's text and waits before it are not the move).
+                    if sm.serials.is_empty() {
+                        (sm.since, sm.times_done) = (0., 0);
+                    }
                     sm.serials.push(l.serial);
                     sm.stills = 0;
                     sm.charge_flags.push(l.charging);
@@ -813,7 +848,9 @@ pub(super) fn drive(
                     let u = (l.t / l.row_length.max(0.01)).clamp(0., 1.);
                     let hit = l.hit_secs / l.row_length.max(0.01);
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
+                    // One still a frame, in order: the engine takes one picture of a window per frame and skips the others, so a still that is due
+                    // while another is asked for in the same frame waits for the next frame (none is lost).
+                    if still_due(sm.since, &sm.times, sm.times_done) {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
                         crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
