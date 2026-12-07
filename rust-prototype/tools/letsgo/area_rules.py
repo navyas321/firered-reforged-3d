@@ -514,6 +514,14 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
             i0, i1 = int(math.floor((min(xs) + 0.5) * res)), int(math.floor((max(xs) + 0.5) * res))
             j0, j1 = int(math.floor((min(zs) + 0.5) * res)), int(math.floor((max(zs) + 0.5) * res))
             (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+            # (a wall stands on its plan's edge: a vertical triangle has no plan, so every edge of it is walked sample by sample too)
+            for (px, _, pz), (qx, _, qz) in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                steps = max(1, int(math.ceil(math.hypot(qx - px, qz - pz) * res * 2)))
+                for n_ in range(steps + 1):
+                    ex, ez = px + (qx - px) * n_ / steps, pz + (qz - pz) * n_ / steps
+                    ei, ej = int(math.floor((ex + 0.5) * res)), int(math.floor((ez + 0.5) * res))
+                    if 0 <= ei < width * res and 0 <= ej < height * res and y_part < out.get((ei, ej), 1e9):
+                        out[(ei, ej)] = y_part
             den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
             if abs(den) < 1e-9:
                 continue

@@ -1117,6 +1117,8 @@ def door_recess(parts, src, door):
     """R1 (receipts 12-06 #7): how far the WALLS of a building stand in front of its door's slab, along the way the door faces (model units): the door
     is set back in them (Route 2's gates: the door is half a cell behind the front of the wings). A porch or steps that lie wholly outside the door's
     wall (`beyond_door`) are no wall. 0 for a door that is the front of its building."""
+    if door['opening'] not in OUTWARD:      # a door that faces no way has no front to recess from
+        return 0.0
     ox, oz = OUTWARD[door['opening']]
     walls = [p for p in parts if not beyond_door(p, door)]
     if not walls:
