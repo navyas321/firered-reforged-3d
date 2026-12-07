@@ -99,7 +99,7 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":8},{"group":"letsgo_pokemon","recipe":16}]"#).unwrap();
         assert_eq!(still_missing(&dir).as_deref(), Some("This version can add people whose feet slide less as they walk from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":9},{"group":"letsgo_pokemon","recipe":12}]"#).unwrap();
-        assert_eq!(still_missing(&dir).as_deref(), Some("This version can add Pokémon feet that slide less as they walk and Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole), sleeping Pokémon in battle that look asleep from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
+        assert_eq!(still_missing(&dir).as_deref(), Some("This version can add Pokémon feet that slide less as they walk, Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole) and sleeping Pokémon in battle that look asleep from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":9},{"group":"letsgo_pokemon","recipe":16}]"#).unwrap();
         // Pokémon from recipe 6 (0.10.2): recipe 7 gains the walk with the feet on the ground (BL-3183).
         // Pokémon from recipe 9 (0.15.0): recipe 10 gains the 15 Mega Evolutions and the 18 Alolan forms (0.16.0).
