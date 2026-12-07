@@ -1211,6 +1211,9 @@ pub(super) fn drive(
             }
             if sm.t == 1 {
                 s.place(&map, cell, Some(Cell(0, 1)));
+                // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
+                s.free.position = [cell.0 as f32, cell.1 as f32];
+                s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
                 sm.sub = 0;
@@ -1300,6 +1303,9 @@ pub(super) fn drive(
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
                 s.place(&map, spawn, Some(Cell(0, 1)));
+                // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
+                s.free.position = [spawn.0 as f32, spawn.1 as f32];
+                s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
                 sm.sub = 0;
