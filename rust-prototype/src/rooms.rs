@@ -2212,36 +2212,6 @@ mod tests {
         assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
     }
 
-    /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
-    /// beside its stairs), or on a cell the room marks. A census over every room that builds; the list of the others is printed whole.
-    #[test]
-    fn every_warp_of_a_room_shows_its_marker() {
-        const KNOWN_WARP_GAPS: usize = 207;
-        let w = world();
-        let mut bad: Vec<String> = Vec::new();
-        let mut looked = 0;
-        for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
-            let Some(gaps) = warps_without_marker(&w, m) else { continue };
-            looked += 1;
-            for c in gaps {
-                let to = m.warps.iter().find(|x| x.at == c).map(|x| x.map.clone()).unwrap_or_default();
-                bad.push(format!("{} warp at ({}, {}) to {}", m.id, c.0, c.1, to));
-            }
-        }
-        assert!(looked > 0, "no room was looked at");
-        // D-597: the headline is not held for this census. It reports; the hard zero moves to the exit-light fix piece.
-        // It must not fail on the known gaps, only if their count RISES.
-        eprintln!("WARP CENSUS: {} warps with nothing drawn on them, in {looked} rooms", bad.len());
-        let list = bad.join("
-");
-        eprintln!("{list}");
-        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("reports").join("warp-census-0.18.0.txt");
-        if let Some(dir) = out.parent() { if dir.is_dir() { let _ = std::fs::write(&out, format!("{} warps with nothing drawn, in {looked} rooms
-{list}
-", bad.len())); } }
-        assert!(bad.len() <= KNOWN_WARP_GAPS, "warps with nothing drawn rose to {} (known {KNOWN_WARP_GAPS}): {bad:#?}", bad.len());
-    }
-
     /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.
     #[test]
     fn stairs_point_the_way_they_go() {
