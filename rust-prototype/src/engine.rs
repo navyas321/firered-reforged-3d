@@ -1416,15 +1416,14 @@ raised its {stat}!"), r);
 /// sText_PlayerWhiteoutAgainstTrainer: they are the link battle's words, with no name to fill). Every expansion of a battle string takes the
 /// save's name in that place (the owner's 0.17.4 find: "it says Player defeated").
 pub fn name_the_player(text: &str, player: &str) -> String {
-    text.replace("{B_PLAYER_NAME}", player).replace("Player defeated", &format!("{player} defeated")).replace("Player lost", &format!("{player} lost"))
+    text.replace("{B_PLAYER_NAME}", player)
 }
 
 /// The line that ends a trainer battle by `id` (STRINGID_PLAYERDEFEATEDTRAINER1 or STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER's second page): the
 /// save's name and the trainer's "{class} {name}" in their places, its first page's line break kept.
 pub fn trainer_end_line(win: bool, player: &str, trainer: &str) -> String {
-    let (head, tail) = if win { ("Player defeated", "") } else { ("Player lost against", "") };
-    format!("{}
-{trainer}!{tail}", name_the_player(head, player))
+    let head = if win { "{B_PLAYER_NAME} defeated" } else { "{B_PLAYER_NAME} lost against" };
+    format!("{}\n{trainer}!", name_the_player(head, player))
 }
 
 /// A FireRed battle string's pages, as the text says them (battle_message.c; the table of the engine's data): "\\p" ends a page,
@@ -8769,7 +8768,7 @@ mod tests {
         let _ = DATA.set(Some(all.clone()));
         let mut held = 0;
         for (id, raw) in &all.strings {
-            if !(raw.contains("{B_PLAYER_NAME}") || raw.contains("Player ")) {
+            if !raw.contains("{B_PLAYER_NAME}") {
                 continue;
             }
             held += 1;
@@ -8778,12 +8777,9 @@ mod tests {
             assert!(!said.contains("Player") && !said.contains("{B_PLAYER_NAME}"), "{id}: {said}");
         }
         assert!(held >= 10, "the census saw {held} strings");
-        assert_eq!(trainer_end_line(true, "ASH", "LT.SURGE"), "ASH defeated
-LT.SURGE!");
-        assert_eq!(trainer_end_line(false, "ASH", "LT.SURGE"), "ASH lost against
-LT.SURGE!");
-        assert_eq!(string_pages("STRINGID_PLAYERDEFEATEDTRAINER1", "ASH")[0], "ASH defeated
-{B_TRAINER1_CLASS} {B_TRAINER1_NAME}!");
+        assert_eq!(trainer_end_line(true, "ASH", "LT.SURGE"), "ASH defeated\nLT.SURGE!");
+        assert_eq!(trainer_end_line(false, "ASH", "LT.SURGE"), "ASH lost against\nLT.SURGE!");
+        assert_eq!(string_pages("STRINGID_PLAYERDEFEATEDTRAINER1", "ASH")[0], "ASH defeated\n{B_TRAINER1_CLASS} {B_TRAINER1_NAME}!");
     }
 
     /// A played battle on the new engine with some of the whole data's moves added to today's 52.
