@@ -755,6 +755,45 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
+    // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
+    // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
+    // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
+    let steps = stair_steps(map, &out);
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        if !map.in_bounds(c) || (map.source == "CeruleanCity_House1" && c == Cell(3, 1)) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
+            continue;
+        }
+        let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+        let shown = out.openings.contains(&c)
+            || out.door_cells.contains(&c)
+            || out.door_mats.iter().any(|mat| mat.contains(&c))
+            || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+            || out.marked.contains(&c)
+            || steps.iter().any(|(s, _)| *s == c)
+            || near(&out.openings)
+            || out.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
+        if shown {
+            continue;
+        }
+        if !band(c) {
+            out.door_mats.push(vec![c]);
+            continue;
+        }
+        // The floor beside it, else the floor two cells in (a way on the map's edge, its neighbours wall tops).
+        let found = [1, 2].into_iter().find_map(|k| {
+            [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
+                let n = Cell(c.0 + d.0 * k, c.1 + d.1 * k);
+                map.in_bounds(n) && !band(n)
+            }).map(|d| (d, k))
+        });
+        if let Some((toward, k)) = found {
+            let mat = Cell(c.0 + toward.0 * k, c.1 + toward.1 * k);
+            out.door_cells.push(c);
+            out.door_mats.push(vec![mat]);
+            out.doors.push(Door { row: vec![c], mat: vec![mat], toward, framed: false });
+        }
+    }
     out
 }
 
@@ -1874,6 +1913,7 @@ mod tests {
                     || p.door_mats.iter().any(|mat| mat.contains(&c))
                     || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
                     || p.marked.contains(&c)
+                    || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
                     || steps.iter().any(|(s, _)| *s == c)
                     || near(&p.openings)
                     || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
