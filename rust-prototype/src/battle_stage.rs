@@ -2439,11 +2439,10 @@ pub(super) fn hud_style(
         }
     }
     // The battle text's box: the fill and the padding are the box's, so the text never touches its edge.
-    let (across, down) = super::ui_tokens::BATTLE_TEXT_PAD;
     for (mut node, mut bg) in &mut log_box {
         node.flex_grow = if on { 0. } else { 1. };
         node.margin = if on { UiRect { top: Val::Auto, bottom: px(super::ui_tokens::BATTLE_STAGE_GAP), ..default() } } else { UiRect::ZERO };
-        node.padding = if on { UiRect::axes(px(across), px(down)) } else { UiRect::ZERO };
+        node.padding = battle_screen::log_box_padding(on);
         bg.0 = if on { text_color.with_alpha(super::ui_tokens::BATTLE_GLASS) } else { Color::NONE };
     }
 }
