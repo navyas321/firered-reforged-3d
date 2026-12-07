@@ -115,12 +115,9 @@ pub(super) fn observe(
         }
         // Smooth following: the heading swings (never flips) and the walking clip holds across the half-beat between two steps. A warp (the
         // trail starting again) shows the new heading at once.
-        let dt = time.delta_secs();
-        let fresh = follow.shown_face.is_none() || trail.gone() == 0.;
-        let face = if fresh { face } else { follower::ease_facing(follow.shown_face.unwrap_or(face), face, dt) };
+        let (face, still_for, moving) = follower::smooth(follow.shown_face, follow.still_for, face, trail.moving(), trail.gone(), time.delta_secs());
         follow.shown_face = Some(face);
-        follow.still_for = if trail.moving() { 0. } else { follow.still_for + dt };
-        let moving = trail.moving() || (follow.still_for < follower::STOP_HOLD && trail.gone() > 0.);
+        follow.still_for = still_for;
         Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving }
     });
 }

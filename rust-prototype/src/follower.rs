@@ -38,6 +38,18 @@ pub fn ease_facing(cur: [f32; 2], target: [f32; 2], dt: f32) -> [f32; 2] {
     [n.cos(), n.sin()]
 }
 
+/// One frame of smooth following, the one answer `follow_field::observe` draws by: the heading shown (eased toward `face`, the trail's, and
+/// shown whole after a warp: `gone` 0, or no heading yet), how long the trail has been still, and whether the walking clip is on (it holds
+/// for STOP_HOLD after the last movement, while the trail is still on the map).
+pub fn smooth(shown: Option<[f32; 2]>, still_for: f32, face: [f32; 2], trail_moving: bool, gone: f32, dt: f32) -> ([f32; 2], f32, bool) {
+    let shown = match shown {
+        Some(s) if gone != 0. => ease_facing(s, face, dt),
+        _ => face,
+    };
+    let still_for = if trail_moving { 0. } else { still_for + dt.max(0.) };
+    (shown, still_for, trail_moving || (still_for < STOP_HOLD && gone > 0.))
+}
+
 /// One point of the path the player walked, with how much of its way the piece arriving at it counts for (1 for a walk, one half for
 /// a ledge jump: its two tiles are one of the way, so the follower stands where RED took off when he lands, and jumps after him).
 #[derive(Clone, Copy, Debug)]
@@ -391,5 +403,35 @@ mod tests {
         let b = ease_facing(south, west, 1. / 60.);
         assert!(b[0] < 0. && b[1] > 0.9, "south to west goes through south-west, not the long way: {b:?}");
         assert_eq!(ease_facing(east, east, 1.), east, "no turn wanted, none made");
+    }
+
+    /// The frames the game draws by: RED walks east, steps with a half-beat gap between steps, then turns south at a corner. The clip never
+    /// flips to standing in a gap, the heading turns over several frames and not in one, and a warp shows the new heading at once.
+    #[test]
+    fn the_drawn_follower_holds_its_clip_between_steps_and_swings_at_a_corner() {
+        let dt = 1. / 60.;
+        let (mut shown, mut still) = (None, 0.);
+        let mut standing_in_a_gap = 0;
+        let mut headings = Vec::new();
+        for frame in 0..180 {
+            // A step is 18 frames moving, then 6 frames of gap; the corner comes at frame 90.
+            let moving = frame % 24 < 18;
+            let face = if frame < 90 { [1., 0.] } else { [0., 1.] };
+            let (f, s, on) = smooth(shown, still, face, moving, 1., dt);
+            (shown, still) = (Some(f), s);
+            if frame > 0 && frame % 24 >= 18 && !on {
+                standing_in_a_gap += 1;
+            }
+            headings.push(f);
+        }
+        assert_eq!(standing_in_a_gap, 0, "a gap of {} frames is shorter than the hold", 6);
+        let turning = headings[90..].iter().take_while(|h| h[0] > 0.01).count();
+        assert!(turning >= 4 && turning < 30, "the corner takes a few frames, not one and not a second: {turning}");
+        // Stopped for good: the clip ends after the hold.
+        let (_, still_end, on) = smooth(shown, 0.5, [0., 1.], false, 1., dt);
+        assert!(!on && still_end > STOP_HOLD, "standing once the trail has been still past the hold");
+        // A warp (gone 0): the heading is the new one at once, whatever it was.
+        let (warped, _, _) = smooth(Some([1., 0.]), 0., [-1., 0.], false, 0., dt);
+        assert_eq!(warped, [-1., 0.]);
     }
 }
