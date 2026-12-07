@@ -2484,6 +2484,20 @@ mod tests {
     /// the doors of the Silph Co. lift (a dynamic warp, set by the way in) and the two holes of Seafoam B3F (they land on B2F's
     /// own cells, which lead up to B1F). The gates' two warps each into Saffron City are in, and Saffron's 15 warps and its Gym's
     /// 33 pads are all there.
+    /// The link rooms (Union Room, Trade Center) are not in the game, and neither are the warps to them: no warp of any map leads to a map
+    /// that is not there, and the two door cells upstairs in a Pokemon Center are blocked cells with no warp, as FireRed draws them.
+    #[test]
+    fn no_warp_leads_to_a_map_that_is_not_in_the_game() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.warps.iter().all(|x| w.maps.iter().any(|t| t.id == x.map)), "{}", m.id);
+        }
+        let m = w.map("viridian_center_2f");
+        for cell in [Cell(5, 1), Cell(9, 1)] {
+            assert!(!m.warps.iter().any(|x| x.at == cell) && !m.terrain_walkable(cell), "{cell:?}");
+        }
+        assert!(w.map("viridian_center").warps.iter().any(|x| x.map == "viridian_center_2f"), "the stairs up go to the 2F");
+    }
     #[test]
     fn every_warp_of_the_new_maps_has_its_way_back() {
         let w = world();

@@ -5370,6 +5370,15 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // The Cable Club's questions to the game, answered as FireRed answers them with nothing to link to: no bad egg is in the team
+                        // (IsBadEggInParty, a party with no egg that cannot hatch: this game makes none), no Enigma Berry is held (the bag has none),
+                        // and no Wireless Adapter is plugged in (IsWirelessAdapterConnected), so the Union Room attendant says FireRed's
+                        // "adapter not connected" line and the Direct Corner attendant offers the cable rooms (cable_club.inc). CloseLink ends a
+                        // link that was never opened.
+                        "IsBadEggInParty" | "DoesPartyHaveEnigmaBerry" | "IsWirelessAdapterConnected" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
+                        "CloseLink" => {}
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
                         "NameRaterWasNicknameChanged" => {
@@ -8476,6 +8485,25 @@ mod chooser_tests {
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
+    /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
+    /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
+    #[test]
+    fn the_center_attendants_answer_as_firered_does_with_no_partner_and_no_adapter() {
+        const POKEDEX_GET: u16 = 0x829;
+        let said = |script: &str, answers: &[u16]| {
+            let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[POKEDEX_GET], &[]);
+            talk(&mut app, script, answers, Pick::Cancel).said.join("
+")
+        };
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let union = said("Common_EventScript_UnionRoomAttendant", &[]);
+        assert!(union.contains("Wireless") && union.contains("not connected properly") && !union.contains(closed), "{union}");
+        let wireless = said("Common_EventScript_WirelessClubAttendant", &[0]);
+        assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
+        let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
+        assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
+    }
     /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
     /// Town with two Pokemon, started by A on her. The script asks, the team screen opens as the chooser, the script waits; slot 2
     /// chosen, VAR_0x8004 is 1 and FireRed's own script goes on with slot 2 (the grooming raises ITS friendship and no other's); B
