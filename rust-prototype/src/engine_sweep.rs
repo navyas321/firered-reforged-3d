@@ -64,6 +64,9 @@ fn soak(every_move: bool, modern: bool) {
         data = data.with_modern_numbers().unwrap();
         all = all.with_modern_numbers().unwrap();
     }
+    // The engine is given this preset's data first, as the game gives it at start (otherwise it reads FireRed's numbers on first use, and
+    // the Modern soaks refuse to run).
+    crate::engine::enable(all.clone());
     let known: std::collections::HashSet<String> = data.moves.keys().cloned().collect();
     for s in &mut data.species {
         s.moves.retain(|m| known.contains(m));
@@ -117,6 +120,7 @@ fn soak(every_move: bool, modern: bool) {
             on_engine += 1;
         }
         let max_pp: [Vec<u8>; 2] = [b.mons[0].pp.clone(), b.mons[1].pp.clone()];
+        let first_moves: [Vec<String>; 2] = [b.mons[0].moves.clone(), b.mons[1].moves.clone()];
         let setup = format!("#{i}: {} Lv{l0} {:?} against {} Lv{l1} {:?} ({})", data.species[k0].name, b.mons[0].moves, data.species[k1].name, b.mons[1].moves, if b.is_wild { "wild" } else { "trainer" });
         let mut ended = false;
         let mut turn = 0;
@@ -163,7 +167,13 @@ fn soak(every_move: bool, modern: bool) {
             }
             for side in 0..2 {
                 let m = &b.mons[side];
-                if m.hp > m.stats[0] || m.pp.iter().zip(&max_pp[side]).any(|(p, max)| p > max) {
+                // SKETCH and MIMIC put another move in the slot (and TRANSFORM all four): its PP is that move's own, so the slot's limit is the new
+                // move's, not the one it began with.
+                let pp_out = m.pp.iter().enumerate().any(|(k, p)| {
+                    let limit = if m.moves.get(k) == first_moves[side].get(k) { max_pp[side][k] } else { m.moves.get(k).and_then(|id| all.moves.get(id)).map_or(u8::MAX, |mv| mv.pp as u8) };
+                    *p > limit
+                });
+                if m.hp > m.stats[0] || pp_out {
                     faults.push(format!("{setup}: side {side} out of range: HP {}/{} PP {:?} of {:?}", m.hp, m.stats[0], m.pp, max_pp[side]));
                 }
             }

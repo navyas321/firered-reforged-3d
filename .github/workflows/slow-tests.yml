@@ -1,0 +1,71 @@
+name: Slow tests
+
+# The tests whose reason says "slow:" (#[ignore = "slow: ..."] in rust-prototype/src, listed in rust-prototype/slow-tests.txt) are too long
+# for a pull request's check. They run here: every night, and by hand (Actions, "Slow tests", Run workflow; pick the branch to test).
+# - It is a run of its own: it is never a pull request's check and never blocks one; a failing test turns THIS run red.
+# - A scheduled run tests the default branch (GitHub runs a schedule there); a run by hand tests the branch picked.
+# - No push or pull_request trigger: a data-only commit or any other push never starts it, and the main build's time is unchanged.
+# - tests/ignored_tests.rs (run by the main build) keeps the list and the ignored tests the same set.
+on:
+  schedule:
+    - cron: '43 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slow-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  slow:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Python packages for the importers
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      - name: Read the build cache (never saves; the main build's entry spares compiling the crates)
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
+
+      - name: The slow tests, each alone
+        run: ./tools/run-slow-tests.ps1
