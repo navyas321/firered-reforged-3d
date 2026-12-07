@@ -143,6 +143,43 @@ class KindTable(unittest.TestCase):
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 
+    def test_a_wall_picture_takes_the_span_lets_go_maps_it_on_along_and_up_apart(self):
+        """0.18.0 (the Vermilion Center's striped wall): a wall picture mapped once over a 6-cell wall and 2.5 cells up is
+        6 cells to a repeat along and 2.5 up, not one rate for both (the plumb edges' rate read as the along rate showed
+        the picture once to the cell: stripes)."""
+        import tempfile
+        import import_letsgo_rooms as R
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}]}
+
+            def triangles(self, roots):
+                w, h = 600.0, 250.0
+                v = [(0.0, 0.0, 0.0), (w, 0.0, 0.0), (w, h, 0.0), (0.0, h, 0.0)]
+                uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                for f in ((0, 1, 2), (0, 2, 3)):
+                    yield 0, f, {0: v, 3: uv}, None
+        tex = tempfile.mkdtemp()
+        open(os.path.join(tex, "paint.png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 600.0), (0.0, 600.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            t, cells, _ = R.wall_texture(Fake(), tex)
+            self.assertEqual(t, "paint")
+            self.assertAlmostEqual(cells, 6.0, places=2)
+            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5, places=2)
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
+    def test_no_centre_or_mart_wall_repeats_its_picture_to_the_cell(self):
+        """Census over the last room import: every Pokemon Center and Mart wall covers more than two cells to a repeat along
+        (Let's Go's own span is 4 to 6), so none shows as a stripe a cell wide."""
+        bad = [(n, r["wall"].get("cells")) for n, r in last_import().items()
+               if ("PokemonCenter" in n or n.endswith("_Mart")) and r.get("wall") and (r["wall"].get("cells") or 1.0) <= 2.0]
+        self.assertEqual(bad, [])
+
     def test_bl3286_the_museums_pinned_parts_are_whole_pieces_not_lumps_of_a_set(self):
         pins = load("room-plans-released.json")["rooms"]["PewterCity_Museum_1F"]["pieces"]
         for kind in ("counter", "desk", "bookshelf", "display case", "stairs up"):
