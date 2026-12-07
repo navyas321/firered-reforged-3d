@@ -159,14 +159,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-import-rows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // The rooms at their last number, as 0.18.1 wrote them (the rest as this version writes them): current for the shipped table, one row
-        // behind for the table with the new row.
-        assert!(shipped["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "letsgo_rooms").unwrap()["rows"].as_array().unwrap().iter().all(|row| row["was"].is_u64()), "this test adds the rooms' first row without a number");
-        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { numbered(current) } else { whole(&shipped, g) });
+        // The premise: the row this test adds is new to the rooms (the shipped rooms may already have rows without a number, D-704).
+        let shipped_rooms: Vec<String> = shipped["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "letsgo_rooms").unwrap()["rows"].as_array().unwrap().iter().filter_map(|row| row["id"].as_str().map(String::from)).collect();
+        assert!(!shipped_rooms.iter().any(|id| id == "look-route-24-ledges"), "this test adds a rooms row the shipped table does not have");
+        // Every import as this version writes it: current for the shipped table, one row behind for the table with the new row.
+        write_notes(&dir, &shipped, &|g, _| whole(&shipped, g));
         assert_eq!(still_missing(&dir), None);
         assert_eq!(still_missing_of(&text, &dir).as_deref(), Some("This version can add Route 24's ledges from your own game files: open FireRed Reforged 3D Setup from the Start menu."));
         // Made again by the Setup that has the row: its note lists the row, and nothing is missing.
-        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":["letsgo_rooms-{current}","look-route-24-ledges"]"#) } else { whole(&shipped, g) });
+        let mut with_row = shipped_rooms.clone();
+        with_row.push("look-route-24-ledges".to_string());
+        write_notes(&dir, &shipped, &|g, current| if g == "letsgo_rooms" { format!(r#""recipe":{current},"rows":{}"#, serde_json::json!(with_row)) } else { whole(&shipped, g) });
         assert_eq!(still_missing_of(&text, &dir), None);
         // The same note read by a game whose table lacks that row: a newer version's import, no line.
         assert_eq!(still_missing(&dir), None);
