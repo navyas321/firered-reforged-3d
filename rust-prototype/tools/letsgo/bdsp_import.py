@@ -111,11 +111,11 @@ def main(argv):
     if opt('--nsp'):
         # your own game files: hactool opens them into <work>/romfs first (bdsp_romfs.py); then the stages run on that folder
         import bdsp_romfs as rf
-        if len(args) != 2:
+        if len(args) != 1 or not opt('--keys') or not opt('--work'):
             print(__doc__)
             return 2
         try:
-            romfs = rf.unpack(opt('--nsp'), opt('--keys'), opt('--work') or args[1], opt('--update-nsp'), opt('--hactool') or 'hactool')
+            romfs = rf.unpack(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), opt('--hactool') or 'hactool')
         except rf.RomfsError as e:
             print('bdsp: ' + str(e))
             return 1
