@@ -42,7 +42,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules  # noqa: E402
 
 # Setup's scenery speed (0.17.2): a PLAN pass (FR3D_FIELD_PLAN) makes every decision of a run of maps in their order (heights, what each keeps
 # standing for the next, which fills are drawn) but converts none of a map's scenes: an empty file stands in each, and what each map keeps
@@ -1314,6 +1314,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     under_bridge = bridge_cells - model_wet
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
+    harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -1558,6 +1559,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
+            if harbour_drop is not None and harbour_drop(name, cell):
+                return True                                                  # R3: land ends where walking ends
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
@@ -1584,6 +1587,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+    sea_levels = []      # R1b: the flat plane of each water file written for this map
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
@@ -1598,6 +1602,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', name, info)
+                lvl = _sea_level(dst, mid)
+                if lvl is not None:
+                    sea_levels.append(lvl)
     # Holes (BL-3103) and the water's bed, over every model.
     holes = None
     if not firered:
@@ -1634,7 +1641,16 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered
              else area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z), pond_cells) if pond_cells
              else [])        # (a model-ground map keeps its model's water; CE-5: the cells it leaves dry are ponds)
-    for pond in ponds:
+    # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
+    # was the "two types of water"): the cells' ground goes down to a bed under the sea's level, the same half unit under it a pond's bed is.
+    has_sea = (not firered) and any(water_files(models.field, md['area']) for md in md_list)
+    beds = ponds
+    if has_sea and ponds:
+        under = (min(sea_levels) - 0.12) if sea_levels else None
+        beds = [dict(p_, level=min(p_['level'], under) if under is not None else p_['level']) for p_ in ponds]
+        ponds = []
+        log(f'{mid}: the area has a water file: {len(beds)} pond(s) not written, their cells are a bed under the one sea (R1b)')
+    for pond in beds:
         for j in range(h * res):
             for i in range(w * res):
                 if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
@@ -1675,6 +1691,20 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
+    if holes is not None and mid in HARBOUR_MAPS and not PLAN_MODE:
+        # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+        walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+        if info:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
+                                    sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
+            for (cx, cz), _ in quads:
+                for dj in range(res):
+                    for di in range(res):
+                        holes[cz * res + dj][cx * res + di] = False
+        log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     heights['ramps'] = ramps
@@ -1914,7 +1944,10 @@ def make_ship(mid, rows, models, out, work, wet=None):
     pier_dst = os.path.join(out, '%s_pier.glb' % mid)
     # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
     # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
-    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, drop=lambda n, c: 'truck' in n.lower())
+    # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
+    pier_far = harbour_rules.drop_far_land(world()[mid])
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root,
+                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz)))
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
@@ -1952,6 +1985,8 @@ def make_ship(mid, rows, models, out, work, wet=None):
 # sea, the ship) are made again at the root moved by that offset, and the ship's leaving picture stays the one Vermilion's scene names
 # (ss_anne_screen.LETS_GO_SHIP). The pier's ground is the height map (with its holes): where a cell has no Let's Go ground under it the game
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
+# R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
+HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
 HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
 
 
@@ -2038,6 +2073,20 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
+    files = [pier_dst, town_dst, os.path.join(out, '%s_sea.glb' % mid)]
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+    walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+    if winfo:
+        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the walkable cells with no ground or with water over it (R2)",
+                          sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
+        for (cx, cz), _ in quads:
+            for dj in range(res):
+                for di in range(res):
+                    holes[cz * res + dj][cx * res + di] = False
+        heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
+    print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
