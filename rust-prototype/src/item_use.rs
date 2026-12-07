@@ -739,7 +739,12 @@ pub enum BattleBag {
     /// BattleUseFunc_PokeFlute (item_use.c 749-753): the BAG closes and the use is the turn (HandleAction_UseItem,
     /// battle_main.c 4165-4168: BattleScript_UsePokeFlute); it is a key item and is never used up.
     Flute,
-    /// A battle use FireRed has that the engine does not carry out yet (POKe DOLL, FLUFFY TAIL, the ENIGMA BERRY): the BAG
+    /// BattleUseFunc_PokeDoll (item_use.c 821-831): the POKe DOLL and the FLUFFY TAIL. In a wild battle the item is used up and the use
+    /// is the turn: BattleScript_UseFluffyTail (battle_scripts_2.s 187-190, HandleAction_UseItem, battle_main.c 4161-4164) plays the
+    /// flee sound and the battle ends as B_OUTCOME_RAN, with no abilities, speed or tries asked. In a trainer's battle it is
+    /// "not the time" and nothing is used.
+    Doll,
+    /// A battle use FireRed has that the engine does not carry out yet (the ENIGMA BERRY): the BAG
     /// answers with FireRed's "not the time to use that" line, nothing is used.
     NotBuilt,
     /// No battle use (battleUsage 0: the TM CASE, a TM, a key item, a held item, most berries): FireRed's menu offers
@@ -759,6 +764,7 @@ pub fn battle_bag(data: &Data, item: u16) -> BattleBag {
         "BattleUseFunc_PokeBallEtc" => BattleBag::Ball,
         "BattleUseFunc_BerryPouch" => BattleBag::Pouch(4),
         "BattleUseFunc_PokeFlute" => BattleBag::Flute,
+        "BattleUseFunc_PokeDoll" => BattleBag::Doll,
         _ => BattleBag::NotBuilt,
     }
 }
@@ -1165,8 +1171,10 @@ sharply rose!".to_string()]);
         assert_eq!(of("ITEM_ULTRA_BALL"), BattleBag::Ball);
         assert_eq!(of("ITEM_BERRY_POUCH"), BattleBag::Pouch(4));
         // A battle use the engine does not carry out yet: the line, never a silent nothing.
-        for n in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL", "ITEM_ENIGMA_BERRY"] {
-            assert_eq!(of(n), BattleBag::NotBuilt, "{n}");
+        assert_eq!(of("ITEM_ENIGMA_BERRY"), BattleBag::NotBuilt);
+        // The two dolls are carried out (Battle::use_escape_item).
+        for n in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL"] {
+            assert_eq!(of(n), BattleBag::Doll, "{n}");
         }
         // The POKe FLUTE's battle use is carried out (Battle::use_poke_flute).
         assert_eq!(of("ITEM_POKE_FLUTE"), BattleBag::Flute);

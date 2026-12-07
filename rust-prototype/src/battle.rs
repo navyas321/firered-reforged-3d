@@ -3073,6 +3073,21 @@ impl Battle {
 
 
 
+    /// BattleUseFunc_PokeDoll's use (item_use.c 821-831, HandleAction_UseItem battle_main.c 4161-4164, BattleScript_UseFluffyTail): the POKe DOLL
+    /// and the FLUFFY TAIL are a sure escape from a wild battle: the flee sound, the battle ends as RAN, with no line, no ability (SHADOW TAG,
+    /// ARENA TRAP and MAGNET PULL do not stop it), no speed roll and no try counted; the unidentified GHOST's battle is a wild one too, so it
+    /// works there. In a trainer's battle FireRed says "not the time" and uses nothing: this returns Err and changes nothing. The caller
+    /// uses the item up.
+    pub fn use_escape_item(&mut self) -> Result<(), String> {
+        if !self.is_wild {
+            return Err("not the time".into());
+        }
+        self.end_action_by_player();
+        self.fled = true;
+        self.winner = Some(2);
+        Ok(())
+    }
+
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
             mons: vec![

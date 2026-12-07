@@ -46,6 +46,7 @@
     {"id": "link-features-left-out", "area": "Link", "sees": "Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat and mail writing are left out; the Pokémon Centers' upstairs says so.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "help-quest-log-teachy-tv", "area": "Game", "sees": "The help system, the quest log and Teachy TV are left out.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions are left out.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
-    {"id": "beaten-legendary-stays-gone", "area": "Story", "sees": "A legendary Pokémon you have beaten does not come back.", "since": "0.17.0", "kind": "left-out", "in_readme": false}
+    {"id": "beaten-legendary-stays-gone", "area": "Story", "sees": "A legendary Pokémon you have beaten does not come back.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
+    {"id": "writing-mail", "area": "Items", "sees": "A Pokémon cannot be given a MAIL to write on: the game says it can't write MAIL here. A MAIL a Pokémon already holds can be taken back and read.", "since": "0.19.0", "kind": "left-out", "in_readme": false}
   ]
 }
