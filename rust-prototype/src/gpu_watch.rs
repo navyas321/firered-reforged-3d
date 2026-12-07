@@ -35,7 +35,7 @@ pub fn mark_start(test: bool) {
     let _ = START.set(Start { at: Instant::now(), test_or_hidden: test || started_hidden() });
 }
 
-fn since_start() -> u128 {
+pub(crate) fn since_start() -> u128 {
     START.get().map_or(0, |s| s.at.elapsed().as_millis())
 }
 
@@ -95,8 +95,14 @@ pub fn watch(device: Option<Res<RenderDevice>>) {
                 }
             }
         }
-        // As wgpu's default handler does: an uncaptured error is fatal.
-        panic!("wgpu error: {error}");
+        // An error nobody asked for no longer ends the game (BL-3086: a first DX12 pass a driver finds fault with): it is written down and the
+        // pass or draw it was about is skipped; only no memory is fatal (`surface_guard::on_uncaptured`).
+        match firered_native_prototype::surface_guard::on_uncaptured(kind) {
+            firered_native_prototype::surface_guard::Reaction::Log => {
+                firered_native_prototype::crash_log::record("graphics error (the game goes on)", &format!("{} ms after the start: {kind}: {error}", since_start()));
+            }
+            firered_native_prototype::surface_guard::Reaction::End => panic!("wgpu error: {error}"),
+        }
     }));
 }
 

@@ -600,7 +600,7 @@ pub(super) fn drive(
             let (id, class, at_self) = sm.moves[sm.at].clone();
             // A sheet shoots the player's own Pokemon using the move (the near one); the checks alternate the side.
             let side = sm.user.unwrap_or(if sm.sheet { 0 } else { sm.at % 2 });
-            // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`): the engine's event, played on the side.
+            // A status condition's own look (`STATUS_BRN`, `_PSN`, `_PRZ`, `_SLP`, `_FRZ`, `_CNF`, `_INF`, `_CRS`, `_NMR`): the engine's event, played on the side.
             if let Some(key) = id.strip_prefix("STATUS_") {
                 if !sm.injected {
                     if !director.player.choosing() {
@@ -612,6 +612,11 @@ pub(super) fn drive(
                         "PRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 6 },
                         "FRZ" => ShowEvent::StatusAnimation { side: side as u8, status: 1 << 5 },
                         "SLP" => ShowEvent::StatusAnimation { side: side as u8, status: 1 },
+                        "INF" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 16 },
+                        "CRS" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 28 },
+                        "NMR" => ShowEvent::Status2Animation { side: side as u8, status2: 1 << 27 },
+                        // `STATUS_TRAP_WRAP` ...: a trapped turn, the trapping move's own animation (BattleScript_WrapTurnDmg).
+                        k if k.starts_with("TRAP_") => ShowEvent::PlayAnimation { side: side as u8, anim: format!("B_ANIM_TURN_TRAP:MOVE_{}", &k[5..]), arg: 0 },
                         _ => ShowEvent::Status2Animation { side: side as u8, status2: 1 },
                     };
                     let mut beats = battle_director::turn_beats(&[event], false, "", true);
@@ -624,7 +629,7 @@ pub(super) fn drive(
                     return;
                 }
                 sm.move_frames += 1;
-                let status = director.player.status_look.clone();
+                let status = director.player.look.clone();
                 if let Some(st) = &status {
                     if sm.pictures {
                         director.player.view = Some(battle_director::View::Main);

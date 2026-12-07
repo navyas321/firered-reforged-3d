@@ -105,9 +105,20 @@ enum Case {
     /// stage with its two foe people, the player's pair level 80 (the `wide` run: ONIX beside SNORLAX). Pictures: the opening's pose and
     /// versus shots with both people, the two balls in the air, the main view and the side view of each of the four battlers.
     Dstage,
+    /// 0.17.2's sleep look (only by name: `--battle-flow-cases sleep`): at the first command both battlers are put to sleep, a picture of the
+    /// two asleep (eyes shut, the Z over each), then the foe wakes (a picture the moment it does, and one a moment later: its eyes open, the
+    /// other still asleep). No turn is played; the battle is left by running.
+    Sleep,
+    /// 0.18.0 (only by name: `--battle-flow-cases intimidate`): the lead is an EKANS with INTIMIDATE, so the battle's start runs it: the
+    /// foe's ATTACK stat-down look and sound, then FireRed's line, before the first buttons. One picture, in the look.
+    Intimidate,
+    /// 0.18.0 (only by name: `--battle-flow-cases contact`): the foe holds POISON POINT and the lead's TACKLE touches it until the lead is
+    /// poisoned: the badge is on the lead's box at the line that says it, not at the turn's end. One picture, with the badge up.
+    Contact,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
-const NAMED_ONLY: [Case; 4] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage];
+// Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
+const NAMED_ONLY: [Case; 7] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate];
 
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
@@ -622,6 +633,13 @@ pub(super) fn drive(
             sm.wait_presses += 1;
         }
     }
+    // The ability cases' pictures: INTIMIDATE's stat-down look at the battle's start; the badge up at POISON POINT's line.
+    if battle.active && case == Case::Intimidate && director.player.look.as_ref().is_some_and(|l| l.move_id.starts_with("STAT_DOWN") && l.t >= 0.25) {
+        shot(&mut c, sm, "intimidate-look".into());
+    }
+    if battle.active && case == Case::Contact && director.player.box_of(0).is_some_and(|b| b.status != 0) && director.player.shown.iter().any(|l| l.contains("POISON POINT")) {
+        shot(&mut c, sm, "contact-badge".into());
+    }
     // BL-3284: the foe's box as the buttons stand up: with the caught mark or without it, pictured once per case (the foe's
     // status shown in the Status case, whose foe is poisoned); a first catch's page is counted when it opens.
     if battle.active && director.choosing() && battle.battle.is_wild && (case != Case::Status || battle.battle.mons[1].status != 0) {
@@ -869,6 +887,24 @@ pub(super) fn drive(
                 }
                 let _ = state.heal_party(data);
             }
+            // The ability cases: the lead alone with TACKLE; Intimidate's is an EKANS whose ability (the first of its two, the even
+            // personality) is INTIMIDATE.
+            if matches!(case, Case::Intimidate | Case::Contact) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                if case == Case::Intimidate {
+                    if let Ok(mut ekans) = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_EKANS"], 20, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id) {
+                        ekans.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
+                        ekans.pp = [35, 0, 0, 0];
+                        state.party = vec![ekans];
+                    }
+                }
+                state.party.truncate(1);
+                if let Some(m) = state.party.get_mut(0) {
+                    m.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
+                    m.pp = [35, 0, 0, 0];
+                }
+                let _ = state.heal_party(data);
+            }
             // WS-11c: the lead alone; for the red cases its HP a sixth of its most (under a fifth: the red bar), with a
             // POTION in the BAG for Red; for Status, POISON POWDER, GROWL and TACKLE, each with its full PP.
             if matches!(case, Case::Red | Case::RedEnd | Case::Status) {
@@ -1057,7 +1093,14 @@ pub(super) fn drive(
             }
             let b = &mut battle.battle;
             match case {
-                Case::Win | Case::TeamShare => b.mons[1].hp = 1,
+                Case::Win | Case::TeamShare | Case::Intimidate => b.mons[1].hp = 1,
+                // A foe that lasts the touches (until the lead is poisoned) and hardly hurts.
+                Case::Contact => {
+                    b.mons[1].ability = 38;
+                    b.mons[1].stats[0] = 999;
+                    b.mons[1].hp = 999;
+                    b.mons[1].stats[1] = 5;
+                }
                 // Set up above (it returns before this).
                 Case::Trainer | Case::Oak | Case::TeamShareTrainer | Case::Twins | Case::Dstage => {}
                 // WS-11c: the lead moves first and the foe hardly hurts (a red bar must not faint); RedEnd's foe falls to
@@ -1096,7 +1139,7 @@ pub(super) fn drive(
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
                 // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
-                Case::Film => {
+                Case::Film | Case::Sleep => {
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                     b.mons[1].stats[1] = 1;
@@ -1476,6 +1519,44 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
+            // 0.17.2: both battlers asleep; the pictures: the main view, then close from the front each resting motion on the foe and on the
+            // Bulbasaur, the foe waking, and the foe awake; then the battle is left by running. A step sets its view and motion, waits for
+            // them to settle, and takes its picture (which is of a later frame: the next step is set only after it).
+            if case == Case::Sleep && sm.sub < 40 {
+                let front = |b: usize| Some(battle_director::View::Front(b));
+                if sm.sub == 0 {
+                    sm.sub = 1;
+                    sm.sub_since = sm.stage_frames;
+                    battle.battle.mons[0].status = 3;
+                    battle.battle.mons[1].status = 3;
+                }
+                let t = sm.stage_frames.saturating_sub(sm.sub_since);
+                // (name, view)
+                let steps: [(&str, Option<battle_director::View>); 5] = [
+                    ("sleep-main", None),
+                    ("sleep-foe", front(1)),
+                    ("sleep-bulbasaur", front(0)),
+                    ("sleep-waking-foe", front(1)),
+                    ("sleep-woke-foe", front(1)),
+                ];
+                let n = ((sm.sub - 1) / 2) as usize;
+                if n >= steps.len() {
+                    sm.sub = 40;
+                    sm.then_run = true;
+                } else if sm.sub % 2 == 1 && t > 20 {
+                    director.player.view = steps[n].1;
+                    if steps[n].0 == "sleep-waking-foe" {
+                        battle.battle.mons[1].status = 0;
+                    }
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
+                } else if sm.sub % 2 == 0 && t > if steps[n].0 == "sleep-waking-foe" { 4 } else { 80 } {
+                    shot(&mut c, sm, steps[n].0.into());
+                    sm.sub += 1;
+                    sm.sub_since = sm.stage_frames;
+                }
+                return;
+            }
             // The film: one scene a turn, a move key every ten frames the buttons are up.
             if case == Case::Film {
                 if sm.stage_frames % 10 != 0 {
@@ -1606,6 +1687,10 @@ pub(super) fn drive(
                 battle.battle.mons[1].hp = 1;
                 battle.battle.mons[1].stats[1] = 5;
             }
+            // Contact: poisoned, the lead's next touch ends it (the foe on 1 HP).
+            if case == Case::Contact && battle.battle.mons[0].status != 0 && battle.battle.mons[1].hp > 1 {
+                battle.battle.mons[1].hp = 1;
+            }
             if sm.stage_frames % 10 != 0 {
                 return;
             }
@@ -1613,9 +1698,9 @@ pub(super) fn drive(
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
-                (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer, _) => KeyCode::Digit1,
+                (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer | Case::Intimidate | Case::Contact, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage | Case::Sleep, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
@@ -1673,6 +1758,8 @@ pub(super) fn drive(
                 let has = |p: &str| sm.lines.iter().any(|l| l.replace('\n', " ").contains(p));
                 let lines_ok = match case {
                     Case::Win => has(" fainted!") && has("EXP. Points!"),
+                    Case::Intimidate => has("INTIMIDATE cuts") && has(" fainted!"),
+                    Case::Contact => has("POISON POINT poisoned") && has(" fainted!"),
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("data was") && has("was added to your team.") && sm.mark_seen == Some(false) && sm.dex_pages == 1,
@@ -1844,6 +1931,8 @@ pub(super) fn drive(
                     }
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
+                    // 0.17.2: the three pictures were taken and the battle was left by running.
+                    Case::Sleep => ["sleep-main", "sleep-foe", "sleep-bulbasaur", "sleep-waking-foe", "sleep-woke-foe"].iter().all(|n| sm.shots.iter().any(|s| s == n)),
                     // OAK's first talk was said and the rival's first Pokemon fainted.
                     Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
                     // R-2 D-8: the four pictures were taken and the battle was played to its end.
@@ -1856,7 +1945,7 @@ pub(super) fn drive(
                     }
                     // BL-3221: with a switch by choice in it (the lead called back, its twin sent in).
                     Case::Trainer => {
-                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
+                        has(", come back!") && has("Go! TWIN!") && has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has(&format!("{} defeated BUG CATCHER RICK!", session.state.player_name())) && session.state.money == sm.money_before + 72
                     }
                     // WS-11c: the beep asked while red and stopped when the POTION lifted the bar, before the win.
                     Case::Red => has(" fainted!") && super::sound_proof::beep_stopped_before(&sm.timeline, " fainted!"),

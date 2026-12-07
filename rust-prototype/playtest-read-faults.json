@@ -1,0 +1,9 @@
+[
+  {"kind": "stuck", "signature": "stuck|trainer_tower_lobby|approach-three-cells-off", "leg": "P11", "beat": "The Trainer Tower's roof, one mode", "map": "trainer_tower_lobby", "text": "Known from reading (PR #461): the Trainer Tower approach is three cells off and its floor battle does not start."},
+  {"kind": "warp-unwalkable", "signature": "warp-unwalkable|cerulean|34,5", "leg": "C02", "beat": "Flight: landing", "map": "cerulean", "text": "Known from reading (PR #461, fable-read-464): landing from flight on Cerulean's cell (34, 5) puts the player on a cell nobody can walk on."},
+  {"kind": "warp-unwalkable", "signature": "warp-unwalkable|five_isle_meadow|12,21", "leg": "P06", "beat": "The Water Labyrinth's EGG", "map": "five_isle_meadow", "text": "Known from reading (PR #461): the door at five_isle_meadow (12, 21)."},
+  {"kind": "battle-endless", "signature": "battle-endless|legendary|zapdos-mewtwo", "leg": "K15", "beat": "ZAPDOS and MEWTWO", "map": "", "text": "Known from reading (notes; #461): the legendary battle does not start for ZAPDOS and MEWTWO."},
+  {"kind": "missing-asset", "signature": "missing-asset|birth_island_picture_150_model", "leg": "P13", "beat": "Navel Rock and Birth Island", "map": "birth_island", "text": "Known from reading (PR #461): Birth Island's picture 150 has no model."},
+  {"kind": "look", "signature": "look|elite_four_rooms|way-in-shuts", "leg": "K19", "beat": "The Elite Four rooms", "map": "", "text": "Known from reading (fable-read-462 L1): the Elite Four rooms lose their look when the way in shuts."},
+  {"kind": "look", "signature": "look|indigo_plateau_center|ground-floor-unbuilt", "leg": "K20", "beat": "The Indigo Plateau Center", "map": "indigo_plateau_center", "text": "Known from reading (fable-read-462 L2): the Indigo Plateau Center's ground floor is never built."}
+]

@@ -12,6 +12,8 @@ macro_rules! eprintln {
 mod bag_draw;
 mod boxes_screen;
 mod ride_field;
+mod field_fx_draw;
+mod field_move_use;
 mod follow_field;
 mod surf_field;
 mod flight_field;
@@ -29,6 +31,8 @@ mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
 mod ss_anne_screen;
+mod truck_draw;
+mod desk_egg;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_strip;
@@ -36,6 +40,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
@@ -45,8 +50,12 @@ mod looks_smoke;
 mod display;
 mod letsgo_material;
 mod evolution_screen;
+mod trade_cable;
+mod trade_cable_screen;
+mod trade_scene;
 mod hatch_screen;
 mod after_catch;
+mod closing_card;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -71,6 +80,7 @@ mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod story_smoke;
+mod state_maker;
 mod story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
@@ -78,7 +88,15 @@ mod story_smoke_soul;
 mod story_smoke_marsh;
 mod story_smoke_thunder;
 mod story_smoke_league;
+mod story_smoke_sevii;
+mod story_smoke_after;
 mod story_smoke_volcano;
+// The play test's route (playtest-route.json) and the watcher that writes a bug's record the moment it is hit (0.18.0). The route's readers
+// for the runner and the state-maker come with their own pieces.
+#[allow(dead_code)]
+mod story_route;
+mod story_watch;
+mod story_smoke_rainbow;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -89,6 +107,7 @@ mod fade;
 mod mosaic;
 mod darkness;
 mod battle_start;
+mod versus_backdrop;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -115,6 +134,7 @@ mod world_shots;
 mod world_fill;
 mod portraits;
 mod start_menu;
+mod screens_up;
 mod style_sheet;
 mod ui_icons;
 mod ui_parts;
@@ -267,7 +287,7 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
 /// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
-const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
+pub(crate) const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -514,11 +534,14 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 31] = [
+const TEST_FLAGS: [&str; 32] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
     "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", gpu_watch::FORCE,
+    // The state-maker (state_maker.rs): no window, never the player's settings. Its other words (--out, --from, --skipped-leg, --bug) only
+    // ever come with it, so they are not test flags of their own.
+    "--make-state",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -546,6 +569,16 @@ fn main() {
                 std::thread::park();
             }
         }
+        // The guard of the swap chain texture runs Bevy's acquire and names its panic itself (`gpu_surface`).
+        if gpu_surface::guarding() {
+            return;
+        }
+        // A panic of presenting the texture, or of a surface torn down under a frame (wgpu's `Surface::present`): written down, and the game ends
+        // with the exit code of a lost device, never an abort.
+        let text = gpu_surface::panic_text(info.payload());
+        if firered_native_prototype::surface_guard::is_surface_panic(&text) {
+            gpu_surface::end(&format!("the surface failed: {text}"));
+        }
         // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
@@ -556,6 +589,10 @@ fn main() {
         .unwrap()
         .to_path_buf();
     firered_native_prototype::crash_log::set_dir(&base);
+    // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
+    if args.iter().any(|a| a == "--story-smoke") {
+        story_watch::arm_panic_hook(&base);
+    }
     // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
     if setup_marker::stop_if_updating(&base, test_run(&args)) {
         return;
@@ -567,6 +604,7 @@ fn main() {
     } else {
         PathBuf::from("data/world.json")
     };
+    let data_from = std::time::Instant::now();
     let world = match World::load(&path) {
         Ok(w) => w,
         Err(e) => {
@@ -574,6 +612,8 @@ fn main() {
             std::process::exit(1)
         }
     };
+    let world_ms = data_from.elapsed().as_millis();
+    let battle_from = std::time::Instant::now();
     // E-1d (D-370): every battle is the battle engine's, on FireRed's own scripts (battle_all.json beside
     // world.json). Without it there is no battle, so the game stops here as for the world's data.
     match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
@@ -583,6 +623,8 @@ fn main() {
             std::process::exit(1)
         }
     }
+    let battle_ms = battle_from.elapsed().as_millis();
+    let intro_from = std::time::Instant::now();
     // S-3: Oak's welcome, FireRed's texts and names (intro.json beside world.json); a Story game cannot start without it.
     let intro = match firered_native_prototype::intro::Intro::load(&path.with_file_name("intro.json")) {
         Ok(i) => i,
@@ -591,6 +633,8 @@ fn main() {
             std::process::exit(1)
         }
     };
+    let intro_ms = intro_from.elapsed().as_millis();
+    let shops_from = std::time::Instant::now();
     // S-6: the marts and the shop's words (shops.json beside world.json); a clerk's `pokemart` cannot open without it.
     let shops = match firered_native_prototype::shops::Shops::load(&path.with_file_name("shops.json")) {
         Ok(s) => s,
@@ -599,6 +643,15 @@ fn main() {
             std::process::exit(1)
         }
     };
+    title_gate::note(format!(
+        "data {} ms (world {world_ms}, battle {battle_ms}, intro {intro_ms}, shops {})",
+        data_from.elapsed().as_millis(),
+        shops_from.elapsed().as_millis()
+    ));
+    // 0.18.0 (the play test): `--make-state <route file>#<leg> --out <path>` makes a state a leg starts from, and ends, before any window.
+    if let Some(code) = state_maker::run(&args, &world, &intro) {
+        std::process::exit(code);
+    }
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
@@ -1147,6 +1200,8 @@ fn main() {
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
+        .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
@@ -1295,8 +1350,9 @@ fn main() {
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
         .add_plugins(gpu_watch::PipelineLog)
+        .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
-        .add_plugins(title_gate::TitleGatePlugin(!qa && !launcher_smoke && !args.iter().any(|a| a == "--launcher")))
+        .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
@@ -1306,6 +1362,7 @@ fn main() {
             move || on
         }))
         .add_systems(Startup, presentation::setup)
+        .add_systems(Update, presentation::animate_water)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
@@ -1325,6 +1382,8 @@ fn main() {
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)
+        .add_plugins(versus_backdrop::plugin())
+        .add_systems(Startup, versus_backdrop::setup)
         .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
@@ -1350,6 +1409,9 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
+        .init_resource::<screens_up::ScreensUp>()
+        .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
+        .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
@@ -1373,15 +1435,21 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
+        .init_resource::<trade_cable_screen::CableUi>()
+        .init_resource::<trade_scene::TradeScene>()
+        .add_systems(Update, trade_cable_screen::draw.after(evolution_screen::update))
         .add_systems(Update, evolution_screen::stage.after(evolution_screen::update))
+        .add_systems(Update, trade_scene::update.after(evolution_screen::stage))
         .init_resource::<hatch_screen::HatchStage>()
         .add_systems(Update, hatch_screen::update.after(evolution_screen::update))
         .add_systems(Update, hatch_screen::stage.after(hatch_screen::update))
         .add_systems(Update, hatch_screen::draw.after(evolution_screen::draw))
         .init_resource::<boxes_screen::BoxesScreen>()
         .init_resource::<ride_field::RideAsk>()
+        .init_resource::<ride_field::SelectPicker>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1422,6 +1490,7 @@ fn main() {
             let battle = match at(8).as_deref() {
                 Some("battle-trainer") => Some(script_stills::BattleKind::Trainer(at(9).and_then(|v| v.parse().ok()).unwrap_or(116))),
                 Some("battle-wild") => Some(script_stills::BattleKind::Wild),
+                Some("battle-roam") => Some(script_stills::BattleKind::WildRoam),
                 _ => None,
             };
             script_stills::ScriptStills::new(dir, place, at(8).as_deref() == Some("played"), at(8).as_deref() == Some("stand"), battle, base.join("roam-smoke-result.json"))
@@ -1444,7 +1513,7 @@ fn main() {
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
-            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies)
+            (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies, letsgo_material::dim_models)
                 .chain()
                 .after(field_screen::update)
                 .after(exhibit::drive)
@@ -1456,11 +1525,12 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
-        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).before(models::update))
+        .add_systems(Update, (move_screen::update, move_screen::apply_wash, move_screen::apply_stripes).chain().after(move_look::body).after(battle_stage::camera).before(models::update))
         .add_systems(PostUpdate, move_look::draw.after(bevy::transform::TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
@@ -1521,6 +1591,8 @@ fn main() {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .init_resource::<ss_anne_screen::ShipDraw>()
         .add_systems(Update, ss_anne_screen::update.after(models::update))
+        .add_systems(Update, truck_draw::update.after(models::update))
+        .add_systems(Update, desk_egg::update.after(models::update))
         .init_resource::<ferry_screen::FerryDraw>()
         .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)
@@ -1551,12 +1623,18 @@ fn main() {
                 firered_native_prototype::crash_log::set_map(&last);
             }
         })
+        .add_systems(Update, (models::eye_scan, models::sleep_eyes, models::sleep_zzz).chain().after(models::update))
         .init_resource::<follow_field::Follow>()
+        .init_resource::<follow_field::DayCareScene>()
+        .init_resource::<field_fx_draw::FxState>()
+        .add_systems(Update, field_fx_draw::update.after(field_screen::update))
         .add_systems(Update, follow_field::observe.after(advance).after(field_screen::update).before(models::update))
         .add_systems(Update, follow_field::talk.after(input).before(advance))
         .add_systems(Update, models::follower_model.after(follow_field::observe))
+        .add_systems(Update, models::follower_ball.after(follow_field::observe).after(models::update))
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
+        .add_systems(Update, field_move_use::drive.after(advance).before(surf_field::drive))
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
@@ -1599,7 +1677,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -1633,7 +1711,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>),
+    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1711,7 +1789,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1921,6 +1999,17 @@ fn input(
             r.wild_size = Some(!r.wild_size());
             session.state.rules = Some(r);
         }
+        // TRAINERS and WILD POKEMON (0.19.0 TA-1, TA-2): SMART or ORIGINAL, SENSIBLE or ORIGINAL.
+        if pick == Some(KeyCode::KanaMode) {
+            let mut r = session.state.rules();
+            r.smart_trainers = Some(!r.smart_trainers());
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::IntlYen) {
+            let mut r = session.state.rules();
+            r.sensible_wild = Some(!r.sensible_wild());
+            session.state.rules = Some(r);
+        }
         // DAY AND NIGHT (0.20.0, TD-1): GAME TIME, PC CLOCK, ALWAYS DAY; left goes back, right and A go on.
         if pick == Some(KeyCode::F9) {
             let mut r = session.state.rules();
@@ -1959,6 +2048,12 @@ fn input(
         if pick == Some(KeyCode::Convert) {
             let mut r = session.state.rules();
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
+            session.state.rules = Some(r);
+        }
+        // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
+        if pick == Some(KeyCode::NonConvert) {
+            let mut r = session.state.rules();
+            r.battle_camera = Some(1 - r.battle_camera());
             session.state.rules = Some(r);
         }
         // MEGA EVOLUTION (MG-1): stones and the KEY STONE work in battle, or do nothing.
@@ -2137,10 +2232,10 @@ fn advance(
     replay: Res<smoke::Replay>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
-    team: Res<team_screen::Team>,
+    up: Res<screens_up::ScreensUp>,
 ) {
     s.ticks = 0;
-    if p.menu || battle.active || team.open {
+    if up.0 || battle.active {
         return;
     }
     let free_mode = p.free_move && p.third_person;
@@ -2336,6 +2431,11 @@ fn hud(
     } else {
         String::new()
     };
+    // The page's speaker (field_hud::speaker_split): "NAME: ..." gives the chip and loses the prefix; BLUE and RED show the save's names.
+    let split = s.game.dialogue.as_ref().filter(|_| !p.menu).map(|(name, lines, i)| field_hud::speaker_split(name, &lines[*i], session.state.player_name(), session.state.rival_name()));
+    if let Some((_, rest)) = &split {
+        body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2373,7 +2473,7 @@ fn hud(
         text.0 = body;
     }
     // The speaker's chip, while someone speaks.
-    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    let name = split.as_ref().map_or("", |(chip, _)| chip.as_str());
     for mut t in &mut speaker {
         if t.0 != name {
             t.0 = name.to_string();

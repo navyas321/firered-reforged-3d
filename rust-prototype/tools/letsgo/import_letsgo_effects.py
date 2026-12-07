@@ -309,5 +309,16 @@ if __name__ == '__main__':
         report(romfs, out)
     else:
         manifest, seconds, _ = build(romfs, out)
+        # The in-game trade's scene (recipe 2, D-567): bin/demo's sd9130_trade into assets/letsgo_effects/trade. A Let's Go file without it leaves the
+        # moves as they are made and the game plays the plain scene.
+        shutil.rmtree(os.path.join(out, 'trade'), ignore_errors=True)
+        # A file without the scene is the plain scene; a scene that is there and fails stops the stage (the exception ends the run non-zero), so
+        # Setup does not record the recipe and tries again.
+        import import_letsgo_trade
+        trade = import_letsgo_trade.build_if_present(romfs, os.path.join(out, 'trade'))
+        if trade is None:
+            print("letsgo_effects trade scene: not in this Let's Go file, the plain scene is played")
+        else:
+            print(f'letsgo_effects trade scene: {len(trade["models"])} models, {len(trade["cameras"])} cameras')
         print(f'letsgo_effects: {len(manifest["moves"])} moves, {len(manifest["pictures"])} pictures, {len(manifest["models"])} models; '
               f'{folder_size(out) / 1e6:.1f} MB; {seconds:.0f} s')

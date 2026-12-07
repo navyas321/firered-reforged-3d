@@ -119,15 +119,12 @@ pub fn rider_shown(mounted: bool, battle_active: bool) -> bool {
     mounted && !battle_active
 }
 
-/// The ride button (D-261, RD-2; the owner: "tap to ride, hold for the Bicycle"): one button, a tap rides, a hold of about half a
-/// second takes the BICYCLE. The hold answers the moment its time is up (not on release), and then the release answers nothing; a tap
-/// answers on release. A press that begins while the field does not take keys (a script, a line, a screen) answers nothing at all.
-pub const HOLD_SECS: f32 = 0.5;
-
+/// The ride button (D-565, the owner: "make the text and function only ride"): Y reads RIDE and does only that. A press answers when it is let
+/// go; a press that begins while the field does not take keys (a script, a line, a screen), or that the field stops taking mid-press, answers
+/// nothing at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Tap,
-    Hold,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -135,41 +132,34 @@ pub enum Button {
     /// Up.
     #[default]
     Up,
-    /// Down for this many seconds, answer still to come.
-    Down(f32),
-    /// Down, and already answered or refused: nothing more until it is let go.
+    /// Down, answer still to come.
+    Down,
+    /// Down, and already refused: nothing more until it is let go.
     Spent,
 }
 
 impl Button {
-    /// One frame: whether the button is `down`, whether the field `free`ly takes keys, and the real seconds since the last frame.
-    pub fn update(&mut self, down: bool, free: bool, seconds: f32) -> Option<Press> {
-        let seconds = if seconds.is_finite() { seconds.max(0.) } else { 0. };
+    /// One frame: whether the button is `down` and whether the field `free`ly takes keys.
+    pub fn update(&mut self, down: bool, free: bool) -> Option<Press> {
         match (*self, down) {
             (Button::Up, false) | (Button::Spent, true) => None,
             (Button::Up, true) => {
-                *self = if free { Button::Down(0.) } else { Button::Spent };
+                *self = if free { Button::Down } else { Button::Spent };
                 None
             }
             (Button::Spent, false) => {
                 *self = Button::Up;
                 None
             }
-            (Button::Down(_), false) => {
+            (Button::Down, false) => {
                 *self = Button::Up;
                 free.then_some(Press::Tap)
             }
-            (Button::Down(held), true) => {
+            (Button::Down, true) => {
                 if !free {
                     *self = Button::Spent;
-                    None
-                } else if held + seconds >= HOLD_SECS {
-                    *self = Button::Spent;
-                    Some(Press::Hold)
-                } else {
-                    *self = Button::Down(held + seconds);
-                    None
                 }
+                None
             }
         }
     }
@@ -230,29 +220,25 @@ mod tests {
         assert_eq!(Mount::new(1, f32::NAN, 0, 1).ticks_per_tile(), 8, "no usable speed: the run's");
     }
 
-    /// D-261: a tap answers when it is let go, a hold answers once when its half second is up and the release then answers nothing; a press
-    /// that starts while the field takes no keys, or a field that stops taking them mid-press, answers nothing.
+    /// D-565: a press answers when it is let go, however long it was held; a press that starts while the field takes no keys, or a field that
+    /// stops taking them mid-press, answers nothing.
     #[test]
-    fn the_ride_button_taps_and_holds() {
-        let frame = 1. / 60.;
+    fn the_ride_button_answers_a_press_when_it_is_let_go() {
         let run = |frames_down: usize, free: &dyn Fn(usize) -> bool| -> Vec<(usize, Press)> {
             let mut b = Button::default();
             let mut out = Vec::new();
             for f in 0..frames_down + 3 {
-                if let Some(p) = b.update(f < frames_down, free(f), frame) {
+                if let Some(p) = b.update(f < frames_down, free(f)) {
                     out.push((f, p));
                 }
             }
             out
         };
-        assert_eq!(run(10, &|_| true), vec![(10, Press::Tap)], "ten frames (a sixth of a second) is a tap, answered when let go");
-        let held = run(90, &|_| true);
-        assert_eq!(held.len(), 1, "one answer for a hold: {held:?}");
-        assert_eq!(held[0].1, Press::Hold);
-        assert!(held[0].0 > 25 && held[0].0 < 90, "the hold answers once half a second is up, while the button is still down: frame {}", held[0].0);
+        assert_eq!(run(10, &|_| true), vec![(10, Press::Tap)], "answered when let go");
+        assert_eq!(run(90, &|_| true), vec![(90, Press::Tap)], "a long press is the same one answer, never a second thing");
         assert!(run(40, &|_| false).is_empty(), "a press that starts while the field takes no keys answers nothing");
         assert!(run(40, &|f| f < 5).is_empty() && run(10, &|f| f < 5).is_empty(), "a script that starts mid-press ends it");
-        assert!(run(3, &|_| true).len() == 1 && run(1, &|_| true) == vec![(1, Press::Tap)], "even one frame down is a tap");
+        assert!(run(1, &|_| true) == vec![(1, Press::Tap)], "even one frame down is a press");
     }
 
     #[test]

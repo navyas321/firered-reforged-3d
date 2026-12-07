@@ -817,16 +817,33 @@ mod tests {
     /// `choose(n, list)` presses on the n-th list asked until it answers; the answer goes into VAR_RESULT; a list that stays
     /// open is suspended and `special ReturnToListMenu` gives it back. Returns the texts shown (their addresses), the lists
     /// asked (the row the cursor was on and the answer) and whether the script reached its end.
-    fn run_lists(label: &str, mut choose: impl FnMut(usize, &mut ChoiceList) -> Outcome) -> (Vec<u32>, Vec<(usize, u16)>, bool) {
+    fn run_lists(label: &str, choose: impl FnMut(usize, &mut ChoiceList) -> Outcome) -> (Vec<u32>, Vec<(usize, u16)>, bool) {
+        let (shown, _, asked, ended) = run_lists_under(crate::core::Rules::firered(), label, choose);
+        (shown, asked, ended)
+    }
+
+    /// The same under the rules given; also returns the text each message showed (the script's own, or the one a rule put in its place).
+    fn run_lists_under(
+        rules: crate::core::Rules,
+        label: &str,
+        mut choose: impl FnMut(usize, &mut ChoiceList) -> Outcome,
+    ) -> (Vec<u32>, Vec<String>, Vec<(usize, u16)>, bool) {
         let (field, core) = (Field::source(), crate::core::Data::source());
         let mut state = crate::core::State::new(&core, 1, 2);
+        state.rules = Some(rules);
         let mut vm = Vm::start(&field, label).unwrap();
-        let (mut shown, mut asked, mut suspended) = (Vec::new(), Vec::new(), None::<ChoiceList>);
+        let (mut shown, mut texts, mut asked, mut suspended) = (Vec::new(), Vec::new(), Vec::new(), None::<ChoiceList>);
         for _ in 0..2048 {
             match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
-                Step::End => return (shown, asked, true),
+                Step::End => return (shown, texts, asked, true),
                 Step::Budget => {}
-                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Message(a)) => {
+                    shown.push(a);
+                    texts.push(match &vm.text_override {
+                        Some((at, line)) if *at == a => line.clone(),
+                        _ => field.text(a).unwrap_or_default().to_string(),
+                    });
+                }
                 Step::Host(Host::Choice(request)) => {
                     let mut list = match request {
                         Request::ReturnToListMenu => {
@@ -958,6 +975,51 @@ mod tests {
         assert!(shown.contains(&text("CeruleanCity_House1_Text_ComeVisitAnytime")), "EXIT ends with the guide's goodbye");
         let (_, asked, ended) = run_lists(start, |_, l| l.press(Press::Back, false));
         assert!(ended && asked == [(0, 127)]);
+    }
+
+    /// The badge guide under both rule sets, through the real script and list: FireRed's rules (BADGE STAT BOOSTS on) tell all eight badges in
+    /// FireRed's own words; Modern's (off) drop the stat line of the four badges that raised a stat, which holds no longer, and keep the
+    /// move each tells of, and FireRed's own words for the four that tell of obedience (the owner: a disobedience rule is built to hold them).
+    #[test]
+    fn the_badge_guide_tells_a_badge_by_the_rules_firereds_words_or_without_the_stat_lines() {
+        let start = "CeruleanCity_House1_EventScript_BadgeGuy";
+        let all = |n: usize, l: &mut ChoiceList| pick(l, if n < 8 { n } else { 8 });
+        let labels = ["AttackStatFlash", "ObeyLv30Cut", "SpeedStatFly", "ObeyLv50Strength", "DefenseStatSurf", "ObeyLv70RockSmash", "SpStatsWaterfall", "AllMonsWillObeyYou"];
+        let told = |rules| {
+            let (at, said, asked, ended) = run_lists_under(rules, start, all);
+            assert!(ended && asked.len() == 9, "{asked:?}");
+            labels
+                .iter()
+                .map(|l| {
+                    let a = text(&format!("CeruleanCity_House1_Text_{l}"));
+                    said.iter().zip(&at).find(|(_, x)| **x == a).map(|(t, _)| t.clone()).unwrap_or_else(|| panic!("{l} is told"))
+                })
+                .collect::<Vec<String>>()
+        };
+        let field = Field::source();
+        let firered = told(crate::core::Rules::firered());
+        for (line, label) in firered.iter().zip(labels) {
+            let own = field.text(text(&format!("CeruleanCity_House1_Text_{label}"))).unwrap();
+            assert_eq!(line, own, "FireRed's rules: {label} in FireRed's own words");
+        }
+        let modern = told(crate::core::Rules::modern());
+        for (i, label) in labels.iter().enumerate() {
+            let stat = matches!(i, 0 | 2 | 4 | 6);
+            if stat {
+                assert!(!modern[i].contains("stat") && !modern[i].contains("increase") && !modern[i].contains("rise"), "Modern's rules: no stat line: {:?}", modern[i]);
+                assert!(modern[i].contains(&format!("move{}n", chr_backslash())), "{:?} tells the move", modern[i]);
+            } else {
+                assert_eq!(modern[i], firered[i], "Modern's rules: {label} is FireRed's own words (obedience stays)");
+            }
+        }
+        let moves = ["FLASH", "FLY", "SURF", "WATERFALL"];
+        for (i, mv) in [0, 2, 4, 6].into_iter().zip(moves) {
+            assert!(modern[i].contains(mv) && modern[i].contains("outside of battle"), "{:?}", modern[i]);
+        }
+    }
+
+    fn chr_backslash() -> String {
+        "\\".to_string()
     }
 
     /// LP-13 (c): one elevator's multichoicedefault runs to its end: the Celadon Dept. Store's, from the 4F, with the cursor on

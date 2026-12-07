@@ -76,6 +76,29 @@ pub(super) fn lift(i: usize) -> f32 {
     if WORLD.load(Ordering::Relaxed) { f32::from_bits(LIFTS[i.min(7)].load(Ordering::Relaxed)) } else { 0. }
 }
 
+/// How far the idle arc may go on this ground (BC-8), in degrees, set when the frame is chosen (like the lifts); no limit on the far stage.
+static ARC_ROOM: AtomicU32 = AtomicU32::new(0);
+pub(super) fn set_arc_room(degrees: f32) {
+    ARC_ROOM.store(degrees.to_bits(), Ordering::Relaxed);
+}
+pub(super) fn arc_room() -> f32 {
+    if WORLD.load(Ordering::Relaxed) { f32::from_bits(ARC_ROOM.load(Ordering::Relaxed)) } else { f32::MAX }
+}
+
+/// How far the camera's arc may go on the ground `g` (BC-8): the last 2 degree sample, from home on, whose eye (`eye_at(degrees)`, a point of
+/// the world) has, at every 0.5 m of the line from under it to the stage's middle `aim`, ground that is not solid scenery and lies at least
+/// half a metre under the eye. The first sample that fails ends the arc.
+pub(super) fn arc_room_of(eye_at: &dyn Fn(f32) -> Vec3, aim: Vec3, range: f32, g: &Ground) -> f32 {
+    firered_native_prototype::battle_camera::far_end(range, |degrees| {
+        let eye = eye_at(degrees);
+        let steps = (Vec2::new(aim.x - eye.x, aim.z - eye.z).length() / 0.5).ceil().max(1.) as usize;
+        (0..=steps).all(|i| {
+            let p = eye.lerp(aim, i as f32 / steps as f32);
+            !(g.solid)(p.x, p.z) && (g.height)(p.x, p.z) <= eye.y - 0.5
+        })
+    })
+}
+
 static WORLD_BATTLE: AtomicBool = AtomicBool::new(false);
 pub(super) fn world_battle() -> bool {
     WORLD_BATTLE.load(Ordering::Relaxed)
@@ -130,6 +153,16 @@ pub(super) const LEVEL_SLOPE: f32 = 0.5;
 pub(super) const LEVEL_STEP: f32 = 1.0;
 pub(super) const HALF_WIDTH_NARROW: f32 = 1.0;
 pub(super) const HALF_WIDTH_DOUBLE_NARROW: f32 = 2.2;
+/// How far past the row's own reach a Pokemon of the field still counts as standing in the picture (it fades away rather than stand in it).
+const STRIP_MARGIN: f32 = 1.0;
+/// Whether a point of the world stands inside the picture of a battle on the world: the row's reach, front and back, and its width (a double's
+/// is wider), with a margin.
+pub(super) fn in_strip(frame: Frame, at: Vec3, double: bool) -> bool {
+    let local = frame.rot().inverse() * (at - frame.origin);
+    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH } + STRIP_MARGIN;
+    local.x.abs() <= half && local.z >= REACH_FRONT - STRIP_MARGIN && local.z <= REACH_BACK + STRIP_MARGIN
+}
+
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
 /// The most the row may turn from the wanted way (the way he faces or the line to the trainer's own place), in steps of `TURN_STEP`: under a quarter
@@ -390,6 +423,123 @@ pub(super) fn refusal(red: Vec3, red_local: Vec3, way: Vec2, double: bool, groun
     best.map_or_else(String::new, |(_, total, walk, solid, height)| format!("the best turn breaks {walk} of {total} sample points by walkability, {solid} by solid scenery, {height} by ground level"))
 }
 
+/// D-577 (owner 0.18.0, "some battles in small areas like ss anne room doesnt have space for all pkmn n trainers / start battles at a corner"): where a
+/// battle stands in a room. One rule for every room: the row stands where RED does if its whole footprint (both trainers, both Pokemon and the camera at
+/// home, the widest passes only) is free there; else it is centred in the room's largest free rectangle; else the room cannot hold it and the battle
+/// takes the indoor far set. Never the squeezed or forced row: those put walls and furniture between the camera and the stage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum RoomPlace {
+    Fits(Frame),
+    Recentred(Frame),
+    Far,
+}
+/// The widest passes (the plain and the sloped one): a room's footprint never takes a thinner or a shorter row.
+const ROOM_PASSES: usize = 2;
+/// How close together a room may draw the people and Pokemon (Let's Go's indoor battles stand close): the stage's own spacing, then a little closer;
+/// never closer, so the camera at home keeps its place on free ground. A room that cannot hold even that takes the far set.
+pub(super) const ROOM_SQUEEZES: [f32; 3] = [1., 0.85, 0.7];
+
+/// The largest rectangle of free cells of a `w` by `h` room, as (x0, z0, x1, z1) inclusive; the first largest (row by row) among equals.
+pub(super) fn largest_free_rect(w: i32, h: i32, free: &dyn Fn(i32, i32) -> bool) -> Option<(i32, i32, i32, i32)> {
+    let mut heights = vec![0i32; w.max(0) as usize];
+    let mut best: Option<(i32, (i32, i32, i32, i32))> = None;
+    for z in 0..h {
+        for x in 0..w {
+            heights[x as usize] = if free(x, z) { heights[x as usize] + 1 } else { 0 };
+        }
+        for x in 0..w {
+            let mut low = i32::MAX;
+            for x1 in x..w {
+                low = low.min(heights[x1 as usize]);
+                if low == 0 {
+                    break;
+                }
+                let area = low * (x1 - x + 1);
+                if best.is_none_or(|b| area > b.0) {
+                    best = Some((area, (x, z - low + 1, x1, z)));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Where the battle stands in a room of `size` cells on `ground` (see `RoomPlace`).
+pub(super) fn room_place(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, size: (i32, i32)) -> RoomPlace {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let passes = &PASSES[..ROOM_PASSES];
+    // Where RED stands, only the row turns about him.
+    let here = ROOM_SQUEEZES.iter().find_map(|&scale| {
+        passes.iter().find_map(|pass| {
+            turn_options().iter().find_map(|&(_, k, _)| {
+                let frame = Frame::at_red_scaled(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians(), scale);
+                fits_pass(frame, double, ground, pass).then_some(frame)
+            })
+        })
+    });
+    if let Some(frame) = here {
+        return RoomPlace::Fits(frame);
+    }
+    match recentred(wanted, double, ground, size) {
+        Some(frame) => RoomPlace::Recentred(frame),
+        None => RoomPlace::Far,
+    }
+}
+
+/// The row centred in the room's largest free rectangle, along the way nearest `wanted` (the four ways of the grid) on which it fits.
+fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Option<Frame> {
+    let free = |x: i32, z: i32| (ground.walkable)(x, z) && !(ground.solid)(x as f32, z as f32);
+    let (x0, z0, x1, z1) = largest_free_rect(size.0, size.1, &free)?;
+    let (cx, cz) = ((x0 + x1) as f32 / 2., (z0 + z1) as f32 / 2.);
+    // Candidate row middles on the half-metre grid inside the rectangle, nearest its middle first.
+    let mut spots: Vec<(f32, f32)> = Vec::new();
+    let mut z = z0 as f32;
+    while z <= z1 as f32 + 1e-3 {
+        let mut x = x0 as f32;
+        while x <= x1 as f32 + 1e-3 {
+            spots.push((x, z));
+            x += 0.5;
+        }
+        z += 0.5;
+    }
+    spots.sort_by(|a, b| ((a.0 - cx).powi(2) + (a.1 - cz).powi(2)).total_cmp(&((b.0 - cx).powi(2) + (b.1 - cz).powi(2))));
+    let mut yaws: Vec<f32> = (0..4).map(|q| q as f32 * std::f32::consts::FRAC_PI_2).collect();
+    let apart = |y: f32| (y - wanted + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    yaws.sort_by(|a, b| apart(*a).abs().total_cmp(&apart(*b).abs()));
+    for &scale in &ROOM_SQUEEZES {
+        for pass in &PASSES[..ROOM_PASSES] {
+            for &(x, z) in &spots {
+                let y = (ground.height)(x, z) + 0.025;
+                for &yaw in &yaws {
+                    // The row's middle (z 0.5 of the frame, between the people) on the spot.
+                    let turn = Quat::from_rotation_y(yaw) * Vec3::new(0., 0., (REACH_BACK + REACH_FRONT) / 2. * scale);
+                    let frame = Frame { origin: Vec3::new(x - turn.x, y, z - turn.z), yaw, scale };
+                    if fits_pass(frame, double, ground, pass) {
+                        return Some(frame);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    /// C23: what stands in a turned row's picture is the row's reach and width in the row's own turn, with the margin; the rest of the field is not in it.
+    #[test]
+    fn the_picture_is_the_rows_reach_in_its_own_turn() {
+        let frame = Frame { origin: Vec3::new(10., 0., 10.), yaw: std::f32::consts::FRAC_PI_2, scale: 1. };
+        let at = |x: f32, z: f32| frame.world(Vec3::new(x, 0., z));
+        assert!(in_strip(frame, at(0., 0.), false) && in_strip(frame, at(0., REACH_BACK), false) && in_strip(frame, at(0., REACH_FRONT), false));
+        assert!(!in_strip(frame, at(0., REACH_BACK + 3.), false) && !in_strip(frame, at(0., REACH_FRONT - 3.), false));
+        assert!(!in_strip(frame, at(HALF_WIDTH + 2., 0.), false), "beside the row");
+        assert!(in_strip(frame, at(HALF_WIDTH_DOUBLE, 0.), true) && !in_strip(frame, at(HALF_WIDTH_DOUBLE, 0.), false));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +570,27 @@ mod tests {
         assert!((at - red).length() < 1e-4, "RED stands on his own place when nothing is in the way: {at:?}");
         let foe = f.world(Vec3::new(0., 0., -2.2));
         assert!(foe.x > red.x + 4. && (foe.z - red.z).abs() < 0.7, "the foe's Pokemon stands ahead of him: {foe:?}");
+    }
+
+    /// BC-8: on open ground the arc keeps its whole range; a wall 3 m to the right of the stage's middle ends it before the eye reaches the
+    /// wall; ground that rises to the eye's own height ends it too.
+    #[test]
+    fn the_arc_stops_before_a_wall_or_a_rise() {
+        let aim = Vec3::new(50., 0.45, 40.);
+        // The eye 6.7 m back from the middle, turned `degrees` to the right, 1.5 m up (the wide view's own place, as a plain turn).
+        let eye_at = |deg: f32| aim + Quat::from_rotation_y(deg.to_radians()) * Vec3::new(0., 1.05, 6.6);
+        let open_ground = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        assert_eq!(arc_room_of(&eye_at, aim, 36., &open_ground), 36.);
+        let wall = |x: f32, _z: f32| x > 53.;
+        let walled = open(&|_, _| true, &wall, &|_, _| 0.);
+        let far = arc_room_of(&eye_at, aim, 36., &walled);
+        assert!(far >= 6. && far < 27., "a wall 3 m to the right ends the arc before the eye is there: {far}");
+        assert!(eye_at(far).x - aim.x <= 3., "{far}");
+        // A bank rising to the eye's height on the right.
+        let bank = |x: f32, _z: f32| if x > 52.5 { 1.6 } else { 0. };
+        let banked = open(&|_, _| true, &|_, _| false, &bank);
+        let far = arc_room_of(&eye_at, aim, 36., &banked);
+        assert!(far < 36., "{far}");
     }
 
     #[test]

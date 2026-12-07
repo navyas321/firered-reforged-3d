@@ -111,3 +111,17 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             fn()
             print('ok', name)
+
+
+def test_a_gates_door_is_never_paired_with_the_undergrounds_hut():
+    """#11 (G25): Route 5's drawn gate stood on the Underground Path's hut entry (nearest) and again, as a stand-in, on the Saffron gate: one
+    building twice. A hut entry is no gatehouse: the gate's door is left for the gate entry, and the hut takes a house."""
+    import world_fit as w
+    import scenery_kinds as sk
+    assert sk.door_kind('underground_path_north_entrance') == 'hut' and sk.door_kind('route5_gate_south') == 'gate'
+    gate = dict(centre=(31.0, 30.0), kind='gate')
+    kinds = ['hut', 'gate']
+    tiles = [(31.0, 31.0), (24.5, 32.0)]
+    pairs = w._match([gate['centre']], tiles, 3.0, ok=lambda i, j: not (kinds[j] == 'hut' and gate.get('kind') == 'gate'))
+    assert pairs == {}, pairs
+    assert w._match([gate['centre']], tiles, 3.0) == {0: 0}, 'without the rule the gate takes the hut'

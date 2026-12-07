@@ -449,9 +449,10 @@ pub enum RoamEvent {
 pub struct RoamState {
     pub roamers: Vec<Roamer>,
     next_id: u32,
-    refill: f32,
-    grace: f32,
-    no_spawn: Option<(Cell, f32)>,
+    /// The spawn clocks (the refill, the quiet after a battle and the spot nothing spawns near), read by the hand-over's test.
+    pub refill: f32,
+    pub grace: f32,
+    pub no_spawn: Option<(Cell, f32)>,
     contact: Option<u32>,
     rng: Rng,
     map: String,

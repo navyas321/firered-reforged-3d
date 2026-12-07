@@ -12,7 +12,7 @@
 //!   coord events, doors and wild Pokemon's touch are all off; the only edges are the sky's. The sky of an outdoor map is open when the
 //!   player has stood on it and holds the map's badge from the sky table (FL-8); a closed one is cloud, and the flyer is turned round
 //!   with one line (FL-9). Coming down is allowed only on a tile he could have walked to from the one he rose from, the world as it
-//!   now stands (FL-10); the tile he rose from is always a landing tile and holding the button flies him back to it (FL-13).
+//!   now stands (FL-10); the tile he rose from is always a landing tile (FL-13).
 use crate::core::{Data, State};
 use crate::field_move::{self, FLY, SURF};
 use crate::{collision, Cell, Collision, Game, Motion, World, EAST, NORTH, SOUTH, WEST};

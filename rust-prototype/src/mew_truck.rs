@@ -1,0 +1,143 @@
+//! D-570(1), the Mew truck (an Easter egg, Modern and Custom only, after the National POKeDEX), kept vague on purpose (the owner: "too much
+//! lore. Keep it more vague"). A plaque on the Vermilion pier hints at it; once the S.S. ANNE has left, the pier sailor (who turns everyone
+//! back, VermilionCity_EventScript_CheckSeagallopPresentTrigger: "The ship set sail.") lets the player onto the empty dock instead; a truck
+//! stands in the dock's one narrow way, and STRENGTH moves it one tile (SE_M_STRENGTH, the same push every boulder takes); where it stood
+//! there is a small statue whose line is FireRed's own from the Mansion ("A secret switch! Press it?"); YES gives the click and sets the one
+//! flag the Mansion's MEW waits for (own-scenes.json: LEGEND_MEW), nothing else is said.
+//!
+//! Here: the pieces the data cannot say. The truck is a thing the player pushes like a boulder (`is_pushable_script`); once it has come to
+//! rest `settle` takes it off the map and sets MOVED_FLAG, which stands the moved truck and the statue in their places (own-scenes.json rows
+//! tied to the flag, so they are the same after the player has left and come back); `dock_open` is the sailor's answer.
+use crate::{actors::Actors, core::State};
+
+/// The empty dock of the S.S. ANNE (FireRed's SSAnne_Exterior), where the truck stands.
+pub const DOCK: &str = "ssanne_exterior";
+/// The script of the truck before it is pushed: the one own script a push moves, as FireRed's StrengthBoulder is the one every boulder has.
+pub const TRUCK_SCRIPT: &str = "OwnScene_MewTruck";
+/// FLAG_GAME_MEW_TRUCK_MOVED (game-flags.json): the truck was pushed out of its place.
+pub const MOVED_FLAG: u16 = 0x0E7;
+/// FLAG_SYS_NATIONAL_DEX (flags.h SYS_FLAGS + 0x40).
+const NATIONAL_DEX: u16 = 0x840;
+
+/// What STRENGTH pushes: FireRed's boulders (EventScript_StrengthBoulder) and the dock's truck.
+pub fn is_pushable_script(script: &str) -> bool {
+    script == "EventScript_StrengthBoulder" || script == TRUCK_SCRIPT
+}
+
+/// Whether the pier sailor lets the player onto the empty dock: only under the rules that have the later games' legends (Modern and
+/// Custom) and after the National POKeDEX.
+pub fn dock_open(state: &State) -> bool {
+    state.rules().extra_legends() && state.events.flag_get(NATIONAL_DEX)
+}
+
+/// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
+pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
+    let done = actors.take_pushed(TRUCK_SCRIPT);
+    if done {
+        state.events.flag_set(MOVED_FLAG);
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::{Around, Data};
+    use crate::core::{Data as Core, Rules};
+    use crate::field::{Data as Scripts, Host, Step, Vm};
+    use crate::{Cell, Game, Input, World, SOUTH};
+
+    /// Runs an own script to its end with every question answered YES; the sounds it plays, by song number.
+    fn run(core: &Core, field: &Scripts, state: &mut State, label: &str) -> Vec<u16> {
+        let mut vm = Vm::start(field, label).unwrap();
+        let mut sounds = vec![];
+        for _ in 0..4096 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return sounds,
+                Step::Host(Host::Sound(n, false)) => sounds.push(n),
+                Step::Host(Host::Choice(_)) => state.events.var_set(0x800D, 1).map(drop).unwrap(),
+                _ => {}
+            }
+        }
+        panic!("{label} did not end");
+    }
+
+    /// The whole chain from the player's own key, on the empty dock: RED walks south into the truck with STRENGTH on and it moves the one
+    /// tile; when it stands still the statue is there and the moved truck stands where it came to rest; the statue asks FireRed's own
+    /// question and YES clicks and sets the switch, which is what the Mansion's MEW is tied to. Without the National POKeDEX, or under
+    /// FireRed original, nothing of it is there and the sailor does not let anyone in.
+    #[test]
+    fn the_truck_is_pushed_the_switch_pressed_and_only_then_mew_waits() {
+        let (data, scripts, core) = (Data::source(), Scripts::source(), Core::source());
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let state_with = |rules: Rules, national: bool| {
+            let mut state = State::new(&core, 5, 6);
+            state.rules = Some(rules);
+            if national {
+                state.events.flag_set(NATIONAL_DEX);
+            }
+            state
+        };
+        let mut state = state_with(Rules::modern(), true);
+        assert!(dock_open(&state) && !dock_open(&state_with(Rules::modern(), false)) && !dock_open(&state_with(Rules::firered(), true)));
+        let mut actors = Actors::default();
+        actors.load(&data, DOCK, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let at_rest = |actors: &Actors, script: &str| actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
+        assert_eq!(at_rest(&actors, TRUCK_SCRIPT), Some(Cell(32, 12)), "the truck stands in the dock's narrow way");
+        assert_eq!(at_rest(&actors, "OwnScene_MewSwitch"), None, "nothing lies under it yet");
+        // Not there at all without the National POKeDEX or under FireRed original.
+        for (rules, national) in [(Rules::modern(), false), (Rules::firered(), true)] {
+            let mut other = Actors::default();
+            other.load(&data, DOCK, &state_with(rules, national), &[]).unwrap();
+            assert!(other.actors.iter().all(|a| !a.present || !a.object.script.starts_with("OwnScene_Mew")), "no truck");
+        }
+        // RED, one cell north of it, walks south: STRENGTH moves it, the player walking in place.
+        let mut game = Game::new(&world, DOCK);
+        game.position = Cell(32, 11);
+        game.facing = SOUTH;
+        game.strength = false;
+        game.tick(&world, Input { direction: Some(SOUTH), run: false, interact: false });
+        assert!(game.pending_push.is_none(), "without STRENGTH it stays");
+        game.strength = true;
+        game.tick(&world, Input { direction: Some(SOUTH), run: false, interact: false });
+        let (from, way) = game.pending_push.take().expect("the push begins");
+        assert_eq!((from, way), (Cell(32, 12), SOUTH));
+        assert!(actors.push_boulder(from, way));
+        let mut settled = 0;
+        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+            game.tick(&world, Input::default());
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
+            if settle(&mut actors, &mut state) {
+                settled += 1;
+            }
+        }
+        assert_eq!(settled, 1, "it is taken off once, when it stands still");
+        assert!(state.events.flag_get(MOVED_FLAG), "the truck has been moved");
+        assert!(actors.spawn_cleared(&state), "what the flag stands in its place comes");
+        assert_eq!(at_rest(&actors, "OwnScene_MewSwitch"), Some(Cell(32, 12)), "the statue lies where the truck stood");
+        assert_eq!(at_rest(&actors, "OwnScene_MewTruck_Moved"), Some(Cell(32, 13)), "the truck stands one tile on, and a second push cannot move it");
+        assert_eq!(at_rest(&actors, TRUCK_SCRIPT), None);
+        // FireRed's own question, and YES: the click and the one flag.
+        assert!(!state.events.flag_get(crate::own_scenes::term("FLAG_GAME_MEW_SWITCH").unwrap().0 as u16));
+        let sounds = run(&core, &scripts, &mut state, "OwnScene_MewSwitch");
+        assert_eq!(sounds, vec![30], "SE_CLICK");
+        let switch = crate::own_scenes::term("FLAG_GAME_MEW_SWITCH").unwrap().0 as u16;
+        assert!(state.events.flag_get(switch));
+        // MEW waits in the Mansion's basement now (and not before), under the rules of the later games' legends.
+        let mew = crate::own_scenes::file().people.iter().find(|p| p.id == "LEGEND_MEW").unwrap();
+        let waits = |state: &State| crate::own_scenes::conditions(mew).unwrap().iter().all(|c| c.holds(state));
+        assert!(waits(&state));
+        let mut before = state_with(Rules::modern(), true);
+        before.events.flag_set(MOVED_FLAG);
+        assert!(!waits(&before), "the truck alone is not enough");
+        // The hint at the pier (the plaque, plain text: the runner has no braille window) is there on the same terms and reads through to its end.
+        let plaque = crate::own_scenes::file().people.iter().find(|p| p.id == "MEW_PLAQUE").unwrap();
+        let there = |state: &State| crate::own_scenes::conditions(plaque).unwrap().iter().all(|c| c.holds(state));
+        assert!(there(&state) && !there(&state_with(Rules::modern(), false)) && !there(&state_with(Rules::firered(), true)));
+        run(&core, &scripts, &mut state, "OwnScene_Pier_Plaque");
+        // Once MEW is beaten or caught (its own flag) it does not wait again.
+        state.events.flag_set(crate::own_scenes::term("FLAG_GAME_LEGEND_MEW").unwrap().0 as u16);
+        assert!(!waits(&state), "MEW is there once");
+    }
+}

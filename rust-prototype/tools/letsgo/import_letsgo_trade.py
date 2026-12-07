@@ -1,0 +1,189 @@
+"""Let's Go's trade scene (bin/demo, sd9130_trade) -> assets/letsgo_effects/trade/ : the scene the game's in-game trades play (D-567, the owner's
+order "redo it with modern design").
+
+usage: python import_letsgo_trade.py <Let's Go RomFS root> <out dir>
+Writes into <out dir> (Setup's group `letsgo_effects`, run at the end of import_letsgo_effects.py: assets/letsgo_effects/trade):
+  trade.json        the scene: frames per second, the length in frames, each part's span (start and end frame at that rate), every effect model
+                    with its first and last frame, the cameras (per frame position and rotation, field of view, near and far planes), and
+                    the particle files and sound cues the sequence names, each with its start frame
+  models/<name>.glb the effect models of the sequence (the backdrops, the light pipes, the balls) with their animation, by the existing
+                    model path (char2glb), their pictures as far as the decoder reads them
+Read only from the player's own Let's Go files; nothing of them is copied whole. The sequence (sd9130_trade.bseq) is not walked record by
+record (its opcodes are not all known): each path in it is a text, and the record it belongs to is the nearest record head before it (a
+head is start frame, end frame, track and an opcode word whose low half is 0), which is proved by the camera and model paths of the same
+part naming the same frames. The camera files' tracks are the animation tracks of gfbanm.py (kinds 1 fixed, 2 one a frame, 3 and 4 keyed).
+"""
+import bisect
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+DEMO = os.path.join('bin', 'demo')
+SEQUENCE = 'sequence/sd9130_trade.bseq'
+FPS = 60            # the camera files' own rate (their config's third number); the sequence's frames are counted at it
+CM = 0.01           # Let's Go's units are centimetres: the models are made in metres (char2glb's scale), the camera positions the same
+
+
+def heads_of(d):
+    """Every plausible record head of the sequence: (offset, start, end, track, opcode)."""
+    n = len(d) // 4
+    w = struct.unpack('<%dI' % n, d[:n * 4])
+    last = w[3]
+    out = []
+    for i in range(4, n - 3):
+        s, e, t, op = w[i:i + 4]
+        if op & 0xFFFF == 0 and 0 < (op >> 16) < 0x200 and s <= e <= last and t < 1000:
+            out.append((i * 4, s, e, t, op >> 16))
+    return out
+
+
+PATH = re.compile(rb'data:/bin/demo/res/([^\x00]+)')
+NAME = re.compile(rb'(locator[_a-z0-9]*|Play_[A-Za-z0-9_]+)\x00')
+
+
+def sequence(d):
+    """What the sequence names: {frames, paths: [{path, start, end, track}], cues: [{name, start, end, track}]}."""
+    heads = heads_of(d)
+    offs = [h[0] for h in heads]
+
+    def record(p):
+        k = bisect.bisect_right(offs, p) - 1
+        assert k >= 0, f'no record head before offset {p}'
+        _o, s, e, t, op = heads[k]
+        return dict(start=s, end=e, track=t, opcode=op)
+    paths = [dict(path=m.group(1).decode(), **record(m.start())) for m in PATH.finditer(d)]
+    cues = [dict(name=m.group(1).decode(), **record(m.start())) for m in NAME.finditer(d)]
+    return dict(frames=struct.unpack_from('<I', d, 12)[0], paths=paths, cues=cues)
+
+
+def camera(root_dir, stem):
+    """One camera's frames from its animation file: {fps, frames, fov, near, far, position: [[x, y, z]] (metres), rotation: [[x, y, z, w]]}.
+    Group 1 of the file holds the lens (near, far, field of view in radians, aspect, each a fixed track), group 2 the transform tracks
+    (slot 0 the rotation, slot 2 the position, each a track of the kinds gfbanm.py reads)."""
+    import gfbanm
+    from gfbmdl import T
+    d = open(os.path.join(root_dir, stem + '.gfbcama'), 'rb').read()
+    root = T(d, struct.unpack_from('<I', d, 0)[0])
+    cfg = root.table(0)
+    frames, fps = cfg.scalar(1, 'I'), cfg.scalar(2, 'I')
+    groups = root.table(1)
+    lens, move = groups.table(1), groups.table(2)
+
+    def lens_value(slot):
+        """A lens number: one value when its track is fixed, one per frame when it moves."""
+        kind, tt = lens.scalar(slot, 'B'), lens.table(slot + 1)
+        track = scalar_track(kind, tt)
+        values = [v for _f, v in expand(track, frames)]
+        return values[0] if len(set(values)) == 1 else values
+    rot = gfbanm._rot_track(move.scalar(0, 'B'), move.table(1))
+    pos = gfbanm._vec_track(move.scalar(2, 'B'), move.table(3), frames)
+    assert rot and pos, f'{stem}: a transform track is missing'
+    fov = lens_value(4)
+    return dict(fps=fps, frames=frames, near=lens_value(0) * CM, far=lens_value(2) * CM, fov=round(fov, 6) if isinstance(fov, float) else [round(v, 6) for v in fov],
+                position=[[round(c * CM, 5) for c in v] for _f, v in expand(pos, frames)],
+                rotation=[[round(c, 6) for c in q] for _f, q in expand(rot, frames)])
+
+
+def scalar_track(kind, tt):
+    """A track of one number a frame (gfbanm.py's kinds: 1 fixed, 2 one a frame, 3 and 4 keyed by 16 and 8 bit frames): [(frame, value)]."""
+    assert kind and tt is not None, 'a lens track is missing'
+    if kind == 1:
+        return [(0, tt.scalar(0, 'f'))]
+    n, b = tt._vec(0)
+    if kind == 2:
+        return [(i, struct.unpack_from('<f', tt.d, b + 4 * i)[0]) for i in range(n)]
+    frames = struct.unpack_from('<%d%s' % (n, 'H' if kind == 3 else 'B'), tt.d, b) if n else ()
+    m, vb = tt._vec(1)
+    return [(frames[i] if i < len(frames) else i, struct.unpack_from('<f', tt.d, vb + 4 * i)[0]) for i in range(m)]
+
+
+def expand(track, frames):
+    """A track's keys as one per frame 0..frames-1 (a fixed track repeats; a keyed one holds each key until the next)."""
+    track = sorted(track)
+    out = []
+    k = 0
+    for f in range(frames):
+        while k + 1 < len(track) and track[k + 1][0] <= f:
+            k += 1
+        out.append((f, track[k][1]))
+    return out
+
+
+def convert(model_dir, name, out_path):
+    """One effect model with its animation to .glb (the effects importer's way, from a folder of the demo's own layout)."""
+    import bntx
+    import gfbanm
+    import gfbmdl
+    import gfpak
+    import char2glb
+    folder = os.path.join(model_dir, name, 'model')
+    parts = [(name + '.gfbmdl', open(os.path.join(folder, name + '.gfbmdl'), 'rb').read())]
+    for f in sorted(os.listdir(folder)):
+        if f.endswith('.bntx'):
+            parts.append((f, open(os.path.join(folder, f), 'rb').read()))
+    clips = {}
+    anim = os.path.join(model_dir, name, 'anm', name + '.gfbanm')
+    if os.path.exists(anim):
+        clips['Play'] = gfbanm.load(open(anim, 'rb').read())
+    original = gfpak.read
+    gfpak.read = lambda path: [(i, data) for i, (_n, data) in enumerate(parts)]
+    try:
+        with tempfile.TemporaryDirectory() as tex:
+            return char2glb.convert(f'effects/{name}.gfpak', out_path, texdir=os.path.join(tex, name), clips=clips)
+    finally:
+        gfpak.read = original
+
+
+def build(romfs, out_dir):
+    demo = os.path.join(romfs, DEMO)
+    seq = sequence(open(os.path.join(demo, SEQUENCE), 'rb').read())
+    res = os.path.join(demo, 'res')
+    effect = os.path.join(res, 'effect', 'sd9130_trade')
+    models, cameras, particles = [], {}, []
+    os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
+    for p in seq['paths']:
+        path = p['path']
+        m = re.fullmatch(r'effect/sd9130_trade/([^/]+)/model/\1\.gfbmdl', path)
+        if m and not any(x['name'] == m.group(1) for x in models):
+            name = m.group(1)
+            info = convert(effect, name, os.path.join(out_dir, 'models', name + '.glb'))
+            models.append(dict(name=name, file=f'models/{name}.glb', start=p['start'], end=p['end'], track=p['track'],
+                               clip='Play' if 'Play' in (info.get('clips') or []) else None, sha256=hashlib.sha256(open(os.path.join(out_dir, 'models', name + '.glb'), 'rb').read()).hexdigest()))
+        c = re.fullmatch(r'sd9130_trade/camera/(sd9130_(p[12]_s0[123])_cam)\.gfbcama', path)
+        if c:
+            cameras[c.group(2)] = dict(start=p['start'], **camera(os.path.join(res, 'sd9130_trade', 'camera'), c.group(1)))
+        if path.endswith('.ptcl'):
+            particles.append(dict(name=os.path.basename(path)[:-5], start=p['start'], end=p['end'], track=p['track']))
+    # The sound cues keep only their timing (Let's Go's sounds are not used).
+    manifest = dict(fps=FPS, frames=seq['frames'], models=models, cameras=cameras, particles=particles,
+                    cues=[dict(name=c['name'], start=c['start']) for c in seq['cues'] if c['name'].startswith('Play_')])
+    with open(os.path.join(out_dir, 'trade.json'), 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, separators=(',', ':'))
+        f.write('\n')
+    return manifest
+
+
+def build_if_present(romfs, out_dir):
+    """build(), or None when this Let's Go file has no trade scene (then the game plays the plain one). A scene that is there and cannot be made
+    raises: the caller must not go on as if it had been made (Setup would record the recipe and never try again)."""
+    if not os.path.isfile(os.path.join(romfs, DEMO, SEQUENCE)):
+        return None
+    return build(romfs, out_dir)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    m = build(sys.argv[1], sys.argv[2])
+    print(f'Let\'s Go trade scene: {len(m["models"])} models, {len(m["cameras"])} cameras, {len(m["particles"])} particle files, {m["frames"]} frames')
+
+
+if __name__ == '__main__':
+    main()
