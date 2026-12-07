@@ -2889,6 +2889,12 @@ pub struct Battle {
     pub weather: u16,
     #[serde(default)]
     pub weather_turns: u8,
+    /// The terrain (data/conditions via moves.ts electricterrain, grassyterrain, mistyterrain; Modern's added moves, added-moves-terrains):
+    /// 0 none, 1 ELECTRIC, 2 GRASSY, 3 MISTY, and its turns left (five). FireRed has none.
+    #[serde(default)]
+    pub terrain: u8,
+    #[serde(default)]
+    pub terrain_turns: u8,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
@@ -3224,6 +3230,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3390,6 +3398,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3544,6 +3554,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],

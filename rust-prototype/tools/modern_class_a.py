@@ -44,7 +44,9 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           'allAdjacentFoes': 'MOVE_TARGET_BOTH', 'allAdjacent': 'MOVE_TARGET_FOES_AND_ALLY',
           'randomNormal': 'MOVE_TARGET_RANDOM',
           # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
-          'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD'}
+          'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD',
+          # added-moves-terrains: the whole field; FireRed's weather moves are MOVE_TARGET_USER.
+          'all': 'MOVE_TARGET_USER'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -373,6 +375,10 @@ SPECIALS = [
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
+    # added-moves-terrains: a terrain of the field for five turns (engine: `modernown`, the three terrains' own conditions).
+    (r"	terrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
+    (r"	terrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
+    (r"	terrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 
