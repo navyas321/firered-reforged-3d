@@ -5510,6 +5510,8 @@ impl Battle {
                 if item.heal > 0 {
                     let to = if item.heal == 0xFFFF { max as u16 } else { (u32::from(from) + u32::from(item.heal)).min(max) as u16 };
                     self.mons[1].hp = to;
+                    // The bar runs up at FireRed's pace (healthbarupdate), then the number is written (datahpupdate).
+                    self.show(crate::show::ShowEvent::HealthBarUpdate { side: 1, from, to, max: max as u16, plays: to != from });
                     self.show(crate::show::ShowEvent::DataHpUpdate { side: 1, from, to, max: max as u16, substitute: false });
                 }
                 if item.cure {
