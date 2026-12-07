@@ -6,10 +6,10 @@
 //! nothing and tries on the next frame, or (no memory, or a minute of frames with no texture) the game ends cleanly with a line in
 //! crash-log.txt. A panic that comes from presenting the texture (wgpu's `Surface::present`, a surface torn down under a frame) is taken by
 //! the panic hook (`main`): written down, exit code 3, never an abort.
-use bevy::ecs::schedule::IntoSystemSet;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
-use bevy::render::view::window::{create_surfaces, prepare_windows, ExtractedWindows};
+use bevy::render::view::prepare_view_attachments;
+use bevy::render::view::window::{create_surfaces, prepare_windows, ExtractedWindows, WindowSurfaces};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use firered_native_prototype::surface_guard::{self, Step};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -31,9 +31,33 @@ impl Plugin for SurfaceGuard {
     fn build(&self, _app: &mut App) {}
     fn finish(&self, app: &mut App) {
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
-        // Bevy's own acquire stays in the schedule (the systems that follow are ordered after it) but never runs; ours stands before it.
-        render.configure_sets(Render, IntoSystemSet::into_system_set(prepare_windows).run_if(|| false));
-        render.add_systems(Render, guarded_prepare_windows.in_set(RenderSystems::ManageViews).after(create_surfaces).before(prepare_windows));
+        // Bevy's own acquire stays in the schedule (the systems that follow are ordered after it), but finds no surface: ours runs first and
+        // then lends the surfaces out, so Bevy's loop skips every window; they come back before anything else reads them. (Bevy 0.17 neither
+        // removes a system nor lets a function's own set take a run condition: "configuring system type sets is not allowed".)
+        render.init_resource::<LentSurfaces>();
+        render.add_systems(
+            Render,
+            (guarded_prepare_windows, lend_surfaces)
+                .chain()
+                .in_set(RenderSystems::ManageViews)
+                .after(create_surfaces)
+                .before(prepare_windows),
+        );
+        render.add_systems(Render, return_surfaces.in_set(RenderSystems::ManageViews).after(prepare_windows).before(prepare_view_attachments));
+    }
+}
+
+/// The surfaces while Bevy's own `prepare_windows` runs (it then has nothing to acquire: ours already did).
+#[derive(Resource, Default)]
+struct LentSurfaces(Option<WindowSurfaces>);
+
+fn lend_surfaces(mut surfaces: ResMut<WindowSurfaces>, mut lent: ResMut<LentSurfaces>) {
+    lent.0 = Some(std::mem::take(&mut *surfaces));
+}
+
+fn return_surfaces(mut surfaces: ResMut<WindowSurfaces>, mut lent: ResMut<LentSurfaces>) {
+    if let Some(back) = lent.0.take() {
+        *surfaces = back;
     }
 }
 
