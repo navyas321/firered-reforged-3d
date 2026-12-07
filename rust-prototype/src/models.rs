@@ -900,6 +900,14 @@ impl RoomArt {
     pub fn scene(&self, map: &firered_native_prototype::Map) -> Option<&(Handle<Scene>, Vec3, f32)> {
         self.scenes.get(&map.source).filter(|_| map.indoor)
     }
+    /// The kinds of the room's plan that are not drawn as a piece: no piece in the import, or one below the squeeze bound (RC-19).
+    pub fn missing(&self, map: &firered_native_prototype::Map) -> Vec<String> {
+        let Some(look) = self.rooms.get(&map.source) else { return Vec::new() };
+        let mut kinds: Vec<String> = firered_native_prototype::rooms::plan(map).pieces.iter().filter(|p| !look.pieces.contains_key(&p.kind)).map(|p| p.kind.clone()).collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
     pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
         use firered_native_prototype::rooms;
         let look = self.rooms.get(&map.source)?;
@@ -907,8 +915,8 @@ impl RoomArt {
             return None;
         }
         let plan = rooms::plan(map);
-        // RC-19: a room holding a piece below the squeeze bound is not built.
-        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind)) && (!look.pieces.values().any(|p| p.unbound) || rooms::room(map).is_some_and(|r| r.released))).then_some((look, plan))
+        // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
+        plan.complete().then_some((look, plan))
     }
 }
 /// A box written by the room import: `lo` and `hi`, in cells, in the piece's own frame.
@@ -954,6 +962,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             }), cells))
         };
         let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
+        // A piece below the squeeze bound (RC-19) is left out, not drawn scaled whole: the room is still built (`RoomArt::missing` names it) and its cells show blocks. A released room keeps its own.
+        let released = firered_native_prototype::rooms::rooms().rooms.iter().any(|x| x.map == *map && x.released);
         let pieces = r["pieces"]
             .as_object()
             .into_iter()
@@ -961,6 +971,9 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene_of = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let scene = |k: &str| p[k].as_str().map(scene_of);
+                if p["unbound"].is_number() && !released {
+                    return None;
+                }
                 if p["joined_into"].is_string() {
                     return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
                 }
@@ -2909,6 +2922,26 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::bow_clip_frame;
+
+    /// Maps batch 2: a room the plan completes is built whatever the import lacks. With no piece at all in the manifest the room still has a
+    /// look (floor and walls, the rest drawn as blocks) and `missing` names every kind of its plan, so the log says what was left out.
+    #[test]
+    fn a_complete_room_is_never_dropped_to_blocks_for_a_missing_piece() {
+        use super::{RoomArt, RoomLook};
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).expect("data/world.json");
+        let map = world.maps.iter().find(|m| firered_native_prototype::rooms::built(m) && !firered_native_prototype::rooms::plan(m).pieces.is_empty()).expect("a built room with pieces");
+        let mut art = RoomArt::default();
+        art.rooms.insert(
+            map.source.clone(),
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
+        );
+        assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
+        let missing = art.missing(map);
+        assert!(!missing.is_empty(), "the kinds left out are named");
+        assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
+    }
 
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
     /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
