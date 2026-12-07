@@ -75,11 +75,11 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 3 | Done | Yes | Yes | No buildings | Yes |
 | Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
 | Route 4 | Done | Yes | Yes | All 2 | Yes |
-| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 9 | No wild Pokémon |
+| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 10 | No wild Pokémon |
 | Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
-| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 31 of 33 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 92 of 164 | In part |
+| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
+| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 151 of 177 | In part |
 
 Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
