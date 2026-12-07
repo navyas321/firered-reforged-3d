@@ -294,3 +294,36 @@ fn a_wrong_second_can_resets_the_locks_and_every_seed_rolls_a_legal_pair() {
         assert!(legal(c, d), "seed {seed}: the new pair {c} and {d}");
     }
 }
+
+/// Seafoam Islands B3F's current (data/maps/SeafoamIslands_B3F/scripts.inc, OnTransition): while FLAG_STOPPED_SEAFOAM_B3F_CURRENT is clear, entering counts the
+/// boulders present (FLAG_HIDE_SEAFOAM_B3F_BOULDER_1/_2 clear); both there sets the flag; the flag set, the floor loads with LAYOUT_SEAFOAM_ISLANDS_B3F_CURRENT_STOPPED
+/// (no current). With one boulder or none the current runs on.
+#[test]
+fn both_boulders_down_stop_the_current_of_seafoam_b3f() {
+    const STOPPED: u16 = 0x2D2;
+    const HIDE_1: u16 = 0x046;
+    const HIDE_2: u16 = 0x047;
+    let cells = |app: &App, id: &str| app.world().resource::<Simulation>().world.map(id).behaviors.clone();
+    let stopped_cells = |id: &str| {
+        let w = world();
+        let m = w.map(id);
+        m.alt_layouts.iter().find(|a| a.name == "current_stopped").expect("the stopped layout").behaviors.clone()
+    };
+    // (the boulders hidden, so absent) -> (does the current stop)
+    for (hidden, stops) in [(&[][..], true), (&[HIDE_1][..], false), (&[HIDE_2][..], false), (&[HIDE_1, HIDE_2][..], false)] {
+        let (mut app, id) = rig_on("SeafoamIslands_B3F");
+        // The rig built the floor with both boulders there (and so, as below, with the current already stopped): a new game's flags again.
+        app.world_mut().resource_mut::<Session>().state.events.flag_clear(STOPPED);
+        for f in hidden {
+            set_flag(&mut app, *f);
+        }
+        // OnTransition (scripts.inc 8-10) runs both calls in order: CheckStoppedCurrent sets the flag when both boulders are there, and the call after it
+        // sees the flag set, so the floor loads with the stopped layout on that same entry; with the flag clear it loads with the current running.
+        enter_again(&mut app);
+        assert_eq!(flag(&app, STOPPED), stops, "boulders hidden {hidden:?}: the flag");
+        assert_eq!(cells(&app, &id) == stopped_cells(&id), stops, "boulders hidden {hidden:?}: the layout the floor loads with");
+        enter_again(&mut app);
+        assert_eq!(flag(&app, STOPPED), stops, "boulders hidden {hidden:?}: the flag stays");
+        assert_eq!(cells(&app, &id) == stopped_cells(&id), stops, "boulders hidden {hidden:?}: the layout on the next entry");
+    }
+}
