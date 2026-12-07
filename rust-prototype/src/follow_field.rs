@@ -14,6 +14,9 @@ pub(super) struct Drawn {
     pub moving: bool,
     /// The size it is drawn at while it goes into or comes out of its ball (1 when it stands out).
     pub pop: f32,
+    /// Its ball while it goes in or comes out: (coming out, seconds into the ball's clip), and the ball item (poke_ball) it was caught in.
+    pub ball: Option<(bool, f32)>,
+    pub item: u16,
 }
 
 /// How long the Pokemon stays put away after a script last moved the player (seconds): a scene's steps with pauses between them are one scene.
@@ -107,11 +110,12 @@ pub(super) fn observe(
     let asked = follower::hidden(&Scene { battle: false, ..scene });
     let want = asked.is_none().then(|| follow.key.clone()).flatten();
     let pop = follow.pop.step(want.as_deref(), battle.active, time.delta_secs());
+    let item = who.map_or(4, |m| m.poke_ball);
     if !s.game.dialogue.is_some() {
         follow.turned = false;
     }
     let trail = &follow.trail;
-    follow.drawn = pop.filter(|_| asked.is_none()).map(|pop| {
+    follow.drawn = pop.filter(|_| asked.is_none()).map(|look| {
         let mut face = trail.facing();
         if follow.turned {
             let (at, to) = (trail.at(), head);
@@ -126,7 +130,7 @@ pub(super) fn observe(
         let (face, still_for, moving) = follower::smooth(follow.shown_face, follow.still_for, face, trail.moving(), trail.gone(), time.delta_secs());
         follow.shown_face = Some(face);
         follow.still_for = still_for;
-        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, pop }
+        Drawn { at: trail.at(), face, lift: trail.lift(), gone: trail.gone(), moving, pop: look.size, ball: look.ball, item }
     });
 }
 
