@@ -101,19 +101,8 @@ MAPS = {
     # Maps batch 1 (recipe 35): the Kanto rows Let's Go has and the table lacked. Their rows are `pending` in letsgo_roots.json until register_areas.py places them.
     'saffron': dict(north=True),
     'saffron_connection': dict(north=True),
-    'cinnabar_island': dict(north=True),
     'route19': dict(north=True),
     'route20': dict(north=True),
-    'route21_north': dict(north=True),
-    'route21_south': dict(north=True),
-    'seafoam_islands_1f': dict(),
-    'seafoam_islands_b1f': dict(),
-    'seafoam_islands_b2f': dict(),
-    'seafoam_islands_b3f': dict(),
-    'seafoam_islands_b4f': dict(),
-    'cerulean_cave_1f': dict(),
-    'cerulean_cave_2f': dict(),
-    'cerulean_cave_b1f': dict(),
     'safari_zone_center': dict(north=True),
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
@@ -1889,8 +1878,7 @@ S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rou
             'rock_tunnel_1f', 'rock_tunnel_b1f',
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
 S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
-K1_MAPS = ('saffron', 'saffron_connection', 'cinnabar_island', 'route19', 'route20', 'route21_north', 'route21_south', 'seafoam_islands_1f', 'seafoam_islands_b1f',
-           'seafoam_islands_b2f', 'seafoam_islands_b3f', 'seafoam_islands_b4f', 'cerulean_cave_1f', 'cerulean_cave_2f', 'cerulean_cave_b1f')   # made by maps batch 1 (recipe 35)
+K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by maps batch 1 (recipe 35)
 
 
 def map_generation(mid):

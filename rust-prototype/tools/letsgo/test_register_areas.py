@@ -39,7 +39,8 @@ def test_the_table_has_every_model_placed():
     # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
     # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
-    assert len({r['map'] for r in t['models']}) == 44
+    # Maps batch 1 (recipe 35): Saffron and its border copy, Routes 19 and 20 the forty-fifth to forty-eighth.
+    assert len({r['map'] for r in t['models']}) == 48
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -238,14 +239,13 @@ def test_the_tool_gives_the_table():
 
 
 def test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed():
-    """Maps batch 1: every map of K1_MAPS (and Route 11's east model) has a row, placed or `pending`, and the importer's MAPS knows it."""
+    """Maps batch 1: every map of K1_MAPS has a row, placed or `pending`, and the importer's MAPS knows it."""
     import import_letsgo_field as f
     t = table()
     rows = {(r['map'], r['model']) for r in t['models'] + t['pending']}
     for m in f.K1_MAPS:
         assert m in f.MAPS, m
         assert any(r[0] == m for r in rows), 'no row for ' + m
-    assert ('route11', 'road011_2_00') in rows
     assert {r['map'] for r in t['pending']} <= set(f.MAPS)
     assert {m for m in f.MAPS if f.map_generation(m) == 4} == set(f.K1_MAPS)
 
