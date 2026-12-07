@@ -175,6 +175,90 @@ pub fn switch(data: &Data, state: &mut State, slot: usize, item: u16) -> Option<
     Some(Switch::Switched(old))
 }
 
+/// 0.18.1 (the boxes' ITEM, FireRed's PC item menu): a Pokemon that holds an item, in the party or in a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Party(usize),
+    Box(usize, usize),
+}
+
+/// The item the Pokemon at `at` holds (0 for none), and whether it is an egg; None for an empty place.
+fn holding(state: &State, at: Holder) -> Option<(u16, bool)> {
+    match at {
+        Holder::Party(i) => state.party.get(i).map(|m| (m.held_item, m.is_egg)),
+        Holder::Box(b, k) => state.storage.boxes.get(b)?.get(k)?.as_ref().map(|m| (m.held_item, m.is_egg)),
+    }
+}
+
+/// Whether there is a Pokemon at `at` that can hold an item (not an empty place, not an egg).
+pub fn holding_mon(state: &State, at: Holder) -> bool {
+    holding(state, at).is_some_and(|h| !h.1)
+}
+
+/// The item held at `at`, if any.
+pub fn held_at(state: &State, at: Holder) -> Option<u16> {
+    holding(state, at).map(|h| h.0).filter(|i| *i != 0)
+}
+
+fn set_held(state: &mut State, at: Holder, item: u16) {
+    match at {
+        Holder::Party(i) => state.party[i].held_item = item,
+        Holder::Box(b, k) => {
+            if let Some(m) = state.storage.boxes[b][k].as_mut() {
+                m.held_item = item;
+            }
+        }
+    }
+}
+
+/// TAKE on a Pokemon of the party or a box: the held item goes back into the BAG (as `take`, party_menu.c TryTakeMonItem).
+pub fn take_at(data: &Data, state: &mut State, at: Holder) -> Take {
+    let Some(item) = held_at(state, at) else { return Take::NotHolding };
+    let State { bag, events, .. } = state;
+    if !bag.add(data, events, item, 1) {
+        return Take::BagFull(item);
+    }
+    set_held(state, at, 0);
+    Take::Took(item)
+}
+
+/// What GIVE did on a Pokemon of the party or a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gave {
+    /// An empty place, an egg, or an item the BAG does not have: nothing changed.
+    Nothing,
+    /// It held nothing: it holds the item now.
+    Held,
+    /// It held an item: the old one is in the BAG, the new one held (the PC's item mode switches the two without asking).
+    Switched(u16),
+    /// The BAG has no room for the old item: nothing changed.
+    BagFull(u16),
+}
+
+/// GIVE on a Pokemon of the party or a box: the item leaves the BAG for the Pokemon; one that holds something swaps with it.
+pub fn give_at(data: &Data, state: &mut State, at: Holder, item: u16) -> Gave {
+    match holding(state, at) {
+        None | Some((_, true)) => return Gave::Nothing,
+        _ => {}
+    }
+    if !state.bag.has(data, item, 1) {
+        return Gave::Nothing;
+    }
+    let Some(old) = held_at(state, at) else {
+        state.bag.remove(data, item, 1);
+        set_held(state, at, item);
+        return Gave::Held;
+    };
+    let State { bag, events, .. } = state;
+    bag.remove(data, item, 1);
+    if !bag.add(data, events, old, 1) {
+        bag.add(data, events, item, 1);
+        return Gave::BagFull(old);
+    }
+    set_held(state, at, item);
+    Gave::Switched(old)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +336,27 @@ mod tests {
         assert_eq!((state.party[0].held_item, state.bag.has(&data, rock, 2)), (coat, true));
         assert_eq!(take(&data, &mut state, 0), Take::BagFull(coat));
         assert_eq!(state.party[0].held_item, coat);
+    }
+
+    /// The boxes' ITEM: GIVE and TAKE reach a boxed Pokemon the way they reach a party one, an egg and an empty place take nothing, and
+    /// a holder swaps its item with the BAG (or changes nothing when the BAG has no room for the old one).
+    #[test]
+    fn give_and_take_reach_a_boxed_pokemon() {
+        let (data, mut state) = game();
+        state.storage.boxes[0][0] = Some(state.party[0].clone().into());
+        let at = Holder::Box(0, 0);
+        let rock = stock(&data, &mut state, "ITEM_KINGS_ROCK", 1);
+        let coat = stock(&data, &mut state, "ITEM_METAL_COAT", 1);
+        assert_eq!(take_at(&data, &mut state, at), Take::NotHolding);
+        assert_eq!(give_at(&data, &mut state, Holder::Box(0, 5), rock), Gave::Nothing, "an empty place");
+        assert_eq!(give_at(&data, &mut state, at, rock), Gave::Held);
+        assert_eq!((held_at(&state, at), state.bag.has(&data, rock, 1)), (Some(rock), false));
+        assert_eq!(give_at(&data, &mut state, at, coat), Gave::Switched(rock));
+        assert_eq!((held_at(&state, at), state.bag.has(&data, rock, 1), state.bag.has(&data, coat, 1)), (Some(coat), true, false));
+        assert_eq!(take_at(&data, &mut state, at), Take::Took(coat));
+        assert_eq!((held_at(&state, at), state.bag.has(&data, coat, 1)), (None, true));
+        state.storage.boxes[0][0].as_mut().unwrap().is_egg = true;
+        assert_eq!(give_at(&data, &mut state, at, rock), Gave::Nothing, "an egg holds nothing");
     }
 
     /// FireRed's words (strings.c).

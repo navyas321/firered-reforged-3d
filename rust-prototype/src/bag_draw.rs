@@ -56,7 +56,7 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) | Mode::Mail => vec![p(a, "OK")],
         // GIVE from a card's ITEM menu: A gives the highlighted item at once.
-        Mode::List if bag.give.is_some() => vec![p(a, "GIVE"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
+        Mode::List if bag.give.is_some() || bag.give_boxed.is_some() => vec![p(a, "GIVE"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
@@ -118,7 +118,7 @@ pub(super) fn draw(
     };
     let height = super::list_window::layout_height(window.width(), window.height());
     let rows_at_once = super::list_window::rows_shown(height, list.len(), t::ROW_H, t::GAP_CARDS);
-    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once}", bag.mode, bag.give);
+    let state = format!("{shown:?} {:?} {cursor} {:?} {:?} {rows_at_once}", bag.mode, bag.give, bag.give_boxed);
     if draw.drawn.as_ref() == Some(&state) {
         return;
     }

@@ -62,17 +62,61 @@ pub(super) fn step(at: Place, d: Dir) -> Place {
 }
 
 /// The action buttons for a Pokémon at a place (FireRed's words).
-pub(super) fn actions(at: Place) -> [&'static str; 5] {
+pub(super) fn actions(at: Place) -> [&'static str; 6] {
     match at {
-        Place::Party(_) => ["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"],
-        Place::Box(_) => ["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"],
+        Place::Party(_) => ["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"],
+        Place::Box(_) => ["MOVE", "SUMMARY", "ITEM", "WITHDRAW", "RELEASE", "CANCEL"],
     }
 }
 
 const MOVE: usize = 0;
 const SUMMARY: usize = 1;
-const STORE: usize = 2;
-const RELEASE: usize = 3;
+const ITEM: usize = 2;
+const STORE: usize = 3;
+const RELEASE: usize = 4;
+
+/// The holder of the Pokemon at a place of the boxes (the shown box's, for a box place).
+fn holder(box_id: usize, at: Place) -> firered_native_prototype::held_items::Holder {
+    match at {
+        Place::Party(i) => firered_native_prototype::held_items::Holder::Party(i),
+        Place::Box(k) => firered_native_prototype::held_items::Holder::Box(box_id, k),
+    }
+}
+
+/// The name of the Pokemon a holder is, as the screen shows it.
+fn holder_name(data: &Data, state: &State, at: firered_native_prototype::held_items::Holder) -> String {
+    use firered_native_prototype::held_items::Holder;
+    match at {
+        Holder::Party(i) => state.party.get(i).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(),
+        Holder::Box(b, k) => state.storage.boxes[b][k].as_ref().map(|m| boxed_name(data, m)).unwrap_or_default(),
+    }
+}
+
+/// What GIVE does with the item the BAG picked, and FireRed's line for it (party_menu.c's lines, the PC's switch without asking).
+pub(super) fn give_line(data: &Data, state: &mut State, at: firered_native_prototype::held_items::Holder, item: u16) -> String {
+    use firered_native_prototype::held_items as hi;
+    let (name, new) = (holder_name(data, state, at), hi::item_name(data, item));
+    match hi::give_at(data, state, at, item) {
+        hi::Gave::Held => hi::gave_line(&name, &new),
+        hi::Gave::Switched(old) => hi::switched_line(&new, &hi::item_name(data, old)),
+        hi::Gave::BagFull(old) => hi::bag_full_line(&hi::pocket_word(data, old)),
+        hi::Gave::Nothing => firered_native_prototype::item_use::wont_have_effect(data),
+    }
+}
+
+/// TAKE: the held item goes back into the BAG, or FireRed's line says why not.
+fn take_line(data: &Data, state: &mut State, at: firered_native_prototype::held_items::Holder) -> String {
+    use firered_native_prototype::held_items as hi;
+    let name = holder_name(data, state, at);
+    match hi::take_at(data, state, at) {
+        hi::Take::NotHolding => hi::not_holding_line(&name),
+        hi::Take::BagFull(item) => {
+            super::sound_device::ask("menu.refuse");
+            hi::bag_full_line(&hi::pocket_word(data, item))
+        }
+        hi::Take::Took(item) => hi::took_line(&name, &hi::item_name(data, item)),
+    }
+}
 
 /// FireRed's lines for RELEASE (strings.c gText_ReleaseThisPokemon, gText_PkmnWasReleased, gText_ByeByePkmn).
 pub(super) const RELEASE_ASK: &str = "Release this POKéMON?";
@@ -123,6 +167,8 @@ pub(super) struct Shown {
     pub cursor: Option<Place>,
     pub held: Option<(usize, Place)>,
     pub actions: Option<(Vec<String>, usize)>,
+    /// The held item of the Pokemon under the cursor, by name (empty: none or no Pokemon).
+    pub held_item: String,
     pub line: String,
     pub release: Option<bool>,
     pub prompts: Vec<(String, String)>,
@@ -137,6 +183,10 @@ pub(super) struct BoxesScreen {
     /// The held Pokémon's box (for a box place) and place.
     pub held: Option<(usize, Place)>,
     pub actions: Option<usize>,
+    /// ITEM was chosen: its small menu GIVE, TAKE, CANCEL (the cursor on one).
+    pub item_menu: Option<usize>,
+    /// The BAG is open to pick an item for GIVE: the boxes wait, not drawn, and come back (`back_from_bag`).
+    pub away: bool,
     pub line: Option<String>,
     /// The lines after the one in `line`, said one by one with A or B (RELEASE's "Bye-bye").
     pub later: VecDeque<String>,
@@ -158,7 +208,7 @@ pub(super) struct BoxesScreen {
 
 impl Default for BoxesScreen {
     fn default() -> Self {
-        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, later: VecDeque::new(), release: None, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
+        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, item_menu: None, away: false, line: None, later: VecDeque::new(), release: None, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
     }
 }
 
@@ -169,6 +219,15 @@ impl BoxesScreen {
     /// The Summary is up over the boxes (the POKéMON screen has the keys then).
     pub fn viewing(&self) -> bool {
         self.view.is_some()
+    }
+    /// The BAG gave GIVE back (B, or an item given with FireRed's line): the action list is shut and the line, if any, is said.
+    pub fn back_from_bag(&mut self, line: Option<String>) {
+        self.away = false;
+        self.actions = None;
+        self.item_menu = None;
+        if line.is_some() {
+            self.line = line;
+        }
     }
     pub fn open_from_menu(&mut self) {
         self.open_keeping(true);
@@ -285,7 +344,7 @@ fn release_here(screen: &mut BoxesScreen, data: &Data, state: &mut State) {
 }
 
 /// The keys: they do nothing while the screen is shut.
-pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>, mut team: Option<ResMut<super::team_screen::Team>>) {
+pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>, mut team: Option<ResMut<super::team_screen::Team>>, mut bag: ResMut<super::bag_screen::BagScreen>, mut hand: ResMut<super::hand_back::HandBack>) {
     let screen = &mut *screen;
     screen.just_closed = false;
     if screen.view.is_some() {
@@ -305,7 +364,7 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         }
         return;
     }
-    if !screen.open {
+    if !screen.open || screen.away {
         return;
     }
     let pressed = |k: &[KeyCode]| k.iter().any(|k| keys.just_pressed(*k));
@@ -328,6 +387,39 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
             if yes {
                 let Session { data, state, .. } = &mut *session;
                 release_here(screen, data, state);
+            }
+        }
+        return;
+    }
+    // ITEM's small menu: GIVE opens the BAG to pick, TAKE puts the held item back in the BAG; B goes back to the actions, on ITEM.
+    if let Some(sel) = screen.item_menu {
+        let n = super::team_screen::ITEM_MENU.len();
+        if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
+            screen.item_menu = Some((sel + n - 1) % n);
+        } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
+            screen.item_menu = Some((sel + 1) % n);
+        } else if back {
+            screen.item_menu = None;
+            screen.actions = Some(ITEM);
+        } else if choose {
+            screen.item_menu = None;
+            let at = holder(screen.box_id, screen.cursor);
+            match sel {
+                0 => {
+                    if firered_native_prototype::held_items::holding_mon(&session.state, at) {
+                        bag.open_bag();
+                        bag.pocket = 0;
+                        bag.give_boxed = Some(at);
+                        screen.away = true;
+                        hand.by_key();
+                    }
+                }
+                1 => {
+                    let Session { data, state, .. } = &mut *session;
+                    screen.line = Some(take_line(data, state, at));
+                    screen.actions = None;
+                }
+                _ => screen.actions = Some(ITEM),
             }
         }
         return;
@@ -435,6 +527,10 @@ fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(
                 screen.want_summary = true;
                 Ok(None)
             }
+            (ITEM, _) => {
+                screen.item_menu = Some(0);
+                Ok(None)
+            }
             (STORE, Place::Party(i)) => state.deposit(data, i, box_id, screen.keep).map(Result::err),
             (STORE, Place::Box(k)) => state.withdraw(data, box_id, k, screen.keep).map(Result::err),
             // RELEASE asks first; the last Pokémon that can fight is refused before the question.
@@ -476,7 +572,7 @@ pub(super) fn draw(
 ) {
     let screen = &mut *screen;
     // While the Summary is up over the boxes the boxes are not drawn (the POKéMON screen is).
-    if !screen.open || screen.view.is_some() {
+    if !screen.open || screen.view.is_some() || screen.away {
         if let Some(root) = screen.root.take() {
             c.entity(root).despawn();
         }
@@ -504,7 +600,11 @@ pub(super) fn draw(
         slots: shown_box.iter().map(|s| s.as_ref().map(boxed_name)).collect(),
         cursor: Some(screen.cursor),
         held: screen.held,
-        actions: screen.actions.map(|sel| (actions(screen.cursor).iter().map(|s| s.to_string()).collect(), sel)),
+        actions: match (screen.item_menu, screen.actions) {
+            (Some(sel), _) => Some((super::team_screen::ITEM_MENU.iter().map(|s| s.to_string()).collect(), sel)),
+            (None, a) => a.map(|sel| (actions(screen.cursor).iter().map(|s| s.to_string()).collect(), sel)),
+        },
+        held_item: firered_native_prototype::held_items::held_at(st, holder(screen.box_id, screen.cursor)).map(|i| firered_native_prototype::held_items::item_name(data, i)).unwrap_or_default(),
         line: screen.line.clone().unwrap_or_default(),
         release: screen.release,
         prompts,
@@ -596,7 +696,11 @@ pub(super) fn draw(
                             Place::Party(i) => st.party.get(i).map(name_of),
                         };
                         panel.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::BOX_GAP), flex_grow: 1., min_width: px(0.), ..default() }).with_children(|side| {
+                            let has_one = about.is_some();
                             side.spawn(kit.text(t::ROW_NAME, about.unwrap_or_default(), t::INK));
+                            if has_one && !shown.held_item.is_empty() {
+                                side.spawn(kit.text(t::BODY, format!("Holding: {}", shown.held_item), t::INK_SOFT));
+                            }
                             if let Some(yes) = shown.release {
                                 side.spawn(Node { width: percent(100.), max_width: px(t::BOX_ACTIONS_W), flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|b| {
                                     parts::panel_button(b, &kit, "YES", yes, accent);
@@ -777,7 +881,7 @@ mod tests {
         let boxed: Vec<u16> = [3, 4, 9].iter().map(|&k| session.state.storage.boxes[0][k].as_ref().unwrap().species).collect();
         let party_before: Vec<u16> = session.state.party.iter().map(|m| m.species).collect();
         let mut app = App::new();
-        app.insert_resource(session).init_resource::<Team>().init_resource::<BoxesScreen>().insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(session).init_resource::<Team>().init_resource::<BoxesScreen>().init_resource::<super::super::bag_screen::BagScreen>().init_resource::<super::super::hand_back::HandBack>().insert_resource(ButtonInput::<KeyCode>::default());
         // The Summary's keys, as team_screen::controls hands them to Team::press.
         fn summary_keys(mut team: ResMut<Team>, keys: Res<ButtonInput<KeyCode>>, session: Res<Session>) {
             if !team.open {
@@ -825,9 +929,9 @@ mod tests {
         let session = app.world().resource::<Session>();
         assert_eq!(session.state.party.iter().map(|m| m.species).collect::<Vec<_>>(), party_before, "the party is back as it was");
         assert!(!session.party_lent && screen(&app) == Place::Box(9) && !app.world().resource::<BoxesScreen>().viewing());
-        // RELEASE (the fourth word) asks, NO is the first answer, YES takes it with FireRed's two lines.
+        // RELEASE (the fifth word) asks, NO is the first answer, YES takes it with FireRed's two lines.
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
@@ -835,7 +939,7 @@ mod tests {
         key(&mut app, Some(KeyCode::Space));
         assert!(app.world().resource::<Session>().state.storage.boxes[0][9].is_some(), "NO keeps it");
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
@@ -855,12 +959,88 @@ mod tests {
         }
         app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Party(0);
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
         assert_eq!(app.world().resource::<BoxesScreen>().line.as_deref(), Some("That's your last POKéMON!"));
         assert_eq!(app.world().resource::<Session>().state.party.len(), 1);
         assert!(app.world().resource::<BoxesScreen>().release.is_none());
+    }
+
+    /// 0.18.1 (the PC's ITEM, FireRed's item menu): A on a boxed Pokémon lists MOVE, SUMMARY, ITEM, WITHDRAW, RELEASE, CANCEL; ITEM opens GIVE,
+    /// TAKE, CANCEL; GIVE sends the player to the BAG to pick (the boxes wait, not drawn) and the pick comes back as FireRed's line with the item
+    /// on the Pokémon, shown on the cursor ("Holding"); TAKE puts it back in the BAG; TAKE on one holding nothing says so.
+    #[test]
+    fn item_gives_and_takes_a_boxed_pokemons_held_item_through_the_keys() {
+        use super::super::bag_screen::BagScreen;
+        use super::super::hand_back::HandBack;
+        use firered_native_prototype::held_items as hi;
+        use firered_native_prototype::{core::OtId, Game};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "viridian_center");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let data = Data::source();
+        let m = Pokemon::create(&data, &mut session.state.rng, data.ids["SPECIES_CATERPIE"], 7, 31, None, OtId::Player, session.state.trainer_id).unwrap();
+        session.state.storage.boxes[0][9] = Some(m.into());
+        let rock = data.ids["ITEM_KINGS_ROCK"];
+        {
+            let st = &mut session.state;
+            let (bag, events) = (&mut st.bag, &mut st.events);
+            assert!(bag.add(&data, events, rock, 1));
+        }
+        let mut app = App::new();
+        app.insert_resource(session)
+            .init_resource::<BoxesScreen>()
+            .init_resource::<BagScreen>()
+            .init_resource::<HandBack>()
+            .insert_resource(ButtonInput::<KeyCode>::default());
+        app.add_systems(Update, controls);
+        fn key(app: &mut App, k: KeyCode) {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(k);
+            app.update();
+        }
+        app.world_mut().resource_mut::<BoxesScreen>().open_keeping(true);
+        app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Box(9);
+        let held = |app: &App| hi::held_at(&app.world().resource::<Session>().state, hi::Holder::Box(0, 9));
+        // A, down twice (SUMMARY, ITEM), A: the item menu; TAKE (down), A: it holds nothing.
+        for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space] {
+            key(&mut app, k);
+        }
+        assert_eq!(app.world().resource::<BoxesScreen>().item_menu, Some(0), "ITEM opens GIVE, TAKE, CANCEL");
+        key(&mut app, KeyCode::ArrowDown);
+        key(&mut app, KeyCode::Space);
+        assert_eq!(app.world().resource::<BoxesScreen>().line.as_deref(), Some(hi::not_holding_line("CATERPIE").as_str()));
+        key(&mut app, KeyCode::Space);
+        // GIVE: the BAG opens to pick, the boxes wait.
+        for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space, KeyCode::Space] {
+            key(&mut app, k);
+        }
+        {
+            let (screen, bag) = (app.world().resource::<BoxesScreen>(), app.world().resource::<BagScreen>());
+            assert!(screen.away && bag.open && bag.give_boxed == Some(hi::Holder::Box(0, 9)), "GIVE opens the BAG for this Pokémon");
+        }
+        // The BAG's pick (bag_screen.rs calls these two): FireRed's line, the item on the Pokémon, the boxes back.
+        {
+            let line = {
+                let mut session = app.world_mut().resource_mut::<Session>();
+                let Session { data, state, .. } = &mut *session;
+                give_line(data, state, hi::Holder::Box(0, 9), rock)
+            };
+            app.world_mut().resource_mut::<BoxesScreen>().back_from_bag(Some(line));
+        }
+        assert_eq!(held(&app), Some(rock));
+        assert_eq!(app.world().resource::<BoxesScreen>().line.as_deref(), Some(hi::gave_line("CATERPIE", "KING'S ROCK").as_str()));
+        assert!(!app.world().resource::<BoxesScreen>().away);
+        key(&mut app, KeyCode::Space);
+        // TAKE puts it back in the BAG.
+        for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space, KeyCode::ArrowDown, KeyCode::Space] {
+            key(&mut app, k);
+        }
+        assert_eq!(held(&app), None);
+        assert!(app.world().resource::<Session>().state.bag.has(&data, rock, 1), "TAKE returns it to the BAG");
+        assert_eq!(app.world().resource::<BoxesScreen>().line.as_deref(), Some(hi::took_line("CATERPIE", "KING'S ROCK").as_str()));
     }
 }

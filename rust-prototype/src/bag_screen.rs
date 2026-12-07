@@ -114,6 +114,9 @@ pub(super) struct BagScreen {
     /// Opened from a card's ITEM menu, GIVE (party_menu.c CursorCB_Give: the BAG in PARTY_GIVE mode): A on an item gives it to the
     /// Pokemon in this slot at once, no menu; B goes back to the card.
     pub give: Option<usize>,
+    /// Opened from the boxes' ITEM, GIVE (the PC's item menu): A on an item gives it to the Pokemon of the party or a box at this place at once;
+    /// B goes back to the boxes.
+    pub give_boxed: Option<firered_native_prototype::held_items::Holder>,
 }
 
 /// One press on the open screen.
@@ -444,6 +447,7 @@ pub(super) fn controls(
     (sim, mut escape, mut fishing, roamers, mut itemfinder, mut seeker): (Res<super::Simulation>, ResMut<super::escape_scene::EscapeScene>, ResMut<super::fishing_scene::FishingScene>, Res<super::roaming::Roamers>, ResMut<super::itemfinder_scene::ItemfinderScene>, ResMut<super::vs_seeker_scene::VsSeekerScene>),
     mut menu: ResMut<super::start_menu::StartMenu>,
     mut fame: ResMut<super::fame_screen::FameScreen>,
+    mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
@@ -556,6 +560,51 @@ pub(super) fn controls(
                     super::sound_device::ask("menu.refuse");
                     bag.mode = Mode::Message(cant_use_line(session.state.player_name()));
                 }
+                break;
+            }
+        }
+        // GIVE from the boxes' ITEM: the BAG only picks; A on an item gives it to the Pokemon at the boxes' cursor at once (a holder swaps),
+        // B goes back to the boxes.
+        if let Some(at) = bag.give_boxed {
+            if matches!(bag.mode, Mode::Message(_)) {
+                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+            } else if press == Press::Back && !in_pouch(bag.pocket) {
+                bag.open = false;
+                bag.give_boxed = None;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
+                boxes.back_from_bag(None);
+                hand.by_key();
+                break;
+            } else if press == Press::Confirm && matches!(bag.mode, Mode::List) {
+                if let Some((id, _)) = current {
+                    if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id).filter(|_| bag.pocket == 1) {
+                        bag.pocket = pouch;
+                        bag.cursors[pouch] = 0;
+                        break;
+                    }
+                    match firered_native_prototype::held_items::offer(&session.data, id) {
+                        firered_native_prototype::held_items::Offer::Hold => {
+                            bag.open = false;
+                            bag.give_boxed = None;
+                            bag.mode = Mode::List;
+                            let persistence::Session { data, state, .. } = &mut *session;
+                            let line = super::boxes_screen::give_line(data, state, at, id);
+                            boxes.back_from_bag(Some(line));
+                            hand.by_key();
+                        }
+                        firered_native_prototype::held_items::Offer::CantBeHeld => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
+                        }
+                        firered_native_prototype::held_items::Offer::Mail => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
+                        }
+                    }
+                }
+                break;
+            } else if press == Press::Confirm {
                 break;
             }
         }
