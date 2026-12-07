@@ -75,7 +75,7 @@ def made_up_bu(png_of):
         clip = bc.Clip(tr.walk_clip())
         chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
         return sk, [mesh], [mat], chosen, dict(missing_roles=['Faint'], materials=[], skipped_renderers=[])
-    return types.SimpleNamespace(read_kind=read_kind, read_table=lambda romfs, name: [dict(MonsNo=152, FormNo=0, PhysicalHit=7)])
+    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=152, FormNo=0, PhysicalHit=7)])
 
 
 def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_path):

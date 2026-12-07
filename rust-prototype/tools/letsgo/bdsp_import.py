@@ -57,7 +57,7 @@ def finish(romfs, out, kinds, catalog, bu):
     except st.TableError as e:
         numbers, notes['kind_numbers'] = {}, str(e)
     try:
-        timing = bu.read_table(romfs, 'MotionTimingData')
+        timing = bu.read_motion_timing(romfs)
         print('bdsp: MotionTimingData: %d rows, fields: %s' % (len(timing), ', '.join(sorted(timing[0]))))
         hits = st.hit_frames(timing)
     except (st.TableError, SystemExit) as e:

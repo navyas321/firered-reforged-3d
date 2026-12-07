@@ -93,6 +93,19 @@ def read_table(romfs, name):
     raise SystemExit('Dpr/masterdatas has no %s table' % name)
 
 
+def read_motion_timing(romfs):
+    """MotionTimingData: an array inside the BattleDataTable MonoBehaviour of Battle/battle_masterdatas (bdsp-m0b-facts.md: 1,008 rows, the
+    hit frame per kind and form in each attack motion). Raises SystemExit naming what it found when the array is not there."""
+    UnityPy, _ = _unitypy()
+    env = UnityPy.load(os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant', 'Battle', 'battle_masterdatas'))
+    for o in env.objects:
+        if o.type.name == 'MonoBehaviour':
+            tt = o.read_typetree()
+            if isinstance(tt.get('MotionTimingData'), list):
+                return tt['MotionTimingData']
+    raise SystemExit('Battle/battle_masterdatas holds no MotionTimingData array')
+
+
 def transforms(B, prefab_cab):
     """{path id: dict(name, parent, t, q, s, children)} of the Transforms of one prefab, in Unity's own values."""
     trs = {}
