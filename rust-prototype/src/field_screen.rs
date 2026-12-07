@@ -3004,7 +3004,8 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
+    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open.
+    if prefs.menu || team.open || start_menu.script_save || start_menu.just_changed || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
@@ -9262,10 +9263,11 @@ mod no_save_tests {
             if !yes {
                 let mut said = Vec::new();
                 for n in 0..3000 {
-                    tick(&mut rig.app, n % 4 == 0);
+                    // The line is read before any key is pressed on it (the one that answered NO is gone), then as the script plays on.
                     if let Some((_, pages, at)) = &rig.app.world().resource::<Simulation>().game.dialogue {
                         said.extend(pages.get(*at).cloned());
                     }
+                    tick(&mut rig.app, n % 4 == 0);
                     if !rig.app.world().resource::<Field>().active() && rig.app.world().resource::<Simulation>().game.dialogue.is_none() {
                         break;
                     }
