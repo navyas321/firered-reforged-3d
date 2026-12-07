@@ -2143,7 +2143,7 @@ def make_ship(mid, rows, models, out, work, wet=None):
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
 # R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
 HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
-HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
+HARBOURS = {'ssanne_exterior': dict(like='vermilion')}      # E2: the dock's place (its shift from the town) is read from its warps (harbour_rules.place_from_warps)
 
 
 def _sea_level(path, mid):
@@ -2190,7 +2190,10 @@ def dock_door(out, mid, y, hull_north):
 
 
 def make_exterior(mid, models, out):
-    spec = HARBOURS[mid]
+    spec = dict(HARBOURS[mid])
+    spec['shift'] = tuple(float(v) for v in harbour_rules.place_from_warps(world()[mid], spec['like']))
+    nwarps = sum(1 for wp in world()[mid]['warps'] if wp['map'] == spec['like'])
+    print(f"{mid}: place from {nwarps} warps to {spec['like']}: shift ({spec['shift'][0]:g}, {spec['shift'][1]:g})", flush=True)
     base = plan()[spec['like']][0]['root']
     row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
     SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[], berth=(SHIPS[spec['like']]['berth'][0] + spec['shift'][0], SHIPS[spec['like']]['berth'][1] + spec['shift'][1]))
@@ -2235,10 +2238,24 @@ def make_exterior(mid, models, out):
     s = SCALE
 
     drawn_cells = set()
+    # E1 (LOOK-ssanne-exterior.md): the town is the dock's backdrop on the side its warps lead to; E3: nothing of the town that stands (a fence, a
+    # lamp) stays on a cell one walks.
+    side = harbour_rules.town_side(fm, spec['like'])
+    backdrop = harbour_rules.town_backdrop(fm, side)
+    walking = harbour_rules.walk_cells(fm)
+    census = dict(kept=0, off_walk=0)
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
             return True
+        mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
+        if harbour_rules.stands_on_walk(name, (mx, mz), walking):
+            census['off_walk'] += 1
+            return True
+        if backdrop(mx, mz):
+            census['kept'] += 1
+            drawn_cells.add((mx, mz))
+            return False
         # A triangle stays only if its middle and its three corners (pulled a tenth in) lie over dry cells the pier leaves bare: its
         # edge then ends on the cell's edge, never in a long wedge over the water.
         points = [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]]
@@ -2281,10 +2298,11 @@ def make_exterior(mid, models, out):
     if door:
         door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
         extra.append(door)
+    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea edges 4", flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right'],
+    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
 
 
