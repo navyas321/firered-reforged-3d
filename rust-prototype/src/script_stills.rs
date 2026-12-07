@@ -38,6 +38,8 @@ enum Stage {
 pub(super) enum BattleKind {
     Trainer(u16),
     Wild,
+    /// A wild battle begun by a roaming Pokemon that touches the player, ended with a ball (C23, C26: the others stay, the caught one never returns).
+    WildRoam,
 }
 
 /// The battle run's stages: the field's picture and frame times, the battle's start, its pictures and frame times.
@@ -46,9 +48,15 @@ enum BStage {
     #[default]
     Field,
     FieldShot,
+    /// WildRoam: the Pokemon put beside him walks into him and its battle starts.
+    Touch,
     Opening,
     Choosing,
     BattleShot,
+    /// WildRoam: balls are thrown until the battle is over.
+    Throw,
+    /// WildRoam: the field is back: every frame counts whether the foe is drawn again, and its pictures are taken.
+    Back,
 }
 
 /// Seconds the field's and the battle's frame times are collected for.
@@ -84,6 +92,11 @@ pub(super) struct ScriptStills {
     pictures: Vec<serde_json::Value>,
     notes: Vec<String>,
     done: bool,
+    /// WildRoam: the roaming Pokemon that fights, and the frames after its battle in which it was drawn again or its roaming state was still there.
+    roam_foe: Option<u32>,
+    back_frames: u32,
+    back_drawn: u32,
+    back_since: f32,
 }
 
 impl ScriptStills {
@@ -103,6 +116,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut battle: ResMut<battle_screen::Screen>,
     mut field: ResMut<field_screen::Field>,
+    mut roamers: ResMut<roaming::Roamers>,
     director: Res<battle_director::Director>,
     real: Res<Time<Real>>,
     time: Res<Time>,
@@ -116,7 +130,7 @@ pub(super) fn drive(
         keys.release(k);
     }
     if let Some(kind) = st.battle {
-        drive_battle(&mut st, kind, &mut keys, &mut s, &mut session, &mut battle, &mut field, &director, real.delta_secs(), time.elapsed_secs(), &mut exit);
+        drive_battle(&mut st, kind, &mut keys, &mut s, &mut session, &mut battle, &mut field, &mut roamers, &director, real.delta_secs(), time.elapsed_secs(), &mut exit);
         return;
     }
     if battle.active {
@@ -246,6 +260,7 @@ fn drive_battle(
     session: &mut persistence::Session,
     battle: &mut battle_screen::Screen,
     field: &mut field_screen::Field,
+    roamers: &mut roaming::Roamers,
     director: &battle_director::Director,
     dt: f32,
     now: f32,
@@ -297,7 +312,18 @@ fn drive_battle(
                         let _ = state.heal_party(data);
                         state.party.truncate(1);
                     }
+                    if kind == BattleKind::WildRoam {
+                        // A roaming Pokemon is put on the cell he faces; it walks into him and the roaming rules start the battle.
+                        let ahead = Cell(cell.0 + dir.0, cell.1 + dir.1);
+                        let id = roamers.state.place("Pidgey", 5, ahead, firered_native_prototype::roam::Movement::Walk(1.5));
+                        st.roam_foe = Some(id);
+                        roamers.touch(id);
+                        st.bstage = BStage::Touch;
+                        st.began = now;
+                        return;
+                    }
                     let started = match kind {
+                        BattleKind::WildRoam => unreachable!("handled above"),
                         BattleKind::Trainer(id) => {
                             // The person who stands four cells ahead (JANICE at the owner's spot) starts it, as their script would.
                             let ahead = [cell.0 as f32 + dir.0 as f32 * 4., cell.1 as f32 + dir.1 as f32 * 4.];
@@ -316,6 +342,51 @@ fn drive_battle(
                             finish_battle(st, exit);
                         }
                     }
+                }
+            }
+            BStage::Touch => {
+                if battle.active {
+                    st.bstage = BStage::Opening;
+                    st.began = now;
+                } else if now - st.began > 20. {
+                    st.notes.push("the roaming Pokemon never touched him".into());
+                    finish_battle(st, exit);
+                }
+            }
+            BStage::Throw => {
+                // A ball a turn (C), every page turned, the nickname question answered NO (B): until the battle is over.
+                if battle.active {
+                    if director.choosing() && st.frame % 20 == 0 {
+                        keys.press(KeyCode::KeyC);
+                    } else if st.frame % 12 == 0 {
+                        keys.press(KeyCode::Space);
+                    } else if st.frame % 36 == 5 {
+                        keys.press(KeyCode::Escape);
+                    }
+                } else {
+                    st.bstage = BStage::Back;
+                    st.back_since = now;
+                    st.want = Some("after-0");
+                }
+            }
+            BStage::Back => {
+                // The field is back: a frame counts when the foe is drawn (shown above nothing) or is still among the roaming ones with its battle over.
+                st.back_frames += 1;
+                if let Some(id) = st.roam_foe {
+                    if roamers.state.get(id).is_some() && (roamers.shown(id) > 0. || roamers.in_battle.is_none()) {
+                        st.back_drawn += 1;
+                    }
+                }
+                let t = now - st.back_since;
+                if t > 2.6 && st.want.is_none() && !shot_taken(st, "back") {
+                    st.want = Some("back");
+                }
+                if shot_taken(st, "back") && st.want.is_none() {
+                    if st.back_drawn > 0 {
+                        let note = format!("the foe was drawn or still roaming in {} of {} frames after its battle", st.back_drawn, st.back_frames);
+                        st.notes.push(note);
+                    }
+                    finish_battle(st, exit);
                 }
             }
             BStage::Opening => {
@@ -354,7 +425,11 @@ fn drive_battle(
             }
             BStage::BattleShot => {
                 if shot_taken(st, "main") && st.want.is_none() && now - st.last_shot > 1.0 {
-                    finish_battle(st, exit);
+                    if kind == BattleKind::WildRoam {
+                        st.bstage = BStage::Throw;
+                    } else {
+                        finish_battle(st, exit);
+                    }
                 }
             }
         },

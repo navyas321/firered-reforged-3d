@@ -153,6 +153,16 @@ pub(super) const LEVEL_SLOPE: f32 = 0.5;
 pub(super) const LEVEL_STEP: f32 = 1.0;
 pub(super) const HALF_WIDTH_NARROW: f32 = 1.0;
 pub(super) const HALF_WIDTH_DOUBLE_NARROW: f32 = 2.2;
+/// How far past the row's own reach a Pokemon of the field still counts as standing in the picture (it fades away rather than stand in it).
+const STRIP_MARGIN: f32 = 1.0;
+/// Whether a point of the world stands inside the picture of a battle on the world: the row's reach, front and back, and its width (a double's
+/// is wider), with a margin.
+pub(super) fn in_strip(frame: Frame, at: Vec3, double: bool) -> bool {
+    let local = frame.rot().inverse() * (at - frame.origin);
+    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH } + STRIP_MARGIN;
+    local.x.abs() <= half && local.z >= REACH_FRONT - STRIP_MARGIN && local.z <= REACH_BACK + STRIP_MARGIN
+}
+
 /// The steps the row is turned in, in degrees, tried from the wanted way outwards, both sides.
 const TURN_STEP: f32 = 15.;
 /// The most the row may turn from the wanted way (the way he faces or the line to the trainer's own place), in steps of `TURN_STEP`: under a quarter
@@ -512,6 +522,22 @@ fn recentred(wanted: f32, double: bool, ground: &Ground, size: (i32, i32)) -> Op
         }
     }
     None
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    /// C23: what stands in a turned row's picture is the row's reach and width in the row's own turn, with the margin; the rest of the field is not in it.
+    #[test]
+    fn the_picture_is_the_rows_reach_in_its_own_turn() {
+        let frame = Frame { origin: Vec3::new(10., 0., 10.), yaw: std::f32::consts::FRAC_PI_2, scale: 1. };
+        let at = |x: f32, z: f32| frame.world(Vec3::new(x, 0., z));
+        assert!(in_strip(frame, at(0., 0.), false) && in_strip(frame, at(0., REACH_BACK), false) && in_strip(frame, at(0., REACH_FRONT), false));
+        assert!(!in_strip(frame, at(0., REACH_BACK + 3.), false) && !in_strip(frame, at(0., REACH_FRONT - 3.), false));
+        assert!(!in_strip(frame, at(HALF_WIDTH + 2., 0.), false), "beside the row");
+        assert!(in_strip(frame, at(HALF_WIDTH_DOUBLE, 0.), true) && !in_strip(frame, at(HALF_WIDTH_DOUBLE, 0.), false));
+    }
 }
 
 #[cfg(test)]

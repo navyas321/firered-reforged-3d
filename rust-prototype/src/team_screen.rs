@@ -656,6 +656,12 @@ pub(super) fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput])
     out
 }
 
+/// Whether the BOXES key (X, Y on a controller) opens the boxes from the POKéMON screen: on its list, with nothing picked up, and the rule on. The
+/// screen's order mode (opened from the field by X) does not stop it: its bar says Y BOXES.
+pub(super) fn boxes_key_opens(mode: &Mode, picked: Option<usize>, pressed: bool, rule: bool) -> bool {
+    pressed && rule && matches!(mode, Mode::List) && picked.is_none()
+}
+
 /// Before the input system: opens and closes the screen, moves the cursor, swaps slots and renames.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
@@ -796,8 +802,9 @@ That is a truly impeccable name!"));
         boxes.open_for_choice();
         return;
     }
-    // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) && session.state.rules().boxes_from_menu {
+    // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up. (Also on the screen X opens from the field, which
+    // is the party-order screen: its bar shows Y BOXES; gating on `order` made the owner's Y do nothing there, receipts 2026-12-06 #4.)
+    if boxes_key_opens(&team.mode, team.picked, keys.just_pressed(KeyCode::KeyX), session.state.rules().boxes_from_menu) {
         boxes.open_from_menu();
         return;
     }
@@ -1349,6 +1356,16 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
 
 #[cfg(test)]
 mod tests {
+    /// receipts 2026-12-06 #4: Y (the BOXES key) opens the boxes on the screen X opens from the field (party-order mode), not only from the start menu.
+    #[test]
+    fn the_boxes_key_opens_the_boxes_also_in_order_mode() {
+        assert!(boxes_key_opens(&Mode::List, None, true, true));
+        assert!(!boxes_key_opens(&Mode::List, Some(1), true, true), "a card picked up: the key is not BOXES");
+        assert!(!boxes_key_opens(&Mode::List, None, true, false), "the rule off");
+        assert!(!boxes_key_opens(&Mode::List, None, false, true));
+        assert!(!boxes_key_opens(&Mode::Summary(0), None, true, true));
+    }
+
     use super::*;
 
     #[test]
