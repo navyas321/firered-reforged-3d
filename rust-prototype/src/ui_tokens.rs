@@ -28,6 +28,9 @@ pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
 pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
 /// FireRed's fire-type orange (F08030).
 pub const START_ORANGE: Color = Color::srgb(0.94, 0.50, 0.19);
+/// The versus shot's dark ground (#220710) and the cream (#FFF4D6) a battle's start fills the screen with in place of pure white.
+pub const START_EMBER: Color = Color::srgb(0.133, 0.027, 0.063);
+pub const START_CREAM: Color = Color::srgb(1.0, 0.957, 0.839);
 /// The hottest part, toward the white.
 pub const START_WARM_LIGHT: Color = Color::srgb(1.00, 0.86, 0.55);
 /// Bag; the experience bar.

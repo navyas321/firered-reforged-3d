@@ -551,6 +551,11 @@ impl Mon {
     pub fn kind_key(&self) -> String {
         kind_key_of(&self.species)
     }
+    /// The name a line says for this Pokemon, in capitals: its own name, and the kind's when that is blank, so a "sent out" line never has a
+    /// blank where the name goes (the owner's find, 0.17.3: "SAILOR sent out ").
+    pub fn shown_name(&self) -> String {
+        if self.name.trim().is_empty() { self.species.replace('_', " ").to_uppercase() } else { self.name.to_uppercase() }
+    }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
@@ -5467,13 +5472,13 @@ impl Battle {
             switched_last_turn: last,
         };
         if let (true, Some(pick)) = (!trapped && crate::ai_smart::should_switch(level, case), best_mate) {
-            let (out, label) = (foe.name.to_uppercase(), self.foe_label.clone());
+            let (out, label) = (foe.shown_name(), self.foe_label.clone());
             self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
             let old = self.mons[1].clone();
             let new = std::mem::replace(&mut self.foe_bench[pick], old);
-            let line = format!("{label} sent out {}!", new.name.to_uppercase());
+            let line = format!("{label} sent out {}!", new.shown_name());
             self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
             self.foe_swap = Some(pick);
             self.foe_switched_last = true;
@@ -5510,6 +5515,8 @@ impl Battle {
                 if item.heal > 0 {
                     let to = if item.heal == 0xFFFF { max as u16 } else { (u32::from(from) + u32::from(item.heal)).min(max) as u16 };
                     self.mons[1].hp = to;
+                    // The bar runs up at FireRed's pace (healthbarupdate), then the number is written (datahpupdate).
+                    self.show(crate::show::ShowEvent::HealthBarUpdate { side: 1, from, to, max: max as u16, plays: to != from });
                     self.show(crate::show::ShowEvent::DataHpUpdate { side: 1, from, to, max: max as u16, substitute: false });
                 }
                 if item.cure {
