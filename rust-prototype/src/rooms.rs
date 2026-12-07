@@ -1477,6 +1477,67 @@ mod tests {
         assert!(doors >= 30);
     }
 
+    /// The floor FireRed's map name gives (B2F < B1F < 1F < 2F < ... < the roof), or none when the name has no floor in it.
+    fn floor_of(source: &str) -> Option<i32> {
+        source.split('_').find_map(|part| {
+            let p = part.to_ascii_uppercase();
+            if p == "ROOF" || p == "ROOFTOP" {
+                return Some(100);
+            }
+            let (basement, digits) = match p.strip_prefix('B') {
+                Some(rest) => (true, rest),
+                None => (false, p.as_str()),
+            };
+            let n: i32 = digits.strip_suffix('F')?.parse().ok()?;
+            Some(if basement { -n } else { n })
+        })
+    }
+
+    /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
+    /// A stair's model goes up or down by where its warp leads: over every stair warp of every built room the way drawn is compared with the
+    /// way of the stair it arrives at (one up and one down, never two alike) and with FireRed's floor in the two map names (up when the other
+    /// floor is higher); the maps whose floor the name does not give are listed. The count of faults is printed and must be none.
+    #[test]
+    fn every_stair_warp_pair_goes_one_up_and_one_down() {
+        let w = world();
+        let maps = built_maps(&w);
+        let steps: HashMap<&str, Vec<(Cell, bool)>> = maps.iter().map(|m| (m.id.as_str(), stair_steps(m, &plan(m)))).collect();
+        let (mut pairs, mut faults, mut unread) = (0, Vec::new(), std::collections::BTreeSet::new());
+        for m in &maps {
+            for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                let Some(&(_, up)) = steps[m.id.as_str()].iter().find(|(c, _)| *c == wp.at) else { continue };
+                let dest = w.maps.iter().find(|d| d.id == wp.map);
+                // The way the stair it arrives at is drawn (the step nearest the arrival cell), when that room is built too.
+                let there = steps.get(wp.map.as_str()).and_then(|v| v.iter().min_by_key(|(c, _)| (c.0 - wp.to.0).abs() + (c.1 - wp.to.1).abs()).filter(|(c, _)| (c.0 - wp.to.0).abs() + (c.1 - wp.to.1).abs() <= 1)));
+                pairs += 1;
+                if let Some(&(_, up2)) = there {
+                    if up == up2 {
+                        faults.push(format!("{} {:?} {} and {} {:?} {} are both {}", m.source, wp.at, m.id, wp.map, wp.to, dest.map_or("?", |d| d.source.as_str()), if up { "up" } else { "down" }));
+                    }
+                }
+                match (floor_of(&m.source), dest.and_then(|d| floor_of(&d.source))) {
+                    (Some(a), Some(b)) if a != b => {
+                        if (b > a) != up {
+                            faults.push(format!("{} {:?} leads {} floor {} -> {} but is drawn {}", m.source, wp.at, wp.map, a, b, if up { "up" } else { "down" }));
+                        }
+                    }
+                    (Some(_), Some(_)) => {}
+                    _ => {
+                        unread.insert(m.source.clone());
+                    }
+                }
+            }
+        }
+        faults.sort();
+        faults.dedup();
+        println!("stairs: {pairs} stair warps checked, {} faults, floor not readable from the name: {unread:?}", faults.len());
+        for f in &faults {
+            println!("stairs fault: {f}");
+        }
+        assert!(pairs >= 20, "{pairs} stair warps");
+        assert!(faults.is_empty(), "{} stair warps are drawn the wrong way: {faults:#?}", faults.len());
+    }
+
     /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row
     /// (and every kind a class); each correction matches a fixture cell of a built room.
     #[test]
