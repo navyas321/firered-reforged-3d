@@ -105,6 +105,7 @@ mod fade;
 mod mosaic;
 mod darkness;
 mod battle_start;
+mod versus_backdrop;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1367,6 +1368,8 @@ fn main() {
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
         .add_systems(Startup, battle_start::setup)
+        .add_plugins(versus_backdrop::plugin())
+        .add_systems(Startup, versus_backdrop::setup)
         .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
@@ -1508,6 +1511,7 @@ fn main() {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
@@ -1654,7 +1658,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -2408,6 +2412,11 @@ fn hud(
     } else {
         String::new()
     };
+    // The page's speaker (field_hud::speaker_split): "NAME: ..." gives the chip and loses the prefix; BLUE and RED show the save's names.
+    let split = s.game.dialogue.as_ref().filter(|_| !p.menu).map(|(name, lines, i)| field_hud::speaker_split(name, &lines[*i], session.state.player_name(), session.state.rival_name()));
+    if let Some((_, rest)) = &split {
+        body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2445,7 +2454,7 @@ fn hud(
         text.0 = body;
     }
     // The speaker's chip, while someone speaks.
-    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    let name = split.as_ref().map_or("", |(chip, _)| chip.as_str());
     for mut t in &mut speaker {
         if t.0 != name {
             t.0 = name.to_string();

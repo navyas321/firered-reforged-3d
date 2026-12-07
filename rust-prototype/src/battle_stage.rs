@@ -266,71 +266,6 @@ fn marker_radius(height: f32) -> f32 {
     (0.5 * height).clamp(0.45, 1.4)
 }
 
-/// The speed lines' picture, drawn here (no picture file): rows across the picture's height, a deep red band at its middle
-/// (behind the trainers' heads, so a trainer in red does not vanish into it), fire red and orange streaks with warm-light
-/// highlights running above and below. It repeats sideways.
-fn speed_lines_image() -> Image {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    const W: usize = 256;
-    const H: usize = 128;
-    let rgb = |c: Color| {
-        let s = Srgba::from(c);
-        [s.red, s.green, s.blue]
-    };
-    let (deep, fire, orange, warm) = (rgb(ui_tokens::START_DEEP_RED), rgb(ui_tokens::START_FIRE_RED), rgb(ui_tokens::START_ORANGE), rgb(ui_tokens::START_WARM_LIGHT));
-    let mix = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-    let mut px = vec![[0f32; 3]; W * H];
-    for y in 0..H {
-        // 0 at the middle band, 1 at the top and the bottom.
-        let d = ((y as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
-        let ground = mix([deep[0] * 0.4, deep[1] * 0.4, deep[2] * 0.4], mix(deep, fire, 0.5), ((d - 0.25) / 0.75).clamp(0., 1.));
-        for x in 0..W {
-            px[y * W + x] = ground;
-        }
-    }
-    let mut seed = 0x9E37_79B9_u32;
-    let mut rnd = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 10_000) as f32 / 10_000.
-    };
-    for _ in 0..150 {
-        let y0 = (rnd() * H as f32) as usize;
-        let rows = 1 + (rnd() * 3.) as usize;
-        let d = ((y0 as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
-        let x0 = (rnd() * W as f32) as usize;
-        let len = 24 + (rnd() * 150.) as usize;
-        // Near the middle band only the deep and fire reds run, thin and dim; farther out orange and the warm light.
-        let heat = rnd();
-        let colour = if d < 0.3 {
-            mix(deep, fire, heat * 0.8)
-        } else if heat < 0.45 {
-            fire
-        } else if heat < 0.85 {
-            orange
-        } else {
-            warm
-        };
-        let strength = if d < 0.3 { 0.55 } else { 0.95 };
-        for r in 0..rows {
-            let y = (y0 + r).min(H - 1);
-            for i in 0..len {
-                // The ends fade, so a streak is a streak and not a bar.
-                let k = (i as f32 / len as f32 * std::f32::consts::PI).sin().max(0.);
-                let at = &mut px[y * W + (x0 + i) % W];
-                *at = mix(*at, colour, k * strength);
-            }
-        }
-    }
-    let data: Vec<u8> = px.iter().flat_map(|c| [(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]).collect();
-    let mut image = Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: ImageAddressMode::Repeat, address_mode_v: ImageAddressMode::ClampToEdge, ..ImageSamplerDescriptor::linear() });
-    image
-}
-
 /// The ball a catch throws (W3; design B-8: drawn by the game, no asset): a red top, a white band.
 #[derive(Component)]
 pub(super) struct BallPart(pub usize);
@@ -1228,15 +1163,16 @@ pub(super) struct Shot {
 }
 
 /// The versus shot's lens: narrow, so the foe's trainer across the stage is not a speck behind the player's back.
-const VERSUS_FOV_DEGREES: f32 = 22.;
+const VERSUS_FOV_DEGREES: f32 = 9.9;
 /// Where the picture's width puts what the versus shot shows: the player's back near the left edge, the foe's trainer right of
-/// the middle (fractions of the width).
+/// the middle (fractions of the width). The foe's feet stand at VERSUS_FEET_AT of the height from the top (just above the line box).
 const VERSUS_PLAYER_AT: f32 = 0.2;
+pub(super) const VERSUS_FEET_AT: f32 = 0.62;
 const VERSUS_FOE_AT: f32 = 0.74;
 /// How far behind the player's trainer the versus camera stands, in metres.
-const VERSUS_BEHIND: f32 = 1.6;
+const VERSUS_BEHIND: f32 = 3.6;
 /// A double's: farther back, so the cap and back of RED (whose place is off to the side) are not the picture, and the eye is well clear of him.
-const VERSUS_BEHIND_DOUBLE: f32 = 3.2;
+const VERSUS_BEHIND_DOUBLE: f32 = 7.2;
 
 /// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the people's heights, never from
 /// numbers for one trainer: `heights` are the people's (RED, the foe's, a double's second foe person). A cut view only; others return the
@@ -1281,15 +1217,27 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             let (th, tw) = ((fov / 2.).tan(), (fov / 2.).tan() * aspect);
             let me = layout.person(0);
             let foe = middle;
-            let (ez, ey) = (me.z + if layout.double { VERSUS_BEHIND_DOUBLE } else { VERSUS_BEHIND }, me.y + 0.93 * player_h);
+            let (mut ez, ey) = (me.z + if layout.double { VERSUS_BEHIND_DOUBLE } else { VERSUS_BEHIND }, me.y + 0.93 * player_h);
+            // A pair of foe people is drawn whole: far enough back that the two (and the room between them) take under 0.70 of the
+            // width and the taller about 0.42 of the height; they then stand at the right, RED's back at the far left.
+            let (mut player_at, mut foe_at) = (VERSUS_PLAYER_AT, VERSUS_FOE_AT);
+            if layout.pair {
+                let half = foes.iter().map(|(f, _)| (f.x - foe.x).abs()).fold(0_f32, f32::max) + PERSON_RADIUS;
+                let dz2 = (tallest / (0.42 * 2. * th)).max(2. * half / (0.70 * 2. * tw)).min(20.);
+                ez = ez.max(foe.z + dz2);
+                player_at = 0.12;
+                foe_at = 0.97 - half / (((ez - foe.z) * 2. * tw).max(1e-3));
+            }
             let (dz1, dz2) = (ez - me.z, ez - foe.z);
             // The eye's sideways place and the view's sideways slope that put the two at their places across the picture:
             // a point `dz` ahead and `x` across lands at 0.5 + ((x - eye) / dz - slope) / (2 tw).
-            let (a, b) = ((VERSUS_PLAYER_AT - 0.5) * 2. * tw, (VERSUS_FOE_AT - 0.5) * 2. * tw);
+            let (a, b) = ((player_at - 0.5) * 2. * tw, (foe_at - 0.5) * 2. * tw);
             let ex = (me.x / dz1 - foe.x / dz2 - (a - b)) / (1. / dz1 - 1. / dz2);
             let slope = (foe.x - ex) / dz2 - b;
-            // Its upward slope puts the foe's head a little above the middle of the picture.
-            let up = (0.9 * tallest - ey) / dz2 - (0.5 - 0.40) * 2. * th;
+            // Its upward slope puts the foe's feet at VERSUS_FEET_AT of the height (the design's: Let's Go's foe stands half the picture tall).
+            // (A tall foe's feet are let down so his head stays 0.03 of the height under the top edge.)
+            let feet_at = VERSUS_FEET_AT.max(0.03 + tallest / dz2 / (2. * th)).min(0.97);
+            let up = (foe.y - ey) / dz2 + (feet_at - 0.5) * 2. * th;
             let l = 10.;
             Shot { eye: Vec3::new(ex, ey, ez), look: Vec3::new(ex + slope * l, ey + up * l, ez - l), fov }
         }
@@ -1906,6 +1854,15 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let person = (screen.trainer_graphics.is_some() && field.selected_person() != 0).then(|| field.actors.displayed(field.selected_person())).flatten();
     let way = person.map(|(at, _)| Vec2::new(at[0] - red.x, at[1] - red.z)).filter(|w| w.length() > 0.5).unwrap_or(facing);
     let double = screen.battle.double;
+    // D-577: a room's battle stands where RED does, or centred in the room's largest free rectangle, or takes the indoor far set (never a squeezed or forced row).
+    if map.indoor {
+        let place = strip_ground(map, p.letsgo_scenery, scenery, |g| battle_strip::room_place(red, Layout::red_local(double), way, double, g, (map.width() as i32, map.height() as i32)));
+        eprintln!("[battle-strip] {} ({}): room {:?}", map.id, map.map_type, place);
+        return match place {
+            battle_strip::RoomPlace::Fits(f) | battle_strip::RoomPlace::Recentred(f) => Some(f),
+            battle_strip::RoomPlace::Far => None,
+        };
+    }
     let (frame, forced) = place_for(map, p.letsgo_scenery, scenery, red, way, double, person.map(|(at, _)| Vec2::new(at[0], at[1])));
     let found = Some(frame);
     eprintln!("[battle-strip] {} ({}): {}", map.id, map.map_type, if forced {
@@ -2180,46 +2137,54 @@ fn spawn_far_set(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut As
 const FAR_SET_RADIUS: f32 = 16.;
 const FAR_SET_HEIGHT: f32 = 7.;
 
-/// The versus shot's set (BL-3233, the owner's report of 2026-12-04): Let's Go's versus shot shows the two trainers against streaks all
-/// round, no ground and no horizon, so the set is a sphere of speed lines round the far stage, drawn on its inside; nothing else stands
-/// there while the shot is on (the stage's scenery is hidden, a battle on the world stands elsewhere). It moves sideways as the lines
-/// of Let's Go's do.
+/// The versus shot's set (BL-3233, the owner's report of 2026-12-04; redesigned 2026-12-07, design/TRAINER-INTRO-REDESIGN.md): straight streaks of
+/// ember light and one band at the challenger's knees, drawn by `versus_backdrop`'s shader on one rectangle that stands in front of the stage
+/// camera, as big as its picture, so its UV is the picture's UV. Nothing turns. It runs after `camera` (so the cut shows no wrong frame), and
+/// the shot's own settle clock starts when the view becomes the versus shot (real seconds, never sped up by the game's speed).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn backdrop(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<SpeedLines>>,
+    mut materials: ResMut<Assets<super::versus_backdrop::VersusMaterial>>,
+    camera: Single<(&Transform, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    mut lines: Query<(&MeshMaterial3d<super::versus_backdrop::VersusMaterial>, &mut Visibility, &mut Transform), (With<SpeedLines>, Without<SceneCamera>)>,
+    mut since: Local<Option<f32>>,
 ) {
     if lines.is_empty() {
-        let material = materials.add(StandardMaterial {
-            base_color_texture: Some(images.add(speed_lines_image())),
-            unlit: true,
-            fog_enabled: false,
-            cull_mode: Some(bevy::render::render_resource::Face::Front),
-            ..default()
-        });
-        c.spawn((SpeedLines, Mesh3d(meshes.add(Sphere::new(SET_RADIUS).mesh().uv(48, 24))), MeshMaterial3d(material), Transform::from_translation(STAGE + Vec3::Y * 1.5), Visibility::Hidden));
+        let material = materials.add(super::versus_backdrop::VersusMaterial::new());
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
         return;
     }
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
-    for (material, mut visibility) in &mut lines {
+    if !versus {
+        *since = None;
+    }
+    let t = if versus { time.elapsed_secs() - *since.get_or_insert(time.elapsed_secs()) } else { 0. };
+    let (cam, projection) = (camera.0, camera.1);
+    let (fov, aspect) = match projection {
+        Projection::Perspective(p) => (p.fov, if p.aspect_ratio > 0.5 { p.aspect_ratio } else { 16. / 9. }),
+        _ => (FOV_Y_DEGREES.to_radians(), 16. / 9.),
+    };
+    for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
         }
         if versus {
+            // 30 m in front of the camera, turned as it, as big as its picture (a little over, so no edge shows).
+            let height = 2. * BACKDROP_DISTANCE * (fov / 2.).tan() * 1.02;
+            *at = Transform { translation: cam.translation + cam.forward() * BACKDROP_DISTANCE, rotation: cam.rotation, scale: Vec3::new(height * aspect, height, 1.) };
             if let Some(m) = materials.get_mut(&material.0) {
-                // The picture repeats four times round the sphere and runs sideways.
-                m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(4., 1.), 0., Vec2::new(time.elapsed_secs() * 0.6, 0.));
+                m.show(t, aspect, (VERSUS_FOE_AT, 0.56));
             }
         }
     }
 }
+/// How far in front of the camera the versus backdrop stands, in metres: behind every person and Pokemon of the stage.
+const BACKDROP_DISTANCE: f32 = 30.;
 /// BS-2: the grass pressed flat under a battle on the world. The kit's grass tufts (and flowers: every piece that sways) that stand on the
 /// strip, from the camera's place to the foe's person and a little wider than the row, are hidden while the battle lasts and shown again
 /// after it; the finder keeps trees off the strip, so nothing else sways there.
@@ -2336,8 +2301,6 @@ const NEAR_LENS_CLEAR: f32 = 4.2;
 const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
 /// And near the camera, where what stands in front of the lens is cleared in a wider way.
 const STRIP_CLEAR_NEAR: f32 = 3.0;
-/// How far round the far stage the versus set reaches (the camera stands 5.6 m from its middle, the foe's person 4.5 m the other way).
-const SET_RADIUS: f32 = 40.;
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
 /// lines and the buttons at the bottom; restores the flat panel layout when off.
@@ -2419,6 +2382,7 @@ pub(super) fn hud_style(
         match kind {
             battle_screen::CardPart::Card(_) => {
                 node.padding = UiRect::all(px(geo.pad));
+                node.align_items = battle_screen::card_align(on);
                 bg.0 = card_color;
             }
             battle_screen::CardPart::Half(_) => {
@@ -2804,6 +2768,41 @@ mod tests {
         }
     }
 
+    /// The redesigned versus shot (design/TRAINER-INTRO-REDESIGN.md): a grown trainer (1.0 m to his head bone) stands 0.40 to 0.60 of the picture
+    /// tall with his feet at 0.62 (above the line box at 0.63), RED's back under 0.34 of the width at the left, the foe right of him; and a
+    /// tall one is still whole (head 0.03 under the top edge) in a single battle and a double.
+    #[test]
+    fn the_versus_shot_stands_the_foe_half_the_picture_tall_with_his_feet_above_the_line_box() {
+        use super::super::battle_director::View;
+        for (double, pair, heights) in [(false, false, [1.0, 1.0, 1.0]), (false, false, [1.0, 1.2, 1.2]), (true, true, [1.0, 1.0, 1.1]), (false, false, [1.7, 1.9, 1.9]), (true, true, [1.8, 1.0, 2.4])] {
+            let layout = Layout { double, pair, frame: Frame::STAGE };
+            let shot = trainer_shot(View::Versus, heights, layout);
+            let tan = (shot.fov / 2.).tan();
+            let (forward, aspect) = ((shot.look - shot.eye).normalize(), 16. / 9.);
+            let right = forward.cross(Vec3::Y).normalize();
+            let up = right.cross(forward);
+            let at = |p: Vec3| {
+                let v = p - shot.eye;
+                let z = v.dot(forward);
+                (0.5 + v.dot(right) / z / (2. * tan * aspect), 0.5 - v.dot(up) / z / (2. * tan))
+            };
+            let middle = layout.foe_people();
+            let tallest = if layout.pair { heights[1].max(heights[2]) } else { heights[1] };
+            let (feet, head) = (at(middle).1, at(middle + Vec3::Y * tallest).1);
+            assert!(head >= 0.03 - 1e-3, "{heights:?}: the head top is at {head:.2} of the height");
+            assert!(feet <= 0.97, "{heights:?}: the feet are at {feet:.2}");
+            if tallest <= 1.2 {
+                assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
+                assert!((feet - 0.62).abs() < 0.01 && feet < 0.63, "{heights:?}: the feet are at {feet:.2}");
+            }
+            let red = layout.person(0);
+            let (rl, rr) = (at(red - right * PERSON_RADIUS).0, at(red + right * PERSON_RADIUS).0);
+            // His back, a shoulder's 0.17 m to each side (PERSON_RADIUS is the room he takes up, a wider thing): under a third of the width.
+            let (rl, rr) = (at(red - right * 0.17).0, at(red + right * 0.17).0);
+            assert!(rr - rl < 0.34, "{heights:?}: RED's back is {:.2} of the width", rr - rl);
+        }
+    }
+
     /// The double's places are the design's: partners 2.0 m apart, the player's right one 0.4 m nearer the camera and the foe's right
     /// 0.4 m farther, each foe person 2.3 m behind its Pokemon and 0.3 m outward, RED 2.3 m behind his row; and from the double's eye
     /// the four stand across the picture in order, none covering another (-0.37, +0.41 and -0.18, +0.19 of the half-width at 16:9).
@@ -2865,6 +2864,67 @@ mod tests {
         assert!((frame.from_stage(local.eye()) - layout.eye()).length() < 1e-3);
         // The versus shot's set is the far stage.
         assert_eq!(Layout { frame: Frame::STAGE, ..layout }.person(0), STAGE + SINGLE_PEOPLE[0]);
+    }
+
+    /// D-577 (owner 0.18.0, a small S.S. ANNE cabin: the stage in a corner, a wall and a bed in view, the foe off screen): the one rule of every room, over
+    /// every room map and every (cell, way) RED can stand in, a single and a double battle. A battle either fits where RED stands, is recentred in the
+    /// room's largest free rectangle, or takes the indoor far set; whichever it is, the row's whole footprint is free ground (no wall or furniture in
+    /// it, so none between the camera and the stage), and no row is squeezed below 0.7 or forced.
+    #[test]
+    fn every_room_battle_fits_is_recentred_or_takes_the_far_set_and_never_stands_in_a_wall() {
+        use firered_native_prototype::{Cell, World};
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let scenery = models::Scenery::default();
+        let ways = [Vec2::new(0., 1.), Vec2::new(0., -1.), Vec2::new(1., 0.), Vec2::new(-1., 0.)];
+        let (mut rooms, mut fit, mut recentred, mut far) = (0usize, 0usize, 0usize, 0usize);
+        let (mut rooms_far, mut cabin_fit, mut cabin_recentred, mut cabin_far) = (Vec::new(), 0usize, 0usize, 0usize);
+        for map in world.maps.iter().filter(|m| m.indoor) {
+            rooms += 1;
+            let size = (map.width() as i32, map.height() as i32);
+            let mut classes = [0usize; 3];
+            strip_ground(map, false, &scenery, |g| {
+                for double in [false, true] {
+                    for z in 0..size.1 {
+                        for x in 0..size.0 {
+                            if !map.terrain_walkable(Cell(x, z)) {
+                                continue;
+                            }
+                            let red = Vec3::new(x as f32, 0., z as f32);
+                            for way in ways {
+                                let place = battle_strip::room_place(red, Layout::red_local(double), way, double, g, size);
+                                match place {
+                                    battle_strip::RoomPlace::Fits(f) | battle_strip::RoomPlace::Recentred(f) => {
+                                        assert!(f.scale >= 0.7 - 1e-6, "{}: a room's row is never squeezed below 0.7", map.id);
+                                        // The footprint (people, Pokemon, the camera at home) is free ground: nothing stands between the camera and the stage.
+                                        assert!(battle_strip::PASSES[..2].iter().any(|pass| battle_strip::fits_pass(f, double, g, pass)), "{}: the row stands in a wall", map.id);
+                                        if let battle_strip::RoomPlace::Fits(_) = place {
+                                            assert!((f.world(Layout::red_local(double)) - red).length() < 0.01, "{}: a battle that fits where RED stands never moves him", map.id);
+                                        }
+                                    }
+                                    battle_strip::RoomPlace::Far => {}
+                                }
+                                let k = match place { battle_strip::RoomPlace::Fits(_) => 0, battle_strip::RoomPlace::Recentred(_) => 1, battle_strip::RoomPlace::Far => 2 };
+                                classes[k] += 1;
+                            }
+                        }
+                    }
+                }
+            });
+            fit += classes[0];
+            recentred += classes[1];
+            far += classes[2];
+            if map.id.starts_with("ssanne") {
+                (cabin_fit, cabin_recentred, cabin_far) = (cabin_fit + classes[0], cabin_recentred + classes[1], cabin_far + classes[2]);
+            }
+            if classes[2] > 0 && classes[0] + classes[1] == 0 {
+                rooms_far.push(map.id.clone());
+            }
+        }
+        eprintln!("rooms {rooms}: {fit} (cell, way, size) fit where RED stands, {recentred} recentred, {far} take the far set; S.S. ANNE {cabin_fit}/{cabin_recentred}/{cabin_far}; rooms always far: {}", rooms_far.len());
+        eprintln!("rooms that always take the far set: {rooms_far:?}");
+        assert!(rooms > 100, "the census reads the rooms: {rooms}");
+        assert!(fit > 0 && recentred > 0, "a big room fits where RED stands and a cramped one is recentred: {fit}/{recentred}");
+        assert!(far > 0, "a room too small for the footprint takes the far set");
     }
 
     /// 0.17.2 (the owner: Viridian Forest, Mt. Moon and the towers stood on the generic outdoor stage): the census of every map's land-encounter

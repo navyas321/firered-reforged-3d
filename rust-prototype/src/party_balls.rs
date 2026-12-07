@@ -109,6 +109,23 @@ pub fn rows(trainer: bool, own: Option<[Ball; SLOTS]>, foe: Option<[Ball; SLOTS]
     if trainer { [own, foe] } else { [None, None] }
 }
 
+/// A side's ball row as a node: it hangs under its card (absolute, `top: 100%`), the player's under the left end, the trainer's under the right
+/// end, so it takes no room in the card and both sides' cards stand on one line with or without it (the owner's find, 0.17.3).
+pub fn tray_node(side: usize) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        top: percent(100.),
+        left: if side == 0 { px(10.) } else { Val::Auto },
+        right: if side == 1 { px(10.) } else { Val::Auto },
+        margin: UiRect::top(px(6.)),
+        padding: UiRect::axes(px(10.), px(5.)),
+        column_gap: px(5.),
+        align_items: AlignItems::Center,
+        display: Display::None,
+        ..default()
+    }
+}
+
 /// Spawns each side's tray once, and each frame shows the trays in a trainer battle only and colours every dot from the live battle.
 pub fn draw(
     mut c: Commands,
@@ -132,19 +149,7 @@ pub fn draw(
                 card.spawn((
                     Tray(side),
                     Visibility::Visible,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: percent(100.),
-                        // The player's tray under the left end of its card, the trainer's under the right end.
-                        left: if side == 0 { px(10.) } else { Val::Auto },
-                        right: if side == 1 { px(10.) } else { Val::Auto },
-                        margin: UiRect::top(px(6.)),
-                        padding: UiRect::axes(px(10.), px(5.)),
-                        column_gap: px(5.),
-                        align_items: AlignItems::Center,
-                        display: Display::None,
-                        ..default()
-                    },
+                    tray_node(side),
                     BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL.with_alpha(0.85)),
                     BorderRadius::all(px(DOT)),
                 ))
