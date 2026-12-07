@@ -493,6 +493,10 @@ jobs:
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-playtest.ps1
 
+      - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-tour-plan.ps1
+
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
           python tools/test_release_page.py

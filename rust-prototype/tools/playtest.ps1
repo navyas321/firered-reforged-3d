@@ -40,6 +40,10 @@
 #                                map, text, picture}; a later hit merges into them
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
 #   the name) and listed in playtest-media\index.json {leg, beat, map, run, record, path}; nothing removes them.
+#   -Tour [-TourBatch 100]       the map tour as a list of batches (tools\tour-plan.ps1): FB\playtest\tour\<build>\plan.json lists the maps and
+#                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
+#                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
+#                                picture waits for the scenery to report loaded, with no cap.
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
 #
 # Formats this tool reads from the other pieces (the design fixes them; a name that differs is read by its alias):
@@ -57,7 +61,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [int]$TourFrom = 0, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -85,6 +89,7 @@ $DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
+. (Join-Path $Tools 'tour-plan.ps1')
 
 # ---------------------------------------------------------------- small helpers
 
@@ -1508,7 +1513,10 @@ function Get-ReachableMaps {
         $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
         foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
     }
-    return @($seen | Sort-Object)
+    # The game cuts its own list (ride_smoke.rs: seen.sort(), byte order) by index: the plan must hold the same order, not the culture's.
+    $sorted = [string[]]$seen.ToArray()
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
 }
 # One contact sheet of a map's five pictures (n, e, s, w, top) and its name: three columns, two rows (the sixth tile names the map).
 function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
@@ -1535,66 +1543,95 @@ function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
     $g.Dispose(); $bmp.Dispose()
     return $true
 }
+function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get-StampFolder $Stamp) }
+# The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
 function Invoke-TourCommand {
     Invoke-Init
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $exe = Get-ExePath
-    $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
     $stamp = Get-BuildStamp $exe
-    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $planDir = Get-TourPlanDir $stamp
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
-    Say "tour: $($reachable.Count) maps reachable from the map data, in batches of $TourBatch"
-    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
+    $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    $todo = @(Get-MissingTourBatches $planDir $plan)
+    Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
+    $self = $PSCommandPath
     # No lock held across the tour: each batch's run-smoke takes the heavy slot itself and gives it back, so other jobs run between batches.
-    try {
-        $from = $TourFrom; $n = [int][Math]::Floor($TourFrom / $TourBatch); $script:tourOk = 0
-        while ($from -lt $reachable.Count) {
-            $name = 'tour-{0:D3}' -f $n
-            $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$from"; $env:FR3D_TOUR_COUNT = "$TourBatch"
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -TimeoutSeconds 1200 | Out-Null; $script:tourOk++ }
-            catch { Say "tour batch ${n}: $(Get-Oneline "$($_.Exception.Message)" 200)" }
-            finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
-            # Sheets from whatever pictures the batch left (a game that died mid-batch still gives the maps it did).
-            $dir = Join-Path $buildDir $name
-            foreach ($mname in @($reachable | Select-Object -Skip $from -First $TourBatch)) {
-                $out = Join-Path $tourDir "$mname.jpg"
-                try { [void](New-TourSheet $dir $mname $out) } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
-            }
-            # D-563 (the owner, 2026-12-07: "the warp point missing door ... make sure the playtest catches it"): the warps of this batch's maps
-            # with no door or marker drawn (the same rule as the rooms.rs census test), one world-look record each, the map's sheet as its picture.
-            $resultFile = Join-Path $dir 'tour-result.json'
-            if (Test-Path -LiteralPath $resultFile) {
-                try {
-                    $tr = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                    foreach ($g in @($tr.warp_gaps)) {
-                        if (-not $g.map) { continue }
-                        $pic = Join-Path $tourDir "$($g.map).jpg"
-                        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'tour warp marker'; act = ''; map = "$($g.map)"; cell = @([int]$g.x, [int]$g.z)
-                            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
-                            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
-                        $c = @{} + $ctx; $c.source = 'tour'
-                        [void](Add-Fault $f $c)
-                    }
-                } catch { Say "tour: warp gaps of batch $n not read: $($_.Exception.Message)" }
-            }
-            $from += $TourBatch; $n++
-        }
-    } finally { }
-    # A tour whose every batch was refused (a dirty build, a stale stamp) says nothing about the maps: no record is filed.
-    if ($script:tourOk -eq 0 -and -not (Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File -ErrorAction SilentlyContinue)) { Say 'tour: NOT A RESULT, no batch ran (see the lines above); no no-sheet record is filed'; return }
-    $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
+    $left = @(Invoke-TourBatches $planDir $plan {
+        param($b)
+        Say "tour: making $($b.name) ($(@($b.maps).Count) maps from #$($b.from))"
+        $job = Start-Job -ScriptBlock { param($self, $exe, $assets, $wt, $planDir, $n) & $self -TourBatchRun -Exe $exe -Assets $assets -Wt $wt -PlanDir $planDir -BatchNo $n } -ArgumentList $self, $exe, $script:AssetsDir, $Wt, $planDir, $b.n
+        [void](Wait-Job $job)
+        Receive-Job $job -ErrorAction Continue | ForEach-Object { Write-Host $_ }
+        Remove-Job $job -Force
+        return $null
+    })
+    $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File -ErrorAction SilentlyContinue | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
     $missing = @($reachable | Where-Object { $have -notcontains $_ })
-    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps have a sheet"
+    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps have a sheet; $($left.Count) of $(@($plan.batches).Count) batches have no result"
+    # A map is a fault only when every batch has had its say; with batches still missing the tour is not finished, and starting it again makes them.
+    if ($left.Count) {
+        Say "tour: NOT FINISHED, no result yet for: $((@($left | ForEach-Object { $_.name })) -join ', '); start -Tour again to make only those; no no-sheet record is filed"
+        return
+    }
+    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
     foreach ($m in $missing) {
         $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$m|no-sheet"; beat = ''; act = ''; map = $m; cell = $null
-            text = "The map tour got no sheet of $m (it is reachable from the map data): the map did not load or the run died before it. A missing map is a fault."
+            text = "The map tour got no sheet of $m (it is reachable from the map data): the map did not load. A missing map is a fault."
             log_tail = @(); picture = ''; state_at = $null }
         $c = @{} + $ctx; $c.source = 'tour'
         [void](Add-Fault $f $c)
         if ($missing.IndexOf($m) -lt 25) { Say "  no sheet: $m" }
     }
+}
+# One batch, in its own process (started by Invoke-TourCommand): the game's tour of the batch's maps, the sheets, the warp-marker
+# faults; the batch's result is written LAST, whole, and only when the game itself ended its list (it wrote tour-result.json).
+function Invoke-TourBatchChild {
+    $plan = Read-Json (Join-Path $PlanDir 'plan.json')
+    $b = @($plan.batches) | Where-Object { [int]$_.n -eq $BatchNo } | Select-Object -First 1
+    if (-not $b) { throw "tour: no batch $BatchNo in $PlanDir\plan.json" }
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $exe = Get-ExePath
+    $stamp = Get-BuildStamp $exe
+    $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
+    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $tourDir = Join-Path $MediaDir 'tour'
+    $dir = Join-Path $buildDir "$($b.name)"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # Nothing an earlier try of this batch left is read as this run's: the game's list file and its pictures go first.
+    Remove-Item -LiteralPath (Join-Path $dir 'tour-result.json') -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $dir -Filter 'tour-*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $message = ''
+    $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$($b.from)"; $env:FR3D_TOUR_COUNT = "$($plan.batch_size)"
+    try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds 1200 | Out-Null }
+    catch { $message = "$($_.Exception.Message)" }
+    finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
+    $resultFile = Join-Path $dir 'tour-result.json'
+    if (-not (Test-Path -LiteralPath $resultFile)) {
+        Say "tour $($b.name): the game ended no list ($(Get-Oneline $message 200)); no result is written, a new start makes it again"
+        return
+    }
+    $made = 0
+    foreach ($mname in @($b.maps)) {
+        try { if (New-TourSheet $dir "$mname" (Join-Path $tourDir "$mname.jpg")) { $made++ } } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
+    }
+    # D-563 (the owner, 2026-12-07: "the warp point missing door ... make sure the playtest catches it"): the warps of this batch's maps
+    # with no door or marker drawn (the same rule as the rooms.rs census test), one world-look record each, the map's sheet as its picture.
+    $tr = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+    foreach ($g in @($tr.warp_gaps)) {
+        if (-not $g.map) { continue }
+        $pic = Join-Path $tourDir "$($g.map).jpg"
+        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'tour warp marker'; act = ''; map = "$($g.map)"; cell = @([int]$g.x, [int]$g.z)
+            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
+            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
+        [void](Add-Fault $f $ctx)
+    }
+    Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = ($message -eq ''); game_message = (Get-Oneline $message 300)
+        pictured = @($tr.reached); failed = @($tr.failed); warp_gaps = @($tr.warp_gaps); sheets = $made }
+    Say "tour $($b.name): result written ($(@($tr.reached).Count) of $(@($b.maps).Count) maps pictured, $made sheets$(if ($message) { '; the game reported a failure' }))"
 }
 # The census of the world (tools/world_gaps_report.py, once after the import): one world-look record per (map, class, group of touching
 # cells), each with its first cell and a hidden capture there. Classes: A walkable under water, D FireRed water drawn as land, E water under
@@ -1907,7 +1944,7 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Tour, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
     Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
@@ -1929,6 +1966,7 @@ elseif ($AddRead) { Invoke-AddRead }
 elseif ($Seed) { Invoke-Seed }
 elseif ($Seeds) { Invoke-SeedsCommand }
 elseif ($Tour) { Invoke-TourCommand }
+elseif ($TourBatchRun) { Invoke-TourBatchChild }
 elseif ($Census) { Invoke-CensusCommand }
 elseif ($Check) { Invoke-Check }
 if ($Round -or $Check -or $Prove -or $Skip -or $Notes -or $Tour) { try { Write-ReadList } catch { Say "read-list not written: $($_.Exception.Message)" } }
