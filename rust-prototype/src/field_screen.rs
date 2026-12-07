@@ -5117,6 +5117,28 @@ pub(super) fn update(
                                 return Ok(());
                             }
                         }
+                        // ChooseMonForMoveRelearner (party_menu.c, move_relearner.c): the party chooser of the Move Maniac on Two Island; VAR_0x8004 is
+                        // the slot (SLOT_CANCEL on B) and VAR_0x8005 how many level-up moves it can remember (team_screen: Relearn::Choose).
+                        "ChooseMonForMoveRelearner" => {
+                            if session.state.party.is_empty() {
+                                session.state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL)?;
+                            } else {
+                                team.open_for_relearn_choice();
+                                field.fade_in_after_choice = field.fade.is_held();
+                                return Ok(());
+                            }
+                        }
+                        // TeachMoveRelearnerMove (move_relearner.c): the Pokemon VAR_0x8004's moves it can remember are listed; VAR_0x8004 is 1 once one
+                        // is learned, 0 when the list is left. The script goes on when the screen closes.
+                        "TeachMoveRelearnerMove" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            if session.state.party.get(slot).is_none() {
+                                return Err(format!("The Move Reminder has no Pokemon in slot {slot}"));
+                            }
+                            session.state.events.var_set(0x8004, 0)?;
+                            team.open_for_relearn(slot);
+                            return Ok(());
+                        }
                         // TakePokemonFromRoute5Daycare (daycare.c 1588, day_care::take): the Pokemon left at Route 5 comes back, grown by the steps
                         // walked since and taught what it passed; its kind is the answer and its nickname goes in the first string.
                         "TakePokemonFromRoute5Daycare" => {
@@ -10786,6 +10808,12 @@ mod safari_tests;
 
 #[cfg(test)]
 mod lift_tests;
+
+#[cfg(test)]
+mod puzzle_cells;
+
+#[cfg(test)]
+mod puzzle_tests;
 
 #[cfg(test)]
 mod warp_arrival_tests;
