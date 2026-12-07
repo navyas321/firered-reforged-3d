@@ -53,6 +53,7 @@ mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
 mod after_catch;
+mod closing_card;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -1413,6 +1414,7 @@ fn main() {
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
         .add_systems(Update, after_catch::draw)
+        .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
