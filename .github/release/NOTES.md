@@ -1,3 +1,11 @@
+## FireRed Reforged 3D for Windows
+
+Pokémon FireRed, remade from scratch as a 3D game for your PC.
+
+**Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own copies of the games if you have them (none are included), and click **Install**, then **Play now**.
+
+If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
+
 ### What's new in 0.17.4: HMs done right, Let's Go trades, smarter trainers and your fixes
 
 - **HMs**: a field move is done by your Pokemon that knows it (the one you picked, your follower, then the first that can), and under Modern the text says "{MON} used CUT!". When none knows it, a helper is lent: "A wild {MON} came to help!". Every HM has its own effect. The party card has one HM button that lists the moves you can use. HM moves can't be forgotten when learning a move; the Move Deleter still takes them.
