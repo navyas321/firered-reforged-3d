@@ -10777,6 +10777,8 @@ mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
 #[cfg(test)]
+mod trainer_census;
+#[cfg(test)]
 mod day_care_tests;
 
 #[cfg(test)]

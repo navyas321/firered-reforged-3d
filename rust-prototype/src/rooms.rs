@@ -2904,25 +2904,6 @@ mod tests {
     // in a wall: he does not walk out of a wall, so nothing is missing (the owner's find was a person coming out of a wall or stairs).
     const KNOWN_WARP_STARTS: [&str; 1] = ["two_island_game_corner Cell(5, 8): FireRed object 2 (OBJ_EVENT_GFX_BIKER)"];
 
-    /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
-    #[test]
-    #[ignore]
-    fn dump_ssanne_1f_corridor_plan() {
-        let w = world();
-        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
-        let p = plan(m);
-        println!("complete {} floor {} walls {} pieces {} openings {:?} door_cells {:?} doors {}", p.complete(), p.floor.len(), p.walls.len(), p.pieces.len(), p.openings, p.door_cells, p.doors.len());
-        for q in &p.pieces {
-            println!("piece {} cells {:?}", q.kind, q.cells);
-        }
-        for b in &p.walls {
-            println!("wall lo {:?} hi {:?} height {}", b.rect.lo, b.rect.hi, b.height);
-        }
-        for warp in &m.warps {
-            println!("warp {:?} to {}", warp.at, warp.map);
-        }
-    }
-
     /// Stairs point the way they go: a stairs' warp to a floor above is drawn going up, one to a floor below going down.
     #[test]
     fn stairs_point_the_way_they_go() {

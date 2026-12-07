@@ -19,7 +19,7 @@ pub(super) struct SceneSun;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MapPiece(pub u64);
 /// A map id as MapPiece stores it.
-fn map_tag(id: &str) -> u64 {
+pub(super) fn map_tag(id: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
@@ -3675,7 +3675,7 @@ pub(super) fn effects(
 pub(super) struct LetsGoScene(pub String, pub usize);
 /// V-1: whether scene `i` of map `id` is one that is drawn only while a person of FireRed's is there, and that person is gone: its hide
 /// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
-fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
+pub(super) fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
     let Some((map, graphics)) = scenery.gone_with.get(&(id.to_string(), i)) else { return false };
     // The harbour's own ship is taken away when the ship sails: ss_anne_screen draws the sailing one (never two ships).
     // (an install whose scenery holds the ship that sails, S9, keeps hers: she sails, and goes with her object's hide flag below)
