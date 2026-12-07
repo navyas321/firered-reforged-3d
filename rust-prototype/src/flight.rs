@@ -443,10 +443,6 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
                 _ => {}
             }
         }
-        // A door or a warp tile he stands on is a way too.
-        if let Some(w) = here.warps.iter().find(|w| w.at == at) {
-            next.push((w.map.clone(), crate::arrival_cell(world, &w.map, w.to).0));
-        }
         for (m, q) in next {
             if blocked(&m, q) {
                 continue;
@@ -454,6 +450,22 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
             if m == to.0 && q == to.1 {
                 return true;
             }
+            // A step onto a door or warp tile is the warp (the field's own step takes it): he is not left standing on the tile to walk
+            // on over it, he is where the warp puts him (and where a warp puts him he does not warp again until he steps).
+            let (m, q) = match world.map(&m).warps.iter().find(|w| w.at == q) {
+                Some(w) => {
+                    let to_map = w.map.clone();
+                    let arrive = crate::arrival_cell(world, &to_map, w.to).0;
+                    if blocked(&to_map, arrive) {
+                        continue;
+                    }
+                    if to_map == to.0 && arrive == to.1 {
+                        return true;
+                    }
+                    (to_map, arrive)
+                }
+                None => (m, q),
+            };
             let e = world.map(&m).elevation(q);
             let e = if e != 0 && e != 15 { e } else { elevation };
             if seen.insert((m.clone(), q, e)) {
@@ -695,7 +707,7 @@ mod tests {
     /// blocked: a story tile or a trainer's line) the tiles the landing question allows are exactly the tiles a walk played through the
     /// field's own step (`Game::tick`) reaches, door and ledge and water included; none it refuses has such a walk.
     #[test]
-    #[ignore = "0.17.0 known failing since 0.17.0, cause not found: can_land reaches Cerulean (34, 5) (SURF, home (19, 31)) and the walk reaches none of its neighbours; the walk keyed by elevation and the 20,000 cap were tried and are not it"]
+
     fn landing_is_walking_in_general() {
         let w = world();
         let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;

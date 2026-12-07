@@ -323,6 +323,17 @@ pub enum MusicCmd {
     FadeIn(u8),
 }
 
+/// How a warp takes the player out and in (scrcmd.c; field_fadetransition.c DoTeleportWarp, DoTeleport2Warp).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarpHow {
+    /// `warp`, `warpsilent`: the screen fades, nothing else.
+    Plain,
+    /// `warpteleport`: he spins up out of sight, the screen fades, he spins down in the new map.
+    Teleport,
+    /// `warpspinenter`: the screen fades, he spins down in the new map facing as he did.
+    SpinEnter,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Host {
     ApplyMovement {
@@ -384,11 +395,15 @@ pub enum Host {
     },
     /// The wait after a fade.
     WaitScreenFade,
+    /// The wait while the player spins up out of sight, before the warp (Task_TeleportWarp case 1: WaitTeleportWarpOutPlayerAnim).
+    WaitWarpFx,
     Warp {
         map: [u8; 2],
         warp_id: u8,
         x: u16,
         y: u16,
+        /// How the player leaves and arrives (the effects of warp_fx.rs).
+        how: WarpHow,
     },
     /// setholewarp / setdivewarp (scrcmd.c 831-852, overworld.c SetFixedHoleWarp / SetFixedDiveWarp): the map the next fall through a hole
     /// (or dive) leads to; the tile and warp number are read and ignored, as FireRed's are (the fall takes the player's own tile).
@@ -1705,9 +1720,14 @@ impl Vm {
                 let num = self.value(data, state)?;
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = num.to_string();
             }
-            // ScrCmd_warpteleport (scrcmd.c 726-739) and ScrCmd_warpspinenter (1510-1525): the same operands as `warp`; the teleport's fade and
-            // spin are the effects of the arrival, which this engine does not draw, so each is a plain warp.
+            // ScrCmd_warpteleport (scrcmd.c 778-790) and ScrCmd_warpspinenter (792-806): the same operands as `warp`; the teleport spins up out
+            // of sight first (Task_TeleportWarp) and both come down spinning in the new map (FieldCB_TeleportWarpIn): warp_fx.rs.
             "warp" | "warpsilent" | "warpteleport" | "warpspinenter" => {
+                let how = match name {
+                    "warpteleport" => WarpHow::Teleport,
+                    "warpspinenter" => WarpHow::SpinEnter,
+                    _ => WarpHow::Plain,
+                };
                 let group = self.byte(data)?;
                 let num = self.byte(data)?;
                 let warp_id = self.byte(data)?;
@@ -1718,6 +1738,7 @@ impl Vm {
                     warp_id,
                     x,
                     y,
+                    how,
                 }));
             }
             // ScrCmd_setholewarp / ScrCmd_setdivewarp (scrcmd.c 831-852): the fixed fall and dive maps, kept by the field (the globals of
@@ -3608,11 +3629,12 @@ mod rest_tests {
     }
 
     #[test]
-    fn warpteleport_and_warpspinenter_warp_as_warp_does() {
+    fn warpteleport_and_warpspinenter_warp_with_their_own_arrivals() {
         for name in ["warpteleport", "warpspinenter"] {
             let ops = [&[3u8, 4, 0xFF][..], &half(5), &half(6)].concat();
-            let Host::Warp { map, warp_id, x, y } = host(run_one(name, &ops, &[]).0) else { panic!("{name}") };
+            let Host::Warp { map, warp_id, x, y, how } = host(run_one(name, &ops, &[]).0) else { panic!("{name}") };
             assert_eq!((map, warp_id, x, y), ([3, 4], 0xFF, 5, 6), "{name}");
+            assert_eq!(how, if name == "warpteleport" { WarpHow::Teleport } else { WarpHow::SpinEnter });
         }
     }
 

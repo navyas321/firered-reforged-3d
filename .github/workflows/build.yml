@@ -393,6 +393,9 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
+          python -I tools/test_dropped_warps.py
+          if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
           # Every script of the covered maps (the first part, 0.12.0's stretch and the stretch to the THUNDERBADGE), started from every
           # object, sign, trigger and map script whatever its label, uses only commands, specials and movement actions the runner
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
@@ -501,6 +504,15 @@ jobs:
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' }}
         run: ./tools/build.ps1 -Release -CI
+
+      - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        working-directory: rust-prototype
+        run: |
+          $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
+          if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
       - name: Test the game (quick profile, no game exe; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
