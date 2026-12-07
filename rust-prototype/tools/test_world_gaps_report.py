@@ -106,6 +106,34 @@ def test_warps_to_one_place_side_by_side_are_one_doorway():
     assert rows[0]['members'] == [[0, 1], [1, 0], [2, 1]]
 
 
+def quad(x0, z0, x1, z1, y):
+    """Two triangles covering the world rectangle x0..x1, z0..z1 (cell x spans x-0.5..x+0.5) at height y."""
+    return [[(x0, y, z0), (x1, y, z0), (x1, y, z1)], [(x0, y, z0), (x1, y, z1), (x0, y, z1)]]
+
+
+def test_census_finds_water_under_walking_land_over_water_double_water_and_bare_ground():
+    # 4 x 1 cells: x 0 walkable with sea over it (A); x 1 FireRed water with planks over it (D); x 2 FireRed water under two seas (E);
+    # x 3 walkable with nothing drawn (F).
+    m = dict(id='t', tiles=['.WW.'], cells=[1] * 4, behaviors=[0] * 4, props=[], warps=[], connections=[], indoor=False)
+    mats = []
+    for tri in quad(-0.5, -0.5, 0.5, 0.5, -0.5):
+        mats.append((0, '/sea', 'sea_00', tri))
+    for tri in quad(0.5, -0.5, 1.5, 0.5, 0.0):
+        mats.append((0, '/plank', 'roadbrige01_area09', tri))
+    for tri in quad(1.5, -0.5, 2.5, 0.5, -0.5):
+        mats.append((0, '/sea', 'sea_00', tri))
+        mats.append((1, '/sea', 'sea_00', tri))
+    c = r.census(m, mats)
+    assert [g['first'] for g in c['A']] == [[0, 0]]
+    assert [g['first'] for g in c['D']] == [[1, 0]]
+    assert [g['first'] for g in c['E']] == [[2, 0]]
+    assert [g['first'] for g in c['F']] == [[3, 0]]
+    # Two cells touching make one group.
+    m2 = dict(m, tiles=['..WW'])
+    both = r.census(m2, [(0, '/sea', 'sea_00', t) for t in quad(-0.5, -0.5, 1.5, 0.5, -0.5)])
+    assert [(g['first'], g['cells']) for g in both['A']] == [([0, 0], 2)]
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):

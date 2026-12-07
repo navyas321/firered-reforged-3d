@@ -28,8 +28,8 @@ use std::path::PathBuf;
 
 /// Seconds before the first picture (the area models and every texture load), and before each next one (a new
 /// map: its pieces are made and drawn; the same map: the camera settles).
-const FIRST: f32 = 14.;
-const NEW_MAP: f32 = 5.;
+pub(super) const FIRST: f32 = 14.;
+pub(super) const NEW_MAP: f32 = 5.;
 const SAME_MAP: f32 = 1.6;
 const AFTER: f32 = 0.6;
 

@@ -467,6 +467,38 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
     (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
 }
 
+/// D-563: the warps of a room that show no FireRed marker (a mat, a door or an opening, the cell beside stairs or a way between floors, or
+/// a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
+/// The census test and the playtest's map tour share this one rule (the owner, 2026-12-07: "the warp point missing door ... make sure the
+/// playtest catches it"). The robbed Cerulean house's back wall is a hole by design (`is_broken_wall_warp`) and is not one.
+pub fn warps_without_marker(w: &crate::World, m: &Map) -> Option<Vec<Cell>> {
+    if !m.indoor || m.warps.is_empty() {
+        return Some(Vec::new());
+    }
+    let p = plan(m);
+    if !p.complete() {
+        return None;
+    }
+    let steps = stair_steps(m, &p);
+    let mut bad = Vec::new();
+    for warp in &m.warps {
+        let c = warp.at;
+        let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+        let shown = p.openings.contains(&c)
+            || p.door_cells.contains(&c)
+            || p.door_mats.iter().any(|mat| mat.contains(&c))
+            || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+            || p.marked.contains(&c)
+            || steps.iter().any(|(s, _)| *s == c)
+            || near(&p.openings)
+            || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
+        if !shown && !is_broken_wall_warp(w, m, c) {
+            bad.push(c);
+        }
+    }
+    Some(bad)
+}
+
 /// The height of a solid cell's top in a room drawn as FireRed's blocks (a low cutaway block of `BLOCK_HIGH` and its 0.08 thick cap at
 /// 0.03 above it, presentation.rs): what a thing lying on a counter or a machine of such a room rests on.
 pub const BLOCK_HIGH: f32 = 0.55;
