@@ -42,7 +42,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules  # noqa: E402
 
 # Setup's scenery speed (0.17.2): a PLAN pass (FR3D_FIELD_PLAN) makes every decision of a run of maps in their order (heights, what each keeps
 # standing for the next, which fills are drawn) but converts none of a map's scenes: an empty file stands in each, and what each map keeps
@@ -1393,7 +1393,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         i, j = int(math.floor((x + 0.5) * res)), int(math.floor((z + 0.5) * res))
         return 0 <= j < len(reshaped) and 0 <= i < len(reshaped[0]) and reshaped[j][i]
     # Entries: each to the model whose band holds it.
-    all_entries = world_fit.entries(fm, maps)
+    # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
+    # warp at Vermilion's pier got a Pallet house on the pier).
+    all_entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
     for md in md_list:
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
@@ -1414,6 +1416,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     under_bridge = bridge_cells - model_wet
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
+    harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -1705,6 +1708,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 return True                                                  # S-1, S-2: the height map draws it
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
+            if harbour_drop is not None and harbour_drop(name, cell):
+                return True                                                  # R3: land ends where walking ends
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
@@ -1731,6 +1736,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+    sea_levels = []      # R1b: the flat plane of each water file written for this map
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
@@ -1745,6 +1751,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', name, info)
+                lvl = _sea_level(dst, mid)
+                if lvl is not None:
+                    sea_levels.append(lvl)
     # Holes (BL-3103) and the water's bed, over every model.
     holes = None
     if not firered:
@@ -1781,7 +1790,14 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered
              else area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z), pond_cells) if pond_cells
              else [])        # (a model-ground map keeps its model's water; CE-5: the cells it leaves dry are ponds)
-    for pond in ponds:
+    # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
+    # was the "two types of water"): the cells' ground goes down to a bed under the sea's level, the same half unit under it a pond's bed is.
+    has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
+    pond_count = len(ponds)
+    ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
+    if has_sea and pond_count:
+        log(f'{mid}: the area has a water file: {pond_count} pond(s) not written, their cells are a bed under the one sea (R1b)')
+    for pond in beds:
         for j in range(h * res):
             for i in range(w * res):
                 if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
@@ -1822,6 +1838,20 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
+    if holes is not None and mid in HARBOUR_MAPS and not PLAN_MODE:
+        # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+        walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+        if info:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
+                                    sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
+            for (cx, cz), _ in quads:
+                for dj in range(res):
+                    for di in range(res):
+                        holes[cz * res + dj][cx * res + di] = False
+        log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     heights['ramps'] = ramps
@@ -1984,7 +2014,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     if mid in SHIPS:
-        extra, ship = make_ship(mid, rows, models, out, models.work)
+        extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
@@ -2032,8 +2062,11 @@ def map_generation(mid):
 
 
 SHIPS = {
-    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl', at=(1813.0, 0.0, 8756.0),
-                      yaw=math.pi / 2, leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
+    'vermilion': dict(pier=('area09', 't006r0301_00'), sea=('area09', 'sea_00'), sea_edges=['down'], demo=('demo', 'res', 'ev0440_ship', 'bg', 'model'), model='ev0440_bg02_ship.gfbmdl',
+                      # S9 (SSANNE-whole-fix): FireRed's berth in this map's cells: the hull's middle on x 21, its north side on z 43.5 (Vermilion's
+                      # frame; the dock's own is the same moved by (+9, -29): x 30, z 14.5, the north side on the gangway's last cell (32, 14)),
+                      # bow west (yaw 0: the model's bow is its -x end), at Let's Go's own scale: one ship, the one that sails.
+                      berth=(21.0, 43.5), leaving_tiles=8.0, object=('ssanne_exterior', 'OBJ_EVENT_GFX_SS_ANNE')),
 }
 
 
@@ -2052,17 +2085,12 @@ def glb_extent(path):
     return lo, hi
 
 
-def make_ship(mid, rows, models, out, work):
-    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on."""
+def make_ship(mid, rows, models, out, work, wet=None):
+    """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on. R1 (0.18.0): `wet` (SF-9's cells) are
+    the cells the map's own water file already draws: the harbour sea leaves them out, so one sea lies over a cell, never two."""
     spec = SHIPS[mid]
     row = rows[0]
     root = (row['root'][0], row['root'][1], SCALE)
-    pier = models.get(spec['pier'][0], spec['pier'][1], root)
-    pier_dst = os.path.join(out, '%s_pier.glb' % mid)
-    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root)
-    sea = models.get(spec['sea'][0], spec['sea'][1], root)
-    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
-    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root)
     romfs = os.path.dirname(os.path.dirname(os.path.dirname(models.field)))
     folder = os.path.join(romfs, 'bin', *spec['demo'])
     texdir = os.path.join(work, 'tex', 'ship')
@@ -2072,13 +2100,29 @@ def make_ship(mid, rows, models, out, work):
                 bntx.export(open(os.path.join(folder, f), 'rb').read(), texdir)
     tmp = os.path.join(work, 'ship.gfbmdl')
     open(tmp, 'wb').write(open(os.path.join(folder, spec['model']), 'rb').read())
-    dst = os.path.join(out, '%s_ship.glb' % mid)
-    gf2glb.convert(tmp, texdir, dst, root=root, place=(spec['at'], spec['yaw']))
-    # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
-    # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
+    # The ship's own frame (model units): its extent about its own origin, bow (-x) west.
     free = os.path.join(work, 'ship_free.glb')
     gf2glb.convert(tmp, texdir, free, root=(0.0, 0.0, SCALE), place=((0.0, 0.0, 0.0), 0.0))
     lo, hi = glb_extent(free)
+    # S9: the place that puts the hull's middle on the berth's x and its north side on the berth's z, in this map's root.
+    at = ((spec['berth'][0] - root[0]) / SCALE - (lo[0] + hi[0]) / 2, 0.0, (spec['berth'][1] - root[1]) / SCALE - lo[2])
+    length, depth, top = (hi[0] - lo[0]) * SCALE, (hi[2] - lo[2]) * SCALE, hi[1] * SCALE
+    pier = models.get(spec['pier'][0], spec['pier'][1], root)
+    pier_dst = os.path.join(out, '%s_pier.glb' % mid)
+    # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
+    # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
+    # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
+    pier_far = harbour_rules.drop_far_land(world()[mid])
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root,
+                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz)))
+    sea = models.get(spec['sea'][0], spec['sea'][1], root)
+    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
+    gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
+                   drop=(lambda n, c, tx=root[0], tz=root[1]: water_on(c, tx, tz, wet)) if wet else None)
+    dst = os.path.join(out, '%s_ship.glb' % mid)
+    gf2glb.convert(tmp, texdir, dst, root=root, place=(at, 0.0))
+    # The ship of the leaving scene (ss_anne_screen.rs): the same model, its middle on its own origin at the waterline, its bow to the
+    # west (the model's bow is its -x end: the yaw above turns it to the south), as long as FireRed's picture of it (8 tiles).
     k = spec['leaving_tiles'] / ((hi[0] - lo[0]) * SCALE)
     leave_dst = os.path.join(out, '%s_ship_leaving.glb' % mid)
     gf2glb.convert(tmp, texdir, leave_dst, root=(0.0, 0.0, SCALE * k), place=((-(lo[0] + hi[0]) / 2, 0.0, -(lo[2] + hi[2]) / 2), 0.0))
@@ -2087,6 +2131,7 @@ def make_ship(mid, rows, models, out, work):
             dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
                  sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
                 gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
+                berth=dict(at=[spec['berth'][0], spec['berth'][1]], length=round(length, 3), depth=round(depth, 3), top=round(top, 3)),
                 leaving=dict(path='letsgo/%s' % os.path.basename(leave_dst), sha256=hashlib.sha256(open(leave_dst, 'rb').read()).hexdigest()),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
@@ -2096,6 +2141,8 @@ def make_ship(mid, rows, models, out, work):
 # sea, the ship) are made again at the root moved by that offset, and the ship's leaving picture stays the one Vermilion's scene names
 # (ss_anne_screen.LETS_GO_SHIP). The pier's ground is the height map (with its holes): where a cell has no Let's Go ground under it the game
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
+# R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
+HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
 HARBOURS = {'ssanne_exterior': dict(like='vermilion', shift=(9.0, -29.0))}
 
 
@@ -2104,6 +2151,8 @@ def _sea_level(path, mid):
     # dock is made without sea quads (None), never a crash that stops the whole field import.
     with open(path, 'rb') as fh:
         data = fh.read()
+    if len(data) < 20:
+        return None      # a plan pass (FR3D_FIELD_TWO_PASS) leaves an empty file for each scene: no sea level to read
     doc = json.loads(data[20:20 + int.from_bytes(data[12:16], 'little')])
     flat = [a['min'][1] for a in doc['accessors'] if a.get('type') == 'VEC3' and a.get('min') and a['min'][1] == a['max'][1]]
     if not flat:
@@ -2111,11 +2160,40 @@ def _sea_level(path, mid):
         return None
     return max(flat) * SCALE
 
+def wrap_glb(src, dst, translation, yaw):
+    """The glb at `src` with a node over its scene that turns it by `yaw` about the vertical and moves it to `translation` (cells)."""
+    import struct
+    data = open(src, 'rb').read()
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    rest = data[20 + n:]
+    j['nodes'].append(dict(name='dock_door', translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+                           children=list(j['scenes'][0]['nodes'])))
+    j['scenes'][0]['nodes'] = [len(j['nodes']) - 1]
+    body = json.dumps(j, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest
+    open(dst, 'wb').write(out)
+
+
+def dock_door(out, mid, y, hull_north):
+    """S3: the dock's made door (import_letsgo_rooms.door_piece, the one of every cabin) on the edge between the gangway's last cell (32, 14) and
+    the hull (north side at z `hull_north`), facing north to the gangway, standing at height `y`."""
+    import import_letsgo_rooms as rooms
+    raw = os.path.join(out, '%s_door_raw.glb' % mid)
+    rooms.door_piece(raw, 1.0, 1.0)
+    dst = os.path.join(out, '%s_door.glb' % mid)
+    wrap_glb(raw, dst, (32.0, float(y), hull_north - 0.01), math.pi)
+    os.remove(raw)
+    return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (import_letsgo_rooms.door_piece): the dock door on the hull at the gangway',
+                rides_ship=True, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
 def make_exterior(mid, models, out):
     spec = HARBOURS[mid]
     base = plan()[spec['like']][0]['root']
     row = dict(root=[base[0] + spec['shift'][0], base[1] + spec['shift'][1]])
-    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[])
+    SHIPS[mid] = dict(SHIPS[spec['like']], sea_edges=[], berth=(SHIPS[spec['like']]['berth'][0] + spec['shift'][0], SHIPS[spec['like']]['berth'][1] + spec['shift'][1]))
     extra, ship = make_ship(mid, [row], models, out, models.work)
     leaving = ship.pop('leaving')
     os.remove(os.path.join(out, os.path.basename(leaving['path'])))
@@ -2182,6 +2260,27 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
+    files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+    walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+    if winfo:
+        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the walkable cells with no ground or with water over it (R2)",
+                          sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
+        for (cx, cz), _ in quads:
+            for dj in range(res):
+                for di in range(res):
+                    holes[cz * res + dj][cx * res + di] = False
+        heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
+    print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
+    # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
+    # with the ship and sails with her (`rides_ship`).
+    door = dock_door(out, mid, grid[sample_of(32, 14)[0]][sample_of(32, 14)[1]], SHIPS[mid]['berth'][1])
+    if door:
+        door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
+        extra.append(door)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))

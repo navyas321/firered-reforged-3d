@@ -95,12 +95,14 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     fm['cells'] = [5, 0]
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     narrow = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
-    # SF-6a: the nearest (wide) reaches into the path below head height: the next nearest (narrow), at full size.
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
-    assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
-    # S-3: with none that clears it, even at 0.75: nothing is drawn there, never a fill on a cell one walks on.
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
-    assert out[0]['source'] is None and out[0]['dropped'], out
+    # R6 (after SF-6a): the nearest (wide) is scaled to fit its cell (at most 1.5 across: 0.54), which clears the path: it is chosen, not the narrow.
+    harbour_fm = dict(fm, id='vermilion')
+    out = area_rules.fill(harbour_fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
+    assert out[0]['scale'] == 0.54 and out[0]['source']['at'] == [5, 5] and not out[0]['shrunk'], out
+    # (a thing whose body lies off its centre, over the path: scaling it to fit its cell does not move it off: it takes the 0.75 shrink, counted, never full size on a cell one walks on)
+    lopsided = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
+    assert out[0]['scale'] == 0.75 and out[0]['shrunk'], out
 
 
 def test_nothing_covers_a_way_in():
@@ -166,3 +168,14 @@ def test_nothing_of_the_ground_or_border_is_above_the_horizon_band():
         assert not area_rules.in_the_sky(kind, top + area_rules.SKY_REACH, top)
         assert area_rules.in_the_sky(kind, top + area_rules.SKY_REACH + 0.01, top)
     assert not area_rules.in_the_sky('building', top + 100, top) and not area_rules.in_the_sky('tree', top + 100, top)
+
+def test_the_harbour_rules_of_a_fill_are_the_harbour_maps_only():
+    # D-629: a shore boulder cell and a wide fill import as they did on every map but the harbour (R6 is Vermilion's and the dock's).
+    shore = made_map(['XW'], tree_metatiles=[])
+    shore['cells'] = [0, 0]
+    assert area_rules.fill_kind(shore, 0, 0) == 'rock' and area_rules.fill_kind(dict(shore, id='vermilion'), 0, 0) == 'fence'
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    other = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
+    assert other[0].get('dropped') and area_rules.fill(dict(fm, id='vermilion'), [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54, other      # as before R6: no scaling to the cell, so the wide tree is dropped; Vermilion's scales it

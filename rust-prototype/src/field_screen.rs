@@ -4592,6 +4592,9 @@ pub(super) fn update(
                             let player = simulation.game.position.0;
                             let boat = field.actors.actors.iter().find(|a| a.object.local_id == 1).map_or(player, |a| a.at.0);
                             field.departure.start(firered_native_prototype::ss_anne_scene::boat_screen_x(boat, player));
+                            // S9: the harbour's own ship is taken away from the scenery at once (scenes are only rebuilt on `dirty`), so the
+                            // sailing one is never drawn beside it.
+                            simulation.dirty = true;
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }

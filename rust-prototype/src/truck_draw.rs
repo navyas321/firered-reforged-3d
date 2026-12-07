@@ -13,16 +13,25 @@ pub(super) struct DockPart {
 /// One part of a drawn thing: its middle (the thing's own frame, +z the way it faces), its size and its colour.
 type Part = (Vec3, Vec3, [f32; 3]);
 
-/// The truck: a white box on a blue cab with a windscreen, four dark wheels, a grey chassis; a cell wide, a little under it long.
-const TRUCK: [Part; 8] = [
-    (Vec3::new(0., 0.20, 0.0), Vec3::new(0.80, 0.10, 0.94), [0.30, 0.30, 0.32]),
-    (Vec3::new(0., 0.68, -0.20), Vec3::new(0.86, 0.80, 0.52), [0.92, 0.92, 0.90]),
-    (Vec3::new(0., 0.48, 0.30), Vec3::new(0.86, 0.50, 0.34), [0.20, 0.36, 0.72]),
-    (Vec3::new(0., 0.60, 0.48), Vec3::new(0.70, 0.20, 0.03), [0.12, 0.16, 0.22]),
-    (Vec3::new(-0.45, 0.13, 0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
-    (Vec3::new(0.45, 0.13, 0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
-    (Vec3::new(-0.45, 0.13, -0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
-    (Vec3::new(0.45, 0.13, -0.30), Vec3::new(0.12, 0.26, 0.26), [0.08, 0.08, 0.09]),
+/// The truck: FireRed's own, three cells long (the way it faces) and two wide, on the object's cell as its tail end: a white box on a blue
+/// cab with a windscreen, six dark wheels, a grey chassis. The frame is the object's own: +z the way it faces, +x to its left.
+const TRUCK: [Part; 10] = [
+    (Vec3::new(0.5, 0.20, 1.0), Vec3::new(1.70, 0.10, 2.90), [0.30, 0.30, 0.32]),
+    (Vec3::new(0.5, 1.00, 0.52), Vec3::new(1.90, 1.60, 1.92), [0.92, 0.92, 0.90]),
+    (Vec3::new(0.5, 0.70, 1.98), Vec3::new(1.90, 1.00, 0.96), [0.20, 0.36, 0.72]),
+    (Vec3::new(0.5, 1.00, 2.47), Vec3::new(1.50, 0.40, 0.03), [0.12, 0.16, 0.22]),
+    (Vec3::new(-0.45, 0.22, 0.10), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+    (Vec3::new(1.45, 0.22, 0.10), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+    (Vec3::new(-0.45, 0.22, 0.85), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+    (Vec3::new(1.45, 0.22, 0.85), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+    (Vec3::new(-0.45, 0.22, 2.00), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+    (Vec3::new(1.45, 0.22, 2.00), Vec3::new(0.12, 0.44, 0.44), [0.08, 0.08, 0.09]),
+];
+/// The chain across the departed ship's gangway: two posts and a red and white bar a cell wide.
+const GATE: [Part; 3] = [
+    (Vec3::new(-0.45, 0.30, 0.), Vec3::new(0.10, 0.60, 0.10), [0.30, 0.30, 0.32]),
+    (Vec3::new(0.45, 0.30, 0.), Vec3::new(0.10, 0.60, 0.10), [0.30, 0.30, 0.32]),
+    (Vec3::new(0., 0.50, 0.), Vec3::new(0.90, 0.07, 0.05), [0.85, 0.20, 0.18]),
 ];
 /// The statue: a stone step with a small figure and a round red switch on its front.
 const STATUE: [Part; 3] = [
@@ -48,6 +57,7 @@ pub(super) fn update(
             let shapes: &'static [Part] = match table.kind(&a.object.graphics) {
                 "MEW_TRUCK" => &TRUCK,
                 "MEW_SWITCH" => &STATUE,
+                "MEW_GATE" => &GATE,
                 _ => continue,
             };
             let Some((at, facing)) = field.actors.displayed(a.object.local_id) else { continue };
@@ -60,6 +70,7 @@ pub(super) fn update(
             let shapes: &'static [Part] = match table.kind(&p.kind) {
                 "MEW_TRUCK" => &TRUCK,
                 "MEW_SWITCH" => &STATUE,
+                "MEW_GATE" => &GATE,
                 _ => continue,
             };
             if !firered_native_prototype::own_scenes::conditions(p).map(|c| c.iter().all(|c| c.holds(&session.state))).unwrap_or(false) {
