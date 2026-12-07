@@ -1985,4 +1985,23 @@ mod tests {
         assert!(is_broken_wall_warp(&w, city, Cell(10, 8)) && !is_broken_wall_warp(&w, city, Cell(10, 11)));
         assert_eq!(w.maps.iter().filter(|m| m.warps.iter().any(|x| is_broken_wall_warp(&w, m, x.at))).count(), 1, "one map has the hole");
     }
+
+    /// D-576 / S1-S2, the first step: what the plan of the S.S. ANNE's 1F corridor holds (run by hand: `cargo test --lib dump_ssanne -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn dump_ssanne_1f_corridor_plan() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Corridor").unwrap();
+        let p = plan(m);
+        println!("complete {} floor {} walls {} pieces {} openings {:?} door_cells {:?} doors {}", p.complete(), p.floor.len(), p.walls.len(), p.pieces.len(), p.openings, p.door_cells, p.doors.len());
+        for q in &p.pieces {
+            println!("piece {} cells {:?}", q.kind, q.cells);
+        }
+        for b in &p.walls {
+            println!("wall lo {:?} hi {:?} height {}", b.rect.lo, b.rect.hi, b.height);
+        }
+        for warp in &m.warps {
+            println!("warp {:?} to {}", warp.at, warp.map);
+        }
+    }
 }
