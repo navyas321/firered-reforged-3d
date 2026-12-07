@@ -57,7 +57,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "three_island_harbor" || w.s.game.map == "three_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "Three Island")],
     },
-    Beat { name: "Three Island's bikers fought", reached: |w| w.fought.iter().filter(|m| m.as_str() == "three_island").count() >= 2, acts: &[Act::Go("three_island", None), Act::Spar("three_island")] },
+    Beat { name: "Three Island's bikers fought", reached: |w| w.fought.iter().filter(|m| m.as_str() == "three_island").count() >= 2, acts: &[Act::Go("three_island", None)] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| said(w, "hypno"), acts: &[Act::Talk("berry_forest", "Lostelle")] },
     Beat {
