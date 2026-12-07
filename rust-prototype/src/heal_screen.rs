@@ -71,7 +71,7 @@ pub(super) fn ball_models(balls: &[u16], has: &dyn Fn(&str) -> bool) -> Vec<Opti
         .iter()
         .map(|b| {
             let key = super::battle_stage::ball_key(*b);
-            [key, "ball_poke"].into_iter().find(|k| has(k))
+            [key, super::battle_stage::ball_base(key), "ball_poke"].into_iter().find(|k| has(k))
         })
         .collect()
 }
