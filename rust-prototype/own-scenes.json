@@ -1742,8 +1742,8 @@
     }
   ],
   "texts": [
-    {"label": "OwnScene_Text_GameFreakRemaker", "line": "I'm the 3D REMAKER!\\nNAVYAS321, that's me!\\pI built this whole world in 3D,\\nwith CLAUDE at my side!\\pCLAUDE wrote the code and drew\\nthe pictures. Isn't that cute?"},
-    {"label": "OwnScene_Text_GameFreakEgg", "line": "It's a POKéMON EGG!\\nWhat will hatch from it?"},
+    {"label": "OwnScene_Text_GameFreakRemaker", "line": "I'm the 3D REMAKER!\\nNAVYAS321, that's me!\\pI rebuilt your world in 3D,\\nand CLAUDE wrote the code with me!"},
+    {"label": "OwnScene_Text_GameFreakEgg", "line": "It's a POKéMON EGG.\\p...It looks like an Easter egg."},
     {"label": "OwnScene_Text_AlteringGirl0", "line": "I put my ear to the cave today.\\nIt sounds like ZUBAT in there!"},
     {"label": "OwnScene_Text_AlteringGirl1", "line": "I put my ear to the cave today.\\nIt sounds like MAREEP in there!"},
     {"label": "OwnScene_Text_AlteringGirl2", "line": "I put my ear to the cave today.\\nIt sounds like PINECO in there!"},
