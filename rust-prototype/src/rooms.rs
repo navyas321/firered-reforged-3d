@@ -1929,6 +1929,34 @@ mod tests {
         }
     }
 
+    /// S5 (owner 12-07, the rival on the 2F corridor walked out of the wall): every stair warp cell of the ship is the foot of a drawn flight: the
+    /// flight's first step is the warp cell, its cells lie on the side opposite the one the player steps on from, so a warp never shows as a mat beside
+    /// its flight. The warps with none are named; the other rooms' stair warps are printed, not asserted.
+    #[test]
+    fn every_ship_stair_warp_is_the_foot_of_a_drawn_flight() {
+        let w = world();
+        let (mut feet, mut bad, mut others) = (0, Vec::new(), Vec::new());
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for x in m.warps.iter().filter(|x| x.source_index != LANE && matches!(m.behavior(x.at), 0x6C..=0x6F)) {
+                let foot = p.pieces.iter().any(|q| {
+                    q.stairs.is_some_and(|(_, entry)| q.cells.contains(&x.at.offset(opposite(entry).step())))
+                });
+                if m.source.starts_with("SSAnne_") {
+                    feet += 1;
+                    if !foot {
+                        bad.push(format!("{} {:?}: a stair warp that is not the foot of a drawn flight", m.source, x.at));
+                    }
+                } else if !foot {
+                    others.push(format!("{} {:?}", m.source, x.at));
+                }
+            }
+        }
+        println!("rooms: ship stair warps {feet}, other rooms' stair warps with no flight foot {others:?}");
+        assert!(feet >= 2, "the ship's stair warps were found ({feet})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// S4: a porthole hangs only on the hull: none stands within reach of a door on the same wall; the count kept is printed.
     #[test]
     fn a_porthole_is_never_on_a_wall_that_holds_a_door() {
