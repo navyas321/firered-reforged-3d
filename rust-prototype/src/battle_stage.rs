@@ -2926,6 +2926,65 @@ mod tests {
         assert!(far > 0, "a room too small for the footprint takes the far set");
     }
 
+    /// The census's one verdict (every rule a row of it must keep), as lines: none for rows as the game has them. Every cell that has no row is named with the
+    /// reason the finder gave (a shore or path too narrow for the row, ground that is not level, solid scenery), and the count only goes down: a finder change
+    /// that sends more cells to the far set fails here.
+    fn census_faults(rows: &[Census]) -> Vec<String> {
+        let mut faults = Vec::new();
+        for r in rows.iter().filter(|r| r.cells_far > 0 && r.why.is_empty()) {
+            faults.push(format!("{} sends {} cells to the far set with no reason logged", r.map, r.cells_far));
+        }
+        let (cells, far): (usize, usize) = (rows.iter().map(|r| r.cells).sum(), rows.iter().map(|r| r.cells_far).sum());
+        let (spots, trainer_far): (usize, usize) = (rows.iter().map(|r| r.trainer_spots).sum(), rows.iter().map(|r| r.trainer_far).sum());
+        let (bad, moved, default_bg) = (rows.iter().map(|r| r.bad_points).sum::<usize>(), rows.iter().map(|r| r.red_moved).sum::<usize>(), rows.iter().map(|r| r.default_bg).sum::<usize>());
+        if bad != 0 {
+            faults.push(format!("{bad} standing points on water, a ledge face or the void (no battle stands anything there)"));
+        }
+        if moved != 0 {
+            faults.push(format!("{moved} battles move RED from where he stands"));
+        }
+        if default_bg != 0 {
+            faults.push(format!("{default_bg} battles load the default background"));
+        }
+        // With no slide (RED never moves) fewer rows fit whole; what fits no rule takes the turn that breaks least, still on the world (never the far set).
+        if far * 100 > cells * 4 {
+            faults.push(format!("{far} of {cells} encounter cells need the forced turn (at most 4% on the collision alone)"));
+        }
+        if trainer_far * 100 > spots * 6 {
+            faults.push(format!("{trainer_far} of {spots} trainer spots need the forced turn (at most 6%: cabins and gyms with no room for a row)"));
+        }
+        faults
+    }
+
+    /// W10 (the battle-place census's two cases): Route 24 (a river, a bridge, grass, five trainers) as the game has it, the census says no fault; the
+    /// same map with every cell blocked but the grass and the cells a trainer sees (nowhere for a row to lie) has the census say more than 0.
+    #[test]
+    fn the_battle_place_census_says_zero_for_a_good_map_and_more_for_a_bad_one() {
+        use firered_native_prototype::World;
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let trainers = trainers_of(&firered_native_prototype::actors::Data::source());
+        let one = |map: &firered_native_prototype::Map| World { maps: vec![map.clone()], ..world.clone() };
+        let good = world.maps.iter().find(|m| m.id == "route24").unwrap();
+        let rows = census(&one(good), true, &models::Scenery::default(), &trainers);
+        assert!(rows[0].cells > 0 && rows[0].trainer_spots > 0, "the good case has encounter cells and trainers' spots: {} {}", rows[0].cells, rows[0].trainer_spots);
+        let faults = census_faults(&rows);
+        assert!(faults.is_empty(), "a map known good: {faults:#?}");
+        // The bad case: only the cells that count stay walkable, each alone among blocked ones.
+        let mut bad = good.clone();
+        let keep: Vec<bool> = (0..bad.height() as i32)
+            .flat_map(|z| (0..bad.width() as i32).map(move |x| (x, z)))
+            .map(|(x, z)| good.encounter_type(firered_native_prototype::Cell(x, z)) == 1 && good.terrain_walkable(firered_native_prototype::Cell(x, z)) && (x + z) % 2 == 0)
+            .collect();
+        for (cell, keep) in bad.cells.iter_mut().zip(keep) {
+            if !keep {
+                *cell |= 1 << 10;
+            }
+        }
+        let rows = census(&one(&bad), true, &models::Scenery::default(), &trainers);
+        assert!(rows[0].cells > 0, "the bad case still has encounter cells");
+        assert!(!census_faults(&rows).is_empty(), "grass cells alone among blocked ones have no row: the census must say so ({} of {} cells far)", rows[0].cells_far, rows[0].cells);
+    }
+
     /// 0.17.2 (the owner: Viridian Forest, Mt. Moon and the towers stood on the generic outdoor stage): the census of every map's land-encounter
     /// cells through the one rule (`strip_for`), on the collision alone (the game's own scenery is in the hidden run's list). Every map that has
     /// cells for which no row fits gets the far set of its own kind: a cave's rock or a building's walls, never the outdoor stage.
@@ -2944,11 +3003,6 @@ mod tests {
             let want = if map.indoor { FarSet::Room } else if map.map_type == "MAP_TYPE_UNDERGROUND" { FarSet::Cave } else { FarSet::Outdoor };
             assert_eq!(far_set(map), want, "{}", map.id);
         }
-        // Every cell that has no row is named with the reason the finder gave (a shore or path too narrow for the row, ground that is not level, solid scenery),
-        // and the count only goes down: a finder change that sends more cells to the far set fails here.
-        for r in rows.iter().filter(|r| r.cells_far > 0) {
-            assert!(!r.why.is_empty(), "{} sends {} cells to the far set with no reason logged", r.map, r.cells_far);
-        }
         // C38: a battle stands where only its standing places have ground, so at least 99% of the encounter cells and of the places RED stands
         // when a trainer sees him have a place on the world; every other one is listed above with its reason.
         let (spots, trainer_far): (usize, usize) = (rows.iter().map(|r| r.trainer_spots).sum(), rows.iter().map(|r| r.trainer_far).sum());
@@ -2956,13 +3010,8 @@ mod tests {
             eprintln!("{} ({}): {} of {} trainer spots have no place: {}", r.map, r.kind, r.trainer_far, r.trainer_spots, r.trainer_why);
         }
         assert!(spots > 1000, "the census reads the trainers' places: {spots}");
-        let bad: usize = rows.iter().map(|r| r.bad_points).sum();
-        assert_eq!(bad, 0, "no battle stands anything on water, a ledge face or the void");
-        assert_eq!(rows.iter().map(|r| r.red_moved).sum::<usize>(), 0, "no battle moves RED from where he stands");
-        assert_eq!(rows.iter().map(|r| r.default_bg).sum::<usize>(), 0, "no battle loads the default background");
-        // With no slide (RED never moves) fewer rows fit whole; what fits no rule takes the turn that breaks least, still on the world (never the far set).
-        assert!(far * 100 <= cells * 4, "{far} of {cells} encounter cells need the forced turn (at most 4% on the collision alone)");
-        assert!(trainer_far * 100 <= spots * 6, "{trainer_far} of {spots} trainer spots need the forced turn (at most 6%: cabins and gyms with no room for a row)");
+        let faults = census_faults(&rows);
+        assert!(faults.is_empty(), "{faults:#?}");
         for r in rows.iter().filter(|r| r.forced_water > 0) {
             eprintln!("{}: {} forced standing points on water, e.g. {:?}", r.map, r.forced_water, r.forced_water_cells);
         }

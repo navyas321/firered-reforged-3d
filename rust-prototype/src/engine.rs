@@ -8870,7 +8870,7 @@ mod tests {
     const KNOWN_ERRORS: &[&str] = &[];
 
     /// Every move of FireRed's 354 and the 182 added ones, played once in a single and once in a double battle: the moves that answer an error.
-    fn census_of_errors() -> Vec<String> {
+    fn census_of_errors(only: Option<&str>) -> Vec<String> {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
         let run = |d: &battle::Data, all: &BattleData, m: &str, double: bool| -> Option<String> {
@@ -8898,7 +8898,7 @@ mod tests {
             }
         };
         let mut found: Vec<String> = Vec::new();
-        let mut moves: Vec<String> = all.moves.keys().filter(|m| m.starts_with("MOVE_") && *m != "MOVE_NONE").cloned().collect();
+        let mut moves: Vec<String> = all.moves.keys().filter(|m| m.starts_with("MOVE_") && *m != "MOVE_NONE" && only.is_none_or(|o| o == m.as_str())).cloned().collect();
         moves.sort();
         let fr = moves.len();
         for m in &moves {
@@ -8907,6 +8907,9 @@ mod tests {
                     found.push(format!("{m} ({}): {e}", if double { "double" } else { "single" }));
                 }
             }
+        }
+        if only.is_some() {
+            return found; // one move of FireRed's, for the census's own test (W10)
         }
         set_modern(true);
         let (dm, allm) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
@@ -8926,13 +8929,29 @@ mod tests {
 
     #[test]
     fn the_moves_that_answer_an_error_are_the_known_ones() {
-        let found = census_of_errors();
+        let found = census_of_errors(None);
         let names: std::collections::BTreeSet<String> = found.iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
         let new: Vec<&String> = names.iter().filter(|n| !KNOWN_ERRORS.contains(&n.as_str())).collect();
         eprintln!("moves with an error: {}
 {}", names.len(), found.join("
 "));
         assert!(new.is_empty(), "{} moves answer an error and are not in KNOWN_ERRORS: {new:#?}", new.len());
+    }
+
+    /// W10 (the error census's two cases): POUND, as FireRed's script has it, answers no error (the census says 0 of it); the same census with POUND's
+    /// first command swapped for a jump to a label that is not there finds POUND (it says more than 0).
+    #[test]
+    fn the_error_census_says_zero_for_a_good_move_and_more_for_a_bad_one() {
+        let good = census_of_errors(Some("MOVE_POUND"));
+        assert!(good.is_empty(), "POUND as FireRed has it plays in both battles: {good:?}");
+        let (_, all) = data();
+        let mut broken = all.clone();
+        let pc = broken.labels[broken.script_of("MOVE_POUND").unwrap()];
+        broken.instructions[pc] = ("goto".to_string(), vec!["BattleScript_NoSuchLabel".to_string()]);
+        TEST_DATA.with(|t| t.set(Some(Box::leak(Box::new(broken)))));
+        let bad = census_of_errors(Some("MOVE_POUND"));
+        TEST_DATA.with(|t| t.set(None));
+        assert!(bad.iter().any(|l| l.starts_with("MOVE_POUND ")), "the census must find the broken POUND: {bad:?}");
     }
 
     /// battle-error-never-stops: a move whose script reaches a command the engine has not built (POUND's first command swapped for a jump to a label that is
