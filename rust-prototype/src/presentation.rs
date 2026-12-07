@@ -1894,6 +1894,11 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
+            Filler::Bush if super::world_fill::bush_spot(cell, &boxes, super::world_fill::is_cave(m)).2 < super::world_fill::BUSH_MIN_SIZE => {
+                c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                    Transform::from_translation(at + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2.) + origin())
+                        .with_scale(Vec3::new(0.98, super::world_fill::KIT_BLOCK_HIGH, 0.98))));
+            }
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
@@ -1914,6 +1919,11 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                     let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
                     spawn_scene(c, fence, (geo(), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
                 }
+            }
+            Filler::Block => {
+                c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                    Transform::from_translation(at + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2.) + origin())
+                        .with_scale(Vec3::new(0.98, super::world_fill::KIT_BLOCK_HIGH, 0.98))));
             }
             Filler::Sign => {
                 if let Some(sign) = &a.kit_signpost {

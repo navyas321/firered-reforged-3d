@@ -385,11 +385,14 @@ def bare_face(m, x, z, spots):
     return False
 
 
+CELL_SHOWN = 0.75   # world_fill.rs CELL_SHOWN
+
+
 def bare_cell(x, z, spots):
     """world_fill.rs bare_cell: under FACE_SHOWN of the whole cell is under the kit trees' crowns (no invisible walls)."""
     band = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
     hit = sum(1 for sx, sz in band if any(math.hypot((sx + 0.5) / SUB - 0.5 - s[0], (sz + 0.5) / SUB - 0.5 - s[1]) <= r for s, r in spots))
-    return bool(band) and hit / len(band) < wall_faces.FACE_SHOWN
+    return bool(band) and hit / len(band) < CELL_SHOWN
 
 
 def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
@@ -406,13 +409,15 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
         for x in range(w):
             if m['tiles'][z][x] != 'X':
                 continue
+            on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
+            tree_bare = kit_pass and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop
+            cell_bare = tree_bare and bare_cell(x, z, spots)
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
-                on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
-                if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop and (bare_cell(x, z, spots) or bare_face(m, x, z, spots))):
+                if not (FACE_RULE and (cell_bare or (tree_bare and bare_face(m, x, z, spots)))):
                     continue
             if cover(x, z) >= 0.5:
                 continue
-            kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else 'bush')
+            kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else ('block' if cell_bare else 'bush'))
             out.append((x, z, kind))
     return out
 
@@ -421,6 +426,7 @@ _bush = {}
 
 
 BUSH_REACH = 0.56  # world_fill.rs
+BUSH_MIN_SIZE = 0.85  # world_fill.rs
 SPILL = 0.22  # world_fill.rs
 BUSH_SCALE = 0.48  # world_fill.rs
 CAVE_BUSH_SCALE = 0.6  # world_fill.rs: a cave keeps its released look
@@ -784,8 +790,10 @@ def main(argv=None):
         wfile = os.path.join(a.assets, 'letsgo', wall_faces.walls_name(i))
         walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred):
+            cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+            if kind == 'bush' and bush_spot((x, z), bxs, cave)[2] < BUSH_MIN_SIZE:
+                kind = 'block'   # world_fill.rs BUSH_MIN_SIZE: a bush shrunk this far draws FireRed's own block
             if kind == 'bush':
-                cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
                 bx, bz, size = bush_spot((x, z), bxs, cave)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)

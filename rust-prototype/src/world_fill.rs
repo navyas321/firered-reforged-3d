@@ -36,6 +36,9 @@ pub enum Filler {
     Fence { along_x: bool },
     /// The place's signpost.
     Sign,
+    /// FireRed's own block: a stone block the size of the cell, standing where it blocks (the kit's block, as on any
+    /// map the kit dresses) for a blocked cell no undergrowth would fill to its eye.
+    Block,
 }
 
 fn tile(m: &Map, x: i32, z: i32) -> u8 {
@@ -98,6 +101,8 @@ pub const KIT_TREE_REACH: [f32; 3] = [0.8, 0.8, 0.55];
 /// A blocked cell's side shows what blocks it when at least this much of its band (the half of the cell nearest the
 /// edge it shares with a cell one walks on) is covered (D-260; tools/letsgo/wall_faces.py FACE_SHOWN).
 pub const FACE_SHOWN: f32 = 0.5;
+/// A kit tree's whole cell counts as shown at this much under the crowns' discs (they reach further than the crown's mass).
+pub const CELL_SHOWN: f32 = 0.75;
 /// Samples to a tile side (tools/letsgo/world_fit.py SUB).
 const SUB: i32 = 4;
 
@@ -156,7 +161,8 @@ pub fn bare_cell(x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
             hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
         }
     }
-    (hit as f32 / n as f32) < FACE_SHOWN
+    // The disc over-reaches what the crown really covers up to a cell: a cell is open to the eye under CELL_SHOWN.
+    (hit as f32 / n as f32) < CELL_SHOWN
 }
 
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
@@ -172,7 +178,11 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && (bare_cell(x, z, &spots) || bare_face(m, x, z, &spots))) {
+            // A kit tree's cell whose crown covers under half of it (or leaves a side one meets it from bare) is filled; the
+            // cell no crown reaches draws FireRed's own block.
+            let tree_bare = kit_pass && is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none();
+            let cell_bare = tree_bare && bare_cell(x, z, &spots);
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(cell_bare || (tree_bare && bare_face(m, x, z, &spots))) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
@@ -184,6 +194,8 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
             } else if super::scenery_fit::FENCES.contains(&mid) {
                 let fence = |x, z| tile(m, x, z) == b'X' && super::scenery_fit::FENCES.contains(&metatile(m, x, z));
                 Filler::Fence { along_x: fence(x - 1, z) || fence(x + 1, z) || !(fence(x, z - 1) || fence(x, z + 1)) }
+            } else if cell_bare {
+                Filler::Block
             } else {
                 Filler::Bush
             };
@@ -207,6 +219,10 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
 /// SPILL beyond it (D-260: a fill never reaches into the cells one walks on, so the walk-through count does not
 /// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
 pub const BUSH_REACH: f32 = 0.56;
+
+/// A bush shrunk below this size (by a building beside its cell, `bush_spot`) shows under half of its cell: the cell
+/// draws FireRed's own block instead.
+pub const BUSH_MIN_SIZE: f32 = 0.85;
 
 /// The most a filler's crown reaches past the edge of its cell (tiles).
 pub const SPILL: f32 = 0.22;
@@ -1133,8 +1149,8 @@ mod tests {
         let tree = 0x0e | 1 << 10;
         let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
         let none = |_: i32, _: i32| 0.;
-        // D-260: the tree stands over the block's middle; the block's cell (1, 0) has an open side its crown leaves bare, so it gets undergrowth too.
-        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
+        // D-260: the tree stands over the block's middle; the block's cell (1, 0) is under less than CELL_SHOWN of its crown, so it draws FireRed's own block too, as does (3, 0), which no crown reaches.
+        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(0, 0), Filler::Block), (Cell(1, 0), Filler::Block), (Cell(3, 0), Filler::Block)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
         assert_eq!(fillers(&m, &none, true, &near, false, 3).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
@@ -1145,7 +1161,7 @@ mod tests {
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush)]);
+        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(0, 0), Filler::Block), (Cell(1, 0), Filler::Block)]);
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false, 3).len(), 4);
     }
