@@ -714,8 +714,8 @@ impl Screen {
         }
     }
     /// A single battle's turn whose move is chosen for the player (battle_main.c HandleTurnActionSelectionState, 3118-3160): a locked move
-    /// (STATUS2_MULTIPLETURNS: a charge's second turn, a rampage, ROLLOUT, UPROAR, BIDE), a recharge (STATUS2_RECHARGE), ENCORE, or no move
-    /// that can be used (STRUGGLE) skips the choice, so the menu is never asked: the turn plays at once with the move the battle holds
+    /// (STATUS2_MULTIPLETURNS: a charge's second turn, a rampage, ROLLOUT, UPROAR, BIDE) or a recharge (STATUS2_RECHARGE) skips the whole choice,
+    /// so the menu is never asked (ENCORE and STRUGGLE only force the FIGHT choice: the menu stays, and `play` takes the forced move): the turn plays at once with the move the battle holds
     /// (`Battle::play` takes the locked slot whatever is passed). `choosing` is whether the command menu is up (the director has finished the
     /// last turn's lines); each turn is played once. Returns whether it played.
     pub fn auto_move(&mut self, session: &mut super::persistence::Session, choosing: bool) -> bool {
@@ -724,7 +724,7 @@ impl Screen {
             || self.battle.winner.is_some()
             || self.battle.awaiting_pick
             || self.auto_turn == Some(self.battle.turn)
-            || !self.battle.double_auto(0)
+            || !self.battle.menu_skipped(0)
         {
             return false;
         }
@@ -3940,6 +3940,13 @@ mod tests {
         // It is played once, and now the player chooses again.
         assert!(!screen.battle.double_auto(0));
         assert!(!screen.auto_move(&mut s, true));
+        // ENCORE only forces the FIGHT choice: the menu is still asked (POKEMON, BAG and RUN stay), so nothing is played for the player.
+        screen.battle.encored_move[0] = Some("MOVE_DIG".to_string());
+        screen.battle.encore_pos[0] = 0;
+        assert!(screen.battle.double_auto(0) && !screen.battle.menu_skipped(0), "encored, not locked");
+        let turn = screen.battle.turn;
+        assert!(!screen.auto_move(&mut s, true));
+        assert_eq!(screen.battle.turn, turn, "no turn was played");
     }
 
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed

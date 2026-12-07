@@ -8766,7 +8766,7 @@ mod tests {
                     let (mut b, d2) = engine_battle(&d, &all, seed, &[m, "MOVE_GROWL"], &["MOVE_GROWL"]);
                     b.mons[1].stats[0] = 999;
                     b.mons[1].hp = 999;
-                    b.play(&d2, 0).is_ok() && b.mons[0].hp > 0 && b.double_auto(0)
+                    b.play(&d2, 0).is_ok() && b.mons[0].hp > 0 && b.menu_skipped(0)
                 });
                 if !locked {
                     missing.push(format!("{class}: {m} never locks its user"));
@@ -11304,6 +11304,9 @@ mod tests {
             }
         }
         assert!(full, "no five-hit ROLLOUT in 40 seeds");
+        // The second hit's power is double the first's (Cmd_rolloutdamagecalculation).
+        let base = all.moves["MOVE_ROLLOUT"].power;
+        assert_eq!(rollout_power(base, 3, false), 2 * rollout_power(base, 4, false));
         // A flinch on the second turn: the timer and the lock go (the canceller's CancelMultiTurnMoves).
         let mut b = Battle::new(&d, 1);
         b.flags = 3;

@@ -4055,6 +4055,11 @@ impl Battle {
             }
         }
     }
+    /// Whether the side's whole choice is skipped this turn (battle_main.c 3118-3124): a locked move or a recharge. ENCORE and STRUGGLE (3125-3160)
+    /// only force the FIGHT choice: the menu is still asked (POKEMON, BAG and RUN stay).
+    pub fn menu_skipped(&self, side: usize) -> bool {
+        self.locked_slot(side).is_some()
+    }
     /// The slot of the move a side is locked into this turn (STATUS2_MULTIPLETURNS or STATUS2_RECHARGE): FireRed
     /// skips that side's choice, the AI's included, and uses the locked move.
     fn locked_slot(&self, side: usize) -> Option<usize> {
