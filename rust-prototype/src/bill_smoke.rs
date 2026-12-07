@@ -184,11 +184,12 @@ pub(super) fn drive(
             // the cottage's OnTransition runs).
             if sm.promo && sm.t == 6 {
                 // PIKACHU out as the follower (follower::choose), the way a player sets it with the party's FOLLOW.
-                let id = session.data.ids["SPECIES_PIKACHU"];
-                let mon = firered_native_prototype::core::Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, firered_native_prototype::core::OtId::Player, session.state.trainer_id).expect("a PIKACHU");
-                session.state.party.push(mon);
-                let slot = session.state.party.len() - 1;
-                let _ = firered_native_prototype::follower::choose(&mut session.state.party, slot);
+                let persistence::Session { data, state, .. } = &mut *session;
+                let id = data.ids["SPECIES_PIKACHU"];
+                let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, id, 20, 31, None, firered_native_prototype::core::OtId::Player, state.trainer_id).expect("a PIKACHU");
+                state.party.push(mon);
+                let slot = state.party.len() - 1;
+                let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
             }
             if sm.promo && sm.t == 20 {
                 // S1: Route 25 outside, walking east along the row below the door, then north through it.
