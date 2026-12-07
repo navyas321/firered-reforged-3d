@@ -2721,7 +2721,7 @@ pub(super) fn run(
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
-        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0] && !screen.battle.double), &early, &foe) });
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), &early, &foe) });
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
         d.player.release = release_times(&catalog, &screen, on, man);
@@ -3447,6 +3447,44 @@ fainted!".into(), id: None },
     }
     fn play_look(p: &mut Player, side: usize, move_id: &str, frames: u32) -> Vec<(u32, Ask)> {
         play_look_at(p, side, move_id, 0, 1, frames)
+    }
+
+    /// Every move of move-looks.json (FireRed's 354 and the 182 added ones, SEED BOMB among them) plays its look in a battle: the engine's
+    /// AttackAnimation of the move goes through the real beats into the player, which starts a look of that move with a length and a hit,
+    /// and the row it draws has parts. (A move that shows nothing in a battle is a move with no row, or one the director drops.)
+    #[test]
+    fn every_move_of_the_looks_file_plays_its_look_in_a_battle() {
+        let looks = firered_native_prototype::move_looks::looks();
+        let table = firered_native_prototype::battle::modern_table();
+        let added: Vec<&String> = table["added_moves"].as_object().unwrap().keys().collect();
+        assert!(added.iter().any(|m| *m == "MOVE_SEED_BOMB"), "SEED BOMB is an added move");
+        let mut silent = Vec::new();
+        for id in looks.moves.keys() {
+            let mut p = player_with_boxes();
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: id.clone(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+            let beats = turn_beats(&[event], false, "", true);
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            p.chosen(beats);
+            let mut seen = None;
+            for _ in 0..900 {
+                p.step(1. / 60., false, false);
+                if let Some(l) = p.look.as_ref().filter(|l| l.move_id == *id) {
+                    seen = Some((l.length, l.row_length));
+                    break;
+                }
+            }
+            let parts = looks.row_for(id, false).map_or(0, |r| r.parts.len());
+            match seen {
+                Some((length, row_length)) if length > 0. && row_length > 0. && parts > 0 => {}
+                other => silent.push(format!("{id}: look {other:?}, {parts} parts")),
+            }
+        }
+        assert!(silent.is_empty(), "moves that show no look in a battle: {silent:?}");
     }
 
     /// An effect that LEAVES the attacker (EMBER's flame, WATER GUN's jet) leaves it only when the attacker's own clip lets the move
@@ -4440,6 +4478,56 @@ fainted!".into(), id: None },
             }
         }
         assert!(ball, "the lead is thrown from a ball as always");
+    }
+
+    /// The follower that is first in the party goes into no ball and comes out of none, of any size: GYARADOS (too tall for a doorway, so
+    /// put away indoors) and PIKACHU both start a battle through the real chain (the follower's table, the entrance rule, the ball pop,
+    /// the director's opening) with no ball drawn in the field or on the stage, no "Go!" line, a walk in, in a single and in a double battle.
+    #[test]
+    fn the_first_follower_of_any_size_enters_a_battle_with_no_ball() {
+        use firered_native_prototype::follower::{entrance, hidden, Entrance, Pop, Scene};
+        let mon = firered_native_prototype::core::Pokemon {
+            species: 7, personality: 1, ot_id: 1, experience: 0, level: 5, ivs: [0; 6], evs: [0; 6], stats: [20; 6], hp: 20, moves: [33, 0, 0, 0], pp: [35, 0, 0, 0],
+            pp_bonuses: 0, friendship: 70, ability_num: 0, held_item: 0, status: 0, poke_ball: 4, nickname: None, ot_name: None, owed_moves: Vec::new(),
+            forgotten: Vec::new(), form: 0, met_place: None, follows: true, size: firered_native_prototype::size::average(), pokerus: 0, conditions: [0; 5], is_egg: false,
+        };
+        for (name, key, height, inside, double) in [("PIKACHU", "025", 0.4, false, false), ("GYARADOS", "130", 6.5, true, false), ("GYARADOS", "130", 6.5, false, true), ("PIKACHU", "025", 0.4, true, true)] {
+            let scene = Scene { rule: true, mon: Some(&mon), model: true, height, inside, mount: None, scripted: false, battle: false };
+            let asked = hidden(&scene);
+            let drawn = asked.is_none();
+            let out = drawn || matches!(asked, Some(firered_native_prototype::follower::Hidden::TooTallIndoors));
+            let enters = entrance(out, Some(0), 0);
+            assert_eq!(enters, Entrance::WalksIn, "{name}");
+            // The field's ball pop through the battle's start: never a ball, drawn whole while the swirl shows the field.
+            let mut pop = Pop::default();
+            let want = drawn.then_some(key);
+            for _ in 0..30 {
+                pop.step(want, false, false, 1. / 60.);
+            }
+            let mut ball_in_field = false;
+            for _ in 0..120 {
+                let look = pop.step(want, true, true, 1. / 60.);
+                ball_in_field |= look.is_some_and(|l| l.ball.is_some() || (drawn && l.size < 1.));
+            }
+            assert!(!ball_in_field, "{name}: no ball in the field");
+            // The director's opening.
+            let own = if double { format!("{name} and
+RATTATA") } else { name.to_string() };
+            let mut p = Player::default();
+            p.double = double;
+            p.begin(start_beats_entering(&opening_lines(None, "Pidgey"), &own, &[], false, enters == Entrance::WalksIn));
+            let (mut ball, mut walked, mut said_go) = (false, false, false);
+            for _ in 0..20_000 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                ball |= p.ball.is_some();
+                walked |= p.walking[0];
+                said_go |= p.shown.iter().any(|l| l.starts_with("Go!"));
+                if p.choosing() {
+                    break;
+                }
+            }
+            assert!(p.choosing() && !ball && walked && !said_go, "{name}: ball {ball} walked {walked} go {said_go}");
+        }
     }
 
     /// A catch that holds ends its last click with the success sparkle on the ball; a ball that breaks open never shows it.

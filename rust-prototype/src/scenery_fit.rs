@@ -144,10 +144,18 @@ fn world_box(aabb: &Aabb, at: &GlobalTransform) -> (Vec3, Vec3) {
     (a.min(b), a.max(b))
 }
 
+/// How far a part carried from `from` to `to` (map-local x, z) must rise or sink to stand on the ground there as it stood on the ground
+/// where it was: the model's fences and signs are moved over the plan by `fit`, and the ground under the new place is not the ground
+/// under the old one (C39: fences and signs left floating or sunk on a slope).
+pub fn reseat(ground: &dyn Fn(f32, f32) -> f32, from: (f32, f32), to: (f32, f32)) -> f32 {
+    ground(to.0, to.1) - ground(from.0, from.1)
+}
+
 /// Fits each spawned Let's Go area scene once its meshes have their bounds.
 pub(super) fn fit(
     mut c: Commands,
     s: Res<super::Simulation>,
+    scenery: Res<super::models::Scenery>,
     roots: Query<(Entity, &super::presentation::LetsGoScene, &GlobalTransform, Option<&Fitted>)>,
     children: Query<&Children>,
     parts: Query<(&Name, &GlobalTransform, &Transform, Option<&Aabb>, &ChildOf), With<Mesh3d>>,
@@ -188,6 +196,7 @@ pub(super) fn fit(
         }
         c.entity(root).insert(Fitted(first));
         let origin = root_at.translation();
+        let ground = |x: f32, z: f32| scenery.ground(true, &map.id, x, z);
         let all_runs = runs(map);
         let signs: Vec<Cell> = map.signs.iter().map(|s| s.at).collect();
         let mut covered: Vec<usize> = Vec::new();
@@ -210,7 +219,7 @@ pub(super) fn fit(
                 let free: Vec<Cell> = signs.iter().copied().filter(|c| !signs_used.contains(c)).collect();
                 if let Some(cell) = nearest_sign(centre, &free) {
                     signs_used.push(cell);
-                    let by = Vec3::new(cell.0 as f32 - centre.0, 0., cell.1 as f32 - centre.1);
+                    let by = Vec3::new(cell.0 as f32 - centre.0, reseat(&ground, centre, (cell.0 as f32, cell.1 as f32)), cell.1 as f32 - centre.1);
                     c.entity(e).insert(place(Affine3A::from_translation(by)));
                 }
                 continue;
@@ -236,7 +245,11 @@ pub(super) fn fit(
             let scale = if along_x { Vec3::new(factor, 1., 1.) } else { Vec3::new(1., 1., factor) };
             for (k, at) in starts.iter().enumerate() {
                 let goal = if along_x { Vec3::new(*at, 0., run.line as f32) } else { Vec3::new(run.line as f32, 0., *at) } + origin;
-                let world_move = Affine3A::from_translation(goal) * Affine3A::from_scale(scale) * Affine3A::from_translation(-start_world);
+                // On the ground at its middle: the part keeps its own height above the ground it stood on.
+                let half = (fp.end - fp.start) / 2.;
+                let mid = |along: f32, line: f32, len: f32| if along_x { (along + len, line) } else { (line, along + len) };
+                let rise = reseat(&ground, mid(fp.start, fp.line, half), mid(*at, run.line as f32, half * factor));
+                let world_move = Affine3A::from_translation(goal + Vec3::Y * rise) * Affine3A::from_scale(scale) * Affine3A::from_translation(-start_world);
                 if k == 0 {
                     c.entity(e).insert(place(world_move));
                 } else {
@@ -250,6 +263,15 @@ pub(super) fn fit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_part_keeps_its_height_above_the_ground_it_lands_on() {
+        // A slope rising 0.3 a tile along x: a fence carried four tiles east rises 1.2, one carried west sinks, one along z stays.
+        let slope = |x: f32, _z: f32| 0.3 * x;
+        assert!((reseat(&slope, (2., 5.), (6., 5.)) - 1.2).abs() < 1e-5);
+        assert!((reseat(&slope, (6., 5.), (2., 9.)) + 1.2).abs() < 1e-5);
+        assert_eq!(reseat(&slope, (3., 5.), (3., 8.)), 0.);
+    }
 
     #[test]
     fn a_part_finds_its_run_and_its_copies_cover_it_exactly() {

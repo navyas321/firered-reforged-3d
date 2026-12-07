@@ -15,8 +15,10 @@ def load(name):
 
 
 def centers():
+    """The Centers' ground floors. A row the rule `center-up` wrote is the upstairs room (no machine, no PC, no plan of its own), so
+    it has nothing to draw by this test's rule."""
     rooms = load("rooms.json")
-    return [r["map"] for r in rooms["rooms"] if r.get("building") == "center"]
+    return [r["map"] for r in rooms["rooms"] if r.get("building") == "center" and r.get("rule") != "center-up"]
 
 
 def hand_piece(corrections, room, kind_cell):

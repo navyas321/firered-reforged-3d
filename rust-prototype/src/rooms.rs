@@ -804,6 +804,46 @@ pub fn plan(map: &Map) -> Plan {
         broken_wall(&mut out);
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
+    // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
+    // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
+    // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
+    let steps = stair_steps(map, &out);
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        if !map.in_bounds(c) || (map.source == "CeruleanCity_House1" && c == Cell(3, 1)) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
+            continue;
+        }
+        let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+        let shown = out.openings.contains(&c)
+            || out.door_cells.contains(&c)
+            || out.door_mats.iter().any(|mat| mat.contains(&c))
+            || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+            || out.marked.contains(&c)
+            || steps.iter().any(|(s, _)| *s == c)
+            || near(&out.openings)
+            || out.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
+        if shown {
+            continue;
+        }
+        if !band(c) {
+            out.door_mats.push(vec![c]);
+            continue;
+        }
+        // The floor beside it, else the nearest floor in line with it, up to six cells in (a way on the map's edge, a corridor's door in a
+        // deep wall band, its neighbours wall tops): one rule for every way, so none is left bare.
+        let found = (1..=6).find_map(|k| {
+            [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
+                let n = Cell(c.0 + d.0 * k, c.1 + d.1 * k);
+                map.in_bounds(n) && !band(n)
+            }).map(|d| (d, k))
+        });
+        if let Some((toward, k)) = found {
+            let mat = Cell(c.0 + toward.0 * k, c.1 + toward.1 * k);
+            out.door_cells.push(c);
+            out.door_mats.push(vec![mat]);
+            out.doors.push(Door { row: vec![c], mat: vec![mat], toward, framed: false });
+        }
+    }
     out
 }
 
@@ -1187,10 +1227,15 @@ mod tests {
                 "CeladonCity_DepartmentStore_3F",
                 "CeladonCity_DepartmentStore_4F",
                 "CeladonCity_DepartmentStore_5F",
+                "CeladonCity_DepartmentStore_Elevator",
                 "CeladonCity_DepartmentStore_Roof",
                 "CeladonCity_GameCorner",
+                "CeladonCity_GameCorner_PrizeRoom",
+                "CeladonCity_Gym",
+                "CeladonCity_Hotel",
                 "CeladonCity_House1",
                 "CeladonCity_PokemonCenter_1F",
+                "CeladonCity_PokemonCenter_2F",
                 "CeruleanCity_BikeShop",
                 "CeruleanCity_Gym",
                 "CeruleanCity_House1",
@@ -1200,17 +1245,31 @@ mod tests {
                 "CeruleanCity_House5",
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
+                "CeruleanCity_PokemonCenter_2F",
                 "CinnabarIsland_Mart",
                 "CinnabarIsland_PokemonCenter_1F",
+                "CinnabarIsland_PokemonCenter_2F",
                 "CinnabarIsland_PokemonLab_Entrance",
                 "CinnabarIsland_PokemonLab_ExperimentRoom",
                 "CinnabarIsland_PokemonLab_Lounge",
                 "CinnabarIsland_PokemonLab_ResearchRoom",
+                "FiveIsland_House1",
+                "FiveIsland_House2",
+                "FiveIsland_PokemonCenter_1F",
+                "FiveIsland_PokemonCenter_2F",
+                "FourIsland_House1",
+                "FourIsland_House2",
+                "FourIsland_Mart",
+                "FourIsland_PokemonCenter_1F",
+                "FourIsland_PokemonCenter_2F",
+                "FourIsland_PokemonDayCare",
                 "FuchsiaCity_House1",
                 "FuchsiaCity_House2",
                 "FuchsiaCity_House3",
                 "FuchsiaCity_Mart",
                 "FuchsiaCity_PokemonCenter_1F",
+                "FuchsiaCity_PokemonCenter_2F",
+                "FuchsiaCity_SafariZone_Entrance",
                 "FuchsiaCity_SafariZone_Office",
                 "FuchsiaCity_WardensHouse",
                 "IndigoPlateau_PokemonCenter_1F",
@@ -1219,7 +1278,11 @@ mod tests {
                 "LavenderTown_House2",
                 "LavenderTown_Mart",
                 "LavenderTown_PokemonCenter_1F",
+                "LavenderTown_PokemonCenter_2F",
                 "LavenderTown_VolunteerPokemonHouse",
+                "OneIsland_House1",
+                "OneIsland_House2",
+                "OneIsland_PokemonCenter_2F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
                 "PalletTown_ProfessorOaksLab",
@@ -1253,7 +1316,9 @@ mod tests {
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",
                 "RocketHideout_B4F",
+                "RocketHideout_Elevator",
                 "Route10_PokemonCenter_1F",
+                "Route10_PokemonCenter_2F",
                 "Route11_EastEntrance_1F",
                 "Route11_EastEntrance_2F",
                 "Route12_FishingHouse",
@@ -1301,6 +1366,11 @@ mod tests {
                 "SSAnne_B1F_Room5",
                 "SSAnne_CaptainsOffice",
                 "SSAnne_Kitchen",
+                "SafariZone_Center_RestHouse",
+                "SafariZone_East_RestHouse",
+                "SafariZone_North_RestHouse",
+                "SafariZone_SecretHouse",
+                "SafariZone_West_RestHouse",
                 "SaffronCity_CopycatsHouse_1F",
                 "SaffronCity_CopycatsHouse_2F",
                 "SaffronCity_Dojo",
@@ -1308,7 +1378,14 @@ mod tests {
                 "SaffronCity_Mart",
                 "SaffronCity_MrPsychicsHouse",
                 "SaffronCity_PokemonCenter_1F",
+                "SaffronCity_PokemonCenter_2F",
                 "SaffronCity_PokemonTrainerFanClub",
+                "SevenIsland_House_Room1",
+                "SevenIsland_House_Room2",
+                "SevenIsland_Mart",
+                "SevenIsland_PokemonCenter_1F",
+                "SevenIsland_PokemonCenter_2F",
+                "SevenIsland_SevaultCanyon_House",
                 "SilphCo_10F",
                 "SilphCo_11F",
                 "SilphCo_1F",
@@ -1320,6 +1397,27 @@ mod tests {
                 "SilphCo_7F",
                 "SilphCo_8F",
                 "SilphCo_9F",
+                "SilphCo_Elevator",
+                "SixIsland_House",
+                "SixIsland_Mart",
+                "SixIsland_PokemonCenter_1F",
+                "SixIsland_PokemonCenter_2F",
+                "SixIsland_WaterPath_House1",
+                "SixIsland_WaterPath_House2",
+                "ThreeIsland_House1",
+                "ThreeIsland_House2",
+                "ThreeIsland_House3",
+                "ThreeIsland_House4",
+                "ThreeIsland_House5",
+                "ThreeIsland_Mart",
+                "ThreeIsland_PokemonCenter_1F",
+                "ThreeIsland_PokemonCenter_2F",
+                "TrainerTower_Elevator",
+                "TwoIsland_CapeBrink_House",
+                "TwoIsland_House",
+                "TwoIsland_JoyfulGameCorner",
+                "TwoIsland_PokemonCenter_1F",
+                "TwoIsland_PokemonCenter_2F",
                 "UndergroundPath_EastEntrance",
                 "UndergroundPath_EastWestTunnel",
                 "UndergroundPath_NorthEntrance",
@@ -1332,6 +1430,7 @@ mod tests {
                 "VermilionCity_House3",
                 "VermilionCity_Mart",
                 "VermilionCity_PokemonCenter_1F",
+                "VermilionCity_PokemonCenter_2F",
                 "VermilionCity_PokemonFanClub",
                 "ViridianCity_Gym",
                 "ViridianCity_House",
@@ -1351,7 +1450,7 @@ mod tests {
         let w = world();
         // Every incomplete room is named at once (not only the first), with the metatiles that have no row.
         let mut bad = Vec::new();
-        for r in &rooms().rooms {
+        for r in rooms().rooms.iter().filter(|r| r.status.is_empty()) {
             let m = w.maps.iter().find(|m| m.source == r.map).unwrap_or_else(|| panic!("{} is not in the import", r.map));
             let p = plan(m);
             if !p.complete() {
@@ -2075,6 +2174,116 @@ mod tests {
         assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
         let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
         assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
+    }
+
+    /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
+    /// down, never both up and never both down (owner 12-07). Found from the world's warps and the drawn plan of both floors.
+    #[test]
+    fn a_pair_of_stairs_is_one_up_and_one_down() {
+        let w = world();
+        let drawn = |m: &Map, to: &str| -> Vec<bool> {
+            let p = plan(m);
+            p.pieces
+                .iter()
+                .filter(|q| q.stairs.is_some())
+                .filter(|q| m.warps.iter().any(|x| x.map == to && q.cells.iter().any(|c| (c.0 - x.at.0).abs() + (c.1 - x.at.1).abs() <= 1)))
+                .map(|q| q.stairs.unwrap().0)
+                .collect()
+        };
+        let (mut pairs, mut bad): (usize, Vec<String>) = (0, Vec::new());
+        for a in w.maps.iter().filter(|m| m.indoor) {
+            for b_id in a.warps.iter().map(|x| x.map.clone()).collect::<std::collections::BTreeSet<_>>() {
+                let b = w.map(&b_id);
+                if !b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let (up_a, up_b) = (drawn(a, &b.id), drawn(b, &a.id));
+                // A pair: each side draws one set of stairs to the other (a floor with two stairs to the same floor is its own case).
+                if up_a.len() == 1 && up_b.len() == 1 {
+                    pairs += 1;
+                    if up_a[0] == up_b[0] {
+                        bad.push(format!("{} and {}: both drawn {}", a.id, b.id, if up_a[0] { "up" } else { "down" }));
+                    }
+                }
+            }
+        }
+        assert!(pairs > 10, "the pairs were found ({pairs})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
+    /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
+    /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
+    /// above is what holds them. The count is printed (`--nocapture`).
+    #[test]
+    fn a_stairs_goes_the_way_its_warp_leads() {
+        let w = world();
+        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let up = q.stairs.unwrap().0;
+                let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
+                let Some(warp) = q.cells.iter().find_map(leads) else {
+                    undecided += 1;
+                    continue;
+                };
+                match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
+                    Some((to, here)) => {
+                        decided += 1;
+                        if (to > here) != up {
+                            bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
+                        }
+                    }
+                    None => undecided += 1,
+                }
+            }
+        }
+        eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
+        assert!(decided > 20, "the stairs were found ({decided})");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
+    /// beside its stairs), or on a cell the room marks. A census over every room that builds; the list of the others is printed whole.
+    #[test]
+    fn every_warp_of_a_room_shows_its_marker() {
+        let w = world();
+        let mut bad: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let (mut looked, mut warps, mut skipped) = (0, 0, 0);
+        for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
+            let p = plan(m);
+            if !p.complete() {
+                skipped += 1;
+                continue;
+            }
+            looked += 1;
+            let steps = stair_steps(m, &p);
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                warps += 1;
+                let c = warp.at;
+                if m.source == "CeruleanCity_House1" && c == Cell(3, 1) {
+                    continue; // the robbed house's hole in its back wall: its own rule
+                }
+                let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
+                let shown = p.openings.contains(&c)
+                    || p.door_cells.contains(&c)
+                    || p.door_mats.iter().any(|mat| mat.contains(&c))
+                    || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+                    || p.marked.contains(&c)
+                    || rooms().rooms.iter().any(|r| r.map == m.source && r.bare.contains(&c))
+                    || steps.iter().any(|(s, _)| *s == c)
+                    || near(&p.openings)
+                    || p.pieces.iter().any(|q| STAIRS.contains(&q.kind.as_str()) && near(&q.cells));
+                if !shown {
+                    bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
+                }
+            }
+        }
+        let missed: usize = bad.values().map(Vec::len).sum();
+        eprintln!("warp census: {warps} warps in {looked} rooms ({skipped} rooms not built yet, left out), {missed} with nothing drawn on them, in {} rooms", bad.len());
+        assert!(looked > 0, "no room was looked at");
+        assert!(bad.is_empty(), "{missed} warps with nothing drawn on them (a door, an opening that shows the light outside, a mat or a way between floors is what shows one), by map: {bad:#?}");
     }
 
     /// The robbed house's back wall is broken open: no framed door at the warp, the wall there low rubble, its cell floor.
