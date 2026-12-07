@@ -150,6 +150,7 @@ pub(super) fn draw(
     let height = super::list_window::layout_height(window.width(), window.height());
     let rows_at_once = super::list_window::rows_shown(height, list.len(), t::ROW_H, t::GAP_CARDS);
     let panel_at = panel_layout(height);
+    let sort_name = firered_native_prototype::core::BAG_SORTS[usize::from(session.state.bag.meta.sort[bag.pocket.min(4)]) % firered_native_prototype::core::BAG_SORTS.len()];
     let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once} {:?} {sort_name}", bag.mode, bag.give, bag.moving);
     if draw.drawn.as_ref() == Some(&state) {
         return;
@@ -161,7 +162,6 @@ pub(super) fn draw(
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Sky;
     let (lb, rb) = tab_chips(pad.shows_pad(), &pad);
-    let sort_name = firered_native_prototype::core::BAG_SORTS[usize::from(session.state.bag.meta.sort[bag.pocket.min(4)]) % firered_native_prototype::core::BAG_SORTS.len()];
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },

@@ -118,9 +118,9 @@ mod tests {
     #[test]
     fn every_list_screen_ends_above_the_text_box_with_its_longest_list() {
         // (screen, row height, gap, what else stands in its panel (None: the list stands on the screen), longest list)
-        let screens: [(&str, f32, f32, Option<f32>, usize); 8] = [
-            ("move reminder", t::ROW_H, t::CARD_ROW_GAP, Some(reminder_fixed(layout_height(w, h))), 120),
-            ("forget a move", move_row_h(), t::CARD_ROW_GAP, Some(forget_fixed()), 5),
+        let screens: [(&str, f32, f32, Option<fn(f32) -> f32>, usize); 8] = [
+            ("move reminder", t::ROW_H, t::CARD_ROW_GAP, Some(reminder_fixed), 120),
+            ("forget a move", move_row_h(), t::CARD_ROW_GAP, Some(|_| forget_fixed()), 5),
             ("BAG pockets and TM case", t::ROW_H, t::GAP_CARDS, None, 99),
             ("shop", t::ROW_H, t::GAP_CARDS, None, 99),
             ("fame checker", t::ROW_H, t::GAP_CARDS, None, 40),
@@ -133,7 +133,10 @@ mod tests {
             for (name, row_h, gap, fixed, longest) in screens {
                 for len in 1..=longest {
                     let (rows, start) = match fixed {
-                        Some(f) => (rows_in(panel_room(height, f), len, row_h, gap), list_top() + 2. * t::PANEL_PAD + f),
+                        Some(fixed_for) => {
+                            let f = fixed_for(height);
+                            (rows_in(panel_room(height, f), len, row_h, gap), list_top() + 2. * t::PANEL_PAD + f)
+                        }
                         None => (rows_in(text_box_top(height) - list_top(), len, row_h, gap), list_top()),
                     };
                     let hints = if len > rows { 2. * (HINT_H + gap) } else { 0. };

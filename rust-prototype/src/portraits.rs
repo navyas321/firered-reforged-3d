@@ -869,7 +869,7 @@ mod tests {
         assert!(!only_reordered(&s(&["a", "b", "RED"]), &s(&["b", "c", "RED"]), 2), "a new kind is drawn");
         assert!(!only_reordered(&s(&["a", "b"]), &s(&["a"]), 1) && !only_reordered(&s(&["a", "b", "x"]), &s(&["a", "b", "y"]), 2));
         let keys = s(&["a", "b"]);
-        let (ha, hb) = (Handle::<Image>::weak_from_u128(1), Handle::<Image>::weak_from_u128(2));
+        let (ha, hb): (Handle<Image>, Handle<Image>) = (bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000001"), bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000002"));
         let fallback: Vec<Portrait> = keys.iter().map(|k| letter(k)).collect();
         let kept = [("a".to_string(), ha.clone()), ("b".to_string(), hb.clone())].into_iter().collect();
         let mut p = Portraits { images: vec![ha.clone(), hb.clone()], blank: vec![false; 2], slots: vec![0, 1], keys, fallback, team: 2, kept, done: true, ..default() };
