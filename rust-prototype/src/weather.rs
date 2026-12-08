@@ -37,31 +37,43 @@ pub fn shade_factor(index: u32) -> f32 {
     (256 - 16 * index.min(SHADE_GAMMA_INDEX)) as f32 / 256.
 }
 
-/// UpdateWeatherGammaShift (field_weather.c 330-350): the palettes' gamma index steps one toward its target every `STEP_DELAY` frames
-/// (Shade_InitVars: target 3, delay 20; a `setweather 0` makes the target 0). On a map's own entry the shade is already at 3
+/// UpdateWeatherGammaShift (field_weather.c 330-350): the palettes' gamma index steps one toward its target every `step_delay` frames: the
+/// shade's own (Shade_InitVars: target 3, delay 20) when it goes towards the shade, and None_Init's (target 0, delay 0: a step every frame, so
+/// the shade is gone in 3 frames) when a `setweather 0` / `doweather` clears it. On a map's own entry the shade is already at 3
 /// (FadeInScreenWithWeather: `gammaIndex = 3`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gamma {
     pub index: u32,
     pub target: u32,
     counter: u32,
+    /// The `gammaStepDelay` the current weather's init set (Shade_InitVars 20, None_Init 0).
+    delay: u32,
 }
 
 impl Gamma {
-    pub const STEP_DELAY: u32 = 20;
+    /// Shade_InitVars's `gammaStepDelay`.
+    pub const SHADE_STEP_DELAY: u32 = 20;
+    /// None_Init's `gammaStepDelay`.
+    pub const NONE_STEP_DELAY: u32 = 0;
     /// The state on entering a map: shade (3) or none (0), already there.
     pub fn entered(shaded: bool) -> Self {
         let n = if shaded { SHADE_GAMMA_INDEX } else { 0 };
-        Self { index: n, target: n, counter: 0 }
+        Self { index: n, target: n, counter: 0, delay: if shaded { Self::SHADE_STEP_DELAY } else { Self::NONE_STEP_DELAY } }
     }
     /// One frame: the target moves with the map's weather, and the index one step toward it when its time comes.
     pub fn frame(&mut self, shaded: bool) {
-        self.target = if shaded { SHADE_GAMMA_INDEX } else { 0 };
+        let target = if shaded { SHADE_GAMMA_INDEX } else { 0 };
+        if target != self.target {
+            // A new weather's init (Shade_InitVars / None_Init) sets its target and delay, and the counter starts again (field_weather.c 228).
+            self.target = target;
+            self.delay = if shaded { Self::SHADE_STEP_DELAY } else { Self::NONE_STEP_DELAY };
+            self.counter = 0;
+        }
         if self.index == self.target {
             return;
         }
         self.counter += 1;
-        if self.counter >= Self::STEP_DELAY {
+        if self.counter >= self.delay {
             self.counter = 0;
             if self.index < self.target {
                 self.index += 1;
@@ -234,21 +246,24 @@ mod tests {
     }
 
     /// The shade is field_weather.c's own table: each channel keeps 208/256 (the three subtractions of a sixteenth, in 8.8), and no channel grows;
-    /// the gamma index steps toward the map's weather every 20 frames, and a map is entered at its own.
+    /// the gamma index steps toward the shade every 20 frames and away from it every frame (None_Init's delay 0), and a map is entered at its own.
     #[test]
-    fn the_shade_is_the_gamma_table_of_index_three_and_steps_by_twenty_frames() {
+    fn the_shade_is_the_gamma_table_of_index_three_and_clears_in_three_frames() {
         assert_eq!((0..32).map(shade_channel).collect::<Vec<_>>(), (0..32u32).map(|c| (c * 208 / 256) as u8).collect::<Vec<_>>());
         assert_eq!((shade_channel(31), shade_channel(16), shade_channel(1)), (25, 13, 0));
         assert_eq!((shade_factor(0), shade_factor(1), shade_factor(3)), (1., 240. / 256., 208. / 256.));
         let mut g = Gamma::entered(true);
         assert_eq!((g.index, g.factor()), (3, 208. / 256.));
-        // HO-OH clears the summit's shade: 3, 2, 1, 0, a step every 20 frames.
+        // HO-OH clears the summit's shade (setweather 0 / doweather: None_Init, delay 0): 3, 2, 1, 0, a step every frame.
+        let seen: Vec<u32> = (0..5).map(|_| { g.frame(false); g.index }).collect();
+        assert_eq!(seen, [2, 1, 0, 0, 0]);
+        // Going into the shade is Shade_InitVars's: a step every 20 frames.
         let mut seen = vec![];
         for _ in 0..70 {
-            g.frame(false);
+            g.frame(true);
             seen.push(g.index);
         }
-        assert_eq!((seen[18], seen[19], seen[38], seen[39], seen[58], seen[59], seen[69]), (3, 2, 2, 1, 1, 0, 0));
+        assert_eq!((seen[18], seen[19], seen[38], seen[39], seen[58], seen[59], seen[69]), (0, 1, 1, 2, 2, 3, 3));
         assert_eq!(Gamma::entered(false).factor(), 1.);
     }
 

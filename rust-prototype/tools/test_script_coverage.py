@@ -125,7 +125,6 @@ NOOP_ON_PURPOSE = {
     'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
-    'doweather': 'WEATHER: setweather keeps the kind (weather.rs) and the light follows it at once, so there is nothing more for doweather to start',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
     'trywondercardscript': "no Mystery Gift: FireRed runs the wonder card's saved script when the save holds a valid one; this game's saves hold none, so the script goes on as FireRed's does with none",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game

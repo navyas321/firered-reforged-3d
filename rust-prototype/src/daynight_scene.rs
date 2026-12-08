@@ -116,8 +116,8 @@ pub(super) fn where_am_i(
     // A script's weather (`setweather`) lasts until the player is on another map.
     if *last != s.game.map {
         *last = s.game.map.clone();
-        if session.state.weather.is_some() {
-            session.state.weather = None;
+        if session.state.weather.is_some() || session.state.weather_next.is_some() {
+            (session.state.weather, session.state.weather_next) = (None, None);
         }
     }
     let map = s.world.map(&s.game.map);

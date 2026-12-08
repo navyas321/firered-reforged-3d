@@ -1701,6 +1701,9 @@ pub struct State {
     /// The field's weather a script has set on this map (`setweather`, scrcmd.c 1100-1120), until the player leaves it: weather.rs reads it. Not saved.
     #[serde(skip)]
     pub weather: Option<u16>,
+    /// What `setweather` has told the game (SetSavedWeather) and `doweather` has not yet put into force (SetNextWeather(GetSavedWeather())). Not saved.
+    #[serde(skip)]
+    pub weather_next: Option<u16>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2687,6 +2690,7 @@ impl State {
             stood_on: Default::default(),
             hall_of_fame: Vec::new(),
             weather: None,
+            weather_next: None,
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,
