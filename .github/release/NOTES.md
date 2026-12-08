@@ -6,11 +6,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.18.5
+### What's new in 0.18.6
 
-- Moves whose power depends on the battle (Avalanche, Echoed Voice, Heavy Slam, Smack Down, Stomping Tantrum and more) now work as in the modern games
-- Throat Chop, Belch, Incinerate, Burn Up, Final Gambit, Metal Burst and Last Resort now work as in the modern games, and Sticky Hold and Shield Dust guard as they should.
-- 1.0.0 notes and a support page saying how to report a problem
-- README: the follower's HMs and the 3D box portraits lines are back
+- Trainer Tower's floors now build and their battles start, with trainers walking up to FireRed's cells in all four modes; people whose picture a script sets (the Viridian old man, the Fuchsia fossil, Birth Island's DEOXYS) now show it.
+- The Vermilion Pokemon Center and every room with wall trim now have one solid back wall instead of red and white stripes.
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
