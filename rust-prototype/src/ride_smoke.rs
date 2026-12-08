@@ -446,12 +446,13 @@ fn look45_script() -> Vec<Step> {
     ];
     let mut v = vec![Step::Wait(40)];
     for (map, x, y, name) in PLACES {
-        v.push(Step::Place(map, x, y, Cell(0, -1)));
-        // A warp to a dark cave clears FLASH (a place is a warp): it is used there, as the game's own FLASH does, to light the cave for the picture.
+        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery]);
+        // A warp to a dark cave clears FLASH (a place is a warp, and its clearing came after the flag was set here, so the first cave was dark): FLASH is used
+        // once the place is built and settled, as the game's own FLASH is, and the scenery signal is waited for again with the light on. No frame count decides a picture.
         if map.starts_with("rock_tunnel") {
-            v.push(Step::FlashOn);
+            v.extend([Step::FlashOn, Step::Scenery]);
         }
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }

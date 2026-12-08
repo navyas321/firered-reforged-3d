@@ -55,6 +55,7 @@ pub(super) fn track(
     residency: Res<models::SceneResidency>,
     server: Res<AssetServer>,
     fade: Option<Res<super::fade::Fade>>,
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>,
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
@@ -67,8 +68,21 @@ pub(super) fn track(
     if s.dirty {
         waiting.push("the place is not built".to_string());
     }
-    if fade.as_ref().is_some_and(|f| !f.lifted()) {
+    if fade.as_ref().is_some_and(|f| !f.lifted() || f.fresh) {
         waiting.push("the fade".to_string());
+    }
+    // The render side: a mesh whose pipeline is still being compiled is not drawn at all (the picture shows the sky only), so the place is not
+    // on the screen while any pipeline waits (a window run reports it; a run with no render side has no such resource).
+    if pipelines.as_ref().is_some_and(|p| !p.0) {
+        waiting.push("the render pipelines are still compiling".to_string());
+    }
+    // A way through that the fade has not taken up yet (the frame after the warp, before `fade::update` spawns the darkness), and the field's
+    // own entry (the map's entry scripts, a script's screen fade): the map is not on the screen yet, whatever is drawn under the dark.
+    if s.went_through {
+        waiting.push("the way through is not taken up by the fade yet".to_string());
+    }
+    if field.in_transition() {
+        waiting.push("the field is still taking the map in".to_string());
     }
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
@@ -280,5 +294,42 @@ mod tests {
             // Scenery made by the rebuild itself (blocks, no scene files) is drawn in that frame; one with scene files takes frames to load.
             assert!(!lg || at > 0, "{what} {map}: scene files take frames to load, the signal cannot be true at once");
         }
+        // A warp through the real path (`warp_to`, as the game's doors and scripts make it): the place is built and its scenery drawn under the
+        // dark, yet the signal stays false while the way through is not taken up by the fade, while the fade is dark or just started, and while
+        // the field is taking the map in; it is true once all three are over.
+        let route = "route1";
+        app.world_mut().resource_scope(|w, mut field: Mut<field_screen::Field>| {
+            w.resource_scope(|w, mut session: Mut<persistence::Session>| {
+                w.resource_scope(|_, mut sim: Mut<Simulation>| {
+                    let spawn = sim.world.map(route).spawn;
+                    field_screen::warp_to(&mut field, &mut session, &mut sim, route, spawn).unwrap();
+                });
+            });
+            field.begin_entering();
+        });
+        let settle = |app: &mut App| {
+            for _ in 0..600 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+        };
+        assert!(app.world().resource::<Simulation>().went_through, "the warp left the way through to be taken up");
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the fade has not taken the way through up: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().resource_mut::<Simulation>().went_through = false;
+        app.world_mut().resource_mut::<fade::Fade>().fresh = true;
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the darkness was just started: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().resource_mut::<fade::Fade>().fresh = false;
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the field is taking the map in: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().resource_mut::<field_screen::Field>().entering_over();
+        // And while a render pipeline waits to be compiled (the meshes that need it are not drawn).
+        app.world_mut().insert_resource(title_gate::PipelinesIdle(false));
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a pipeline is compiling: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
+        settle(&mut app);
+        assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 }
