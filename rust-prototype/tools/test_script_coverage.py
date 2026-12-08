@@ -98,9 +98,8 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 # only while some script of some map reaches it. Commands and specials by their FireRed names; a movement action as `movement:` and its name
 # in asm/macros/movement.inc. Nothing else is allowed to be missing: this is not a list of things to build, it is the decisions.
 CLOSED_FOR_NOW_GROUPS = {
-    'link play (ROAD item 7 and AL-3: no Cable Club, Union Room or wireless games)': {
-        'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat for a Mystery Gift or e-Reader partner)',
-        'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
+    'the braille signs (piece braille-signs: the braille window, its measured width and the text cursor at its end are built together)': {
+        'BrailleCursorToggle': "EventScript_BrailleCursorWaitButton (a braille sign's cursor): FireRed's cursor stands at the end of the measured braille text in the sign's window, neither of which is drawn yet (STUBS: braillemessage, getbraillestringwidth)",
     },
 }
 CLOSED_FOR_NOW = {name: f'{group}: {why}' for group, names in CLOSED_FOR_NOW_GROUPS.items() for name, why in names.items()}
@@ -541,8 +540,8 @@ class Coverage(unittest.TestCase):
         decomp = sorted(d.name for d in (REF / 'data/maps').iterdir() if d.is_dir())
         self.assertEqual(len(self.maps) + len(self.c['absent']), len(decomp), 'every map directory of the decompilation is walked or named')
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
-        self.assertGreater(len(self.maps), 390, 'the maps of the game')
-        self.assertGreater(len(self.c['starts']), 5000, 'their scripts: the table entries, objects, signs, triggers, labels and the engines')
+        self.assertEqual(len(self.maps), 412, "the maps of the game: the decompilation's 425 less the 13 named in NOT_IN_THE_GAME")
+        self.assertEqual(len(self.c['starts']), 6020, 'their scripts: the table entries, objects, signs, triggers, labels and the engines')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
         new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in CLOSED_FOR_NOW}

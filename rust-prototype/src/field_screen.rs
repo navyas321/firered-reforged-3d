@@ -188,10 +188,8 @@ pub(super) struct Field {
     /// The PC's HALL OF FAME row was taken (hof_pc.c HallOfFamePCBeginFade): when its screen (or its line) is done the PC's list is asked again
     /// (ReshowPCMenuAfterHallOfFamePC: CreatePCMenu and the startup prompt), and its answer is the script's.
     pub(super) hof_reshow: bool,
-    /// A braille sign's text cursor (special BrailleCursorToggle): where it stands in GBA screen pixels until the script takes it down, and the
-    /// frames since it went up (its bob, `specials_rest::text_cursor_lift`).
-    pub(super) braille_cursor: Option<(u16, u16)>,
-    pub(super) braille_frames: u32,
+    /// HallOfFamePCBeginFade's fade to black is running: the HALL OF FAME's PC screen opens when it is over (Task_WaitFadeAndSetCallback).
+    pub(super) hof_fade: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -485,8 +483,7 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             hof_reshow: false,
-            braille_cursor: None,
-            braille_frames: 0,
+            hof_fade: false,
             flash_use: false,
             hm_use: None,
             fx_shake: 0.,
@@ -646,8 +643,6 @@ impl Field {
         // A circle still opening when the script ends any way is open (the flag is set: the level is full light).
         self.flash_open = None;
         self.money_box = false;
-        self.braille_cursor = None;
-        self.braille_frames = 0;
         self.elevator_frames = 0;
         self.ferry_frames = 0;
         self.legend = Default::default();
@@ -3016,14 +3011,27 @@ impl FieldMoveFx {
         Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
+/// HallOfFamePCBeginFade's wait (hof_pc.c Task_WaitFadeAndSetCallback): while its fade to black runs the script waits; when it is over the
+/// HALL OF FAME's PC screen is asked for (`hall_of_fame`), and the script waits on it as before.
+pub(super) fn hof_pc_waits(field: &mut Field) -> bool {
+    if !field.hof_fade {
+        return false;
+    }
+    if !field.fade.active() {
+        field.hof_fade = false;
+        field.hall_of_fame = 1;
+    }
+    true
+}
+
 /// ReshowPCMenuAfterHallOfFamePC (hof_pc.c): back from the HALL OF FAME's screen the PC's list is asked again under FireRed's startup prompt
-/// ("Which PC should be accessed?"), and the player's pick is what the script's `waitstate` ends with.
+/// ("Which PC should be accessed?") as the screen fades in from black, and the player's pick is what the script's `waitstate` ends with.
 fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut Session) -> Result<(), String> {
     session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
-    let prompt = field.data.labels.get("Text_AccessWhichPC").copied().and_then(|a| field.data.text(a).ok()).map(str::to_string);
-    if let Some(prompt) = prompt {
-        simulation.game.dialogue = Some((field.speaker.clone(), vec![prompt], 0));
-    }
+    let at = field.data.labels.get("Text_AccessWhichPC").copied().ok_or("the PC's startup prompt (Text_AccessWhichPC) is not in the script archive")?;
+    let prompt = field.data.text(at)?.to_string();
+    simulation.game.dialogue = Some((field.speaker.clone(), vec![prompt], 0));
+    field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
     field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
     field.choice_answer = None;
     field.waiting = Some(Host::Choice(Request::PcMenu));
@@ -3337,10 +3345,6 @@ pub(super) fn update(
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
-            // The braille cursor's sprite callback runs once a frame while it is up (SpriteCB_TextCursor).
-            if field.braille_cursor.is_some() {
-                field.braille_frames += 1;
-            }
             let flash_scene = field.flash_use;
             field.fx_shake = field.fx.as_ref().and_then(|fx| firered_native_prototype::field_move::index_of(&session.data, fx.move_id).map(|k| firered_native_prototype::field_fx::shake(k, fx.frames))).unwrap_or(0.);
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
@@ -4086,7 +4090,7 @@ pub(super) fn update(
                     }
                 }
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
-                    if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
                     if std::mem::take(&mut field.hof_reshow) {
@@ -4551,7 +4555,7 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
@@ -4740,27 +4744,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // BrailleCursorToggle (field_specials.c 2478): the sign window's text cursor, up at (0x8004 + 27, 0x8005) on 0x8006 = 0, else down.
-                        "BrailleCursorToggle" => {
-                            let var = |n: u16| session.state.events.var_get(n);
-                            field.braille_cursor = firered_native_prototype::specials_rest::braille_cursor(var(0x8004)?, var(0x8005)?, var(0x8006)?);
-                            field.braille_frames = 0;
-                        }
                         // The PC's HALL OF FAME row (hof_pc.c, hall_of_fame.c Task_HofPC_CopySaveData): the teams recorded, newest first
                         // (hall_of_fame_screen.rs); with no record the screen's own line (gText_HOFCorrupted) is read and A leaves. Either way the
                         // PC's list is asked again when it is done (`hof_reshow`, ReshowPCMenuAfterHallOfFamePC), not answered for the player.
                         "HallOfFamePCBeginFade" => {
+                            // hof_pc.c HallOfFamePCBeginFade: the screen fades to black, then the HALL OF FAME's PC screen opens
+                            // (hall_of_fame_screen.rs: the records, or with none FireRed's corrupted-data line until A); the script's
+                            // waitstate holds through all of it (`hof_pc_waits`).
                             field.hof_reshow = true;
-                            if session.state.hall_of_fame.is_empty() {
-                                // FireRed's own line (gText_HOFCorrupted), read until A (Task_HofPC_ExitOnButtonPress).
-                                simulation.game.dialogue = Some((field.name.clone(), vec!["The HALL OF FAME data is\ncorrupted.".into()], 0));
-                                field.message_ack = false;
-                                field.waiting = Some(Host::WaitButton);
-                            } else {
-                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
-                                field.hall_of_fame = 1;
-                                field.hof_pc = true;
-                            }
+                            field.hof_pc = true;
+                            field.hof_fade = true;
+                            field.fade.start(super::script_music::FADE_TO_BLACK, 0);
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -7789,18 +7783,18 @@ mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (the Easy Chat screen) ends with the plain
-    /// "closed for now" line, never the story's line and never nothing.
+    /// Review row 9: a place reachable but not built (the braille cursor, EventScript_BrailleCursorWaitButton's
+    /// `special BrailleCursorToggle`, event_scripts.s 1313) ends with the plain "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "Common_ShowEasyChatScreen".into();
+        field.script_label = "EventScript_BrailleCursorWaitButton".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: ShowEasyChatScreen");
+        end_early(&mut field, &session, &mut game, "Unported original special: BrailleCursorToggle");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -11386,7 +11380,7 @@ mod twins_battle_tests {
     /// the WATER one (it is weighed against the GRASS) and absent right picks the GRASS one.
     #[test]
     fn a_double_foe_place_that_fell_is_refilled_by_firereds_choice() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (absent, expect_water) in [(0usize, true), (2usize, false)] {
             let mut game = Game::new(&world, "route8");
             let mut session = Session::open(Default::default(), false, &mut game, &world);

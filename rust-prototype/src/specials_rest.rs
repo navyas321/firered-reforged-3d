@@ -81,51 +81,9 @@ pub fn ice_step(source: &str, at: Cell, state: &mut State) -> Result<IceStep, St
     }
 }
 
-/// BrailleCursorToggle (field_specials.c 2478-2492): the text cursor of a braille sign's window. VAR_0x8004 is the cursor's x less 27, 0x8005 its
-/// y, and 0x8006 the action: 0 puts the cursor up (`CreateTextCursorSprite(0, x + 27, y, 0, 0)`), anything else takes it down. The place
-/// it stands at (GBA screen pixels), or none once it is down. (The quest log's playback, which skips it, is not in this game.)
-pub fn braille_cursor(x_less_27: u16, y: u16, action: u16) -> Option<(u16, u16)> {
-    (action == 0).then_some((x_less_27 + 27, y))
-}
-
-/// The text cursor's bob (text.c 1283-1310 SpriteCB_TextCursor, CURSOR_DELAY 8 at text.c 11, sDelay starting at CURSOR_DELAY at 1321): its
-/// lift in pixels (y2) after its callback has run `frames` times. Each run counts the delay down; at 0 the delay is 8 again and the next of
-/// 0, 1, 2, 1 is taken, so a step lasts 9 runs and the first is taken on the ninth; before it y2 is the sprite's own 0.
-pub fn text_cursor_lift(frames: u32) -> u16 {
-    const CURSOR_DELAY: u32 = 8;
-    match frames.checked_sub(CURSOR_DELAY + 1) {
-        None => 0,
-        Some(after) => [0, 1, 2, 1][((after / (CURSOR_DELAY + 1)) % 4) as usize],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// SpriteCB_TextCursor run by run: the delay 8, 7 .. 1 counts down for eight runs, the ninth takes y2 = 0, then every ninth 1, 2, 1, 0 ...
-    #[test]
-    fn the_text_cursor_bobs_as_its_sprite_callback_does() {
-        let (mut delay, mut state, mut y2) = (8u32, 0u32, 0u16);
-        for frames in 1..=200u32 {
-            if delay > 0 {
-                delay -= 1;
-            } else {
-                delay = 8;
-                y2 = [0, 1, 2, 1][state as usize];
-                state = if state == 3 { 0 } else { state + 1 };
-            }
-            assert_eq!(text_cursor_lift(frames), y2, "after {frames} runs");
-        }
-    }
-
-    /// The sign's two calls (EventScript_BrailleCursorWaitButton): up at the place the variables name, then down when 0x8006 is 1.
-    #[test]
-    fn the_braille_cursor_goes_up_where_the_variables_say_and_down_on_one() {
-        assert_eq!(braille_cursor(10, 149, 0), Some((37, 149)));
-        assert_eq!(braille_cursor(10, 149, 1), None);
-        assert_eq!(braille_cursor(0, 0, 0), Some((27, 0)));
-    }
 
     fn fresh() -> State {
         State::new(&crate::core::Data::source(), 42, 1234)

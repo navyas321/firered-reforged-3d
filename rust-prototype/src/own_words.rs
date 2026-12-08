@@ -42,9 +42,8 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// CLOSED_FOR_NOW_GROUPS (each closed thing with the decision that left it out) is on this list, and the list holds nothing else.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 2] = [
-    "ShowEasyChatScreen",
-    "ShowEasyChatMessage",
+pub const CLOSED_FOR_NOW: [&str; 1] = [
+    "BrailleCursorToggle",
 ];
 
 /// The closed line for the error a script ended with ("Unported original command X", "Unported original special: X"), when X
@@ -76,6 +75,6 @@ mod closed_tests {
         assert_eq!(closed_line("Unported original special: NoSuchThing"), None);
         assert_eq!(closed_line("Missing original script X"), None);
         assert!(unported_fault("Unported original command signmsg") && unported_fault("Unported original special: NoSuchThing"));
-        assert!(!unported_fault("Unported original special: ShowEasyChatScreen") && !unported_fault("Missing original script X"));
+        assert!(!unported_fault("Unported original special: BrailleCursorToggle") && !unported_fault("Missing original script X"));
     }
 }
