@@ -1,7 +1,8 @@
 //! The Easy Chat screen's picture (easy_chat_2.c, easy_chat_3.c): the title, the four places and the footer on the left; on the right the
 //! groups (a grid of two columns, four rows at a time, with the blue box's MODE, DELETE and CANCEL beside it, or the ABC letters) or the
 //! words of the group or letter (two columns, four rows at a time, with the scroll arrows). The cursor is FireRed's; what is drawn follows
-//! `easy_chat_flow::View`, redrawn whenever it changes.
+//! `easy_chat_flow::View`, redrawn whenever it changes: the question in the instruction line with its YES/NO menu, and the screen's fade to
+//! and from black over all of it.
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
@@ -40,7 +41,7 @@ fn cell(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, selected: bool, sof
 
 pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<field_screen::Field>, session: Res<persistence::Session>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>) {
     let state = &mut *state;
-    let Some(view) = field.easy_chat_view(&session).filter(|v| v.phase != Phase::Done) else {
+    let Some(view) = field.easy_chat_view(&session) else {
         if let Some(root) = state.root.take() {
             c.entity(root).despawn();
         }
@@ -92,6 +93,14 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                         }
                     });
                 });
+                // The YES/NO menu (CreateYesNoMenu, easy_chat_3.c 1403-1406): its cursor where the question put it.
+                if let Some(cursor) = view.yes_no {
+                    parts::panel(body, Node { width: px(150.), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
+                        for (i, label) in ["YES", "NO"].iter().enumerate() {
+                            parts::panel_button(p, &kit, label, cursor == i as u8, accent);
+                        }
+                    });
+                }
                 if view.phase == Phase::Group {
                     // The blue box (MODE, DELETE, CANCEL) and the groups or the letters.
                     parts::panel(body, Node { width: px(150.), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |p| {
@@ -115,11 +124,12 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                                 }
                             });
                         }
-                        if view.up_arrow || view.down_arrow {
-                            p.spawn(Node { justify_content: JustifyContent::Center, column_gap: px(16.), ..default() }).with_children(|a| {
-                                a.spawn(kit.text(t::ROW_NAME, if view.up_arrow { "\u{25b2}" } else { " " }, t::INK_SOFT));
-                                a.spawn(kit.text(t::ROW_NAME, if view.down_arrow { "\u{25bc}" } else { " " }, t::INK_SOFT));
-                            });
+                        // The scroll arrows are the game's own pointer sprite on its disc, on the panel's edge (field_specials.c 1485-1505), not a font glyph.
+                        if view.up_arrow {
+                            parts::choice_arrow(p, &kit, accent, true);
+                        }
+                        if view.down_arrow {
+                            parts::choice_arrow(p, &kit, accent, false);
                         }
                     });
                 }
@@ -137,11 +147,12 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                                 }
                             });
                         }
-                        if view.up_arrow || view.down_arrow {
-                            p.spawn(Node { justify_content: JustifyContent::Center, column_gap: px(16.), ..default() }).with_children(|a| {
-                                a.spawn(kit.text(t::ROW_NAME, if view.up_arrow { "\u{25b2}" } else { " " }, t::INK_SOFT));
-                                a.spawn(kit.text(t::ROW_NAME, if view.down_arrow { "\u{25bc}" } else { " " }, t::INK_SOFT));
-                            });
+                        // The scroll arrows are the game's own pointer sprite on its disc, on the panel's edge (field_specials.c 1485-1505), not a font glyph.
+                        if view.up_arrow {
+                            parts::choice_arrow(p, &kit, accent, true);
+                        }
+                        if view.down_arrow {
+                            parts::choice_arrow(p, &kit, accent, false);
                         }
                     });
                 }
@@ -151,9 +162,17 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
             let keys: Vec<(&str, &str)> = match view.phase {
                 Phase::Word => vec![("A", "PUT"), ("B", "BACK"), ("START", "PAGE UP"), ("SELECT", "PAGE DOWN")],
                 Phase::Group => vec![("A", "CHOOSE"), ("B", "BACK"), ("SELECT", "MODE")],
+                Phase::Quit | Phase::DeleteAll | Phase::Confirm => vec![("A", "CHOOSE"), ("B", "NO")],
                 _ => vec![("A", "CHOOSE"), ("B", "QUIT"), ("START", "OK")],
             };
             parts::prompt_bar(root, &kit, &keys);
+            // The screen's palette fade (palette.c): every colour blended toward black by black/16, as one black layer over the screen.
+            if view.black > 0 {
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+                    BackgroundColor(Color::srgba(0., 0., 0., f32::from(view.black) / 16.)),
+                ));
+            }
         })
         .id();
     state.root = Some(root);

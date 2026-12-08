@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 # added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN'}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
@@ -46,7 +46,9 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
           'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD',
           # added-moves-terrains: the whole field; FireRed's weather moves are MOVE_TARGET_USER.
-          'all': 'MOVE_TARGET_USER'}
+          'all': 'MOVE_TARGET_USER',
+          # added-moves-formula-rest: METAL BURST aims at whoever hit its user last (the engine picks it); the row's own target is the selected one.
+          'scripted': 'MOVE_TARGET_SELECTED'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -258,6 +260,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The punch flag, for IRON FIST (an added ability) under Modern.
     if flags.get('punch'):
         fire.append('FLAG_PUNCH')
+    # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
+    if flags.get('failcopycat'):
+        fire.append('FLAG_FAILS_COPYCAT')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -340,6 +345,8 @@ def class_a(src, added, fire_moves):
         effect, why = effect_of(m, keys)
         if special:
             effect, why = special[0], None
+            if (m.get('flags') or {}).get('bypasssub'):
+                m['_bypass_substitute'] = True
         if effect and effect not in proved and effect not in MODERN_EFFECTS:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
@@ -373,6 +380,10 @@ SPECIALS = [
     (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
     (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
     (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"volatileStatus: 'powertrick'", 'EFFECT_MODERN_OWN', (('own', 'power_trick'), ('line', 'STRINGID_MODERN_POWER_TRICK'))),
+    (r"this\.queue\.prioritizeAction\(action\);\s*this\.add\('-activate', target, 'move: After You'\)", 'EFFECT_MODERN_OWN', (('own', 'after_you'), ('line', 'STRINGID_MODERN_AFTER_YOU'))),
+    (r"action\.order = 201", 'EFFECT_MODERN_OWN', (('own', 'quash'), ('line', 'STRINGID_MODERN_QUASH'))),
+    (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
@@ -382,20 +393,60 @@ SPECIALS = [
     (r"	terrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
     (r"	terrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
     (r"	terrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
+    # added-moves-formula: a damaging move whose power (or hit) follows a formula, read by the engine from the row (`formula`: calculate_base_damage and
+    # the accuracy and type tests; `after`: row_after). The simulator's own callback text picks the move.
+    (r"BP doubled for no item", 'EFFECT_HIT', ('formula', 'acrobatics')),
+    (r"\[40, 60, 80, 120, 150\]", 'EFFECT_HIT', (('formula', 'electro_ball'), ('power', 1))),
+    (r"25 \* target\.getStat\('spe'\)", 'EFFECT_HIT', (('formula', 'gyro_ball'), ('power', 1))),
+    (r"pokemonWeight >= targetWeight \* 5", 'EFFECT_HIT', (('formula', 'heavy_slam'), ('power', 1))),
+    # GRASS KNOT is LOW KICK's table (FireRed's sWeightToDamageTable has the same limits), special.
+    (r"targetWeight >= 2000", 'EFFECT_LOW_KICK', ('power', 1)),
+    (r"positiveBoosts\(\)", 'EFFECT_HIT', ('formula', 'stored_power')),
+    (r"target\.hasAbility\('comatose'\)", 'EFFECT_HIT', ('formula', 'hex')),
+    (r"onBasePower\(basePower, pokemon, target\) \{\s*if \(target\.status === 'psn'", 'EFFECT_HIT', ('formula', 'venoshock')),
+    (r"target\.hp \* 2 <= target\.maxhp", 'EFFECT_HIT', ('formula', 'brine')),
+    (r"target\.hurtThisTurn", 'EFFECT_HIT', ('formula', 'assurance')),
+    (r"p\.source === target && p\.damage > 0 && p\.thisTurn", 'EFFECT_HIT', ('formula', 'avalanche')),
+    (r"Payback NOT boosted", 'EFFECT_HIT', ('formula', 'payback')),
+    (r"moveLastTurnResult === false", 'EFFECT_HIT', ('formula', 'stomping_tantrum')),
+    (r"pseudoWeather\.echoedvoice", 'EFFECT_HIT', ('formula', 'echoed_voice')),
+    # ROUND: doubled behind another ROUND that got past BeforeMove (sourceEffect 'round'; moves.ts 15518-15525), in a single battle and a double one.
+    (r"move\.sourceEffect === 'round'", 'EFFECT_HIT', ('formula', 'round')),
+    (r"if \(type === 'Water'\) return 1;", 'EFFECT_FREEZE_HIT', ('formula', 'freeze_dry')),
+    (r"move\.accuracy = 50;", 'EFFECT_CONFUSE_HIT', ('formula', 'hurricane')),
+    (r"this\.boost\(\{ atk: 3 \}", 'EFFECT_HIT', ('after', 'fell_stinger')),
+    (r"volatileStatus: 'smackdown'", 'EFFECT_HIT', ('after', 'smack_down')),
+    (r"pokemon\.weighthg = Math\.max\(1, pokemon\.weighthg - 1000\)", 'EFFECT_SPEED_UP_2', ('after', 'autotomize')),
+    # added-moves-formula-rest: the berry and item moves, and the fixed-damage and tested ones (`after`: row_after; `test`: before the move).
+    (r"\[move\] Bug Bite", 'EFFECT_HIT', ('after', 'steal_eat')),
+    (r"\[move\] Pluck", 'EFFECT_HIT', ('after', 'steal_eat')),
+    (r"\[from\] move: Incinerate", 'EFFECT_HIT', ('after', 'burn_item')),
+    (r"pokemon\.disableMove\('belch'\)", 'EFFECT_HIT', ('test', 'ate_berry')),
+    (r"hasLastResort", 'EFFECT_HIT', ('test', 'last_resort')),
+    (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
+    (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
+    (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', (('own', 'final_gambit'), ('power', 1))),
+    (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
+    # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
+    (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
+    # PHANTOM FORCE: a two-turn move that vanishes (nothing hits it) and breaks through PROTECT.
+    (r'name: "Phantom Force"', 'EFFECT_MODERN_PHANTOM', ('own', 'phantom_force')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 
 
 def strip_code(text):
     """A code move's entry without its callbacks and its condition block, for its plain fields (SPECIALS only)."""
-    out, skip = [], False
+    out, skip, indent = [], False, '\t\t'
     for line in text.split('\n'):
         if skip:
-            if line.startswith('\t\t}'):
+            if line.startswith(indent + '}'):
                 skip = False
             continue
-        if re.match(r'\t\t\w+\(.*\) \{', line) or re.match(r'\t\tcondition: \{', line):
+        m = re.match(r'(\t\t\t?)\w+\(.*\) \{', line)
+        if m or re.match(r'\t\tcondition: \{', line):
             skip = not line.rstrip().endswith('},')
+            indent = m.group(1) if m else '\t\t'
             continue
         out.append(line)
     return '\n'.join(out)

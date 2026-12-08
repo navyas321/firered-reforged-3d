@@ -16,18 +16,18 @@ use super::*;
 use bevy::asset::LoadState;
 use bevy::scene::SceneInstance;
 
-/// Frames the signal must have been true, one after the other, before a picture is taken: the textures of what was loaded go to the
-/// GPU a few MiB a frame (`RENDER_ASSET_BYTES_PER_FRAME`), after the files have landed. A count of frames, so the same at any frame rate.
-pub(super) const STEADY_FRAMES: u32 = 60;
-
 #[derive(Resource, Default)]
 pub(super) struct SceneryLoaded {
     /// The map the verdict is for.
     pub map: String,
     /// The scenery of `map` is drawn.
     pub loaded: bool,
-    /// Frames in a row `loaded` has been true for `map`.
-    pub steady: u32,
+    /// The render side's extract count when `loaded` last became true for `map` (`gpu_uploads`): what was loaded is on the GPU once
+    /// the render side reports two extracts later with its upload budget not used up.
+    pub loaded_at: u64,
+    /// Everything loaded for `map` is on the GPU and every mip chain is built: the textures of what was loaded go to the GPU a few MiB a
+    /// frame (`RENDER_ASSET_BYTES_PER_FRAME`) after the files have landed, and a picture taken before shows the sky.
+    pub uploaded: bool,
     /// What the scenery still waits for, named (empty when `loaded`).
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
@@ -39,10 +39,21 @@ impl SceneryLoaded {
     pub fn is(&self, map: &str) -> bool {
         self.loaded && self.map == map
     }
-    /// ...and has been for `STEADY_FRAMES` frames.
+    /// ...and all of it is on the GPU (the game's own state, no count of frames).
     pub fn settled(&self, map: &str) -> bool {
-        self.is(map) && self.steady >= STEADY_FRAMES
+        self.is(map) && self.uploaded
     }
+}
+
+/// An asset the asset server has asked for, still on its way: not in the store and its load state is Loading (a handle never asked for,
+/// one that failed and one made by hand are not waited for: they would never arrive, and a fault is named by `failed`).
+fn in_flight<A: Asset>(assets: &Assets<A>, server: &AssetServer, handle: &Handle<A>) -> bool {
+    assets.get(handle).is_none() && server.load_state(handle).is_loading()
+}
+
+/// The pictures a standard material draws with.
+fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
@@ -56,11 +67,19 @@ pub(super) fn track(
     server: Res<AssetServer>,
     fade: Option<Res<super::fade::Fade>>,
     pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
+    (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>,
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
+    drawn_assets: (
+        Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
+        Res<Assets<Mesh>>,
+        Res<Assets<StandardMaterial>>,
+        Option<Res<Assets<letsgo_material::FieldMaterial>>>,
+        Res<Assets<Image>>,
+    ),
 ) {
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
@@ -81,8 +100,45 @@ pub(super) fn track(
     if s.went_through {
         waiting.push("the way through is not taken up by the fade yet".to_string());
     }
+    // The field has not loaded this map's people and layout yet: its next update does, and rebuilds the place once more.
+    if field.taken_in != map {
+        waiting.push("the field has not taken the map in yet".to_string());
+    }
     if field.in_transition() {
         waiting.push("the field is still taking the map in".to_string());
+    }
+    // What is drawn must be there: a mesh whose asset is still on its way, or whose material or picture is, is counted in view by its visibility
+    // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
+    if let Some(mip) = mip.as_ref().filter(|m| m.0 > 0) {
+        waiting.push(format!("{} textures' mip chains are not built", mip.0));
+    }
+    let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
+    let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
+    for (mesh, plain, lg) in &meshes {
+        if in_flight(&mesh_assets, &server, &mesh.0) {
+            no_mesh += 1;
+        }
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                Some(m) => no_picture += usize::from(standard_pictures(m).any(|h| in_flight(&images, &server, h))),
+            }
+        }
+        if let Some(m) = lg {
+            match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
+                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                Some(m) => no_picture += usize::from(standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(&images, &server, h))),
+            }
+        }
+    }
+    if no_mesh > 0 {
+        waiting.push(format!("{no_mesh} meshes still loading"));
+    }
+    if no_material > 0 {
+        waiting.push(format!("{no_material} materials still loading"));
+    }
+    if no_picture > 0 {
+        waiting.push(format!("{no_picture} materials with a picture still loading"));
     }
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
@@ -133,7 +189,12 @@ pub(super) fn track(
         }
     }
     let loaded = waiting.is_empty() && failed.is_empty();
-    out.steady = if loaded && out.map == map { out.steady.saturating_add(1) } else { 0 };
+    // The upload: noted when everything has loaded, true once the render side says it has taken all of it (gpu_uploads).
+    let now = uploads.as_deref().copied().unwrap_or_default();
+    if loaded && !(out.loaded && out.map == map) {
+        out.loaded_at = now.extracts;
+    }
+    out.uploaded = loaded && now.done_since(out.loaded_at);
     if out.map != map || out.loaded != loaded || out.waiting != waiting || out.failed != failed {
         out.map = map;
         out.loaded = loaded;
@@ -265,6 +326,13 @@ mod tests {
         for (what, map) in places {
             let spawn = app.world().resource::<Simulation>().world.map(&map).spawn;
             app.world_mut().resource_mut::<Simulation>().place(&map, spawn, Some(Cell(0, 1)));
+            // The place is built and drawn, but the field has not taken the map in (it does in its own update, and rebuilds once more): the signal waits.
+            for _ in 0..300 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
+            assert!(!app.world().resource::<SceneryLoaded>().is(&map), "{what} {map}: true before the field took the map in: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+            app.world_mut().resource_mut::<field_screen::Field>().take_in(&map);
             let want = app.world().resource::<models::Scenery>().scenes.get(&map).map_or(0, |f| f.len());
             let lg = want > 0;
             let tag = presentation::map_tag(&map);
@@ -291,8 +359,8 @@ mod tests {
                 assert!(w.resource::<SceneryLoaded>().failed.is_empty(), "{what} {map}: a fixture file failed: {:?}", w.resource::<SceneryLoaded>().failed);
             }
             let at = turned_true_at.unwrap_or_else(|| panic!("{what} {map}: the signal never turned true; it waits for {:?}", app.world().resource::<SceneryLoaded>().waiting));
-            // Scenery made by the rebuild itself (blocks, no scene files) is drawn in that frame; one with scene files takes frames to load.
-            assert!(!lg || at > 0, "{what} {map}: scene files take frames to load, the signal cannot be true at once");
+            // (The scenery was given its frames to load before the field took the map in, so it may be true at once now.)
+            let _ = (lg, at);
         }
         // A warp through the real path (`warp_to`, as the game's doors and scripts make it): the place is built and its scenery drawn under the
         // dark, yet the signal stays false while the way through is not taken up by the fade, while the fade is dark or just started, and while
@@ -323,6 +391,7 @@ mod tests {
         app.world_mut().resource_mut::<fade::Fade>().fresh = false;
         settle(&mut app);
         assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while the field is taking the map in: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().resource_mut::<field_screen::Field>().take_in(route);
         app.world_mut().resource_mut::<field_screen::Field>().entering_over();
         // And while a render pipeline waits to be compiled (the meshes that need it are not drawn).
         app.world_mut().insert_resource(title_gate::PipelinesIdle(false));
@@ -331,5 +400,17 @@ mod tests {
         app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
         settle(&mut app);
         assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        // An asset that is on its way keeps it false: a handle the server was asked for and has not given yet is waited for, one it has given, one that
+        // failed and one made by hand are not.
+        let server = app.world().resource::<AssetServer>().clone();
+        let images = app.world().resource::<Assets<Image>>();
+        let asked: Handle<Image> = server.load("fx/probe-picture.png");
+        assert!(in_flight(images, &server, &asked), "a picture the server was asked for is on its way");
+        assert!(!in_flight(images, &server, &Handle::default()), "a handle never asked for is not waited for");
+        let made = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &made), "a picture made by hand is there");
+        settle(&mut app);
+        assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
+        assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 }

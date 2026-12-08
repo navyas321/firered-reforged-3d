@@ -141,6 +141,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The map whose people and layout the field has taken in (set where the field loads them, in `update`): until it is the map the player is on,
+    /// the field will still rebuild the place (its people, the layout reset), so the place is not as it will be drawn (scenery_loaded.rs).
+    pub(super) taken_in: String,
     /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
     /// lands on (BL-3205).
     warps_seen: u32,
@@ -185,6 +188,10 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
+    pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
+    /// TELEPORT chosen in the party card (fldeff_teleport.c): where the last heal spot is, the way he faces, and whether the spin out has begun.
+    pub(super) teleport_use: Option<(firered_native_prototype::escape::Destination, firered_native_prototype::Cell, bool)>,
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
@@ -289,12 +296,15 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
-    /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): the lists it asks are the field's own, as the PC's are.
+    /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
     pub(super) braille_cursor: Option<(u16, u16)>,
-    /// The Easy Chat screen's D-pad key held and the frames it has been (JOY_REPT: the first repeat after a wait, then at a steady pace).
-    easy_chat_held: Option<(firered_native_prototype::easy_chat_flow::Key, u32)>,
+    /// Its keys as ReadKeys gives them (joypad.rs), the time not yet run as whole game frames, and the presses that came and went
+    /// between two game frames (a tap shorter than a frame still reaches the next one).
+    easy_chat_pad: firered_native_prototype::joypad::Joypad,
+    easy_chat_time: f64,
+    easy_chat_taps: u16,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -438,6 +448,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            taken_in: String::new(),
             warps_seen: 0,
             stood: None,
             player_walked: false,
@@ -480,6 +491,8 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            sweet_use: None,
+            teleport_use: None,
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
@@ -514,7 +527,9 @@ impl Field {
             item_pc: None,
             easy_chat: None,
             braille_cursor: None,
-            easy_chat_held: None,
+            easy_chat_pad: Default::default(),
+            easy_chat_time: 0.,
+            easy_chat_taps: 0,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -558,6 +573,10 @@ impl Field {
     }
     /// A test's way to have the field mid-entry.
     #[cfg(test)]
+    pub(super) fn take_in(&mut self, map: &str) {
+        self.taken_in = map.to_string();
+    }
+    #[cfg(test)]
     pub(super) fn begin_entering(&mut self) {
         self.entering = true;
     }
@@ -591,15 +610,30 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
-    /// Whether the Easy Chat screen itself (not one of its questions) is up, taking keys.
+    /// Whether the Easy Chat screen is reading the keys (Task_RunEasyChat's state 1: the fields, the footer, the groups, the words and its
+    /// own yes/no questions), not running a command, fading or gone.
     #[cfg(test)]
     pub(super) fn easy_chat_screen_up(&self) -> bool {
-        use firered_native_prototype::easy_chat_flow::Phase;
-        self.easy_chat.as_ref().is_some_and(|f| matches!(f.phase, Phase::Field | Phase::Footer | Phase::Group | Phase::Word))
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().is_some_and(|f| f.run == Run::Input)
+    }
+    /// A hidden run gives the Mystery Event Club's woman a profile (ride_smoke `easychat`): FireRed's own EventScript_GiveProfile
+    /// (data/scripts/mystery_event_club.inc), which sets the type, fades to black, opens the screen and says what she says after it.
+    pub(super) fn easy_chat_script_for_still(&mut self) -> Result<(), String> {
+        self.vm = Some(Vm::start(&self.data, "EventScript_GiveProfile")?);
+        Ok(())
     }
     /// The Easy Chat screen as it is drawn now (easy_chat_draw.rs), None while it is not up.
     pub(super) fn easy_chat_view(&self, session: &Session) -> Option<firered_native_prototype::easy_chat_flow::View> {
         self.easy_chat.as_ref().map(|f| f.view(&session.data, &session.state))
+    }
+    /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
+    pub(super) fn vm_place(&self) -> u32 {
+        self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
+    }
+    /// The running script's label, for the softlock watch's line (none with no script).
+    pub(super) fn vm_label(&self) -> String {
+        self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
     }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
@@ -735,6 +769,7 @@ impl Field {
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
+            self.taken_in = map;
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -792,6 +827,7 @@ impl Field {
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
         }
+        self.taken_in = map.clone();
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
             // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
@@ -898,8 +934,7 @@ impl Field {
         let vm = self.vm.as_ref().ok_or("No current script")?;
         // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
         if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
-            let _ = at;
-            return decode_pages(raw, &vm.strings, &self.names);
+                return decode_pages(raw, &vm.strings, &self.names);
         }
         // `msgbox gStringVar4`: the text a special wrote (the Trainer Tower's speeches).
         if let Some(raw) = vm.string4.as_ref().filter(|_| self.data.imports.get(&address).is_some_and(|name| name == "gStringVar4")) {
@@ -2894,105 +2929,50 @@ pub(super) struct FieldMoveFx {
     pub bird: Option<f32>,
 }
 
-/// Shows what the Easy Chat screen asks now: a yes/no question is the field's list with the line FireRed prints in the text box; the screen
-/// itself is drawn by easy_chat_draw.rs from the flow's view, with no list and no text box.
-fn easy_chat_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
-    use firered_native_prototype::easy_chat_flow::Out;
-    let Some(flow) = field.easy_chat.as_ref() else { return };
-    match flow.out(&session.data, &session.state) {
-        Out::List(l) => {
-            let line = l.lines.first().cloned().unwrap_or_default();
-            let list = ChoiceList::from_rows(l.rows, l.start, l.back, firered_native_prototype::pc_menu::MENU_AT);
-            field.choice = Some(list);
-            field.choice_answer = None;
-            simulation.game.dialogue = Some((String::new(), vec![line], 0));
-        }
-        Out::Screen(_) | Out::Done => {
-            field.choice = None;
-            simulation.game.dialogue = None;
-        }
-    }
-}
-
-/// The keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): the D-pad repeats while held.
-fn easy_chat_keys(field: &mut Field, keys: &ButtonInput<KeyCode>) -> Vec<firered_native_prototype::easy_chat_flow::Key> {
-    use firered_native_prototype::easy_chat_flow::Key;
-    let any = |ks: &[KeyCode]| ks.iter().any(|k| keys.just_pressed(*k));
-    let mut out = Vec::new();
-    if any(&[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]) {
-        out.push(Key::A);
-    }
-    if any(&[KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]) {
-        out.push(Key::B);
-    }
-    if any(&[KeyCode::Tab, KeyCode::KeyP]) {
-        out.push(Key::Start);
-    }
-    if any(&[KeyCode::KeyO]) {
-        out.push(Key::Select);
-    }
-    let dirs = [
-        (Key::Up, [KeyCode::ArrowUp, KeyCode::KeyW]),
-        (Key::Down, [KeyCode::ArrowDown, KeyCode::KeyS]),
-        (Key::Left, [KeyCode::ArrowLeft, KeyCode::KeyA]),
-        (Key::Right, [KeyCode::ArrowRight, KeyCode::KeyD]),
+/// The GBA keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): A, B, START, SELECT and the D-pad.
+fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
+    use firered_native_prototype::joypad::*;
+    let map: [(u16, &[KeyCode]); 8] = [
+        (A_BUTTON, &[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]),
+        (B_BUTTON, &[KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]),
+        (START_BUTTON, &[KeyCode::Tab, KeyCode::KeyP]),
+        (SELECT_BUTTON, &[KeyCode::KeyO]),
+        (DPAD_UP, &[KeyCode::ArrowUp, KeyCode::KeyW]),
+        (DPAD_DOWN, &[KeyCode::ArrowDown, KeyCode::KeyS]),
+        (DPAD_LEFT, &[KeyCode::ArrowLeft, KeyCode::KeyA]),
+        (DPAD_RIGHT, &[KeyCode::ArrowRight, KeyCode::KeyD]),
     ];
-    let held = dirs.iter().find(|(_, ks)| ks.iter().any(|k| keys.pressed(*k))).map(|(d, _)| *d);
-    match (held, field.easy_chat_held) {
-        (Some(d), Some((was, n))) if d == was => {
-            // JOY_REPT: after 20 frames, one press every 6.
-            field.easy_chat_held = Some((d, n + 1));
-            if n + 1 >= 20 && (n + 1 - 20) % 6 == 0 {
-                out.push(d);
-            }
-        }
-        (Some(d), _) => {
-            field.easy_chat_held = Some((d, 0));
-            out.push(d);
-        }
-        (None, _) => field.easy_chat_held = None,
-    }
-    out
+    map.iter().filter(|(_, ks)| ks.iter().any(|k| down(keys, *k))).fold(0, |bits, (bit, _)| bits | bit)
 }
 
-/// One frame of the Easy Chat screen while its script waits: its keys move the cursors, an answered question goes on. True when the screen
-/// has been left, with what it leaves for the script set (easy_chat_flow.rs).
-fn easy_chat_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>) -> Result<bool, String> {
-    use firered_native_prototype::easy_chat_flow::{Out, FLAG_PROFILE_SET, TYPE_PROFILE};
+/// The Easy Chat screen while its script waits, a game frame at a time at the game's speed (CB2_EasyChatScreen once a frame, ReadKeys
+/// before it): the keys held this frame (and any press that came and went since the last game frame), the sounds it plays. True when the
+/// screen has been left, with what it leaves for the script set (easy_chat_2.c 187-197).
+fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<KeyCode>, sound: &mut super::sound_device::SoundPlayer, delta: f64) -> Result<bool, String> {
+    use firered_native_prototype::easy_chat_flow::{FLAG_PROFILE_SET, TYPE_PROFILE};
     let Some(mut flow) = field.easy_chat.take() else { return Ok(true) };
-    let before = flow.phase;
-    let mut pressed = false;
     let Session { data, state, .. } = &mut *session;
-    match flow.out(data, state) {
-        Out::Done => {
-            field.choice = None;
-            simulation.game.dialogue = None;
-            // easy_chat_2.c 187-197: the profile's flag, and the story's phrase told from the player's.
-            if flow.kind == TYPE_PROFILE {
-                state.events.flag_set(FLAG_PROFILE_SET);
-            }
-            state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, flow.result)?;
-            state.events.var_set(0x8004, flow.passphrase_answer())?;
-            return Ok(true);
-        }
-        Out::List(_) => {
-            if let Some((value, _)) = field.choice_answer.take() {
-                field.choice = None;
-                flow.answer(value, data, state);
-            }
-        }
-        Out::Screen(_) => {
-            for key in easy_chat_keys(field, keys) {
-                flow.press(key, data, state);
-                pressed = true;
-            }
+    field.easy_chat_taps |= easy_chat_input(keys, |k, c| k.just_pressed(c));
+    field.easy_chat_time += delta;
+    while field.easy_chat_time >= 1. / firered_native_prototype::TICK_HZ && !flow.done() {
+        field.easy_chat_time -= 1. / firered_native_prototype::TICK_HZ;
+        let input = easy_chat_input(keys, |k, c| k.pressed(c)) | std::mem::take(&mut field.easy_chat_taps);
+        field.easy_chat_pad.read(input);
+        for _ in flow.frame(&field.easy_chat_pad, data, state) {
+            // SE_SELECT, through the hook table (menu_sounds.rs: FireRed's one menu sound).
+            sound.sounds.hook("menu.cursor");
         }
     }
-    let changed = flow.phase != before || pressed;
+    if flow.done() {
+        field.easy_chat_time = 0.;
+        if flow.kind == TYPE_PROFILE {
+            state.events.flag_set(FLAG_PROFILE_SET);
+        }
+        state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, flow.result)?;
+        state.events.var_set(0x8004, flow.passphrase_answer())?;
+        return Ok(true);
+    }
     field.easy_chat = Some(flow);
-    if changed {
-        easy_chat_show(field, simulation, session);
-    }
     Ok(false)
 }
 
@@ -3141,6 +3121,186 @@ pub(super) fn may_save(field: &Field, game: &firered_native_prototype::Game, in_
     !returning && field_takes_keys(field, game) && super::persistence::quiet(in_battle, game)
 }
 
+/// TELEPORT after the Pokemon's scene (fldeff_teleport.c FldEff_UseTeleport, field_effect.c Task_DoTeleportFieldEffect): once the Pokemon is
+/// released he spins (a quarter turn every 8 frames, faster as he rises) up out of sight (warp_fx.rs `Effect::out`, the same as the script's
+/// `warpteleport`); then the warp to the last heal spot (SetWarpDestinationToLastHealLocation), where he spins down (`Effect::into`,
+/// FieldCallback_TeleportIn) facing as he did.
+fn teleport_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &super::battle_screen::Screen) {
+    let Some((dest, facing, started)) = field.teleport_use.clone() else { return };
+    if battle.active {
+        field.teleport_use = None;
+        simulation.game.script_locked = false;
+        return;
+    }
+    if !started {
+        if field.fx.as_ref().is_some_and(|f| !f.released) {
+            return;
+        }
+        field.warp_fx = Some(firered_native_prototype::warp_fx::Effect::out(facing));
+        field.teleport_use = Some((dest, facing, true));
+        return;
+    }
+    if field.warp_fx.is_some() {
+        simulation.game.script_locked = true;
+        return;
+    }
+    field.teleport_use = None;
+    if let Err(e) = warp_to(field, session, simulation, &dest.map, dest.cell) {
+        session.error = format!("Teleport unavailable: {e}");
+        eprintln!("{}", session.error);
+        return;
+    }
+    simulation.game.facing = facing;
+    field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(facing));
+}
+
+/// SWEET SCENT after the Pokemon's scene (fldeff_sweetscent.c StartSweetScentFieldEffect, TrySweetScentEncounter): the scent's sound, the
+/// screen fading toward red (`field_move::Scent::y`, drawn by `sweet_tint`), 64 frames of the scent, then SweetScentWildEncounter
+/// (`field_move::sweet_scent`): the roamer on this map first (TryStartRoamerEncounter, a one in four draw, then its battle), else where he
+/// stands on land or water and the map has that table, a wild battle begins at once (no rate test, no Repel). Where nothing answers the red
+/// fades back and EventScript_FailSweetScent ("Looks like there's nothing here...") runs.
+fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, sound: &mut super::sound_device::SoundPlayer) {
+    use firered_native_prototype::field_move::{self as fm, SweetScent};
+    let Some(mut scent) = field.sweet_use else { return };
+    if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
+        return;
+    }
+    // A battle the scent started is over: the field's palettes are made again on the way back (the success path, fldeff_sweetscent.c 72-75,
+    // leaves the red on into the battle's transition and never restores it itself).
+    if scent.answered {
+        field.sweet_use = None;
+        return;
+    }
+    // One frame of fldeff_sweetscent.c and palette.c (`field_move::Scent::frame`).
+    match scent.frame() {
+        fm::ScentFrame::Started => {
+            sound.sounds.effect("SE_M_SWEET_SCENT");
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::Holding => {
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::FailScript => {
+            field.sweet_use = None;
+            simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
+            simulation.game.script_locked = true;
+            return;
+        }
+        fm::ScentFrame::Try => {}
+    }
+    let party_slot = session.state.party.iter().position(|p| p.hp > 0);
+    let outcome = {
+        let Field { encounter_data, encounters, .. } = &mut *field;
+        fm::sweet_scent(&simulation.world, &simulation.game, &mut session.state, encounter_data, encounters)
+    };
+    match (outcome, party_slot) {
+        (SweetScent::Roamer, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            if let Err(e) = begin_roamer_battle(slot, field, simulation, session, battle) {
+                session.error = format!("Sweet scent roamer unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        (SweetScent::Wild { species, level, water }, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            field.wild_on_water = water;
+            if let Err(e) = begin_wild_battle_as(&species, level, slot, Ghost::None, None, field, simulation, session, battle) {
+                session.error = format!("Sweet scent encounter unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        _ => {
+            scent.fail();
+            field.sweet_use = Some(scent);
+        }
+    }
+}
+
+/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
+/// materials read two shared values (`FadeParams::e`) and no layer is drawn over the picture: the world's (the background palettes) and the
+/// people's and Pokemon's (the object palettes, blended on the pass after, so each step reaches them one frame later). The player's own
+/// materials are marked and the shader leaves them out (`sweet_keep_player`).
+pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
+    let (world, people) = field.sweet_use.map_or((0., 0.), |s| (s.red(), s.people_red()));
+    if line.0.e.x != world || line.0.e.y != people {
+        line.0.e = Vec4::new(world, people, 0., 0.);
+    }
+}
+
+/// A material of the player's own model that has been marked as his (SWEET SCENT leaves it out).
+#[derive(Component)]
+pub(super) struct ScentKept;
+
+/// FireRed leaves out exactly the player's own sprite palette. While the scent is on, each piece of the player's model gets its own copy of
+/// its material with the shader's "player's own" flag set (a copy, so no other person who wears the same material is spared), once.
+pub(super) fn sweet_keep_player(
+    mut c: Commands,
+    field: Res<Field>,
+    mut materials: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    people: Query<(Entity, &super::models::Character)>,
+    children: Query<&Children>,
+    pieces: Query<&MeshMaterial3d<super::letsgo_material::FieldMaterial>, Without<ScentKept>>,
+) {
+    if field.sweet_use.is_none() {
+        return;
+    }
+    for (root, who) in &people {
+        if !who.is_player() {
+            continue;
+        }
+        for e in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok(m) = pieces.get(e) else { continue };
+            let Some(mut own) = materials.get(&m.0).cloned() else { continue };
+            own.extension.keep_from_scent();
+            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+        }
+    }
+}
+
+/// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
+#[derive(Component)]
+pub(super) struct ScentPlain(Handle<StandardMaterial>);
+
+/// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
+/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
+/// world's or, for a piece of another person or a Pokemon, the people's (`sweet_tint`), as it does every other material; after the scent the
+/// plain material is put back. The player's own block parts are left as they are.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sweet_tint_plain(
+    mut c: Commands,
+    field: Res<Field>,
+    fade: Option<Res<super::letsgo_material::FadeBuffer>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut wrapped: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    pieces: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (Without<ScentPlain>, Without<super::PlayerPart>)>,
+    worn: Query<(Entity, &ScentPlain)>,
+    (parents, people): (Query<&ChildOf>, Query<&super::models::Character>),
+    mut cache: Local<std::collections::HashMap<(AssetId<StandardMaterial>, bool), Handle<super::letsgo_material::FieldMaterial>>>,
+) {
+    if field.sweet_use.is_some() {
+        let Some(fade) = fade else { return };
+        for (e, m) in &pieces {
+            let Some(base) = standard.get(&m.0) else { continue };
+            let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
+            let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
+        }
+    } else if !worn.is_empty() {
+        for (e, w) in &worn {
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
+        }
+        cache.clear();
+    }
+}
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -3183,6 +3343,7 @@ pub(super) fn update(
     if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
         field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
@@ -3433,6 +3594,8 @@ pub(super) fn update(
                     field.fx = None;
                 }
             }
+            // SWEET SCENT: one frame of its task and the palette fade per game frame (OverworldBasic runs once a frame, overworld.c 1460-1471).
+            sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
             // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
             // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
             if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {
@@ -4225,7 +4388,7 @@ pub(super) fn update(
                 }
                 // The Easy Chat screen (easy_chat_flow.rs): its lists are asked one after another until OK or CANCEL is answered YES.
                 Host::Special { ref name, .. } if name == "ShowEasyChatScreen" => {
-                    if !easy_chat_step(&mut field, &mut simulation, &mut session, &keys)? {
+                    if !easy_chat_step(&mut field, &mut session, &keys, &mut sound, delta)? {
                         return Ok(());
                     }
                 }
@@ -4821,8 +4984,10 @@ pub(super) fn update(
                             let kind = session.state.events.var_get(0x8004)?;
                             if let Some(flow) = firered_native_prototype::easy_chat_flow::Flow::new(kind, &session.data, &session.state) {
                                 field.easy_chat = Some(flow);
+                                // The keys held as the screen opens are not new to it (the A that answered the script's last line).
+                                field.easy_chat_pad = firered_native_prototype::joypad::Joypad::holding(easy_chat_input(&keys, |k, c| k.pressed(c)));
+                                (field.easy_chat_time, field.easy_chat_taps) = (0., 0);
                                 field.waiting = Some(Host::Special { name, destination });
-                                easy_chat_show(&mut field, &mut simulation, &session);
                                 return Ok(());
                             }
                         }
@@ -5038,10 +5203,9 @@ pub(super) fn update(
                             }
                             for (var, picture) in &out.gfx {
                                 let table = firered_native_prototype::people_models::table();
-                                let number = table
-                                    .number(picture)
-                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
-                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                // A picture with no number in people-models.json fails and says which (tower_sets::FALLBACK_OBJ_GFX is FireRed's own choice of
+                                // picture for a class with none, made before this; a picture the table cannot number is our data gap, never a stand-in).
+                                let number = table.number(picture).ok_or_else(|| format!("The Tower's picture {picture} has no number in people-models.json (its row has no \"id\")"))?;
                                 let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
                                 session.state.events.var_set(0x4010 + index, number)?;
                             }
@@ -8958,23 +9122,24 @@ mod chooser_tests {
             assert!(!said.contains(ENDS_EARLY), "{said}");
             (said, app)
         };
-        // YES to her question, A on the first place, MISC. (the 15th group: seven rows down, the left column), its first word, START, YES.
+        // A on the first place, MISC. (the 15th group: seven rows down, the left column), its first word, START, and A on the YES its question
+        // starts on (easy_chat_2.c: the confirm question's cursor is YES).
         let mut keys = vec![KeyCode::Space];
         keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(7));
-        keys.extend([KeyCode::Space, KeyCode::Space, KeyCode::Tab]);
+        keys.extend([KeyCode::Space, KeyCode::Space, KeyCode::Tab, KeyCode::Space]);
         let (said, app) = go(keys, &[0, 0]);
         let session = app.world().resource::<Session>();
         assert_eq!(session.state.easy_chat_profile.len(), 4);
         assert_eq!(session.state.easy_chat_profile[0], table.groups["15"].words[0].value);
         assert!(said.contains(&table.text_of(session.state.easy_chat_profile[0])) && said.contains("POKéMON FRIEND"), "{said}");
         assert!(session.state.events.flag_get(0x82d), "FLAG_SYS_SET_TRAINER_CARD_PROFILE");
-        // B, YES: nothing is kept.
-        let (said, app) = go(vec![KeyCode::Escape], &[0, 0]);
+        // B, then UP to YES (the quit question starts on NO) and A: nothing is kept.
+        let (said, app) = go(vec![KeyCode::Escape, KeyCode::ArrowUp, KeyCode::Space], &[0, 0]);
         assert!(app.world().resource::<Session>().state.easy_chat_profile.is_empty());
         assert!(said.contains("you've decided not to"), "{said}");
         // The story's four words, however it is left: she says her passphrase line (VAR_0x8004 is 0).
         let mut keys = easy_chat_keys(["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"]);
-        keys.push(KeyCode::Tab);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
         let (said, app) = go(keys, &[0, 0]);
         assert!(said.contains("MYSTERY EVENT") && said.contains("EXCITING"), "{said}");
         assert_eq!(app.world().resource::<Session>().state.events.var_get(0x8004).unwrap(), 0, "the passphrase");
@@ -8988,7 +9153,7 @@ mod chooser_tests {
         // The clerk's turn and the "!" are movement of the original actors, which this rig does not load: with MAP SCENES' own switch off they are left out.
         app.world_mut().resource_mut::<Preferences>().field_scripts = false;
         let mut keys = easy_chat_keys(["EC_WORD_LINK", "EC_WORD_TOGETHER", "EC_WORD_WITH", "EC_WORD_ALL"]);
-        keys.push(KeyCode::Tab);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
         play_easy_chat(keys);
         let said = run_script(&mut app, "EventScript_Questionnaire", &[1, 0], Pick::Cancel).said.join("
 ");
@@ -10550,6 +10715,52 @@ mod songs_reach_the_music_tests {
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
+    /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
+    /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
+    /// with a table) the try on frame 94 starts a wild battle, and the red stays on into it at 8 of 16 (fldeff_sweetscent.c 72-75).
+    #[test]
+    fn sweet_scent_runs_in_the_fields_frames_and_its_red_stays_into_the_battle() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("scent", &[]);
+        let at = world.map("route1").spawn;
+        let mut a = app(&world, "route1", at, Cell(0, 1), &dir, &[], true);
+        // The map's entry first: the scent is used from a field that takes keys.
+        for _ in 0..600 {
+            let f = a.world().resource::<Field>();
+            if f.entry.is_empty() && !f.entering && !f.active() {
+                break;
+            }
+            frame(&mut a, false);
+        }
+        a.world_mut().resource_mut::<Field>().sweet_use = Some(firered_native_prototype::field_move::Scent::default());
+        let (mut world_y, mut people_y) = (Vec::new(), Vec::new());
+        let mut tried = None;
+        for n in 0..200u32 {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ (a whole number of
+            // nanoseconds, a hair either side of it) runs the field's loop exactly once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            frame(&mut a, false);
+            let s = a.world().resource::<Field>().sweet_use.expect("the scent is on until its battle is over");
+            world_y.push(s.y());
+            people_y.push(s.people_y());
+            if s.answered {
+                tried = Some(n);
+                break;
+            }
+        }
+        assert_eq!(tried, Some(94), "the try on the scent's frame 94 answered with a battle");
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
+        assert_eq!(world_y, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people_y, want);
+        assert!(a.world().resource::<crate::battle_screen::Screen>().active, "the wild battle began on the try's frame");
+        frame(&mut a, false);
+        let s = a.world().resource::<Field>().sweet_use.expect("the red stays on into the battle");
+        assert_eq!((s.y(), s.people_y()), (8, 8));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// BL-3259, through the real path: the PC's script (EventScript_PC) on the runner, the list, the boxes, and the controller's B (the
@@ -10904,6 +11115,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;
