@@ -325,10 +325,7 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
 // so an eye material has none (and no specular, set where the material is made).
-// The sRGB transfer, exactly (IEC 61966-2-1): linear to encoded and back.
-fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
-    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), c * 12.92, c <= vec3<f32>(0.0031308));
-}
+// The sRGB transfer back, exactly (IEC 61966-2-1): encoded to linear (srgb_encode, above, is the way there).
 fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
