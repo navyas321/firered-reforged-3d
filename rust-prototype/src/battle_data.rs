@@ -66,7 +66,8 @@ pub struct Move {
     /// "guard_swap", "power_split", "guard_split", "worry_seed", "soak", "reflect_type").
     #[serde(default)]
     pub own: Option<String>,
-    /// D-374: its own line (ADDED_LINES) in place of its FireRed effect's main one (CELEBRATE's for SPLASH's "But\\n    /// nothing happened!", STEALTH ROCK's for SPIKES' "SPIKES were scattered").
+    /// D-374: its own line (ADDED_LINES) in place of its FireRed effect's main one (CELEBRATE's for SPLASH's "But
+    /// nothing happened!", STEALTH ROCK's for SPIKES' "SPIKES were scattered").
     #[serde(default)]
     pub line: Option<String>,
     /// D-374, family 2: the side condition it sets in place of SPIKES' layer ("stealthrock").
@@ -266,7 +267,7 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_SPIKY_SHIELD_HURT",
-        "{B_SCR_ACTIVE_NAME_WITH_PREFIX} was hurt\\nby the SPIKY SHIELD!",
+        "{B_ATK_NAME_WITH_PREFIX} was hurt\\nby the SPIKY SHIELD!",
         "SPIKY SHIELD punishing a contact move (Modern's added moves, added-moves-shields-guards)",
     ),
     (
@@ -325,14 +326,9 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STICKY WEB at a send-in (Modern's added moves, added-moves-shields-guards)",
     ),
     (
-        "STRINGID_MODERN_TOXIC_SPIKES_GONE",
-        "The poison spikes disappeared\\nfrom the ground around the team!",
-        "TOXIC SPIKES taken away by a POISON send-in (Modern's added moves, added-moves-shields-guards)",
-    ),
-    (
-        "STRINGID_MODERN_DEFOG",
-        "The hazards around the team\\nwere blown away!",
-        "DEFOG and RAPID SPIN clearing hazards (Modern's added moves, added-moves-shields-guards)",
+        "STRINGID_MODERN_HAZARD_GONE",
+        "{B_ATK_PREFIX1}'s {B_BUFF1}\\ndisappeared!",
+        "A hazard taken off a side (the simulator's '-sideend' from DEFOG or a POISON send-in on TOXIC SPIKES), said as FireRed's sText_PkmnsXWoreOff says a side's REFLECT wearing off",
     ),
     (
         "STRINGID_MODERN_BURN_ITEM",
@@ -410,9 +406,9 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "FRISK naming a foe's held item (the Alolan forms' abilities, FV-6d): FireRed has no FRISK",
     ),
     (
-        "STRINGID_MODERN_STEALTH_ROCK_FREE",
-        "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
-        "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
+        "STRINGID_MODERN_HAZARD_BLOWN_AWAY",
+        "{B_ATK_NAME_WITH_PREFIX} blew away\\n{B_BUFF1}!",
+        "RAPID SPIN clearing an added hazard, FireRed's own SPIKES line (sText_PkmnBlewAwaySpikes) with the hazard's name (Modern's added moves, D-374)",
     ),
 ];
 
@@ -540,6 +536,23 @@ impl BattleData {
             ("end2", &[]),
         ]);
         // AQUA RING's heal: BattleScript_IngrainTurnHeal's layout (battle_scripts_1.s 3553-3560) with its own line.
+        // SPIKY SHIELD's damage to the user of a contact move it stopped: BattleScript_RoughSkinActivates's layout (battle_scripts_1.s 4147-4154)
+        // with its own line; it returns into moveend.
+        // A hazard taken off a side (DEFOG, a POISON send-in on TOXIC SPIKES): BattleScript_SideStatusWoreOff's layout (battle_scripts_1.s 3206-3209).
+        script(&mut out, "BattleScript_ModernHazardGone", &[
+            ("printstring", &["STRINGID_MODERN_HAZARD_GONE"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernSpikyShieldHurt", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_MODERN_SPIKY_SHIELD_HURT"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("tryfaintmon", &["BS_ATTACKER"]),
+            ("return", &[]),
+        ]);
         script(&mut out, "BattleScript_ModernAquaRingHeal", &[
             ("printstring", &["STRINGID_MODERN_AQUA_RING_HEAL"]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
@@ -634,9 +647,14 @@ impl BattleData {
         script(&mut out, "BattleScript_ModernFlowerShieldRaise", &[
             ("setstatchanger", &["STAT_DEF", "1", "FALSE"]),
             ("statbuffchange", &["MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernFlowerShieldRaiseEnd"]),
-            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_INCREASE", "BattleScript_ModernFlowerShieldRaiseSay"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_INCREASE", "BattleScript_ModernFlowerShieldRaiseWont"]),
             ("setgraphicalstatchangevalues", &[]),
             ("playanimation", &["BS_ATTACKER", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernFlowerShieldRaiseSay"]),
+        ]);
+        // BattleScript_EffectStatUp's "won't go higher" path (battle_scripts_1.s 497-499): a short pause, then the line.
+        script(&mut out, "BattleScript_ModernFlowerShieldRaiseWont", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
             ("goto", &["BattleScript_ModernFlowerShieldRaiseSay"]),
         ]);
         script(&mut out, "BattleScript_ModernFlowerShieldRaiseSay", &[
