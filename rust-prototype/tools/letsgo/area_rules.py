@@ -402,6 +402,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
     rest = []
+    spared = 0      # the census: things a cell FireRed blocks keeps that the cull took before this rule
     for t in all_things:
         x, z = cell_of(*t['centre'])
         if t['kind'] == 'fence' and (x, z) in (fm.get('rails') or ()):
@@ -410,7 +411,9 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             x0, x1, z0, z1 = t['bbox']
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
-            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
+            no_run = world_fit.best_run(line, runs) is None and inside(fm, t)
+            spared += bool(no_run and not walkable(fm, x, z))
+            (gone if no_run and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
@@ -433,7 +436,10 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
-                by = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                taken = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                if max(by, key=by.get) not in taken:
+                    spared += 1      # (the census: the cull's first choice here was a thing on a cell FireRed blocks)
+                by = taken
                 if not by:
                     continue
                 k = max(by, key=by.get)
@@ -456,7 +462,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     kinds = {}
     for t in cell_rule:
         kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
-    log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks")
+    log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks; {spared} kept that the cull took before")
     if on_blocked:
         raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
