@@ -1385,6 +1385,25 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
+LANE_RAILS_FENCED = 0.90      # design/LOOK-route17-sparse.md section 8 step 3: the share of rail cells a lane map's fence must stand on
+LANE_GROUND_MODEL = 0.85      # ... and the share of its lane cells whose ground is the model's own (not the game's fill)
+
+
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
+    """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3): the rail cells with a kept fence piece on them, and the
+    lane cells (walkable, between the two rails of their row, `lane_fit.rail_table`) whose every height sample is the model's ground (no
+    hole). The import stops with a RuntimeError naming both counts when either share is under the design's."""
+    rails = fm['rails']
+    lane_cells = [(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if area_rules.walkable(fm, x, z)]
+    grounded = [(x, z) for x, z in lane_cells
+                if not any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))]
+    line = (f"{mid}: lane fit: rail cells with a fence {len(rail_fenced)} of {len(rails)} (at least {LANE_RAILS_FENCED:.0%}); "
+            f"lane cells with model ground {len(grounded)} of {len(lane_cells)} (at least {LANE_GROUND_MODEL:.0%})")
+    log(line)
+    if len(rail_fenced) < LANE_RAILS_FENCED * len(rails) or len(grounded) < LANE_GROUND_MODEL * len(lane_cells):
+        raise RuntimeError(line + ': the lane census failed')
+
+
 def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     """Import one map. SF-6 fills a blocking cell in RC-3's order from what the map's own models keep standing, then from what
     its neighbours' files say they kept (`fill_sources`, `read_kept`), then from the other models of its own Let's Go area
@@ -1407,6 +1426,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
+    lane = None
     if MAPS.get(mid, {}).get('lane'):
         lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
         rails = lane_fit.rail_cells(fm, area_rules.walkable, keep_out=lambda x, z: area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
@@ -1568,6 +1588,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
                                    standins=[])
     kept_trees, things_by_model, rocks_by_model, kept_models = [], [], [], []
     culled_total = 0
+    rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -1745,6 +1766,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
+        if fm.get('rails'):
+            rail_fenced |= {area_rules.cell_of(*t['centre']) for t in kept if t['kind'] == 'fence'} & fm['rails']
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
         fountain_boxes = []
         for t in area_rules.things(aparts):
@@ -2011,6 +2034,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
+        if lane:
+            lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log)
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
