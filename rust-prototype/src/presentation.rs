@@ -1917,10 +1917,11 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
             // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
             Filler::RoundBush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
-                match &a.kit_bush {
-                    Some(bush) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE, 0.01),
-                    None => piece(c, &a.kit_tree, at, seed, 0.3, 0.01),
-                }
+                // Fillers are made only on a Let's Go-dressed map, whose kit Setup made with it: no kit bush there is a broken install.
+                let Some(bush) = &a.kit_bush else {
+                    panic!("{}: the round bush at ({}, {}) needs the kit's bush (assets/letsgo/kit/tree3.glb), which is missing", m.id, cell.0, cell.1)
+                };
+                piece(c, bush, at, seed, super::world_fill::BUSH_SCALE, 0.01);
             }
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {

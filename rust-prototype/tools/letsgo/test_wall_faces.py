@@ -53,10 +53,11 @@ def test_a_tree_row_at_the_edge_of_a_lawn_is_listed_when_its_crown_stops_short()
     import world_gaps_report as r
     # Two rows of tree tiles (0x0e) over a lawn; the trees stand at the middle of each 2x2 block of them.
     w = 4
-    m = {'tiles': ['XXXX', 'XXXX', '....'], 'cells': [0x0e] * 12, 'tree_metatiles': [0x0e], 'props': []}
+    m = {'tiles': ['XXXX', 'XXXX', '....'], 'cells': [0x0e] * 12, 'behaviors': [0] * 12, 'map_type': 'MAP_TYPE_ROUTE', 'tree_metatiles': [0x0e],
+         'bush_metatiles': [], 'fence_metatiles': [], 'stone_metatiles': [], 'props': []}
     spots = r.kit_tree_spots(m, (), True, 3)
     assert len(spots) == 2 and all(s[0][1] == 0.5 for s in spots)
     # The south side of row 1 is 1.0 from them across: under a crown of 0.8 it is bare, and the filler list says so.
     assert r.bare_face(m, 0, 1, spots)
-    assert any(f[:2] == (0, 1) for f in r.fillers(m, lambda x, z: 0.0, True, (), True, 3))
+    assert (0, 1, 'bush') in r.fillers(m, lambda x, z: 0.0, True, (), True, 3)
     assert not r.bare_face(m, 0, 1, [((0.5, 1.5), 1.2)])

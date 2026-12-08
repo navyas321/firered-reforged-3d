@@ -146,7 +146,7 @@ def test_areas_are_loaded_one_at_a_time_and_only_the_last_two_are_kept():
         tris['a'], tris['b'], tris['a'], tris['c']
         assert loaded == ['a', 'b', 'c'] and sorted(areas.held) == ['a', 'c'], 'a is read again from the cache; b, the oldest, was freed'
         assert boxes['b'] == [] and loaded == ['a', 'b', 'c', 'b'], 'a freed area is loaded again when asked for'
-        assert len(areas.held) == 2
+        assert sorted(areas.held) == ['b', 'c'], 'loading b again freed a, then the oldest'
     finally:
         r.world_fit.glb_triangles = real
 

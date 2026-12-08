@@ -539,8 +539,8 @@ def tree_metatiles(primary,secondary):
 
 # What FireRed draws on the blocked cells nothing of the area shows (D-716, no size cut), by kind: 'stone' is FireRed's own block (a wall,
 # window or roof panel, a pillar, a rock or cliff face, a fountain's rim: the kit's stone), 'fence' a post or a railing (the place's fence),
-# 'bush' a round bush or a hedge (the undergrowth). Worked out as the trees are: a metatile is of a kind when its drawn layer is, tile for
-# tile and flip for flip (any palette), one of the kind's anchors. The anchors are the metatile numbers the census (tools/world_gaps_report.py
+# 'bush' a round bush or a hedge (the kit's bush on its own cell, full size: world_fill.rs Filler::RoundBush). Worked out as the trees are:
+# a metatile is of a kind when its drawn layer is, tile for tile and flip for flip (any palette), one of the kind's anchors. The anchors are the metatile numbers the census (tools/world_gaps_report.py
 # `unclassified`, D-703 and D-716) found those cells to be, per tileset, each looked at in FireRed's own tiles (a secondary tileset's numbers
 # start at 640; here they are given from 0). A blocked cell of no kind draws nothing and the census lists it (world_fill.rs fillers).
 KIND_ANCHORS={

@@ -409,15 +409,15 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None)
             mid_ = m['cells'][z * w + x] & 0x3ff
             # world_fill.rs fillers, in its order (D-716): a signpost is a signboard, then a fence, a cave's rock (its undergrowth), stone,
             # bush; a cell of no kind gets nothing and is listed.
-            if (x, z) in signs or (m.get('behaviors') or [0] * (w * h))[z * w + x] == 0x84:
+            if (x, z) in signs or m['behaviors'][z * w + x] == 0x84:
                 kind = 'sign'
             elif fence(x, z):
                 kind = 'fence'
-            elif m.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            elif m['map_type'] == 'MAP_TYPE_UNDERGROUND':
                 kind = 'bush'
-            elif mid_ in set(m.get('stone_metatiles') or []):
+            elif mid_ in set(m['stone_metatiles']):
                 kind = 'stone'
-            elif mid_ in set(m.get('bush_metatiles') or []):
+            elif mid_ in set(m['bush_metatiles']):
                 kind = 'round_bush'
             elif is_tree(m, mid_):
                 kind = 'bush'
@@ -431,7 +431,7 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None)
 
 def is_fence(m, mid):
     """world_fill.rs is_fence: the general tileset's fence pieces or one of the map's `fence_metatiles` (D-716)."""
-    return mid in world_fit.FENCES or mid in set(m.get('fence_metatiles') or [])
+    return mid in world_fit.FENCES or mid in set(m['fence_metatiles'])
 
 
 _bush = {}
@@ -850,7 +850,7 @@ def main(argv=None):
         kindless = []
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred, kindless=kindless):
             if kind in ('bush', 'round_bush'):
-                cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+                cave = m['map_type'] == 'MAP_TYPE_UNDERGROUND'
                 # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved (lead 12-08).
                 bx, bz, size = bush_spot((x, z), bxs, cave) if kind == 'bush' else (x, z, 1.0)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))

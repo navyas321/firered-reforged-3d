@@ -1073,8 +1073,8 @@ mod tests {
         assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
     }
 
-    /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is undergrowth, a
-    /// post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
+    /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is the kit's bush on
+    /// its own cell, a post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
     /// census lists it), and in a cave every blocked cell of its rock keeps the cave's undergrowth.
     #[test]
     fn each_blocked_cell_draws_its_kind_and_a_cell_of_no_kind_draws_nothing() {
@@ -1094,7 +1094,35 @@ mod tests {
         // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
         m.map_type = "MAP_TYPE_UNDERGROUND".into();
         let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
-        assert_eq!(f.iter().filter(|c| c.1 == Filler::Bush).count(), 4, "{f:?}");
+        let kinds: Vec<_> = f.iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (Cell(0, 0), Filler::Bush),
+                (Cell(1, 0), Filler::Bush),
+                (Cell(2, 0), Filler::Sign),
+                (Cell(3, 0), Filler::Bush),
+                (Cell(4, 0), Filler::Bush),
+                (Cell(5, 0), Filler::Fence { along_x: true }),
+            ],
+            "in a cave the signpost and the post keep their kind, every other blocked cell is the cave's undergrowth"
+        );
+    }
+
+    /// The lead's ruling on #660 (12-08, M1 gives way): Cerulean's two round bushes the census found bare, (21, 6) and (34, 12), are FireRed's
+    /// round bush (the general tileset's metatile 5) in the real world data, and the filler there is the kit's bush on its own cell
+    /// (`Filler::RoundBush`, drawn at the cell's centre at full size), never the undergrowth that `bush_spot` shoves clear of a building.
+    #[test]
+    fn ceruleans_round_bushes_fill_their_own_cells() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let cerulean = world.maps.iter().find(|m| m.id == "cerulean").expect("Cerulean City");
+        for cell in [Cell(21, 6), Cell(34, 12)] {
+            assert_eq!(tile(cerulean, cell.0, cell.1), b'X', "{cell:?} blocks walking");
+            assert_eq!(metatile(cerulean, cell.0, cell.1), 5, "{cell:?} is FireRed's round bush");
+            assert!(cerulean.bush_metatiles.contains(&5), "the importer found the round bush's kind");
+            let f = fillers(cerulean, &|_, _| 0.0, false, &[], false, 3);
+            assert_eq!(f.iter().find(|c| c.0 == cell).map(|c| c.1), Some(Filler::RoundBush), "{cell:?}");
+        }
     }
 
     /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block,
