@@ -53,13 +53,18 @@ def test_d740_a_town_s_ledge_is_the_kit_s_raised_ledge_and_leaves_no_pit():
             x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
             if not (0.5 < x < 3.5 and 0.5 < z < 1.5):
                 assert grid[j][i] == 1.0, (x, z, grid[j][i])           # no pit, no step beyond the ledge's own cells
-    # The middle cell's last sample before the jump edge (0.4375 toward the drop, past the kit's front 0.4) stands half a tile up;
-    # its first sample from the upper side rises 0.0625 / 0.9 of it.
+    # The middle cell stands half a tile up from where the game reads a ledge's top (0.3 toward the drop) to the jump edge, where the game
+    # draws the lip; its first sample from the upper side rises 0.0625 / 0.8 of it.
     at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
-    assert at(2.0625, 1.4375) == 1.5
-    assert at(2.0625, 0.5625) == round(1.0 + 0.5 * (0.0625 / 0.9), 3)
+    assert at(2.0625, 1.3125) == 1.5 and at(2.0625, 1.4375) == 1.5
+    assert at(2.0625, 0.5625) == round(1.0 + 0.5 * (0.0625 / 0.8), 3)
     # The run's open ends slope to the ground: the west cell's first sample along the run (0.0625 from its open end) rises 0.0625 / 0.35 of it.
     assert at(0.5625, 1.4375) == round(1.0 + 0.5 * (0.0625 / 0.35), 3)
+    # Read as the game, the importer and world_gaps_report read a ledge (top at 0.3, foot at 0.7 toward the drop), every cell is a ledge,
+    # so the importer's own check passes it and a second pass changes nothing.
+    for x in (1, 2, 3):
+        assert terrain.sample(res, grid, x, 1 + 0.3) - terrain.sample(res, grid, x, 1 + 0.7) >= imp.LEDGE_MIN
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
 
 
 def test_d740_a_town_keeps_its_model_s_ground_a_route_may_take_firered_s():

@@ -535,8 +535,10 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
-RIDGE_FRONT = 0.4  # D-740: the kit's raised ledge (world_fill.rs KIT_LEDGE_FRONT): its top reaches LEDGE_STEP this far toward the drop from the cell's centre
-RIDGE_END = 0.35   # and slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
+# Where a ledge's top and foot are read, this far toward the drop from the cell's centre: the test below, the game's
+# lip on Let's Go ground (presentation.rs spawn_ledge_lips: `edge - 0.2` with the front at the jump edge 0.5) and world_gaps_report.py's ledges().
+LEDGE_TOP_AT, LEDGE_FOOT_AT = 0.3, 0.7
+RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
 
 
 def town(fm):
@@ -551,14 +553,16 @@ def ledge_ground(fm, grid, res, log=print):
     the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed.
     D-740: in a town the ground beyond a ledge is not lower (lowering it near the ledge alone left a pit, Cerulean's "brown open boxes"): the
     ledge cell itself is the kit's raised ledge (world_fill.rs kit_ridge, D-360) on the ground, rising over its depth from the upper side to
-    LEDGE_STEP above the ground beyond at RIDGE_FRONT, flat to the jump edge, sloping down over RIDGE_END at an open end of its run; no
-    other cell changes."""
+    LEDGE_STEP above the ground beyond where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
+    draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run; no other cell changes. (The kit's own ridge
+    reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at the jump edge and reads
+    its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)"""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     todo = []
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
-            if d and terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
+            if d and terrain.sample(res, grid, x + LEDGE_TOP_AT * d[0], z + LEDGE_TOP_AT * d[1]) - terrain.sample(res, grid, x + LEDGE_FOOT_AT * d[0], z + LEDGE_FOOT_AT * d[1]) < LEDGE_MIN:
                 todo.append((x, z, d))
     if not todo:
         return 0
@@ -578,7 +582,7 @@ def ledge_ground(fm, grid, res, log=print):
                         continue
                     along = (px - x) * d[0] + (pz - z) * d[1]
                     u = (px - x) * a[0] + (pz - z) * a[1]
-                    rise = min(1.0, (along + 0.5) / (RIDGE_FRONT + 0.5))
+                    rise = min(1.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5))
                     lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
                     hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
                     low = terrain.sample(res, old, px + d[0] * (1.0 - along), pz + d[1] * (1.0 - along))
