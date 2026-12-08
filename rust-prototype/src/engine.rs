@@ -4834,8 +4834,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
-                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
-                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
+                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one). A
+                // one-hit KO move never runs ModifyAccuracy (sim/battle-actions.ts 762-777: its accuracy is 30 plus the level gap), so not under GRAVITY.
+                let gravity = b.gravity_turns != 0 && mv.effect != "EFFECT_OHKO";
+                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, gravity) {
                     r.out.result |= MISSED;
                     // gBattleCommunication[MISS_TYPE] (battle_script_commands.c 1094-1100): in a double battle a miss of a move that hits
                     // both foes or all three others says B_MSG_AVOIDED_ATK, "X avoided the attack!" (its own roll for each target).
@@ -11832,6 +11834,14 @@ mod tests {
             assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
         }
+        // A one-hit KO move skips ModifyAccuracy (sim/battle-actions.ts 762-777): HORN DRILL's 30 stays 30 under GRAVITY, so a roll of 31 misses
+        // (GRAVITY's chain would make it modify(30, 6840) = 50).
+        let (mut b, all) = own_battle(&["MOVE_HORN_DRILL"], "Rattata");
+        b.gravity_turns = 5;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(31))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp == 999 && b.log.iter().any(|l| l.contains("attack missed")), "{:?}", b.log);
     }
 
     /// GRAVITY through the player's turns (Battle::play): a foe in the air from FLY comes down and its strike is taken off the turn (moves.ts
