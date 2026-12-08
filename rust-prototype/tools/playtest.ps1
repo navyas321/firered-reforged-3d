@@ -40,7 +40,7 @@
 #                                map, text, picture}; a later hit merges into them
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
 #   the name) and listed in playtest-media\index.json {leg, beat, map, run, record, path}; nothing removes them.
-#   -Tour [-TourBatch 100]       the map tour as a list of batches (tools\tour-plan.ps1): FB\playtest\tour\<build>\plan.json lists the maps and
+#   -Tour [-TourBatch 12]       the map tour as a list of batches (tools\tour-plan.ps1): FB\playtest\tour\<build>\plan.json lists the maps and
 #                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
 #                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
 #                                picture waits for the scenery to report loaded, with no cap.
@@ -61,7 +61,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 25, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
