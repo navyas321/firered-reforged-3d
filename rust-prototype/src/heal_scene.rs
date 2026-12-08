@@ -344,23 +344,16 @@ mod tests {
         assert!(nurses > 0, "no nurse in the game");
     }
 
-    /// Every Pokemon Center is built from Let's Go's things, so none is drawn as FireRed's blocks: One Island's, the last one (its machine's
-    /// glass and cables had no kind), is built since rooms-sevii-by-rule. Each has the healing machine piece where FireRed's metatiles put it:
-    /// the two cells of the row behind the counter, beside the nurse (FireRed's Centers all share the one layout), inset a hair from the cells.
+    /// Every Pokemon Center is built from Let's Go's things, so none is drawn as FireRed's blocks any more: One Island's, the last one (its
+    /// machine's glass and cables had no kind), is built since rooms-sevii-by-rule. (The test this replaces checked the machine on FireRed's
+    /// blocks of a Center not built; no such Center is left. A built Center's machine piece is `every_room_with_a_nurse_draws_a_healing_machine_under_the_balls`'s.)
     #[test]
-    fn every_center_is_built_with_the_machine_on_its_cells() {
+    fn every_center_is_built() {
         let w = world();
-        let mut seen = 0;
-        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F")) {
-            assert!(rooms::built(m), "{}: a Center still drawn as FireRed's blocks", m.source);
-            let Some(n) = m.npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) else { continue };
-            seen += 1;
-            let found = machine(m, n.at).unwrap_or_else(|| panic!("{}: no machine", m.source));
-            let (x, y) = (n.at.0 as f32, n.at.1 as f32);
-            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.06 && (a[1] - b[1]).abs() < 0.06;
-            assert!(near(found.rect.lo, [x - 2.5, y - 0.5]) && near(found.rect.hi, [x - 0.5, y + 0.5]) && found.front == Side::South, "{}: {:?}", m.source, found);
-        }
-        assert!(seen > 0, "no Center with a nurse");
+        let centers: Vec<&Map> = w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F")).collect();
+        assert!(!centers.is_empty(), "no Center in the world");
+        let blocks: Vec<&str> = centers.iter().filter(|m| !rooms::built(m)).map(|m| m.source.as_str()).collect();
+        assert!(blocks.is_empty(), "Centers still drawn as FireRed's blocks: {blocks:?}");
     }
 
     /// 0.17.2 (C7, the owner's find: three balls floating over the counter and no machine drawn in Pewter's Center): in every room with a
