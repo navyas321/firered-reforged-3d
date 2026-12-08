@@ -1428,6 +1428,18 @@ pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
 fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     spawn_ground_rows(c, a, meshes, m, g, only, rock, down, tint, beyond, 0, None);
 }
+/// Where the drawn ground lattice's line `i` lies, map-local (along x or z): `i` steps of a sample from the map's edge (`spawn_ground_rows`).
+/// Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit.
+pub(crate) fn lattice(g: &models::Heights, i: usize) -> f32 {
+    i as f32 * (1. / g.res()) - 0.5
+}
+/// The height of the drawn ground lattice at a map-local corner, above the map's origin (`spawn_ground_rows`): the height grid, and past the
+/// map's edge the neighbour's ground (`beyond`) where it gives one (WR-9).
+pub(crate) fn drawn_height(m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, x: f32, z: f32) -> f32 {
+    let (wf, hf) = (m.width() as f32 - 0.5, m.height() as f32 - 0.5);
+    let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
+    (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
+}
 /// The rows of a map's ground lattice (`spawn_ground`'s).
 fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> usize {
     (m.height() as f32 * g.res()).round() as usize
@@ -1458,8 +1470,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             }
             // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
             // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
-            let (mut x0, mut z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
-            let (mut x1, mut z1) = ((i + 1) as f32 * step - 0.5 - BEYOND, (j + 1) as f32 * step - 0.5);
+            let (mut x0, mut z0) = (lattice(g, i) - BEYOND, lattice(g, j));
+            let (mut x1, mut z1) = (lattice(g, i + 1) - BEYOND, lattice(g, j + 1));
             if only.is_some() {
                 // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
                 // ground (a hair lower), so no crack of sky shows along the seam.
@@ -1471,11 +1483,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             }
             // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
             // holes comes down to meet it, leaving no slit under a raised edge.
-            let (wf, hf) = (m.width() as f32 - 0.5, m.height() as f32 - 0.5);
-            let height = |x: f32, z: f32| {
-                let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
-                (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
-            };
+            let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
             let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
