@@ -40,7 +40,8 @@ def test_the_table_has_every_model_placed():
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
     # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
     # Maps batch 1 (recipe 35): Saffron and its border copy, Routes 19 and 20 the forty-fifth to forty-eighth.
-    assert len({r['map'] for r in t['models']}) == 48
+    # scenery-kanto-rest: Route 21's two halves, Cinnabar Island, Seafoam's five floors and Cerulean Cave's three the forty-ninth to fifty-ninth.
+    assert len({r['map'] for r in t['models']}) == 59
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -194,7 +195,7 @@ def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
     try:
         register_areas.world = lambda: maps
         register_areas.load_model = lambda romfs, area, name: name
-        register_areas.is_cave = lambda fm, m: False
+        register_areas.is_cave = lambda fm: False
         register_areas.raster = lambda m, cave: m
         register_areas.search = lambda r, fm, cave: (0.5, 7.0, 8.0)
         register_areas.sharpness = lambda r, fm, root, cave: sharp[r]
