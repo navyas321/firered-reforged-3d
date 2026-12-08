@@ -4920,7 +4920,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     r.modern_stab = stab;
                     let t = b.mons[r.foe].clone();
-                    if ((t.ability == 26 && !is_grounded(b, r.foe)) || b.magnet_rise[r.foe] != 0) && move_type == 4 {
+                    // LEVITATE or MAGNET RISE only while not grounded: isGrounded (sim/pokemon.ts) reads INGRAIN and SMACK DOWN first.
+                    if (t.ability == 26 || b.magnet_rise[r.foe] != 0) && !is_grounded(b, r.foe) && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                         r.miss_type = if t.ability == 26 { 4 } else { 0 }; // B_MSG_GROUND_MISS (LEVITATE's; MAGNET RISE's is "doesn't affect")
                     } else {
@@ -5199,7 +5200,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
                 let mv = move_of(data, &r.move_id)?;
                 let move_type = mv.move_type;
-                if ((t.ability == 26 && !is_grounded(b, r.foe)) || b.magnet_rise[r.foe] != 0) && move_type == 4 {
+                if (t.ability == 26 || b.magnet_rise[r.foe] != 0) && !is_grounded(b, r.foe) && move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = if t.ability == 26 { 4 } else { 0 }; // B_MSG_GROUND_MISS
                 } else {
@@ -11328,7 +11329,7 @@ mod tests {
         let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 0, "{:?}", b.log);
-        assert!(!said_since(&b, from).iter().any(|l| l.contains("restored")), "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used HEAL PULSE!", "Foe RATTATA's HP is full!"]);
         let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
         (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
@@ -11348,7 +11349,9 @@ mod tests {
     fn magnetic_flux_needs_plus_or_minus() {
         let (mut b, all) = own_battle(&["MOVE_MAGNETIC_FLUX"], "Rattata");
         assert!(runs_today(&all, "MOVE_MAGNETIC_FLUX"), "{:?}", missing(&all, "MOVE_MAGNETIC_FLUX", BUILT));
+        let from = b.log.len();
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNETIC FLUX!", "But it failed!"]);
         b.mons[0].ability = 57;
         b.mons[0].stages[1] = 12;
         let from = b.log.len();
@@ -11376,6 +11379,11 @@ mod tests {
         run_move(&mut b, &all, 1, 0).unwrap();
         assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
         assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "It doesn't affect BULBASAUR…"]);
+        // Rooted by INGRAIN it is grounded again (isGrounded reads ingrain before magnetrise): MUD SHOT hits.
+        b.mons[0].status3 |= STATUS3_ROOTED;
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[0].hp < 999, "{:?}", b.log);
+        (b.mons[0].status3, b.mons[0].hp) = (b.mons[0].status3 & !STATUS3_ROOTED, 999);
         for turn in 1..=5 {
             let from = b.log.len();
             end_of_turn_effects(&mut b, &all).unwrap();
@@ -11451,8 +11459,10 @@ mod tests {
     fn healing_wish_heals_the_next_arrival() {
         let (mut b, all) = own_battle(&["MOVE_HEALING_WISH"], "Rattata");
         assert!(runs_today(&all, "MOVE_HEALING_WISH"), "{:?}", missing(&all, "MOVE_HEALING_WISH", BUILT));
+        let from = b.log.len();
         let alone = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(alone.result & FAILED != 0 && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used HEALING WISH!", "But it failed!"]);
         let wish = |hurt: bool| {
             let (d, fire) = data();
             let _ = DATA.set(Some(fire.clone()));
@@ -11480,9 +11490,11 @@ mod tests {
         };
         let (hp, max, status, left, said) = wish(true);
         assert_eq!((hp, status, left), (max, 0, false), "{said:?}");
-        assert!(said.contains(&"The healing wish came true for RATTATA!".to_string()), "{said:?}");
+        // The wish comes true on the arrival, right after it is sent in (healingwish's slot condition, onSwitchIn then onSwap, moves.ts 8373-8383).
+        assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
         let (hp, max, status, left, said) = wish(false);
         assert_eq!((hp, status, left), (max, 0, true), "{said:?}");
+        assert_eq!(said[0], "Go! RATTATA!", "{said:?}");
         assert!(!said.iter().any(|l| l.contains("healing wish")), "{said:?}");
     }
 
@@ -16805,7 +16817,7 @@ mod tests {
         assert_eq!(lines, replayed.log);
     }
     /// BATON PASS keeps what SwitchInClearSetData keeps for it: a SUBSTITUTE with its HP, the PERISH SONG count, and
-    /// the foe the passer trapped stays trapped; with the newest moves AQUA RING and LASER FOCUS too (copyVolatileFrom); a plain send-in clears them all.
+    /// the foe the passer trapped stays trapped; with the newest moves AQUA RING, LASER FOCUS and MAGNET RISE too (copyVolatileFrom); a plain send-in clears them all.
     #[test]
     fn baton_pass_keeps_the_substitute_the_perish_count_and_the_trap() {
         let (d, all) = data();
@@ -16817,7 +16829,7 @@ mod tests {
             b.mons[0].status2 |= 1 << 24;
             b.mons[0].status3 |= 1 << 5;
             (b.substitute_hp[0], b.perish_timer[0]) = (11, 2);
-            (b.aqua_ring[0], b.laser_focus[0]) = (true, 1);
+            (b.aqua_ring[0], b.laser_focus[0], b.magnet_rise[0]) = (true, 1, 3);
             b.mons[1].status2 |= 1 << 26;
             b
         };
@@ -16827,10 +16839,10 @@ mod tests {
         assert_eq!((b.substitute_hp[0], b.mons[0].status2 & (1 << 24) != 0), (11, true), "the SUBSTITUTE passes");
         assert_eq!((b.perish_timer[0], b.mons[0].status3 & (1 << 5) != 0), (2, true), "the PERISH count passes");
         assert_ne!(b.mons[1].status2 & (1 << 26), 0, "the foe stays trapped");
-        assert_eq!((b.aqua_ring[0], b.laser_focus[0]), (true, 1), "AQUA RING and LASER FOCUS's turn left pass (copyVolatileFrom)");
+        assert_eq!((b.aqua_ring[0], b.laser_focus[0], b.magnet_rise[0]), (true, 1, 3), "AQUA RING, LASER FOCUS and MAGNET RISE pass with their turns (copyVolatileFrom)");
         let mut b = set_up();
         b.enter(0, incoming);
-        assert_eq!((b.aqua_ring[0], b.laser_focus[0]), (false, 0), "a plain send-in clears AQUA RING and LASER FOCUS");
+        assert_eq!((b.aqua_ring[0], b.laser_focus[0], b.magnet_rise[0]), (false, 0, 0), "a plain send-in clears AQUA RING, LASER FOCUS and MAGNET RISE");
         assert_eq!((b.substitute_hp[0], b.perish_timer[0], b.mons[0].status2 & (1 << 24), b.mons[0].status3 & (1 << 5)), (0, 0, 0, 0));
         assert_eq!(b.mons[1].status2 & (1 << 26), 0, "a plain send-in frees the foe");
     }

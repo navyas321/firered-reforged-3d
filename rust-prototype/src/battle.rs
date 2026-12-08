@@ -4425,13 +4425,13 @@ impl Battle {
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
-        // AQUA RING and LASER FOCUS (its turns left with it) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts 1267-1276) copies
-        // every volatile whose condition has no noCopy, and neither has one (moves.ts aquaring, laserfocus).
-        let (aqua_ring, laser_focus) = (self.aqua_ring[side], self.laser_focus[side]);
+        // AQUA RING, LASER FOCUS and MAGNET RISE (their turns left with them) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts
+        // 1267-1276) copies every volatile whose condition has no noCopy, and none has one (moves.ts aquaring, laserfocus, magnetrise 10860-10896).
+        let (aqua_ring, laser_focus, magnet_rise) = (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
-        (self.aqua_ring[side], self.laser_focus[side]) = (aqua_ring, laser_focus);
+        (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]) = (aqua_ring, laser_focus, magnet_rise);
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;

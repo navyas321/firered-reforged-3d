@@ -883,9 +883,8 @@ impl BattleData {
             ("setstatchanger", &["STAT_SPATK", "2", "TRUE"]),
             ("goto", &["BattleScript_EffectStatDown"]),
         ]);
-        if let Some(e) = out.effects.iter_mut().find(|e| e.name == "EFFECT_SPECIAL_ATTACK_DOWN_2") {
-            e.script = "BattleScript_ModernSpAtkDown2".to_string();
-        }
+        out.effects.iter_mut().find(|e| e.name == "EFFECT_SPECIAL_ATTACK_DOWN_2").ok_or("EFFECT_SPECIAL_ATTACK_DOWN_2 is not in the battle data's effects")?.script =
+            "BattleScript_ModernSpAtkDown2".to_string();
         // THROAT CHOP's block (the canceller's step beside TAUNT's).
         script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
             ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),
