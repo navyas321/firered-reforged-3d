@@ -357,6 +357,43 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
     out
 }
 
+/// The drawn walls as runs (receipts-12-06-10, the Vermilion Center's striped wall): boxes of one height that share a whole edge are
+/// one box, along x (the same z span, one's end the other's start) and along z (the same x span), until no two do. What is laid at a wall's ends
+/// (the wall's second picture, presentation.rs `Quads::trim`) goes at the two ends of a run only, as in Let's Go's Pokemon Center room
+/// model t006pc01_00, whose trim picture (bubble01) and posts (pillar01) stand at its back wall's two ends; laid on every one-cell box, the
+/// strips stood at each cell's edge and striped the wall. Edges meet exactly: the sides of a partition and of a whole cell are the same sums
+/// of its cell's number (`drawn_walls`), so equal floats are equal edges.
+pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
+    // One pass: boxes with the same span across (`across`: 1 for runs along x, which share z; 0 for runs along z) and height, in order
+    // along the run's own axis, each joined to the run before it when the run's end is its start.
+    fn join(boxes: Vec<WallBox>, along: usize) -> Vec<WallBox> {
+        let across = 1 - along;
+        let key = |b: &WallBox| (b.rect.lo[across].to_bits(), b.rect.hi[across].to_bits(), b.height.to_bits());
+        let mut sorted = boxes;
+        sorted.sort_by(|a, b| key(a).cmp(&key(b)).then(a.rect.lo[along].total_cmp(&b.rect.lo[along])));
+        let mut out: Vec<WallBox> = Vec::new();
+        for b in sorted {
+            if let Some(last) = out.last_mut() {
+                if key(last) == key(&b) && last.rect.hi[along] == b.rect.lo[along] {
+                    last.rect.hi[along] = b.rect.hi[along];
+                    continue;
+                }
+            }
+            out.push(b);
+        }
+        out
+    }
+    // Joined along z, two runs may now share a whole edge along x: passes go on until one joins nothing.
+    let mut runs = walls.to_vec();
+    loop {
+        let joined = join(join(runs.clone(), 0), 1);
+        if joined.len() == runs.len() {
+            return joined;
+        }
+        runs = joined;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub kind: String,
@@ -1391,15 +1428,15 @@ mod tests {
         World::load(&crate::game_data("world.json")).unwrap()
     }
 
-    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and checked exactly. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 5;
-    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
-    /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 30_942;
+    const RELEASED_NOT_BUILT: usize = 0;
+    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
+    /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
+    const FIXTURE_CELLS_NOT_BUILT: usize = 9_730;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1745,8 +1782,111 @@ mod tests {
             println!("rooms: {} not built: {}", r.map, r.status);
         }
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
-        assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
-        assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
+        assert_eq!(not_built, RELEASED_NOT_BUILT, "released rooms not built");
+        assert_eq!(cells, FIXTURE_CELLS_NOT_BUILT, "fixture cells in rooms not built");
+    }
+
+    /// The census behind FIXTURE_CELLS_NOT_BUILT (room-pieces-built-census): every fixture cell of every indoor map not built, by what stands on
+    /// it (the kind its metatile has in room-kinds.json, or "<tileset>:<metatile>" when the table has no row) and by why its room is not built:
+    ///   unlisted  rooms.json has no entry for the map (no Let's Go room is chosen for it)
+    ///   status    rooms.json lists it with a status (why it is not built is said there)
+    ///   unclear   listed with no status, but its plan is not complete (a metatile with no row, or a row still unclear)
+    /// Printed sorted by cells, most first, so the kinds worth a piece rule come first (`cargo test ... -- --nocapture`).
+    /// Each cell is answered by one rule, and the cells of each are counted exactly (a room built, a kind named or a piece rule added
+    /// changes them, and this test with them). The kind table decides first; behavior only where the table has no row:
+    ///   structure      its kind is built from the grid (walls, floor, ways through, sea, void: `Class::Structure`)
+    ///   piece rule     its kind is a piece, a thing on a wall, a cover or a cushion that names the Let's Go parts the importer looks for
+    ///   needs nothing  no row in room-kinds.json, and FireRed's metatile behavior gives nothing to stand there (room_needs)
+    ///   no rule        none of these yet: a metatile with no row whose behavior needs something (counted by tileset), a row still
+    ///                  unclear, or a kind that names no Let's Go part (counted by kind)
+    #[test]
+    fn the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing() {
+        use crate::room_needs::{cell_needs, Needs};
+        let w = world();
+        let mut rules: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut no_rule: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut by: std::collections::BTreeMap<(String, &str), (usize, std::collections::BTreeSet<&str>)> = Default::default();
+        for m in w.maps.iter().filter(|m| m.indoor && !built(m)) {
+            let why = match rooms().rooms.iter().find(|r| r.map == m.source) {
+                None => "unlisted",
+                Some(r) if !r.status.is_empty() => "status",
+                Some(_) => "unclear",
+            };
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !is_fixture(m, c) {
+                        continue;
+                    }
+                    let needs = cell_needs(m, c);
+                    let kind = cell_kind(m, c);
+                    let info = match &kind {
+                        CellKind::Kind(k) => kinds().kinds.get(k),
+                        _ => None,
+                    };
+                    // The kind table first: a row that names the cell's kind decides it. FireRed's behavior decides only a cell the
+                    // table has no row for (its behavior may say which side blocks a step or that the cell warps, which does not say
+                    // that nothing stands there: a sofa on MB_IMPASSABLE_SOUTH, a teleporter on MB_WARP_DOOR).
+                    let rule = match info {
+                        Some(i) if i.class == Class::Structure => "structure",
+                        Some(i) if matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion) && !i.letsgo.is_empty() => "piece rule",
+                        Some(_) => "no rule",
+                        None if matches!(needs, Needs::Nothing(_)) => "needs nothing",
+                        None => "no rule",
+                    };
+                    *rules.entry(rule).or_default() += 1;
+                    if rule == "no rule" {
+                        let key = match &kind {
+                            CellKind::Missing(_) => format!("{} (no row)", metatile(m, c).0),
+                            CellKind::Kind(k) => match info {
+                                Some(i) if i.class == Class::Unclear => "unclear".to_string(),
+                                Some(_) => k.clone(),
+                                None => format!("{k} (no kind)"),
+                            },
+                            CellKind::Plain => "plain".to_string(),
+                        };
+                        *no_rule.entry(key).or_default() += 1;
+                    }
+                    let need = match needs {
+                        crate::room_needs::Needs::Nothing(_) => "nothing",
+                        crate::room_needs::Needs::Piece => "piece",
+                        crate::room_needs::Needs::Hung => "hung",
+                        crate::room_needs::Needs::ByTable => "by-table",
+                    };
+                    let name = match cell_kind(m, c) {
+                        CellKind::Kind(k) => format!("{need}/{k} [{}]", kinds().kinds.get(&k).map_or("no kind", |i| match i.class {
+                            Class::Structure => "structure",
+                            Class::Wall => "wall",
+                            Class::Piece => "piece",
+                            Class::Unclear => "unclear",
+                            Class::Cover => "cover",
+                            Class::Cushion => "cushion",
+                        })),
+                        CellKind::Missing(id) => format!("{need}/{}:{id} [no row]", metatile(m, c).0),
+                        CellKind::Plain => format!("{need}/plain"),
+                    };
+                    let e = by.entry((name, why)).or_default();
+                    e.0 += 1;
+                    e.1.insert(m.source.as_str());
+                }
+            }
+        }
+        let mut rows: Vec<_> = by.into_iter().collect();
+        rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+        let total: usize = rows.iter().map(|r| r.1 .0).sum();
+        for ((name, why), (cells, maps)) in &rows {
+            println!("census: {cells:6} cells  {why:8}  {name}  in {} maps", maps.len());
+        }
+        println!("census: {total} fixture cells in {} kind/why rows", rows.len());
+        println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
+        assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
+        let rules: Vec<(&str, usize)> = rules.into_iter().collect();
+        assert_eq!(rules, [("needs nothing", 999), ("no rule", 2_700), ("piece rule", 385), ("structure", 5_646)]);
+        let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        assert_eq!(
+            no_rule,
+            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/power_plant (no row)", 991), ("secondary/trainer_tower (no row)", 862), ("unclear", 25)]
+        );
     }
 
     /// Every map RED can stand on is drawn on something: outdoors by the scenery, indoors as a built room, as one whole scene (the deck, and
@@ -1859,6 +1999,82 @@ mod tests {
         for c in inner {
             assert!(drawn.iter().any(|b| b.rect.covers(c) > 0.9), "{c:?}: the block's cell has no top");
         }
+    }
+
+    /// receipts-12-06-10 (the Vermilion Center's striped wall): wall boxes of one height that share a whole edge are one run, along x and
+    /// then along z; boxes of other heights or other spans stay apart.
+    #[test]
+    fn wall_boxes_that_share_a_whole_edge_are_one_run() {
+        let part = |x: f32, z: f32, h: f32| WallBox { rect: Rect { lo: [x - 0.5, z + 0.5 - PARTITION], hi: [x + 0.5, z + 0.5] }, height: h };
+        // Three partitions in a row: one run from the first's start to the last's end.
+        let runs = wall_runs(&[part(4., 2., WALL_HIGH), part(2., 2., WALL_HIGH), part(3., 2., WALL_HIGH)]);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!((runs[0].rect.lo, runs[0].rect.hi), ([1.5, 2.5 - PARTITION], [4.5, 2.5]));
+        // A gap, another height, another span across: four runs.
+        let runs = wall_runs(&[part(1., 2., WALL_HIGH), part(3., 2., WALL_HIGH), part(4., 2., WALL_LOW), part(5., 3., WALL_LOW)]);
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        // Whole cells: a 2 x 2 block is one box (rows along x, then the rows joined along z).
+        let whole = |x: i32, z: i32| WallBox { rect: Rect::of_cell(Cell(x, z)), height: WALL_HIGH };
+        let runs = wall_runs(&[whole(0, 0), whole(1, 0), whole(0, 1), whole(1, 1)]);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!((runs[0].rect.lo, runs[0].rect.hi), ([-0.5, -0.5], [1.5, 1.5]));
+    }
+
+    /// Over every built room: every drawn wall box lies in exactly one run of its height, and no two runs of one height share a whole edge
+    /// (each run is as long as its wall); on the Vermilion Center's back wall each unbroken chain of boxes is exactly one run (the trim's
+    /// end strips stood on every cell's edge there).
+    #[test]
+    fn every_built_rooms_walls_are_whole_runs() {
+        let w = world();
+        for m in built_maps(&w) {
+            let drawn = drawn_walls(m, &plan(m));
+            let runs = wall_runs(&drawn);
+            let inside = |b: &WallBox, r: &WallBox| {
+                b.height == r.height && (0..2).all(|i| r.rect.lo[i] <= b.rect.lo[i] && b.rect.hi[i] <= r.rect.hi[i])
+            };
+            for b in &drawn {
+                let n = runs.iter().filter(|r| inside(b, r)).count();
+                assert_eq!(n, 1, "{}: {b:?} lies in {n} runs", m.source);
+            }
+            for (i, a) in runs.iter().enumerate() {
+                for b in &runs[i + 1..] {
+                    let joins = |along: usize| {
+                        let across = 1 - along;
+                        a.height == b.height
+                            && a.rect.lo[across] == b.rect.lo[across]
+                            && a.rect.hi[across] == b.rect.hi[across]
+                            && (a.rect.hi[along] == b.rect.lo[along] || b.rect.hi[along] == a.rect.lo[along])
+                    };
+                    assert!(!joins(0) && !joins(1), "{}: {a:?} and {b:?} share a whole edge", m.source);
+                }
+            }
+        }
+        let center = w.maps.iter().find(|m| m.source == "VermilionCity_PokemonCenter_1F").unwrap();
+        assert!(built(center), "the Vermilion Center is built");
+        // Its high wall boxes of the z span most of them share (the back wall's): each unbroken chain of them, one box's end the next's
+        // start, is exactly one run from the chain's first start to its last end, and one chain is longer than a box.
+        let drawn = drawn_walls(center, &plan(center));
+        let span = |b: &WallBox| (b.rect.lo[1].to_bits(), b.rect.hi[1].to_bits());
+        let mut spans: std::collections::BTreeMap<(u32, u32), Vec<&WallBox>> = Default::default();
+        for b in drawn.iter().filter(|b| b.height == WALL_HIGH) {
+            spans.entry(span(b)).or_default().push(b);
+        }
+        let (back, mut boxes) = spans.into_iter().max_by_key(|(_, v)| v.len()).unwrap();
+        boxes.sort_by(|a, b| a.rect.lo[0].total_cmp(&b.rect.lo[0]));
+        let mut chains: Vec<([f32; 2], usize)> = Vec::new();
+        for b in boxes {
+            match chains.last_mut() {
+                Some((c, n)) if c[1] == b.rect.lo[0] => {
+                    c[1] = b.rect.hi[0];
+                    *n += 1;
+                }
+                _ => chains.push(([b.rect.lo[0], b.rect.hi[0]], 1)),
+            }
+        }
+        let mut runs: Vec<[f32; 2]> = wall_runs(&drawn).iter().filter(|r| r.height == WALL_HIGH && span(*r) == back).map(|r| [r.rect.lo[0], r.rect.hi[0]]).collect();
+        runs.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(runs, chains.iter().map(|c| c.0).collect::<Vec<_>>(), "the Vermilion Center's back wall: one run per unbroken chain of boxes");
+        assert!(chains.iter().any(|c| c.1 > 1), "the Vermilion Center's back wall has a chain of more than one box: {chains:?}");
     }
 
     /// A wall one cell thick with room on both opposite sides draws ONE partition centred on its cell (no slot between two); where
