@@ -1,1 +1,5 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Requests for game files
+    url: https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md
+    about: Requests for game files are closed without answer.
