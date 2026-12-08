@@ -1419,6 +1419,7 @@ fn main() {
         })
         .add_systems(PreUpdate, script_stills::drive.after(gamepad::translate))
         .add_systems(Update, script_stills::capture.after(models::update))
+        .add_systems(Update, models::shoe_dump.after(models::update))
         .insert_resource(talk_stills::TalkStills::new((roam_mode == roam_smoke::Mode::Talk).then(|| {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("talk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))

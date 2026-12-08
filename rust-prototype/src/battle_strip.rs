@@ -191,6 +191,39 @@ pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: 
     }))
 }
 
+/// Why no turn of the row fits (the log line of a fallback to the far stage): over every turn and slide the one that breaks the fewest of its
+/// sample points, and how many it breaks by each rule (cell not walkable, solid scenery, ground not level within `LEVEL_SLOPE`).
+pub(super) fn refusal(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground) -> String {
+    let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    let half = if double { HALF_WIDTH_DOUBLE } else { HALF_WIDTH };
+    let mut best: Option<(usize, usize, usize, usize, usize)> = None;
+    for k in -11..=12 {
+        for slide in -(SLIDE_MAX as i32)..=(SLIDE_MAX as i32) {
+            let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
+            let base = Frame::at_red(red, red_local, yaw);
+            let frame = Frame { origin: base.origin + Quat::from_rotation_y(yaw) * Vec3::NEG_Z * slide as f32, yaw };
+            let (mut total, mut walk, mut solid, mut height) = (0, 0, 0, 0);
+            let mut z = REACH_FRONT;
+            while z <= REACH_BACK + 1e-3 {
+                let mut x = -half;
+                while x <= half + 1e-3 {
+                    let p = frame.world(Vec3::new(x, 0., z));
+                    let (w, s, h) = (!(ground.walkable)(p.x.round() as i32, p.z.round() as i32), (ground.solid)(p.x, p.z), ((ground.height)(p.x, p.z) - frame.origin.y).abs() > LEVEL_SLOPE);
+                    total += 1;
+                    (walk, solid, height) = (walk + usize::from(w), solid + usize::from(s), height + usize::from(h));
+                    x += 0.5;
+                }
+                z += 0.5;
+            }
+            let broken = (0..total).len().min(walk + solid + height);
+            if best.is_none_or(|b| broken < b.0) {
+                best = Some((broken, total, walk, solid, height));
+            }
+        }
+    }
+    best.map_or_else(String::new, |(_, total, walk, solid, height)| format!("the best turn breaks {walk} of {total} sample points by walkability, {solid} by solid scenery, {height} by ground level"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

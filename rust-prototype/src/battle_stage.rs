@@ -1541,7 +1541,13 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     let height = |x: f32, z: f32| scenery.ground(letsgo, &map.id, x, z);
     let ground = battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height };
     let double = screen.battle.double;
-    battle_strip::find(red, Layout::red_local(double), way, double, &ground)
+    let found = battle_strip::find(red, Layout::red_local(double), way, double, &ground);
+    if found.is_none() {
+        eprintln!("[battle-strip] {} ({}): no row fits, the far stage is used: {}", map.id, map.map_type, battle_strip::refusal(red, Layout::red_local(double), way, double, &ground));
+    } else {
+        eprintln!("[battle-strip] {} ({}): the row stands on the world", map.id, map.map_type);
+    }
+    found
 }
 
 /// The versus shot's set (BL-3233, the owner's report of 2026-12-04): Let's Go's versus shot shows the two trainers against streaks all
