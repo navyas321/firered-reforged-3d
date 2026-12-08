@@ -907,8 +907,7 @@
     "data\\maps\\SafariZone_North_RestHouse\\map.json": "a20c0a0d836ce8bad0aa7d7dab5742447863bd3346c6ec834c3e59f24f238109",
     "data\\maps\\SafariZone_West\\map.json": "6d386dbe03990c3fa57c1f67149841dd629f5258567408f8d3d456f4168cf328",
     "data\\maps\\SafariZone_West_RestHouse\\map.json": "297b2852d7ab57390f55812397643bf4ebc80304a269d9251e6759c4722e69f2",
-    "data\\maps\\SafariZone_SecretHouse\\map.json": "808c21e155dbff4fbfa3bdca9664b1a3022d799579a0ed60ec1623f434667e5e",
-    "graphics\\object_events\\palettes\\player.pal": "d76189cdedca19ea3c4fb5bc500380a7f6d9dc9ee31e849ec6c67bb88da8a1b1"
+    "data\\maps\\SafariZone_SecretHouse\\map.json": "808c21e155dbff4fbfa3bdca9664b1a3022d799579a0ed60ec1623f434667e5e"
   },
   "textures": {
     "pallet_ground.png": "8ae8b5f00652b63a5ac96f8aef80ac379d3d09311117a51a6ea178fd8a9eb702",
