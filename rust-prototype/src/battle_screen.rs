@@ -2411,6 +2411,8 @@ pub(super) fn draw(
         // The status badges (BL-3224): the slots, and what each shows now.
         (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; CHOOSER_BADGES + 6]>, Query<(Entity, &BadgeSlot)>),
         Query<(&PpSpan, &mut TextSpan, &mut TextColor), Without<ButtonLabel>>,
+        // TEXT SPEED: the message box prints a letter at a time.
+        (Res<Time>, Res<ButtonInput<KeyCode>>, Local<firered_native_prototype::talk::Typed>),
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
@@ -2446,7 +2448,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots), mut spans) = directed;
+    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps, (mut commands, fonts, mut badge_shown, badge_slots), mut spans, (time, keys, mut typed)) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
@@ -2766,7 +2768,9 @@ pub(super) fn draw(
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
             // (A flow screen's question clears the box: BL-3288.)
-            director.player.box_line()
+            let line = director.player.box_line();
+            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
+            typed.show(&line, time.delta_secs(), session.state.rules().text_speed(), held)
         } else {
             screen.battle.log.join("\n")
         };

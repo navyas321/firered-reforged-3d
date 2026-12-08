@@ -2091,6 +2091,12 @@ fn input(
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
+        // TEXT SPEED: SLOW, MID, FAST, INSTANT, SLOW.
+        if pick == Some(KeyCode::F8) {
+            let mut r = session.state.rules();
+            r.text_speed = Some((r.text_speed() + 1) % 4);
+            session.state.rules = Some(r);
+        }
         // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
         if pick == Some(KeyCode::NonConvert) {
             let mut r = session.state.rules();
@@ -2434,6 +2440,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
+    (time, keys, mut typed): (Res<Time>, Res<ButtonInput<KeyCode>>, Local<firered_native_prototype::talk::Typed>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2510,6 +2517,14 @@ fn hud(
     } else if font.font_size != 19. || font.font != Handle::default() {
         **font = TextFont { font_size: 19., ..default() };
     }
+    // TEXT SPEED: one of FireRed's lines is printed a letter at a time at the OPTIONS row's speed (holding A prints it fast); the game's own
+    // longer texts (the hint, a notice) show whole.
+    let body = if box_of_a_line {
+        let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
+        typed.show(&body, time.delta_secs(), session.state.rules().text_speed(), held)
+    } else {
+        body
+    };
     if text.0 != body {
         text.0 = body;
     }

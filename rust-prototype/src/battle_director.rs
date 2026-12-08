@@ -755,6 +755,12 @@ const LINE_MAX_SECS: f32 = 2.16;
 pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
+/// How long a line passing by itself stays: `line_secs`, or the time its letters take to print and a beat more when that is longer (a SLOW or
+/// MID text speed; at FAST the line's own time is the longer, so nothing changes there).
+pub(super) fn line_stay(line: &str, letter_secs: f32) -> f32 {
+    let printing = line.chars().filter(|c| *c != '\n').count() as f32 * letter_secs.max(0.);
+    line_secs(line).max(printing + LINE_BASE_SECS * 0.65)
+}
 const RETURN_FADE_SECS: f32 = 0.3;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
@@ -1309,6 +1315,9 @@ pub(super) struct Player {
     pub battle_scenes: firered_native_prototype::big_moments::Scenes,
     /// BATTLE CAMERA (BC-24), set by the game every frame from the rule: true DYNAMIC, false STATIC.
     pub battle_camera: bool,
+    /// TEXT SPEED, set by the game every frame from the rule: seconds one letter takes to print (0: INSTANT). A line passing by itself stays
+    /// until it is printed (`line_stay`).
+    pub letter_secs: f32,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
     /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
@@ -2172,7 +2181,7 @@ impl Player {
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
-                let stay = if self.turns_begun { line_secs(line).max(floor) } else { OPENING_LINE_SECS };
+                let stay = if self.turns_begun { line_stay(line, self.letter_secs).max(floor) } else { OPENING_LINE_SECS };
                 // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
                 let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
                 if let Beat::LineOut(_, side) = &beat {
@@ -2780,6 +2789,7 @@ pub(super) fn run(
         d.player.speed = f32::from(p.game_speed.max(1));
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.battle_camera = session.state.rules().battle_camera() == 0;
+        d.player.letter_secs = 1. / firered_native_prototype::talk::letters_per_sec(session.state.rules().text_speed());
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);

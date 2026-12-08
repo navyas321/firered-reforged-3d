@@ -20,6 +20,65 @@ pub fn printing_secs(page: &str, frames_per_letter: f32) -> f32 {
     (letters * frames_per_letter.max(0.) / crate::TICK_HZ as f32).min(MAX_SECS)
 }
 
+/// The OPTIONS row TEXT SPEED (`Rules::text_speed`): 0 SLOW, 1 MID, 2 FAST, 3 INSTANT. Frames a letter takes at each (FireRed's
+/// sTextSpeedFrameDelays; INSTANT prints a page at once).
+pub const SPEEDS: [(&str, f32); 4] = [("SLOW", SLOW), ("MID", MID), ("FAST", FAST), ("INSTANT", 0.)];
+
+/// The frames one letter takes at a TEXT SPEED value (a value past the last is INSTANT).
+pub fn frames_per_letter(speed: u8) -> f32 {
+    SPEEDS[usize::from(speed).min(SPEEDS.len() - 1)].1
+}
+
+/// Letters a second at a TEXT SPEED value (the whole page at once when INSTANT: infinite).
+pub fn letters_per_sec(speed: u8) -> f32 {
+    let frames = frames_per_letter(speed);
+    if frames <= 0. { f32::INFINITY } else { crate::TICK_HZ as f32 / frames }
+}
+
+/// The row's label for a TEXT SPEED value.
+pub fn speed_label(speed: u8) -> &'static str {
+    SPEEDS[usize::from(speed).min(SPEEDS.len() - 1)].0
+}
+
+/// A page being printed a letter at a time (the field's talk box and the battle's message box): `show` gives what is on the box now. A
+/// new page starts again; holding A prints at FAST at least, as FireRed's A or B held does.
+#[derive(Clone, Debug, Default)]
+pub struct Typed {
+    page: String,
+    secs: f32,
+}
+
+impl Typed {
+    /// One frame of `dt` seconds on `page` at TEXT SPEED `speed`; `held`: the confirm button is held.
+    pub fn show(&mut self, page: &str, dt: f32, speed: u8, held: bool) -> String {
+        if self.page != page {
+            self.page = page.to_string();
+            self.secs = 0.;
+        }
+        let rate = letters_per_sec(speed).max(if held { letters_per_sec(2) } else { 0. });
+        if rate.is_infinite() {
+            return page.to_string();
+        }
+        self.secs += dt.max(0.) * rate;
+        let mut letters = 0.;
+        let mut out = String::new();
+        for c in page.chars() {
+            if c != '\n' {
+                letters += 1.;
+                if letters > self.secs {
+                    break;
+                }
+            }
+            out.push(c);
+        }
+        out
+    }
+    /// Whether the whole page is on the box.
+    pub fn done(&self, speed: u8) -> bool {
+        letters_per_sec(speed).is_infinite() || self.secs >= self.page.chars().filter(|c| *c != '\n').count() as f32
+    }
+}
+
 /// Who is talking now, from the page shown to whom (the person a script is speaking for).
 #[derive(Clone, Debug, Default)]
 pub struct Talk {
@@ -68,6 +127,32 @@ mod tests {
         assert_eq!(t.advance(0.01, Some((3, "Take care.")), MID), Some(3));
         assert_eq!(t.advance(0.01, None, MID), None);
         assert_eq!(t.advance(0.01, Some((0, "A sign says.")), MID), None);
+    }
+
+    /// TEXT SPEED: SLOW, MID and FAST print a letter every 8, 4 and 1 frames; INSTANT prints the page at once; holding A prints at FAST.
+    #[test]
+    fn the_three_text_speeds_print_at_firereds_rates_and_instant_prints_at_once() {
+        let tick = crate::TICK_HZ as f32;
+        assert!((letters_per_sec(0) - tick / 8.).abs() < 1e-3 && (letters_per_sec(1) - tick / 4.).abs() < 1e-3 && (letters_per_sec(2) - tick).abs() < 1e-3);
+        assert!(letters_per_sec(3).is_infinite());
+        assert_eq!([speed_label(0), speed_label(1), speed_label(2), speed_label(3)], ["SLOW", "MID", "FAST", "INSTANT"]);
+        let page = "Hello there!\nWelcome!";
+        // One second at MID shows tick / 4 letters; the line break is no letter.
+        let mut t = Typed::default();
+        assert_eq!(t.show(page, 0., 1, false), "");
+        let mid = t.show(page, 1., 1, false);
+        assert_eq!(mid.chars().filter(|c| *c != '\n').count(), (tick / 4.) as usize);
+        assert!(!t.done(1));
+        // SLOW shows fewer, FAST (and a held A at SLOW) more; INSTANT shows all of it on the first frame.
+        let slow = Typed::default().show(page, 1., 0, false);
+        assert!(slow.len() < mid.len());
+        assert_eq!(Typed::default().show(page, 1., 0, true), Typed::default().show(page, 1., 2, false));
+        assert_eq!(Typed::default().show(page, 0., 3, false), page);
+        // A new page starts again; a printed one is done.
+        assert_eq!(t.show("Next.", 0., 1, false), "");
+        let mut f = Typed::default();
+        assert_eq!(f.show(page, 2., 2, false), page);
+        assert!(f.done(2));
     }
 
     #[test]
