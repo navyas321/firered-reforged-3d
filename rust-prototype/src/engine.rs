@@ -4327,7 +4327,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         "ate_berry" => !b.ate_berry[actor],
                         "last_resort" => {
                             let known = &b.mons[actor].moves;
-                            known.len() >= 2 && known.iter().any(|m| *m == r.move_id) && !(0..known.len()).all(|i| known[i] == r.move_id || b.used_moves[actor] & (1 << i) != 0)
+                            known.len() < 2 || !known.iter().any(|m| *m == r.move_id) || !(0..known.len()).all(|i| known[i] == r.move_id || b.used_moves[actor] & (1 << i) != 0)
                         }
                         "fire_type" => !b.mons[actor].types.contains(&10),
                         // FLING (moves.ts fling onPrepareHit/onTryHit): a thrown item with a table entry leaves its user as the move starts.
@@ -10036,7 +10036,7 @@ mod tests {
             assert!(runs_today(&all, mv), "{mv}: {:?}", missing(&all, mv, BUILT));
             b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
             b.mons[1].held_item_name = "ORAN BERRY".into();
-            b.mons[0].hp = 100;
+            (b.mons[0].stats[0], b.mons[0].hp) = (999, 100);
             run_move(&mut b, &all, 0, 0).unwrap();
             assert!(b.mons[1].held_item.is_none() && b.ate_berry[0] && b.mons[0].hp == 110, "{mv}: {:?}", b.log);
             assert!(b.log.iter().any(|l| l.contains("stole and ate") && l.contains("ORAN BERRY")), "{mv}: {:?}", b.log);
@@ -10080,7 +10080,8 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[1].hp < 999, "{:?}", b.log);
         let (mut b, all) = own_battle(&["MOVE_LAST_RESORT"], "Rattata");
-        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "alone it fails");
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED != 0, "alone it fails: {:#x} {:?}", out.result, b.log);
     }
 
     /// BURN UP (moves.ts burnup): fails unless the user is FIRE; afterwards its FIRE type is gone.
@@ -10157,8 +10158,8 @@ mod tests {
         assert!(b.mons[1].status & (1 << 6) != 0, "paralysed: {:?}", b.log);
         // A berry is eaten by the target.
         let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
-        b.mons[0].held_item = Some("ITEM_ORAN_BERRY".into());
-        b.mons[1].hp = 500;
+        (b.mons[0].held_item, b.mons[0].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+        (b.mons[1].stats[0], b.mons[1].hp) = (999, 500);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[0].held_item.is_none() && b.ate_berry[1] && b.mons[1].hp > 500, "{:?}", b.log);
     }
@@ -10517,6 +10518,7 @@ mod tests {
                 let (mine, theirs): (&[&str], &[&str]) = if foe_uses { (&["MOVE_GROWL"], &[m.as_str()]) } else { (&[m.as_str()], &["MOVE_GROWL"]) };
                 let (mut b, d2) = engine_battle(&d, &all, 4, mine, theirs);
                 b.split = true;
+                b.ate_berry = [true; 4]; // BELCH can be chosen only after a berry (moves.ts belch onDisableMove)
                 let side = u8::from(foe_uses);
                 if b.play(&d2, 0).is_err() {
                     missing.push(format!("{m}: the engine stopped"));
@@ -10552,8 +10554,8 @@ mod tests {
         assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
         assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
         assert_eq!(names.len(), 182);
-        assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
+        assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
     }
 
 
