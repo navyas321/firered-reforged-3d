@@ -16,7 +16,6 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod task_stack;
 mod gltf_textures;
 mod flight_field;
 mod bag_screen;
@@ -591,8 +590,6 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
     gpu_watch::mark_start(test_run(&args));

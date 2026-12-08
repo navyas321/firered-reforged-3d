@@ -5,8 +5,9 @@
 //! thread the load is polled on and, while it waits, runs the pool's other tasks on that same stack (bevy_tasks 0.17.3 task_pool.rs
 //! `execute_global_scope`): other glTF loads, which open scopes of their own inside it. How deep that goes is how many loads are queued at
 //! that moment, so a thread's stack ran out when many models were asked for at once. A bigger stack only moves that point.
-//! The rule (vendor/bevy_gltf, Cargo.toml `[patch.crates-io]`): a glTF's textures load inside the load's own future, so one load is never
-//! polled inside another on a thread, whatever is queued.
+//! Upstream's own report is bevyengine/bevy#15271, and its open fix bevyengine/bevy#26589 is the change taken here.
+//! The rule (vendor/bevy_gltf, Cargo.toml `[patch.crates-io]`): a glTF's textures load one after another inside the load itself, so one
+//! load is never polled inside another on a thread, whatever is queued; the pools keep Bevy's own stack (#609's 32 MiB is gone).
 
 #[cfg(test)]
 mod tests {
