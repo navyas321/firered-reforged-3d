@@ -6891,91 +6891,112 @@ mod text_tests {
         }
     }
 
-    /// The fat man's second page in Pallet Town (PalletTown_Text_CanStoreItemsAndMonsInPC), as the field decodes it for the box.
-    fn pallet_page() -> String {
+    /// The fat man's two pages in Pallet Town (PalletTown_Text_CanStoreItemsAndMonsInPC), as the field decodes them for the box.
+    fn pallet_pages() -> Vec<String> {
         let field = firered_native_prototype::field::Data::source();
         let address = field.label("PalletTown_Text_CanStoreItemsAndMonsInPC").unwrap();
         let (raw, _) = super::split_text_song(field.text(address).unwrap());
         let pages = super::decode_pages(&raw, &[], &["RED".to_string(), "BLUE".to_string()]).unwrap();
         assert_eq!(pages, ["Technology is incredible!", "You can now store and recall items\nand POK\u{e9}MON as data via PC."]);
-        pages[1].clone()
+        pages
     }
 
-    /// The box after each game frame of FireRed's printer at a TEXT SPEED, no button touched, until the printer is done.
-    fn print(page: &str, speed: u8) -> Vec<String> {
+    /// The box after each game frame of one printer through the message's pages at a TEXT SPEED, no button touched: each page until its end
+    /// is read, then the next page of the same message.
+    fn print(pages: &[String], speed: u8) -> Vec<Vec<String>> {
         let mut t = firered_native_prototype::talk::Typed::default();
-        let mut boxes = Vec::new();
-        while !t.done() {
-            boxes.push(t.run(1, page, 1, speed, false, false));
-        }
-        boxes
+        pages
+            .iter()
+            .enumerate()
+            .map(|(n, page)| {
+                let mut boxes = vec![t.run(1, n, page, 1, speed, false, false)];
+                while !t.done() {
+                    boxes.push(t.run(1, n, page, 1, speed, false, false));
+                }
+                boxes
+            })
+            .collect()
     }
 
-    /// TEXT SPEED on a real page: text.c RENDER_STATE_HANDLE_CHAR with AddTextPrinter's textSpeed less one (text_printer.c 91-94). A letter takes
-    /// 8, 4 and 1 frames at SLOW, MID and FAST (sTextSpeedFrameDelays); the line break takes 7, 3 and 0 (RENDER_REPEAT starts its delay in its own
-    /// frame); after the last letter its delay runs and the end is read on one more frame. INSTANT puts the page on the box at once.
+    /// TEXT SPEED on a real message: text.c RENDER_STATE_HANDLE_CHAR with AddTextPrinter's textSpeed less one (text_printer.c 91-94). A letter
+    /// takes 8, 4 and 1 frames at SLOW, MID and FAST (sTextSpeedFrameDelays); the line break takes 7, 3 and 0 (RENDER_REPEAT starts its delay in
+    /// its own frame); a page's end ("\p") is read after the last letter's delay and sets the delay again, so the next page's first letter
+    /// waits textSpeed frames (RENDER_STATE_CLEAR keeps the counter). INSTANT puts each page on the box at once.
     #[test]
-    fn the_printer_prints_a_real_page_at_firereds_frames_for_each_text_speed() {
+    fn the_printer_prints_a_real_message_at_firereds_frames_for_each_text_speed() {
         use firered_native_prototype::talk::{FAST, MID, SLOW};
-        let page = pallet_page();
-        let first = "You can now store and recall items";
-        let letters = page.chars().filter(|c| *c != '\n').count() as u32;
-        assert_eq!((first.len(), letters), (34, 61));
-        for (speed, delay) in [(0u8, SLOW), (1, MID), (2, FAST)] {
-            let boxes = print(&page, speed);
+        let pages = pallet_pages();
+        let (first, second) = ("Technology is incredible!", "You can now store and recall items");
+        let letters = pages[1].chars().filter(|c| *c != '\n').count();
+        assert_eq!((first.len(), second.len(), letters), (25, 34, 61));
+        for (speed, delay) in [(0u8, SLOW as usize), (1, MID as usize), (2, FAST as usize)] {
+            let boxes = print(&pages, speed);
             let ts = delay - 1;
-            assert_eq!(boxes.len() as u32, letters * (ts + 1) + ts + 1, "speed {speed}: frames for the page");
-            // Letter n (from 1) comes on frame (n - 1) * delay + 1 of the first line.
+            // Page 1: letter n on frame (n - 1) * delay + 1, and the end read after the last letter's delay.
+            assert_eq!(boxes[0].len(), first.len() * delay + 1, "speed {speed}: frames for page 1");
             for n in 1..=first.len() {
-                assert_eq!(boxes[(n - 1) * delay as usize].as_str(), &first[..n], "speed {speed}: letter {n}");
+                assert_eq!(boxes[0][(n - 1) * delay].as_str(), &first[..n], "speed {speed}: page 1 letter {n}");
                 if delay > 1 && n > 1 {
-                    assert_eq!(boxes[(n - 1) * delay as usize - 1].as_str(), &first[..n - 1], "speed {speed}: the frame before letter {n}");
+                    assert_eq!(boxes[0][(n - 1) * delay - 1].as_str(), &first[..n - 1], "speed {speed}: the frame before page 1 letter {n}");
                 }
             }
-            // The break: read the frame after the last letter's delay, then `ts` frames before the second line's first letter.
-            let broke = first.len() * delay as usize;
+            // Page 2: the delay the "\p" set first, then the same pace; the break takes ts frames; the end read after the last delay.
+            let p2 = &boxes[1];
+            assert_eq!(p2.len(), ts + letters * delay + ts + 1, "speed {speed}: frames for page 2");
             if ts > 0 {
-                assert_eq!(boxes[broke], format!("{first}\n"), "speed {speed}: the break on its own frame");
-                assert_eq!(boxes[broke + ts as usize - 1], format!("{first}\n"));
+                assert_eq!(p2[ts - 1], "", "speed {speed}: page 2 waits the delay first");
             }
-            assert_eq!(boxes[broke + ts as usize], format!("{first}\na"), "speed {speed}: the second line's first letter");
-            // The last letter's frame, its `ts` frames of delay, then the end read: the box is whole for ts + 2 frames.
-            let whole = boxes.iter().position(|b| *b == page).expect("the page is printed");
-            assert_eq!(boxes.len() - whole, ts as usize + 2, "speed {speed}");
+            for n in 1..=second.len() {
+                assert_eq!(p2[ts + (n - 1) * delay].as_str(), &second[..n], "speed {speed}: page 2 letter {n}");
+            }
+            let broke = ts + second.len() * delay;
+            if ts > 0 {
+                assert_eq!(p2[broke], format!("{second}\n"), "speed {speed}: the break on its own frame");
+                assert_eq!(p2[broke + ts - 1], format!("{second}\n"));
+            }
+            assert_eq!(p2[broke + ts], format!("{second}\na"), "speed {speed}: the second line's first letter");
+            let whole = p2.iter().position(|b| *b == pages[1]).expect("page 2 is printed");
+            assert_eq!(p2.len() - whole, ts + 2, "speed {speed}: the last letter's frame, its delay, the end read");
         }
-        let mut t = firered_native_prototype::talk::Typed::default();
-        assert_eq!(t.run(1, &page, 0, 3, false, false), page, "INSTANT");
-        assert!(t.done());
+        let boxes = print(&pages, 3);
+        assert_eq!((boxes[0].as_slice(), boxes[1].as_slice()), (&[pages[0].clone()][..], &[pages[1].clone()][..]), "INSTANT");
     }
 
-    /// text.c 639-650 on a real page: only a fresh press (JOY_NEW) while a letter's delay runs sets hasPrintBeenSpedUp; from then on a held A
-    /// clears the delay every frame (a letter a frame) for the rest of the page. A held A with no fresh press on the page speeds nothing.
+    /// text.c 639-650 on a real message: only a fresh press (JOY_NEW) while a letter's delay runs sets hasPrintBeenSpedUp; from then on a held A
+    /// clears the delay every frame (a letter a frame), on this page and the message's next (RENDER_STATE_CLEAR keeps it). A held A with no
+    /// fresh press speeds nothing; a new message (a new printer) forgets the press.
     #[test]
-    fn a_fresh_press_speeds_a_real_page_and_a_held_one_alone_does_not() {
-        let page = pallet_page();
-        let run = |t: &mut firered_native_prototype::talk::Typed, key: u64, new_press: bool, held: bool| t.run(key, &page, 1, 0, new_press, held);
+    fn a_fresh_press_speeds_a_real_message_and_a_held_one_alone_does_not() {
+        let pages = pallet_pages();
+        let run = |t: &mut firered_native_prototype::talk::Typed, message: u64, n: usize, new_press: bool, held: bool| t.run(message, n, &pages[n], 1, 0, new_press, held);
         // SLOW, held from the first frame with no fresh press: still 8 frames a letter.
         let mut t = firered_native_prototype::talk::Typed::default();
-        let held: Vec<String> = (0..9).map(|_| run(&mut t, 1, false, true)).collect();
-        assert_eq!((held[7].as_str(), held[8].as_str()), ("Y", "Yo"));
+        let held: Vec<String> = (0..9).map(|_| run(&mut t, 1, 0, false, true)).collect();
+        assert_eq!((held[7].as_str(), held[8].as_str()), ("T", "Te"));
         // A fresh press on frame 2 (the first letter's delay): that frame prints nothing; then a letter a frame while A is held.
         let mut t = firered_native_prototype::talk::Typed::default();
-        assert_eq!(run(&mut t, 1, false, false), "Y");
-        assert_eq!(run(&mut t, 1, true, true), "Y");
-        assert_eq!(run(&mut t, 1, false, true), "Yo");
-        assert_eq!(run(&mut t, 1, false, true), "You");
+        assert_eq!(run(&mut t, 1, 0, false, false), "T");
+        assert_eq!(run(&mut t, 1, 0, true, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Te");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Tec");
         // Let go: the setting's pace again (the next letter 8 frames on).
-        let paced: Vec<String> = (0..8).map(|_| run(&mut t, 1, false, false)).collect();
-        assert_eq!((paced[6].as_str(), paced[7].as_str()), ("You", "You "));
-        // A new page (a new key) forgets the press.
-        assert_eq!(run(&mut t, 2, false, true), "Y");
-        assert_eq!(run(&mut t, 2, false, true), "Y");
+        let paced: Vec<String> = (0..8).map(|_| run(&mut t, 1, 0, false, false)).collect();
+        assert_eq!((paced[6].as_str(), paced[7].as_str()), ("Tec", "Tech"));
+        // Held to the page's end, then the message's next page: still sped up, its first letter on its first frame.
+        while !t.done() {
+            run(&mut t, 1, 0, false, true);
+        }
+        assert_eq!(run(&mut t, 1, 1, false, true), "Y");
+        assert_eq!(run(&mut t, 1, 1, false, true), "Yo");
+        // A new message forgets the press.
+        assert_eq!(run(&mut t, 2, 0, false, true), "T");
+        assert_eq!(run(&mut t, 2, 0, false, true), "T");
         // A press in a stretch with no whole game frame counts on the next frame.
         let mut t = firered_native_prototype::talk::Typed::default();
-        assert_eq!(run(&mut t, 1, false, false), "Y");
-        assert_eq!(t.run(1, &page, 0, 0, true, true), "Y");
-        assert_eq!(run(&mut t, 1, false, true), "Y");
-        assert_eq!(run(&mut t, 1, false, true), "Yo");
+        assert_eq!(run(&mut t, 1, 0, false, false), "T");
+        assert_eq!(t.run(1, 0, &pages[0], 0, 0, true, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Te");
     }
 }
 

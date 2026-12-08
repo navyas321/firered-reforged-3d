@@ -217,7 +217,9 @@ pub(super) fn drive(
             let printing = firered_native_prototype::talk::field_printing();
             let (on_box, letters) = firered_native_prototype::talk::field_progress();
             ts.seen_printing |= printing;
-            if ts.seen_printing && !printing && ts.t_printed.is_none() {
+            // Printed: seen printing and no longer, or the whole page on the box at once (INSTANT).
+            let whole = letters > 0 && on_box == letters;
+            if (ts.seen_printing || whole) && !printing && ts.t_printed.is_none() {
                 ts.t_printed = Some(now);
             }
             // The turn a moment after the line opens; the line printing at three tenths and eight tenths of its letters; the line waiting
@@ -235,7 +237,8 @@ pub(super) fn drive(
             }
             // A printing picture the printer finished before: the page was never seen printing there (TEXT SPEED INSTANT prints it at once).
             if ts.want.is_none() && (2..=3).contains(&ts.taken) && ts.t_printed.is_some() {
-                ts.notes.push(format!("{}: the page was printed before its picture (TEXT SPEED {})", LABELS[ts.taken], firered_native_prototype::talk::speed_label(firered_native_prototype::talk::speed())));
+                let note = format!("{}: the page was printed before its picture (TEXT SPEED {})", LABELS[ts.taken], firered_native_prototype::talk::speed_label(firered_native_prototype::talk::speed()));
+                ts.notes.push(note);
                 finish(&mut ts, &mut exit);
                 return;
             }

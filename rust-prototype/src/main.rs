@@ -2452,7 +2452,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
-    (time, keys, mut typed, mut page_key): (Res<Time>, Res<ButtonInput<KeyCode>>, Local<firered_native_prototype::talk::Typed>, Local<(u64, Option<(usize, String)>)>),
+    (time, keys, replay, mut typed, mut message): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, Local<firered_native_prototype::talk::Typed>, Local<(u64, Vec<String>)>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2529,31 +2529,30 @@ fn hud(
     } else if font.font_size != 19. || font.font != Handle::default() {
         **font = TextFont { font_size: 19., ..default() };
     }
-    // TEXT SPEED: one of FireRed's lines is printed a letter at a time by FireRed's printer (talk.rs Typed), one game frame at a time on the
-    // field's clock (the game speed setting, as field_screen's frames); the game's own longer texts (the hint, a notice) show whole.
-    // The speed in force follows the option at all times, not only while a box is open.
+    // TEXT SPEED: FireRed's printer (talk.rs Typed) prints the dialogue's page a letter at a time, game frame by game frame on the
+    // field's own clock (`advance`: the game speed, or a replay's one frame an update). One script text is one message with one printer
+    // across its pages; a new text (other pages, or the box shown again) is a new printer. A hint or notice in the box widens it and
+    // shows it whole while the page's printer goes on.
     let speed = session.state.rules().text_speed();
     firered_native_prototype::talk::set_speed(speed);
-    let page_index = s.game.dialogue.as_ref().map(|(_, _, i)| *i);
-    let body = match page_index.filter(|_| box_of_a_line) {
-        Some(i) => {
-            // Each page put on the box is a new printer (AddTextPrinter): a new page index or new words, or the box shown again.
-            let (serial, last) = &mut *page_key;
-            if last.as_ref().is_none_or(|(at, words)| *at != i || *words != body) {
+    let body = match s.game.dialogue.as_ref().filter(|_| !p.menu) {
+        Some((_, pages, i)) => {
+            let (serial, last) = &mut *message;
+            if *last != *pages {
                 *serial += 1;
-                *last = Some((i, body.clone()));
+                last.clone_from(pages);
             }
             // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
-            let dt = time.delta_secs().min(0.25) * f32::from(p.game_speed);
-            let shown = typed.show(*serial, &body, dt, speed, new_press, held);
+            let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
+            let printed = typed.show(*serial, *i, &body[..said], dt, speed, new_press, held);
             let (on_box, letters) = typed.progress();
             firered_native_prototype::talk::set_field(!typed.done(), on_box, letters);
-            shown
+            if box_of_a_line { printed } else { body }
         }
         None => {
-            page_key.1 = None;
+            message.1.clear();
             firered_native_prototype::talk::set_field(false, 0, 0);
             body
         }

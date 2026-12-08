@@ -1,7 +1,7 @@
 //! FireRed's text printer and the TEXT SPEED option, for the field's box and the battle's message box; and who is talking: a person's
 //! talking move plays while the page they say is printing, and they stand in their Idle while it waits for the button and after it (0.10.4).
 //!
-//! `Typed` is FireRed's printer (pokefirered src/text_printer.c AddTextPrinter 68-108, RenderFont 140-149; src/text.c RenderText's
+//! `Typed` is FireRed's printer (pokefirered src/text_printer.c AddTextPrinter 68-108, RenderFont 145-154; src/text.c RenderText's
 //! RENDER_STATE_HANDLE_CHAR 638-668), run one game frame (TICK_HZ) at a time:
 //! - The option's value is sTextSpeedFrameDelays (new_menu_helpers.c 27-32: SLOW 8, MID 4, FAST 1), and AddTextPrinter lowers it by one
 //!   (text_printer.c 91-94), so the printer's `textSpeed` is 7, 3 or 0.
@@ -90,32 +90,34 @@ enum Render {
     Update,
 }
 
-/// A page being printed as FireRed's printer prints it, a game frame at a time. A new page (a new key) starts again.
-#[derive(Clone, Debug)]
+/// The GBA's clock: 2^24 cycles a second, 280896 a frame (lib.rs TICK_HZ is their ratio). Seconds are counted in whole cycles, so a stretch of
+/// whole frames' seconds (a frame is 280896 / 2^24 s, exact in binary) runs exactly that many frames.
+const CYCLES_PER_SEC: f64 = 16_777_216.;
+const CYCLES_PER_FRAME: u64 = 280_896;
+/// One game frame in seconds, exact (280896 / 2^24).
+pub const FRAME_SECS: f32 = 280_896. / 16_777_216.;
+
+/// A message being printed as FireRed's printer prints it, a page at a time and a game frame at a time.
+#[derive(Clone, Debug, Default)]
 pub struct Typed {
-    /// Which page this is: the caller's count of pages put on the box. A new key starts the printer again (AddTextPrinter); the same key
-    /// with changed words (the prize counting up) keeps printing where it was.
-    key: u64,
+    /// Which message and which of its pages: the caller's counts. A new message is a new printer (AddTextPrinter); the next page of the same
+    /// message goes on with the same printer after its "\p" (text.c CHAR_PROMPT_CLEAR, RENDER_STATE_CLEAR 863-871: the delay counter and
+    /// hasPrintBeenSpedUp are kept); the same page with changed words (the prize counting up) keeps printing where it was.
+    message: u64,
+    page_no: usize,
     page: Vec<char>,
-    /// `printerTemplate.currentChar`: characters read so far.
+    /// `printerTemplate.currentChar` within the page: characters read so far.
     read: usize,
     /// `textPrinter->delayCounter`.
     counter: u32,
     /// `subStruct->hasPrintBeenSpedUp`.
     sped_up: bool,
-    /// The end of the string has been read (RENDER_FINISH): the printer is no longer active.
+    /// The page's end has been read (its "\p" or the string's end): the page is all on the box.
     done: bool,
-    /// Game frames not yet run, as a share of a frame. It starts half a frame in hand, as the field's frame clock does in its tests
-    /// (field_screen.rs `actor_time`): a stretch of n frames' seconds runs n frames, the frame edges falling between steps, not on them.
-    owed: f64,
+    /// GBA cycles not yet run as a frame.
+    cycles: u64,
     /// A fresh press that came in a stretch with no whole frame, for the next frame (JOY_NEW lasts one frame).
     pending: bool,
-}
-
-impl Default for Typed {
-    fn default() -> Self {
-        Self { key: 0, page: Vec::new(), read: 0, counter: 0, sped_up: false, done: false, owed: 0.5, pending: false }
-    }
 }
 
 impl Typed {
@@ -152,16 +154,22 @@ impl Typed {
             }
         }
     }
-    /// One game frame: RenderFont calls RenderText again while it answers RENDER_REPEAT (text_printer.c 140-149).
+    /// One game frame: RenderFont calls RenderText again while it answers RENDER_REPEAT (text_printer.c 145-154).
     fn frame(&mut self, text_speed: u32, new_press: bool, held: bool) {
         while self.handle_char(text_speed, new_press, held) == Render::Repeat {}
     }
-    /// Puts `page` on the box as page `key` (a new key is a new printer) and runs `frames` game frames of it at TEXT SPEED `speed`.
-    /// `new_press`: A or B newly pressed (JOY_NEW, the first of the frames); `held`: held (JOY_HELD). Returns what is on the box now.
-    pub fn run(&mut self, key: u64, page: &str, frames: u32, speed: u8, new_press: bool, held: bool) -> String {
-        if key != self.key {
+    /// Puts page `page_no` of message `message` on the box and runs `frames` game frames of it at TEXT SPEED `speed`. `new_press`: A or B newly
+    /// pressed (JOY_NEW, the first of the frames); `held`: held (JOY_HELD). Returns what is on the box now.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(&mut self, message: u64, page_no: usize, page: &str, frames: u32, speed: u8, new_press: bool, held: bool) -> String {
+        if message != self.message {
             // AddTextPrinter: a new printer; the frame clock goes on.
-            *self = Self { key, owed: self.owed, ..Self::default() };
+            *self = Self { message, page_no, cycles: self.cycles, ..Self::default() };
+        } else if page_no != self.page_no {
+            // RENDER_STATE_CLEAR ends: the box is cleared and RENDER_STATE_HANDLE_CHAR goes on with the counter the "\p" set.
+            self.page_no = page_no;
+            self.read = 0;
+            self.done = false;
         }
         self.page = page.chars().collect();
         self.read = self.read.min(self.page.len());
@@ -181,12 +189,13 @@ impl Typed {
         }
         self.page[..self.read].iter().collect()
     }
-    /// The same for `dt` seconds of the game's clock, counted in game frames (TICK_HZ).
-    pub fn show(&mut self, key: u64, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
-        self.owed += f64::from(dt) * crate::TICK_HZ;
-        let frames = self.owed.floor();
-        self.owed -= frames;
-        self.run(key, page, frames as u32, speed, new_press, held)
+    /// The same for `dt` seconds of the game's clock, counted in whole GBA cycles and run as whole frames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(&mut self, message: u64, page_no: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        self.cycles += (f64::from(dt) * CYCLES_PER_SEC).round() as u64;
+        let frames = self.cycles / CYCLES_PER_FRAME;
+        self.cycles %= CYCLES_PER_FRAME;
+        self.run(message, page_no, page, frames as u32, speed, new_press, held)
     }
     /// Whether the printer is done with the page (IsTextPrinterActive false).
     pub fn done(&self) -> bool {
@@ -222,7 +231,7 @@ mod tests {
     fn an_empty_page_ends_on_its_first_frame() {
         let mut t = Typed::default();
         assert!(!t.done());
-        assert_eq!(t.run(1, "", 1, MID_SETTING, false, false), "");
+        assert_eq!(t.run(1, 0, "", 1, MID_SETTING, false, false), "");
         assert!(t.done());
     }
 
