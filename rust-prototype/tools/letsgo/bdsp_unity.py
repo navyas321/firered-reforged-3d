@@ -74,14 +74,14 @@ class Bundles:
 
 
 def dependency_files(base, mons_no, missing, loaded):
-    """The files among a kind's own (`pmNNNN_*` in battle, common and field) that hold a bundle in `missing` (CAB names), none already `loaded`.
+    """The files among a kind's own (`pmNNNN_*` in battle, common, field and their animations folders) that hold a bundle in `missing` (CAB names), none already `loaded`.
     A bundle's own CAB name is plain text in its first bytes, so a file is told by reading the head, not by opening it."""
     if not missing:
         return []
     wanted = [m.replace('cab-', '').encode() for m in missing]
     done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
     found = []
-    for sub in ('common', 'battle', 'field'):
+    for sub in ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations')):
         folder = os.path.join(base, sub)
         if not os.path.isdir(folder):
             continue
@@ -277,8 +277,14 @@ def read_kind(romfs, row):
     B = Bundles(files)
     # A form that shares another form's picture (UNOWN's letters: the colour picture is the first form's, `common/pm0201_11_00`) names its
     # bundle only as an external of its materials: the bundle holding it is found among the kind's own files, and loaded with the rest.
-    more = dependency_files(base, row['MonsNo'], B.missing_cabs(), files)
-    if more:
+    # A female model (`pm0154_01_00`) has no shape, colour or clip bundle of its own: its prefab names the male's (`pm0154_00`...) as externals,
+    # and the files holding them are found the same way, the clips' folders included, until nothing is missing that the kind's files hold.
+    # The field prefab is only read for the bundles it names (the field clips: Run, Walk...), never for its meshes.
+    for _ in range(4):
+        probe = Bundles(files + [paths['field']]) if os.path.exists(paths['field']) else B
+        more = dependency_files(base, row['MonsNo'], probe.missing_cabs(), files)
+        if not more:
+            break
         files += more
         B = Bundles(files)
     battle_cab = [cab_of(o.assets_file.name) for o in B.of_type('Animator')][0]

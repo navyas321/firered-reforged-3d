@@ -160,3 +160,14 @@ def test_a_bundle_a_form_borrows_its_picture_from_is_found_among_the_kinds_own_f
     assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded) == [str(base / 'common' / 'pm0201_11_00')]
     assert bu.dependency_files(str(base), 201, set(), loaded) == []
     assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded + [str(base / 'common' / 'pm0201_11_00')]) == []
+
+
+def test_a_female_models_clips_are_found_in_the_animation_folders_by_the_cabs_its_prefab_names(tmp_path):
+    """The female prefab (pm0154_01_00) has no clip bundle under its own name; the male's `battle/animations/pm0154_00` holds the CAB the prefab names."""
+    base = tmp_path
+    for sub in ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations')):
+        (base / sub).mkdir(parents=True)
+    cab = '18fc9210ed9cefee134e3e33a709c9e3'
+    (base / 'battle' / 'animations' / 'pm0154_00').write_bytes(b'UnityFS\0CAB-' + cab.encode() + b'\0' * 32)
+    (base / 'battle' / 'animations' / 'pm0155_00').write_bytes(b'UnityFS\0CAB-' + cab.encode())
+    assert bu.dependency_files(str(base), 154, {'cab-' + cab}, []) == [str(base / 'battle' / 'animations' / 'pm0154_00')]
