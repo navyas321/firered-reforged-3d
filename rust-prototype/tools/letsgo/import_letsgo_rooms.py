@@ -1933,6 +1933,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
+        # Each room loads its own models: a model and what is worked out from it (Model's caches) live while its room is made, so a
+        # process holds one room's models, not every model of every room it made before (a worker grew to 4.9 GB by its 39th room
+        # with them all kept, past the 2 GB par.workers counts per worker). The caches are worked out from the model alone, so a
+        # room is the same whichever rooms its process made before it.
+        cache.clear()
         if announce:
             announce(name)
         if room.get("scene"):
