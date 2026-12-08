@@ -314,7 +314,7 @@ pub(super) fn drive(
                 "finishes in time",
                 false,
                 format!(
-                    "hang guard (the run is on a fixed 1/60 s clock, so {limit} frames is the same busy or idle; it decides no pass): stuck at step {step} for {in_step} frames: settling since extract {:?} ({:?}), stills waiting {}, script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
+                    "hang guard ({limit} frames: a wait on something still in progress that never ended; what can never be drawn stops the run earlier, by name): stuck at step {step} for {in_step} frames: settling since extract {:?} ({:?}), stills waiting {}, script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
                     sm.since,
                     *uploads,
                     stills.iter().count(),
