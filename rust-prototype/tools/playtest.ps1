@@ -1038,6 +1038,7 @@ function Apply-Run($Oc) {
     }
     Use-Table { param($t); $r = Get-Row $t $job.leg; Apply-LegRow $t $r $Oc $job $endId }
     $row = Get-Row (Read-Table) $job.leg
+    if ($row.state -eq 'reached' -and $Oc.reached_end -and -not $Oc.ending) { Close-OlderRecords "$($job.leg)" "$($Oc.commit)" }
     switch ($row.state) {
         'reached' { $verdict = "$($job.run_id): reached ""$($job.end)""$(if ($row.end_made) { ' (made start)' })" }
         'partial' { $verdict = "$($job.run_id): cut by the clock after $(@($Oc.reached).Count) beats; plays on from its saved state" }
@@ -1339,6 +1340,28 @@ function Invoke-Release {
     if (-not $f -or $f.Folder -ne 'taken') { throw "$Id is not in taken" }
     [void](Move-Record $f 'open')
     Say "$Id back in open"
+}
+# A leg or check that passes on a build closes the open records of the same leg or check that were filed on an OLDER build of the
+# same line (the record's commit is an ancestor of the passing commit), naming the passing commit. A record that this very pass saw
+# again (a seen row at the passing commit) is live and stays; so does one with no commit (found by reading) or one on another line.
+function Close-OlderRecords([string]$LegId, [string]$PassCommit) {
+    $pass = Get-CleanStamp "$PassCommit"
+    if (-not $LegId -or -not $pass -or $pass -eq 'no-exe') { return }
+    foreach ($h in @(Get-AllRecords | Where-Object { $_.Folder -eq 'open' -and "$($_.Rec.leg)" -eq $LegId })) {
+        $rec = $h.Rec
+        $old = Get-CleanStamp "$($rec.commit)"
+        if (-not $old -or $old -eq $pass) { continue }
+        if (@($rec.seen | Where-Object { (Get-CleanStamp "$($_.commit)") -eq $pass }).Count) { continue }
+        $oldErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $null = & git -C $Wt merge-base --is-ancestor $old $pass 2>&1; $isOlder = ($LASTEXITCODE -eq 0) } catch { $isOlder = $false } finally { $ErrorActionPreference = $oldErr }
+        if (-not $isOlder) { continue }
+        Set-Prop $rec 'closed_reason' "$LegId passed on the newer build $pass; this record was filed on the older build $old"
+        Set-Prop $rec 'closed_at' (Get-NowIso)
+        Save-Json $h.Path $rec
+        [void](Move-Record $h 'closed')
+        Say "$($rec.id) closed: $LegId passed on the newer build $pass (filed on $old)"
+    }
 }
 function Invoke-Close {
     $f = Find-Record $Id
@@ -1988,6 +2011,7 @@ function Invoke-Check {
             if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
             else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }
         }
+        if (-not $o.env_fault -and $o.passed) { Close-OlderRecords "$cid" "$($build.commit)" }
         Say $o.verdict
     }
 }

@@ -261,6 +261,25 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $rc1b = @($tC2.rows) | Where-Object { $_.id -eq 'C01' }
     Check ($cf.fix.pr -eq '777' -and $c3 -match 'FIXED' -and $rc1b.state -eq 'owes') '-Prove of a check plays the check: it passes, the record is fixed, the row is owes (it still owes its item), not reached'
     Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*check-C01*ride-flight-01.png' -ErrorAction SilentlyContinue).Count -ge 1) 'a check keeps its pictures in playtest-media'
+    # A pass on a newer build closes the open records of that check filed on older builds of the line, and only those: the wt becomes a
+    # git line of two commits A then B; three records of C01 are planted (filed on A and not seen again, filed on A and seen again on B,
+    # found by reading with no build), then C01 passes on B.
+    $git = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $wt)
+    & git -C $wt init -q
+    & git @git commit -q --allow-empty -m A
+    $shaA = (& git -C $wt rev-parse HEAD).Trim()
+    & git @git commit -q --allow-empty -m B
+    $shaB = (& git -C $wt rev-parse HEAD).Trim()
+    $openDir = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open'
+    foreach ($p in @(@('BUG-0ld00001', $shaA, @()), @('BUG-0ld00002', $shaA, @(@{ leg = 'C01'; commit = $shaB; at = 'x'; run_dir = 'x' })), @('BUG-0ld00003', '', @()))) {
+        $o = [ordered]@{ id = $p[0]; kind = 'missing-asset'; signature = "missing-asset|$($p[0])"; leg = 'C01'; commit = $p[1]; seen = @($p[2]); count = 1 }
+        [IO.File]::WriteAllText((Join-Path $openDir "$($p[0]).json"), (ConvertTo-Json -InputObject $o -Depth 5))
+    }
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-b.bin' $shaB)
+    $c4 = Run-Playtest @('-Check', '-Id', 'C01')
+    $closedOld = Read-Rec 'closed' 'BUG-0ld00001'
+    Check ($closedOld.closed_reason -match $shaB -and $closedOld.closed_reason -match $shaA) "a pass on the newer build closes the record filed on the older one and names both builds ($($closedOld.closed_reason))"
+    Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
