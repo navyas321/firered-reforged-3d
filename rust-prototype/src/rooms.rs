@@ -629,7 +629,13 @@ pub fn level_of(id: &str) -> Option<i32> {
     let n: i32 = part.trim_start_matches('b').trim_end_matches('f').parse().ok()?;
     Some(if part.starts_with('b') { -n } else { n })
 }
+/// A room's plan for a map that `try_plan` has passed (the importer's check: `plans_json` and the census test run it over every indoor map).
 pub fn plan(map: &Map) -> Plan {
+    try_plan(map).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A room's plan, or the named reason the import must stop: a stairs piece whose FireRed stairs warps point both up and down.
+pub fn try_plan(map: &Map) -> Result<Plan, String> {
     let k = kinds();
     let w = map.width() as i32;
     let h = map.height() as i32;
@@ -864,7 +870,7 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 front
             };
-            let stairs = stairs.then(|| {
+            let stairs = if stairs { (|| -> Result<Option<(bool, Side)>, String> {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 // S5: the stair's foot is its warp: with no open cell of its own kind, the warp cell beside it is the landing.
                 let landing = group.iter().copied().find(|&c| !blocked(c)).or_else(|| {
@@ -877,22 +883,41 @@ pub fn plan(map: &Map) -> Plan {
                 });
                 // Stairs go the way FireRed's own stairs warp goes: the warp on the stairs' cells or beside them (diagonals too: Silph Co's
                 // stairs have theirs on the diagonal) has a stairs behaviour that says up (0x6A, 0x6C, 0x6D) or down (0x6B, 0x6E, 0x6F). Never the piece's name.
-                let leads = |c: Cell| {
-                    [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(1, -1), Cell(-1, 1), Cell(-1, -1)]
-                        .iter()
-                        .find_map(|d| map.warps.iter().find(|w| w.source_index != LANE && w.at == c.offset(*d) && matches!(map.behavior(w.at), 0x6A..=0x6F)))
-                };
-                let Some(warp) = group.iter().copied().find_map(leads) else {
+                // The warps with a stairs behaviour on the stairs' own cells decide first: they are the flight's own way on and off, while a warp
+                // beside it may belong to the flight next to it (an up and a down flight side by side). With none on its own cells, the ones
+                // in the eight cells around decide. Warps of both directions at the same distance cannot be judged: the import stops, naming them.
+                let stairs_warp = |w: &&Warp| w.source_index != LANE && matches!(map.behavior(w.at), 0x6A..=0x6F);
+                let own: Vec<&Warp> = map.warps.iter().filter(stairs_warp).filter(|w| group.contains(&w.at)).collect();
+                let around: Vec<&Warp> = map
+                    .warps
+                    .iter()
+                    .filter(stairs_warp)
+                    .filter(|w| !group.contains(&w.at) && group.iter().any(|c| (c.0 - w.at.0).abs() <= 1 && (c.1 - w.at.1).abs() <= 1))
+                    .collect();
+                let (which, warps) = if own.is_empty() { ("beside", around) } else { ("on", own) };
+                let Some(&warp) = warps.first() else {
                     // No FireRed stairs warp on or beside it: set dressing, not a way between floors (the census test lists which).
-                    return None;
+                    return Ok(None);
                 };
+                let goes_up = |w: &Warp| matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D);
+                if let Some(other) = warps.iter().find(|w| goes_up(w) != goes_up(warp)) {
+                    return Err(format!(
+                        "{}: the {n} at {group:?} has FireRed stairs warps of both directions {which} its cells: {:?} (behaviour {:#04X}, to {}) and {:?} (behaviour {:#04X}, to {})",
+                        map.source,
+                        warp.at,
+                        map.behavior(warp.at),
+                        warp.map,
+                        other.at,
+                        map.behavior(other.at),
+                        other.map
+                    ));
+                }
                 let up = matches!(map.behavior(warp.at), 0x6A | 0x6C | 0x6D);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                     .unwrap_or(front);
-                Some((up, entry))
-            })
-            .flatten();
+                Ok(Some((up, entry)))
+            })()? } else { None };
             let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
             out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
         }
@@ -963,7 +988,7 @@ pub fn plan(map: &Map) -> Plan {
             out.doors.push(Door { row: vec![c], mat: vec![mat], toward, framed: false });
         }
     }
-    out
+    Ok(out)
 }
 
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
@@ -1156,11 +1181,15 @@ impl Side {
 /// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
 /// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
 /// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
-pub fn plans_json(world: &crate::World) -> String {
+pub fn plans_json(world: &crate::World) -> Result<String, String> {
+    // The importer's check: every indoor map must plan, or the import stops with the named reason.
+    for m in world.maps.iter().filter(|m| m.indoor) {
+        try_plan(m)?;
+    }
     let mut rooms_out = serde_json::Map::new();
     for r in &rooms().rooms {
         let Some(m) = world.maps.iter().find(|m| m.source == r.map) else { continue };
-        let plan = plan(m);
+        let plan = try_plan(m)?;
         let pieces: Vec<serde_json::Value> = plan
             .pieces
             .iter()
@@ -1195,7 +1224,7 @@ pub fn plans_json(world: &crate::World) -> String {
     }))
     .unwrap_or_default();
     text.push('\n');
-    text
+    Ok(text)
 }
 
 fn opposite(s: Side) -> Side {
@@ -2443,7 +2472,7 @@ mod tests {
     #[test]
     fn a_released_rooms_plan_is_the_one_that_shipped() {
         let w = world();
-        let now: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let now: serde_json::Value = serde_json::from_str(&plans_json(&w).unwrap()).unwrap();
         let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
         let mut pinned: Vec<&str> = shipped["rooms"].as_object().unwrap().keys().map(String::as_str).collect();
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
@@ -2648,7 +2677,7 @@ mod tests {
     #[test]
     fn room_plans_file_is_current() {
         let w = world();
-        let made = plans_json(&w);
+        let made = plans_json(&w).unwrap();
         if std::env::var("FR3D_WRITE_ROOM_PLANS").is_ok() {
             std::fs::write("room-plans.json", &made).unwrap();
         }
@@ -2975,12 +3004,59 @@ mod tests {
         (decided, undecided, bad)
     }
 
+    /// Two FireRed stairs warps of opposite directions at the same distance from one stairs piece cannot be judged: `try_plan` stops with a named
+    /// error. A warp on the piece's own cells decides over one beside it (an up and a down flight side by side), so that case plans.
+    #[test]
+    fn a_stairs_with_warps_both_ways_stops_the_import_unless_its_own_cells_decide() {
+        let w = world();
+        let (mut tried, mut stopped, mut decided_by_own) = (0, 0, 0);
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let (up, _) = q.stairs.unwrap();
+                let own = q.cells.iter().any(|c| m.warps.iter().any(|x| x.source_index != LANE && x.at == *c && matches!(m.behavior(x.at), 0x6A..=0x6F)));
+                let free = |m: &Map, among: Vec<Cell>| {
+                    among.into_iter().find(|c| m.in_bounds(*c) && !q.cells.contains(c) && !m.warps.iter().any(|x| x.at == *c))
+                };
+                let beside: Vec<Cell> = q.cells.iter().flat_map(|c| [(0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)].map(|d| c.offset(Cell(d.0, d.1)))).collect();
+                let opposite_behaviour = if up { 0x6E } else { 0x6C };
+                let add = |m: &mut Map, at: Cell| {
+                    let n = m.width() * at.1 as usize + at.0 as usize;
+                    m.behaviors[n] = opposite_behaviour;
+                    let mut warp = m.warps[0].clone();
+                    warp.at = at;
+                    warp.source_index = 9999;
+                    m.warps.push(warp);
+                };
+                if own {
+                    // The same distance: a second warp on the piece's own cells, the other way, is an error naming both.
+                    let mut other = m.clone();
+                    let Some(at) = q.cells.iter().copied().find(|c| !m.warps.iter().any(|x| x.at == *c)) else { continue };
+                    add(&mut other, at);
+                    let e = try_plan(&other).err().unwrap_or_else(|| panic!("{}: two opposite stairs warps on its own cells planned", m.source));
+                    assert!(e.contains(&m.source) && e.contains("both directions on its cells"), "{e}");
+                    stopped += 1;
+                    // The own cells decide over a warp beside them going the other way.
+                    let mut beside_it = m.clone();
+                    if let Some(at) = free(m, beside.clone()) {
+                        add(&mut beside_it, at);
+                        let again = try_plan(&beside_it).expect("a warp beside the stairs does not overrule the ones on it");
+                        assert_eq!(again.pieces.iter().find(|r| r.cells == q.cells).and_then(|r| r.stairs), q.stairs, "{}", m.source);
+                        decided_by_own += 1;
+                    }
+                }
+                tried += 1;
+            }
+        }
+        assert!(stopped > 0 && decided_by_own > 0, "{tried} stairs tried: {stopped} stopped, {decided_by_own} decided by their own cells");
+    }
+
     #[test]
     fn a_stairs_goes_the_way_its_warp_leads() {
         let w = world();
         let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
         for m in w.maps.iter().filter(|m| m.indoor) {
-            let (d, u, b) = stairs_by_their_warps(m, &plan(m));
+            let (d, u, b) = stairs_by_their_warps(m, &try_plan(m).unwrap_or_else(|e| panic!("the import stops: {e}")));
             decided += d;
             undecided.extend(u);
             bad.extend(b);
