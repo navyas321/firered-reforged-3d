@@ -11076,8 +11076,8 @@ mod tests {
     /// COPYCAT (moves.ts 2852-2873): the last move used in the battle by anyone, at the user's own aim; a failcopycat move (PROTECT) fails it; none
     /// used yet ends it with no line; ENCORE and MIMIC fail on it (failencore, failmimic).
     /// COPYCAT's refusals come from the simulator's failcopycat flag (moves.ts, kept by import_modern.py and modern_class_a.py), walked over every
-    /// move of the game's data under Modern's numbers: exactly these 32 of the engine's moves have it (of the 52 moves.ts flags; the rest are
-    /// not in the game).
+    /// move of the game's data under Modern's numbers: exactly these 30 of the engine's moves have it (of the 52 moves.ts flags; the rest are
+    /// not in the game at this commit; FOCUS PUNCH, MIMIC, SKETCH and STRUGGLE write theirs over several lines, read by import_modern.py flags_of).
     #[test]
     fn copycat_refuses_exactly_the_moves_with_the_failcopycat_flag() {
         let (_, all) = data();
@@ -11089,8 +11089,8 @@ mod tests {
             [
                 "MOVE_ASSIST", "MOVE_BELCH", "MOVE_CELEBRATE", "MOVE_CIRCLE_THROW", "MOVE_COPYCAT", "MOVE_COUNTER", "MOVE_COVET", "MOVE_DESTINY_BOND",
                 "MOVE_DETECT", "MOVE_DRAGON_TAIL", "MOVE_ENDURE", "MOVE_FEINT", "MOVE_FOCUS_PUNCH", "MOVE_FOLLOW_ME", "MOVE_HELPING_HAND", "MOVE_METRONOME",
-                "MOVE_MIMIC", "MOVE_MIRROR_MOVE", "MOVE_NATURE_POWER", "MOVE_PROTECT", "MOVE_RAGE_POWDER", "MOVE_ROAR", "MOVE_SKETCH", "MOVE_SLEEP_TALK",
-                "MOVE_SNATCH", "MOVE_SPIKY_SHIELD", "MOVE_STRUGGLE", "MOVE_SWITCHEROO", "MOVE_THIEF", "MOVE_TRANSFORM", "MOVE_TRICK", "MOVE_WHIRLWIND",
+                "MOVE_MIMIC", "MOVE_MIRROR_MOVE", "MOVE_NATURE_POWER", "MOVE_PROTECT", "MOVE_ROAR", "MOVE_SKETCH", "MOVE_SLEEP_TALK",
+                "MOVE_SNATCH", "MOVE_STRUGGLE", "MOVE_SWITCHEROO", "MOVE_THIEF", "MOVE_TRANSFORM", "MOVE_TRICK", "MOVE_WHIRLWIND",
             ]
         );
     }
