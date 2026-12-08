@@ -7239,6 +7239,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // and MIST wear off and its SAFEGUARD ends with FireRed's own lines (their onSideEnd, sim/side.ts removeSideCondition: BattleScript_
             // SideStatusWoreOff, BattleScript_SafeguardEnds), each hazard on the target's side and then on the user's says it is gone ('-sideend',
             // BattleScript_ModernHazardGone), and the terrain ends with its line (field.clearTerrain, its onFieldEnd: BattleScript_ModernTerrainEnds).
+            // DEFOG goes through a SUBSTITUTE (bypasssub), but its onHit looks at the target's own (moves.ts 3450-3484 defog:
+            // `if (!target.volatiles['substitute'] || move.infiltrates) success = !!this.boost({ evasion: -1 })`): behind one there is no drop,
+            // and the clearing still comes. jumpifstatus2 cannot say so (D-374 takes a bypassing move's SUBSTITUTE out of its test).
+            "moderndefogsubstitute" => {
+                if b.mons[r.foe].status2 & (1 << 24) != 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             "moderndefog" => {
                 let (foe, theirs, mine) = (r.foe, battle::side_of(r.foe), battle::side_of(actor));
                 let mut success = arg(0) == "TRUE";
@@ -7413,7 +7421,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -10906,14 +10914,30 @@ mod tests {
                 if !up {
                     (b.quick_guard[0], b.wide_guard[0]) = (false, false);
                 }
-                run_move(&mut b, &all, 1, 0).unwrap();
+                // The foe's move with its rolls told: it hits, no critical hit, the damage roll's highest (100 percent).
+                battle::tell(serde_json::Map::from_iter([
+                    ("hit".to_string(), serde_json::json!(true)),
+                    ("crit".to_string(), serde_json::json!(false)),
+                    ("damage".to_string(), serde_json::json!("high")),
+                ]));
+                let ran = run_move(&mut b, &all, 1, 0);
+                let told = battle::untell();
+                ran.unwrap();
+                assert_eq!(told.unnamed, None, "{foe_move}: {:?}", b.log);
                 (999 - b.mons[0].hp, lines_of(&b))
             };
             let (taken, said) = hit(stopped, true);
             assert_eq!(taken, 0, "{guard} stops {stopped}: {said:?}");
             assert!(said.iter().any(|l| l == line) && !said.iter().any(|l| l.contains("protected itself")), "{guard}: {said:?}");
             let (open, said) = hit(passes, false);
-            assert_eq!(open, 0, "{guard}: {said:?}");
+            // TACKLE by the level 30 RATTATA at the level 30 BULBASAUR, worked by hand (31 IVs, 0 EVs, personality 0: HARDY, no nature change):
+            // - RATTATA's ATTACK: (2 x 56 + 31) x 30 / 100 = 42, + 5 = 47. BULBASAUR's DEFENSE: (2 x 49 + 31) x 30 / 100 = 38, + 5 = 43.
+            // - TACKLE's power is Modern's 40 (with_modern_numbers; Showdown data/moves.ts tackle basePower 40).
+            // - FireRed's CalculateBaseDamage (pokefirered src/pokemon.c, physical): 47 x 40 = 1880, x (2 x 30 / 5 + 2 = 14) = 26320, / 43 = 612,
+            //   / 50 = 12, + 2 = 14. Showdown's getDamage (sim/battle-actions.ts) gives the same: floor(floor(14 x 40 x 47 / 43) / 50) + 2 = 14.
+            // - No critical hit, dmgMultiplier 1: 14. Same type (NORMAL): 14 x 15 / 10 = 21 (Showdown: modify(14, 1.5) = 21).
+            //   NORMAL at GRASS/POISON is neutral: 21. The damage roll at 100 percent: 21.
+            assert_eq!(open, 21, "{guard}: {said:?}");
             assert_eq!(hit(passes, true).0, open, "{guard} lets {passes} through as if it were not up");
         }
     }
@@ -11004,7 +11028,16 @@ mod tests {
             b.mons[1].moves[0] = "MOVE_TACKLE".into();
             b.mons[1].stats[1] = 200;
             b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
-            assert!(!run_move(&mut b, &all, 1, 0).unwrap().critical);
+            // The rolls told (it hits, no critical hit, the highest damage roll): the veil is the one difference.
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let ran = run_move(&mut b, &all, 1, 0);
+            let told = battle::untell();
+            assert!(!ran.unwrap().critical);
+            assert_eq!(told.unnamed, None, "{:?}", b.log);
             u32::from(999 - b.mons[0].hp)
         };
         let open = single(false);
@@ -11020,7 +11053,15 @@ mod tests {
             b.set_modern_rules(true);
             (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (999, 999, 200);
             b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
-            assert!(!run_move_at(&mut b, &all, 1, 0, false, Some(0)).unwrap().critical);
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let ran = run_move_at(&mut b, &all, 1, 0, false, Some(0));
+            let told = battle::untell();
+            assert!(!ran.unwrap().critical);
+            assert_eq!(told.unnamed, None, "{:?}", b.log);
             u32::from(999 - b.mons[0].hp)
         };
         let open = double(false);
