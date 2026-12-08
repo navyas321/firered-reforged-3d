@@ -51,7 +51,8 @@
         ],
         "place": {"map": "pewter_gym"},
         "team": {"leader": "TRAINER_LEADER_BROCK"},
-        "trainers": ["TRAINER_LEADER_BROCK"]
+        "trainers": ["TRAINER_LEADER_BROCK"],
+        "healed_at": "pewter_center"
       }
     },
     {
@@ -78,7 +79,8 @@
         "items": [
           {"item": "ITEM_DOME_FOSSIL", "quantity": 1}
         ],
-        "place": {"map": "cerulean"}
+        "place": {"map": "cerulean"},
+        "healed_at": "route4_center"
       }
     },
     {
@@ -101,7 +103,8 @@
         ],
         "place": {"map": "cerulean_gym"},
         "team": {"leader": "TRAINER_LEADER_MISTY"},
-        "trainers": ["TRAINER_LEADER_MISTY"]
+        "trainers": ["TRAINER_LEADER_MISTY"],
+        "healed_at": "cerulean_center"
       }
     },
     {
@@ -125,7 +128,8 @@
         ],
         "place": {"map": "vermilion"},
         "team": {"leader": "TRAINER_RIVAL_CERULEAN_CHARMANDER"},
-        "trainers": ["TRAINER_RIVAL_CERULEAN_CHARMANDER"]
+        "trainers": ["TRAINER_RIVAL_CERULEAN_CHARMANDER"],
+        "healed_at": "cerulean_center"
       }
     },
     {
@@ -151,7 +155,8 @@
         ],
         "place": {"map": "vermilion_gym"},
         "team": {"leader": "TRAINER_LEADER_LT_SURGE"},
-        "trainers": ["TRAINER_LEADER_LT_SURGE"]
+        "trainers": ["TRAINER_LEADER_LT_SURGE"],
+        "healed_at": "vermilion_center"
       }
     },
     {
@@ -173,7 +178,8 @@
         "items": [
           {"item": "ITEM_BICYCLE", "quantity": 1}
         ],
-        "place": {"map": "celadon_center"}
+        "place": {"map": "celadon_center"},
+        "healed_at": "celadon_center"
       }
     },
     {
@@ -375,7 +381,8 @@
           "route8",
           "celadon",
           "route7"
-        ]
+        ],
+        "healed_at": "celadon_center"
       }
     },
     {
@@ -406,7 +413,8 @@
         ],
         "trainers_on": [
           "celadon_gym"
-        ]
+        ],
+        "healed_at": "celadon_center"
       }
     },
     {
@@ -449,7 +457,8 @@
           "pokemon_tower_5f",
           "pokemon_tower_6f",
           "pokemon_tower_7f"
-        ]
+        ],
+        "healed_at": "lavender_center"
       }
     },
     {
@@ -494,7 +503,8 @@
           "route14",
           "route15",
           "fuchsia"
-        ]
+        ],
+        "healed_at": "fuchsia_center"
       }
     },
     {
@@ -552,7 +562,8 @@
         "items": [
           {"item": "ITEM_TM29", "quantity": 1}
         ],
-        "place": {"map": "saffron_mr_psychic"}
+        "place": {"map": "saffron_mr_psychic"},
+        "healed_at": "saffron_center"
       }
     },
     {
@@ -581,7 +592,8 @@
           {"item": "ITEM_CARD_KEY", "quantity": 1},
           {"item": "ITEM_MASTER_BALL", "quantity": 1}
         ],
-        "place": {"map": "silph_co_11f"}
+        "place": {"map": "silph_co_11f"},
+        "healed_at": "saffron_center"
       }
     },
     {
@@ -607,7 +619,8 @@
           {"item": "ITEM_TM04", "quantity": 1}
         ],
         "place": {"map": "power_plant"},
-        "team": {"level": 50}
+        "team": {"level": 50},
+        "healed_at": "saffron_center"
       }
     },
     {
@@ -629,7 +642,8 @@
           {"item": "ITEM_SECRET_KEY", "quantity": 1}
         ],
         "place": {"map": "cinnabar_island"},
-        "team": {"level": 50}
+        "team": {"level": 50},
+        "healed_at": "cinnabar_center"
       }
     },
     {
@@ -663,7 +677,8 @@
           {"item": "ITEM_TM38", "quantity": 1}
         ],
         "place": {"map": "cinnabar_island"},
-        "team": {"level": 50}
+        "team": {"level": 50},
+        "healed_at": "cinnabar_center"
       }
     },
     {
@@ -694,7 +709,8 @@
           {"item": "ITEM_TRI_PASS", "quantity": 1},
           {"item": "ITEM_METEORITE", "quantity": 1}
         ],
-        "place": {"map": "two_island_game_corner"}
+        "place": {"map": "two_island_game_corner"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -727,7 +743,8 @@
         "items": [
           {"item": "ITEM_MOON_STONE", "quantity": 1}
         ],
-        "place": {"map": "two_island_game_corner"}
+        "place": {"map": "two_island_game_corner"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -759,7 +776,8 @@
         "items": [
           {"item": "ITEM_HM06", "quantity": 1}
         ],
-        "place": {"map": "cinnabar_island"}
+        "place": {"map": "cinnabar_island"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -788,7 +806,8 @@
         ],
         "place": {"map": "viridian_gym"},
         "team": {"leader": "TRAINER_LEADER_GIOVANNI"},
-        "trainers": ["TRAINER_LEADER_GIOVANNI"]
+        "trainers": ["TRAINER_LEADER_GIOVANNI"],
+        "healed_at": "viridian_center"
       }
     },
     {
@@ -823,7 +842,8 @@
         ],
         "items": [],
         "place": {"map": "indigo_center"},
-        "team": {"level": 50}
+        "team": {"level": 50},
+        "healed_at": "indigo_center"
       }
     },
     {
@@ -860,7 +880,8 @@
         ],
         "items": [],
         "place": {"map": "pallet"},
-        "team": {"level": 60}
+        "team": {"level": 60},
+        "healed_at": "home"
       }
     },
     {
@@ -879,7 +900,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "lab"}
+        "place": {"map": "lab"},
+        "healed_at": "home"
       }
     },
     {
@@ -911,7 +933,8 @@
         "items": [
           {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
         ],
-        "place": {"map": "one_island_center"}
+        "place": {"map": "one_island_center"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -932,7 +955,8 @@
         "items": [
           {"item": "ITEM_HM07", "quantity": 1}
         ],
-        "place": {"map": "icefall_cave_back"}
+        "place": {"map": "icefall_cave_back"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -951,7 +975,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "ruin_valley"}
+        "place": {"map": "ruin_valley"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -976,7 +1001,8 @@
         "items": [
           {"item": "ITEM_SAPPHIRE", "quantity": 1}
         ],
-        "place": {"map": "rocket_warehouse"}
+        "place": {"map": "rocket_warehouse"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -998,7 +1024,8 @@
           {"name": "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10", "number": "0x4083", "value": 1}
         ],
         "items": [],
-        "place": {"map": "water_labyrinth"}
+        "place": {"map": "water_labyrinth"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1017,7 +1044,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "tanoby_ruins"}
+        "place": {"map": "tanoby_ruins"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1038,7 +1066,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "one_island_center"}
+        "place": {"map": "one_island_center"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1057,7 +1086,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "cerulean_cave_b1f"}
+        "place": {"map": "cerulean_cave_b1f"},
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1086,7 +1116,8 @@
           {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
         ],
         "items": [],
-        "place": {"map": "hall_of_fame"}
+        "place": {"map": "hall_of_fame"},
+        "healed_at": "home"
       }
     },
     {
@@ -1111,7 +1142,8 @@
           {"name": "VAR_MAP_SCENE_TRAINER_TOWER", "number": "0x4082", "value": 1}
         ],
         "items": [],
-        "place": {"map": "trainer_tower_roof"}
+        "place": {"map": "trainer_tower_roof"},
+        "healed_at": "home"
       }
     },
     {
@@ -1130,7 +1162,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "seafoam_islands_b4f"}
+        "place": {"map": "seafoam_islands_b4f"},
+        "healed_at": "home"
       }
     },
     {
@@ -1153,7 +1186,8 @@
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "birth_island_exterior"}
+        "place": {"map": "birth_island_exterior"},
+        "healed_at": "home"
       }
     },
     {
@@ -1164,7 +1198,7 @@
       "end": "One Master Trainer beaten (the game's own, master_trainers.rs)",
       "written": true,
       "proofs": [],
-      "makes": {"flags": [], "vars": [], "items": []}
+      "makes": {"flags": [], "vars": [], "items": [], "healed_at": "home"}
     },
     {
       "id": "P15",
@@ -1174,7 +1208,7 @@
       "end": "MELTAN met (PR #458)",
       "written": true,
       "proofs": [],
-      "makes": {"flags": [], "vars": [], "items": []}
+      "makes": {"flags": [], "vars": [], "items": [], "healed_at": "home"}
     }
   ],
   "seeds": [
