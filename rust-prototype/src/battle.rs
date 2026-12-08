@@ -2912,6 +2912,9 @@ pub struct Battle {
     /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
     #[serde(default)]
     pub ate_berry: Each<bool>,
+    /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
+    #[serde(default)]
+    pub hits_taken: Each<Vec<(usize, u16)>>,
     #[serde(default)]
     pub used_moves: Each<u8>,
     #[serde(default)]
@@ -3285,6 +3288,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
@@ -3464,6 +3468,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
@@ -3631,6 +3636,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
@@ -4153,6 +4159,7 @@ impl Battle {
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
         (self.hurt_this_turn, self.round_boosted) = ([false; 4], [false; 4]);
+        self.hits_taken = Default::default();
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4377,6 +4384,7 @@ impl Battle {
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
         (self.ate_berry[side], self.used_moves[side], self.throat_chop[side]) = (false, 0, 0);
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hits_taken[side].clear();
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
     /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
@@ -4419,6 +4427,7 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        self.hits_taken[side].push((by, dealt));
         if physical {
             self.physical_dmg[side] = dealt;
             self.physical_by[side] = by;

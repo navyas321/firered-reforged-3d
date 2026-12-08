@@ -416,7 +416,7 @@ SPECIALS = [
     (r"\[from\] move: Incinerate", 'EFFECT_HIT', ('after', 'burn_item')),
     (r"pokemon\.disableMove\('belch'\)", 'EFFECT_HIT', ('test', 'ate_berry')),
     (r"hasLastResort", 'EFFECT_HIT', ('test', 'last_resort')),
-    (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'))),
+    (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
     (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
     (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', ('own', 'final_gambit')),
     (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'))),

@@ -1657,7 +1657,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             // CANCELLER_FROZEN: four in five stays frozen (a thawing move waits for the THAW step); else thaws.
             2 if mon.status & (1 << 5) != 0 => {
                 if b.rng.told("onBeforeMove:1/5", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 5 != 0 {
-                    if r.mv.effect != "EFFECT_THAW_HIT" {
+                    if r.mv.effect != "EFFECT_THAW_HIT" && !data.moves.get(&r.move_id).is_some_and(|m| m.thaws_user) {
                         r.hit_marker |= hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
                         return Some(Then::Goto("BattleScript_MoveUsedIsFrozen"));
                     }
@@ -1786,7 +1786,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 return Some(Then::Goto("BattleScript_BideNoEnergyToAttack"));
             }
             // CANCELLER_THAW: a thawing move thaws its user.
-            14 if mon.status & (1 << 5) != 0 && r.mv.effect == "EFFECT_THAW_HIT" => {
+            14 if mon.status & (1 << 5) != 0 && (r.mv.effect == "EFFECT_THAW_HIT" || data.moves.get(&r.move_id).is_some_and(|m| m.thaws_user)) => {
                 mon.status &= !(1 << 5);
                 r.chooser = 1; // B_MSG_DEFROSTED_BY_MOVE
                 return Some(Then::CursorCall("BattleScript_MoveUsedUnfroze"));
@@ -2867,8 +2867,9 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     Ok(r.out)
 }
 
-/// A berry eaten by `eater` that it does not hold (BUG BITE, PLUCK): its effect at once (engine_items::eat_now), BELCH's record, and one line.
-fn eat_berry(b: &mut Battle, data: &BattleData, eater: usize, item: &str, s: &Run) -> Result<(), String> {
+/// A berry eaten by `eater` that it does not hold (BUG BITE, PLUCK): the berry goes into its hand for the length of the eating, so the berry's own
+/// script says its own lines (apply_item, the code a held berry takes), and its own item is back after; BELCH's record is set.
+fn eat_berry(b: &mut Battle, data: &BattleData, eater: usize, item: &str, name: &str) -> Result<(), String> {
     b.ate_berry[eater] = true;
     let Some((effect, param)) = data.item_holds.get(item) else { return Ok(()) };
     let held = crate::engine_items::Held { effect: effect.clone(), param: *param as u8 };
@@ -2877,12 +2878,14 @@ fn eat_berry(b: &mut Battle, data: &BattleData, eater: usize, item: &str, s: &Ru
         let base = moves.get(i).and_then(|m| move_of(data, m).ok()).map_or(0, |m| u16::from(m.pp));
         (base + base * 20 * u16::from((ups >> (2 * i)) & 3) / 100) as u8
     };
-    if crate::engine_items::eat_now(&mut b.mons[eater], &held, max_pp).is_some() {
-        let mut t = script_run(data, "BattleScript_EffectHit", eater, 0)?;
-        (t.foe, t.last_item) = (s.foe, s.last_item.clone());
-        say(b, data, "STRINGID_MODERN_BERRY_EFFECT", &t)?;
-    }
-    Ok(())
+    let Some(used) = crate::engine_items::eat_now(&mut b.mons[eater], &held, max_pp) else { return Ok(()) };
+    let own = (b.mons[eater].held_item.replace(item.to_string()), std::mem::replace(&mut b.mons[eater].held_item_name, name.to_string()));
+    let (used_item, used_turn) = (b.used_held_item[eater].clone(), b.used_item_turn[eater]);
+    let done = apply_item(b, data, eater, &used);
+    // The berry is eaten (its script took it from the hand); what the eater held before comes back, and the record of an item used up is as it was.
+    (b.mons[eater].held_item, b.mons[eater].held_item_name) = own;
+    (b.used_held_item[eater], b.used_item_turn[eater]) = (used_item, used_turn);
+    done
 }
 
 /// MA-3 part 2b: an added move's second secondary (its row's extra_secondaries: the fangs' flinch), rolled apart
@@ -2988,7 +2991,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
                 (s.foe, s.last_item) = (t, name);
                 say(b, data, "STRINGID_MODERN_STEAL_EAT", &s)?;
-                eat_berry(b, data, r.actor, &item, &s)?;
+                eat_berry(b, data, r.actor, &item, &s.last_item.clone())?;
             }
         }
         // INCINERATE (moves.ts incinerate onHit): the target's BERRY burned up (not behind STICKY HOLD); it cannot be got back.
@@ -3335,15 +3338,10 @@ fn terrain_blocks_sleep(b: &Battle, i: usize) -> bool {
     matches!(b.terrain, 1 | 3) && terrain_grounded(b, i)
 }
 
-/// The damage `actor` took last this turn from a hit of the other side and who dealt it (METAL BURST's getLastDamagedBy(true): the later of the
-/// two records is not kept apart, so the larger one is taken).
+/// getLastDamagedBy(true) (sim/pokemon.ts): the last hit `actor` took this turn from the other side, who dealt it and its damage (attackedBy's order).
 fn last_hit_on(b: &Battle, actor: usize) -> Option<(usize, u16)> {
     let side = battle::side_of(actor);
-    [(b.physical_dmg[actor], b.physical_by[actor]), (b.special_dmg[actor], b.special_by[actor])]
-        .into_iter()
-        .filter(|&(d, by)| d != 0 && battle::side_of(by) != side)
-        .max_by_key(|&(d, _)| d)
-        .map(|(d, by)| (by, d))
+    b.hits_taken[actor].iter().rev().find(|&&(by, _)| battle::side_of(by) != side).copied()
 }
 
 /// A battler's weight in hectograms (sim/pokemon.ts getWeight: weighthg, at least 1): a Mega Evolution's own, else the species', less 100 kg for
@@ -9958,6 +9956,8 @@ mod tests {
             run_move(&mut b, &all, 0, 0).unwrap();
             assert!(b.mons[1].held_item.is_none() && b.ate_berry[0] && b.mons[0].hp == 110, "{mv}: {:?}", b.log);
             assert!(b.log.iter().any(|l| l.contains("stole and ate") && l.contains("ORAN BERRY")), "{mv}: {:?}", b.log);
+            // The berry's own script says the heal, as a held ORAN BERRY's does, and the eater's own item is untouched.
+            assert!(b.log.iter().filter(|l| l.contains("ORAN BERRY")).count() >= 2 && b.mons[0].held_item.is_none(), "{mv}: {:?}", b.log);
         }
         let (mut b, all) = own_battle(&["MOVE_INCINERATE"], "Rattata");
         assert!(runs_today(&all, "MOVE_INCINERATE"), "{:?}", missing(&all, "MOVE_INCINERATE", BUILT));
@@ -10009,6 +10009,11 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[1].hp < 999 && b.mons[0].types == [9, 9], "{:?} {:?}", b.mons[0].types, b.log);
         assert!(b.log.iter().any(|l| l.contains("burned") && l.contains("itself out")), "{:?}", b.log);
+        // It thaws its user (the defrost flag): a frozen FIRE user uses it where a frozen one would stay frozen.
+        let (mut b, all) = own_battle(&["MOVE_BURN_UP"], "Rattata");
+        (b.mons[0].types, b.mons[0].status) = ([10, 10], 1 << 5);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].status & (1 << 5) == 0 && b.mons[1].hp < 999, "{:?}", b.log);
     }
 
     /// THROAT CHOP (moves.ts throatchop): the target cannot choose or use a sound move for two turns.
@@ -10047,9 +10052,10 @@ mod tests {
         let (mut b, all) = own_battle(&["MOVE_METAL_BURST"], "Rattata");
         assert!(runs_today(&all, "MOVE_METAL_BURST"), "{:?}", missing(&all, "MOVE_METAL_BURST", BUILT));
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999);
-        (b.physical_dmg[0], b.physical_by[0]) = (40, 1);
+        // attackedBy's order: the last hit of the other side counts (a hit of 41 gives 61, not 62).
+        b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[1].hp, 999 - 60, "{:?}", b.log);
+        assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
     }
 
     /// AUTOTOMIZE (moves.ts autotomize): SPEED up two stages and 100 kg off the weight.

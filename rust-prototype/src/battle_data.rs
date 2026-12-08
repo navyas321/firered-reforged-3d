@@ -90,6 +90,9 @@ pub struct Move {
     /// added-moves-formula: what the move does after it ("fell_stinger", "smack_down", "autotomize"; row_after).
     #[serde(default)]
     pub after: Option<String>,
+    /// added-moves-formula-rest: the move thaws its frozen user as it is used (the simulator's `defrost` flag: BURN UP).
+    #[serde(default)]
+    pub thaws_user: bool,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -263,11 +266,6 @@ nimble!",
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
-    ),
-    (
-        "STRINGID_MODERN_BERRY_EFFECT",
-        "{B_ATK_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\ntook effect!",
-        "A berry eaten at once by BUG BITE or PLUCK doing its work (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_BURN_UP",
