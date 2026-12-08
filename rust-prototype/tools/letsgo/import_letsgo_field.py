@@ -564,6 +564,21 @@ def in_ledge_jump(cells, px, pz):
     return False
 
 
+def ledge_drops(fm, res, grid):
+    """R24: {(x, z): the ground's drop across the jump} for every ledge cell (`ledge_cells`)."""
+    return {(x, z): round(terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]), 3) for x, z, d in ledge_cells(fm)}
+
+
+def log_ledges(fm, before, after, log=print):
+    """R24: the ledge census of a north map: how many ledge cells the model's ground stepped at, and how many have FireRed's drop now; with
+    FR3D_LEDGE_TABLE set, every ledge cell with its drop before and after (the table the review reads, gentle slopes included)."""
+    stepped = sum(1 for v in before.values() if v > FLOAT_NOISE)
+    log(f"{fm['id']}: ledge census: {len(before)} ledge cell(s), the model's ground fell across {stepped} of them; after the ledge rule {sum(1 for v in after.values() if v > FLOAT_NOISE)} fall")
+    if os.environ.get('FR3D_LEDGE_TABLE'):
+        for c in sorted(before):
+            log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c]:.3f} after {after[c]:.3f}")
+
+
 def ledge_ground(fm, grid, res, log=print, north=False):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
     does not step across (a north map: the ground does not fall across the jump) gets FireRed's drop there: the high side's height (the one the cell before it,
@@ -1527,8 +1542,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         soften_edges(fm, new, res, maps, made, log=log)
         level_walkable(fm, new, res, log=log)
         grid = new
+        before_ledges = ledge_drops(fm, res, grid) if north else None
         ledge_ground(fm, grid, res, log, north)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+        if north:
+            log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
@@ -1557,8 +1575,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
         else:
             level_walkable(fm, grid, res, log=log)
+            before_ledges = ledge_drops(fm, res, grid) if north else None
             ledge_ground(fm, grid, res, log, north)
             level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+            if north:
+                log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
