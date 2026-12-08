@@ -50,7 +50,7 @@ def test_a_look_equal_to_the_one_it_varies_is_dropped():
 
 
 def test_the_games_numbers_are_read_by_name_and_a_missing_name_says_which_fields_there_are():
-    cat = [dict(row(152), ModelScale=1.5, WalkSpeed=1.0, RunSpeed=3.0), dict(row(152, 0, 0, 1), ModelScale=9, WalkSpeed=9, RunSpeed=9)]
+    cat = [dict(row(152), BattleScale=1.5, WalkSpeed=1.0, RunSpeed=3.0), dict(row(152, 0, 0, 1), BattleScale=9, WalkSpeed=9, RunSpeed=9)]
     assert st.kind_numbers(cat) == {(152, 0): dict(scale=1.5, walk=1.0, run=3.0)}
     with pytest.raises(st.TableError) as e:
         st.kind_numbers([dict(row(152), Weight=3)])
@@ -58,8 +58,8 @@ def test_the_games_numbers_are_read_by_name_and_a_missing_name_says_which_fields
 
 
 def test_hit_frames_are_the_nonnegative_numbers_of_the_attack_columns():
-    rows = [dict(MonsNo=152, FormNo=0, PhysicalHitFrame=12, SpecialHitFrame=-1, KickFrame=20, Name='x'), dict(MonsNo=153, FormNo=0, Other=1)]
-    assert st.hit_frames(rows) == {(152, 0): {'physical': 12, 'kick': 20}}
+    rows = [dict(MonsNo=152, FormNo=0, Buturi01=12, Tokusyu01=-1, Kick=20, BodyBlow=5, Cry=3, Name='x'), dict(MonsNo=153, FormNo=0, Other=1)]
+    assert st.hit_frames(rows) == {(152, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}
     with pytest.raises(st.TableError):
         st.hit_frames([dict(Kind=1)])
 
@@ -76,13 +76,13 @@ def made_up_bu(png_of):
         clip = bc.Clip(tr.walk_clip())
         chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
         return sk, [mesh], [mat], chosen, dict(missing_roles=['Faint'], materials=[], skipped_renderers=[])
-    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=152, FormNo=0, PhysicalHit=7)])
+    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=152, FormNo=0, Buturi01=7)])
 
 
 def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_path):
     other = tr.tiny_png()[:-12] + b'\x00' * 12    # a different byte string; the glb only carries it
-    cat = [dict(row(152), ModelScale=1.5, WalkSpeed=1.0, RunSpeed=3.0), dict(row(152, 0, 0, 1), ModelScale=1.5, WalkSpeed=1.0, RunSpeed=3.0),
-           dict(row(153), ModelScale=1.0, WalkSpeed=1.0, RunSpeed=2.0), dict(row(153, 0, 0, 1), ModelScale=1.0, WalkSpeed=1.0, RunSpeed=2.0)]
+    cat = [dict(row(152), BattleScale=1.5, WalkSpeed=1.0, RunSpeed=3.0), dict(row(152, 0, 0, 1), BattleScale=1.5, WalkSpeed=1.0, RunSpeed=3.0),
+           dict(row(153), BattleScale=1.0, WalkSpeed=1.0, RunSpeed=2.0), dict(row(153, 0, 0, 1), BattleScale=1.0, WalkSpeed=1.0, RunSpeed=2.0)]
     bu = made_up_bu(lambda r: other if (r['MonsNo'] == 152 and r['Rare']) else tr.tiny_png())
     models = tmp_path / 'models'
     models.mkdir()
@@ -109,7 +109,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
             raise ValueError('no battle prefab')
         return good(romfs, r)
     bu.read_kind = read_kind
-    cat = [dict(row(152), ModelScale=1, WalkSpeed=1, RunSpeed=2), dict(row(153), ModelScale=1, WalkSpeed=1, RunSpeed=2)]
+    cat = [dict(row(152), BattleScale=1, WalkSpeed=1, RunSpeed=2), dict(row(153), BattleScale=1, WalkSpeed=1, RunSpeed=2)]
     assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 1 and list(report['failed']) == ['bd0153']
@@ -131,7 +131,7 @@ def test_a_female_look_that_cannot_be_read_is_listed_and_the_normal_model_stays(
             raise AttributeError("'NoneType' object has no attribute 'read'")
         return good(romfs, r)
     bu.read_kind = read_kind
-    cat = [dict(row(152), ModelScale=1, WalkSpeed=1, RunSpeed=2), dict(row(152, 0, 1, 0, 'pm0152_01_00'), ModelScale=1, WalkSpeed=1, RunSpeed=2)]
+    cat = [dict(row(152), BattleScale=1, WalkSpeed=1, RunSpeed=2), dict(row(152, 0, 1, 0, 'pm0152_01_00'), BattleScale=1, WalkSpeed=1, RunSpeed=2)]
     assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 0
     manifest = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())
     assert [e['key'] for e in manifest] == ['bd0152'] and 'female' in manifest[0]['looks_not_made']

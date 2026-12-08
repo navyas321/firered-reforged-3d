@@ -3,7 +3,7 @@
 Pure Python, standard library only, no game file: what each stage decides is a function of the game's own table rows, so the
 tests run on made-up rows. bdsp_unity.py (the only layer that opens Unity bundles) fills the inputs; bdsp_import.py calls these.
 Written against the formats the facts notes describe (research bdsp-m0-facts.md, bdsp-m0b-facts.md, bdsp-m1-m4-facts.md);
-every field name that no note states is looked up through a list of candidates and the first that exists wins, and a table with
+every field is read by its exact name, and a table with
 none of them is refused by name (BD-19), so the real-file run (rule 19) fails loudly at the one place that needs a look.
 
 Stages:
@@ -98,27 +98,24 @@ def keep_looks(made):
 
 # ---- S3: the game's tables ----
 
-# BD-19. PokemonInfo's per-kind fields are known to exist (bdsp-m0-facts.md line 97: "per-kind scales, walk and run speeds")
-# but their names are in no note: candidates, first present wins. MotionTimingData (1,008 rows) holds the hit frames per kind and form
-# in its attack motions (bdsp-m0b-facts.md); its columns are likewise looked up. The real run prints the row's field names when none match.
-INFO_FIELDS = {
-    'scale': ('ModelScale', 'Scale', 'BattleScale', 'FieldScale', 'm_Scale'),
-    'walk': ('WalkSpeed', 'FieldWalkSpeed', 'MoveSpeed'),
-    'run': ('RunSpeed', 'FieldRunSpeed', 'DashSpeed'),
-}
+# BD-19. The real run printed the real column names, so each is read by its exact name. PokemonInfo: BattleScale (the scale the battle draws the
+# model at; FieldScale and the others are for the field), WalkSpeed, RunSpeed. MotionTimingData (1,008 rows): the hit frame of each attack
+# motion per kind and form, in the columns Bite, BodyBlow, Buturi01-03 (physical), Dust, Kick, Peck, Punch, Radial, Shot, Tail and Tokusyu01-03
+# (special); Cry, LandingFall and LandingFallEase are not hits. A missing column is an error naming the row's fields.
+INFO_FIELDS = {'scale': 'BattleScale', 'walk': 'WalkSpeed', 'run': 'RunSpeed'}
 TIMING_KEYS = ('MonsNo', 'FormNo')
-TIMING_MOTIONS = ('Physical', 'Special', 'Punch', 'Kick', 'Tail', 'Bite')
+TIMING_MOTIONS = ('Bite', 'BodyBlow', 'Buturi01', 'Buturi02', 'Buturi03', 'Dust', 'Kick', 'Peck', 'Punch', 'Radial', 'Shot', 'Tail',
+                  'Tokusyu01', 'Tokusyu02', 'Tokusyu03')
 
 
 class TableError(ValueError):
     pass
 
 
-def first_field(row, names, what):
-    for n in names:
-        if n in row:
-            return row[n]
-    raise TableError('%s: none of %s is a field of the row (fields: %s)' % (what, ', '.join(names), ', '.join(sorted(row)[:40])))
+def field(row, name, what):
+    if name not in row:
+        raise TableError('%s: %s is not a field of the row (fields: %s)' % (what, name, ', '.join(sorted(row)[:40])))
+    return row[name]
 
 
 def kind_numbers(catalog):
@@ -130,25 +127,23 @@ def kind_numbers(catalog):
         k = (int(row['MonsNo']), int(row['FormNo']))
         if k not in best or int(row['Sex']) < int(best[k]['Sex']):
             best[k] = row
-    return {k: {n: float(first_field(r, c, 'PokemonInfo %s' % n)) for n, c in INFO_FIELDS.items()} for k, r in best.items()}
+    return {k: {n: float(field(r, c, 'PokemonInfo %s' % n)) for n, c in INFO_FIELDS.items()} for k, r in best.items()}
 
 
 def hit_frames(rows):
-    """{(kind, form): {motion: frame}} from MotionTimingData rows: every column whose name holds one of the motion words and whose value is
-    a number (>= 0) is the frame the hit lands on in that motion; a missing or negative value is no hit frame (the fixed fraction of the
-    clip is used instead). The rows are kept as read; the motion word is the manifest's name for it."""
+    """{(kind, form): {motion: frame}} from MotionTimingData rows: each attack column (TIMING_MOTIONS) with a number (>= 0) is the frame the hit
+    lands on in that motion (keyed by the column name in lower case); a missing or negative value is no hit frame (the fixed fraction of the clip
+    is used instead)."""
     out = {}
     for r in rows:
         for name in TIMING_KEYS:
             if name not in r:
                 raise TableError('MotionTimingData: no %s (fields: %s)' % (name, ', '.join(sorted(r)[:40])))
         frames = {}
-        for col, v in r.items():
-            if col in TIMING_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
-                continue
-            for w in TIMING_MOTIONS:
-                if w.lower() in col.lower():
-                    frames[w.lower()] = int(v)
+        for col in TIMING_MOTIONS:
+            v = r.get(col)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                frames[col.lower()] = int(v)
         if frames:
             out[(int(r['MonsNo']), int(r['FormNo']))] = frames
     return out
