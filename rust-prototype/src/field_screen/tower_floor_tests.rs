@@ -65,6 +65,7 @@ fn every_floor_of_every_mode_walks_its_trainer_up_and_starts_the_battle() {
                 at(&mut app, cell);
                 if free {
                     let mut sim = app.world_mut().resource_mut::<Simulation>();
+                    let sim = &mut *sim;
                     sim.free_active = true;
                     sim.free = firered_native_prototype::free::Controller::new(&sim.game);
                 }
