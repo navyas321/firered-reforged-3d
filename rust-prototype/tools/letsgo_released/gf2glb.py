@@ -8,6 +8,9 @@ triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
+# C39 (0.19.x): the one rule of what stands on the ground and where (tools/letsgo/scenery_kinds.py), after this folder's own modules.
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo'))
+import scenery_kinds  # noqa: E402
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -279,12 +282,20 @@ def light_mask(m, mesh, cols, texdir):
             out[v] = 1.0 - img.getpixel((x, y)) / 255.0
     return out
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None):
+def f32(v):
+    """A coordinate as the scene file keeps it (a 32-bit float)."""
+    return struct.unpack('<f', struct.pack('<f', v))[0]
+
+
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
+            stand=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
     part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
-    root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
+    root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates.
+    stand(x, z): with `lift`, the height (model units) of the ground the game draws under (x, z): each tree, hedge and boulder is set down
+    on it by its foot (C39: tools/letsgo/scenery_kinds.py standing_pieces and standing_seats, the rule the new importer uses)."""
     m = gfbmdl.load(open(mdl_path, 'rb').read())
     g = GLB()
     bones = m['bones']
@@ -353,7 +364,32 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 sx, sz, k = sums.get(r, (0.0, 0.0, 0))
                 sums[r] = (sx + x, sz + z, k + 1)
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
-            pos = [(x, y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]
+            exact = {}
+            if stand is not None:
+                # C39: the standing pieces of the triangles drawn (not dropped), measured at the places the file keeps.
+                pos = [(f32(x), f32(y), f32(z)) for x, y, z in pos]
+                roots = sorted(sums)
+                comps = [[] for _ in roots]
+                index = {r: ci for ci, r in enumerate(roots)}
+                for v in range(len(pos)):
+                    comps[index[find(v)]].append(v)
+                tris = []
+                for poly in mesh['polys']:
+                    mat = m['materials'][poly['material']]
+                    shader, name = mat['shader'] or '', mat['name'] or ''
+                    if shader in SKIP_SHADERS or scenery_kinds.standing_piece(name) is None:
+                        continue
+                    f = poly['faces']
+                    for t in range(0, len(f) - 2, 3):
+                        a, b2, c = f[t], f[t + 1], f[t + 2]
+                        if drop is not None and drop(name, ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
+                                                            (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3)):
+                            continue
+                        tris.append((name, shader, (a, b2, c)))
+                seats, exact, _ = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v]), pos, comps, stand)
+                for ci, d in seats.items():
+                    dy[roots[ci]] = d
+            pos = [(x, exact[v] if v in exact else y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1

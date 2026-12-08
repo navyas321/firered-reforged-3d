@@ -275,3 +275,91 @@ def is_foot_part(piece, material, shader):
 def foot(vertices):
     """The vertex a piece stands on: its lowest, and of the lowest the one of least x, then z."""
     return min(vertices, key=lambda v: (v[1], v[0], v[2]))
+
+
+def standing_pieces(tris, place):
+    """The standing pieces of one mesh, one rule for the importer (gf2glb: the seam and the seat; a fill's seat) and the census.
+
+    `tris`: [(Let's Go material, shader, (u, v, w))] the mesh's triangles of a standing material (standing_piece not None), as drawn; u, v, w
+    are vertex keys and `place(key)` is a vertex's (x, y, z). A piece is the triangles joined by a shared vertex or a shared place (a trunk
+    split at its picture's seams is one piece). Its foot (`foot` key) is the lowest vertex of its foot parts (is_foot_part; of the lowest the
+    one of least x, then z, then the least key). A tree piece with no foot part is a crown: when the mesh has a trunk it hangs from the trunk
+    whose foot is nearest (x, z) the middle of its vertices (`follows`: that piece's index; of two as near the first), and has no foot; with
+    no trunk in the mesh (a small tree drawn by its crown shader alone) any piece without a foot part stands on its own lowest vertex.
+    Returns [dict(kind, foot, verts, follows)] in the order the triangles first meet each piece."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    first_at = {}
+    for _, _, t in tris:
+        for k in t:
+            o = first_at.setdefault(place(k), k)
+            parent[find(k)] = find(o)
+        parent[find(t[1])] = find(t[0])
+        parent[find(t[2])] = find(t[0])
+    groups = {}
+    for material, shader, t in tris:
+        kind = standing_piece(material)
+        g = groups.setdefault(find(t[0]), dict(kind=kind, feet=set(), verts=set()))
+        g['verts'].update(t)
+        if is_foot_part(g['kind'], material, shader):
+            g['feet'].update(t)
+
+    def lowest(keys):
+        return min(keys, key=lambda k: (place(k)[1], place(k)[0], place(k)[2], k))
+    out = [dict(kind=g['kind'], foot=lowest(g['feet']) if g['feet'] else None, verts=g['verts'], follows=None) for g in groups.values()]
+    trunks = [i for i, p in enumerate(out) if p['kind'] == 'tree' and p['foot'] is not None]
+    for p in out:
+        if p['foot'] is not None:
+            continue
+        if p['kind'] == 'tree' and trunks:
+            vs = [place(k) for k in p['verts']]
+            mx, mz = sum(v[0] for v in vs) / len(vs), sum(v[2] for v in vs) / len(vs)
+            p['follows'] = min(trunks, key=lambda i: ((place(out[i]['foot'])[0] - mx) ** 2 + (place(out[i]['foot'])[2] - mz) ** 2, i))
+        else:
+            p['foot'] = lowest(p['verts'])
+    return out
+
+
+def piece_feet(pieces):
+    """{vertex: the foot vertex its piece stands on} (a crown's: its trunk's foot) for scenery_kinds.standing_pieces' list."""
+    out = {}
+    for p in pieces:
+        f = p['foot'] if p['foot'] is not None else pieces[p['follows']]['foot']
+        for v in p['verts']:
+            out[v] = f
+    return out
+
+
+def standing_seats(pieces, pos, comps, stand):
+    """C39: where the standing pieces of one mesh (scenery_kinds.standing_pieces over its drawn triangles, `pos` their places) are set down:
+    each piece's foot goes onto the ground the game draws, stand(x, z) in model units, and the parts its triangles are in move with it (a
+    crown by its trunk's foot). Returns ({part index: dy}, {vertex: y}, {parts two pieces moved differently}): the vertices of a piece at its
+    foot's height are given stand's own value, so the scene keeps the foot on the ground to the last bit; every other vertex moves by its
+    part's dy."""
+    owner = {}
+    for ci, comp in enumerate(comps):
+        for v in comp:
+            owner[v] = ci
+    seat = {}
+    for i, p in enumerate(pieces):
+        if p['foot'] is not None:
+            x, y, z = pos[p['foot']]
+            g = stand(x, z)
+            seat[i] = (g - y, y, g)
+    dy, exact, clash = {}, {}, set()
+    for i, p in enumerate(pieces):
+        d = seat[i if p['foot'] is not None else p['follows']][0]
+        for v in p['verts']:
+            if dy.setdefault(owner[v], d) != d:
+                clash.add(owner[v])
+        if p['foot'] is not None:
+            _, y, g = seat[i]
+            for v in p['verts']:
+                if pos[v][1] == y:
+                    exact[v] = g
+    return dy, exact, clash

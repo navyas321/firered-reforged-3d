@@ -523,81 +523,35 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     return moved
 
 
-def standing_seats(m, mesh, pos, comps, stand):
-    """C39: where the standing pieces of one mesh are set down. A piece is a tree, hedge or boulder (scenery_kinds.standing_piece) made of the
-    connected parts that share a vertex's place (a trunk split at its picture's seams is one piece); it stands on its foot
-    (scenery_kinds.is_foot_part, scenery_kinds.foot), which goes onto the ground the game draws: stand(x, z), model units. A tree's crown
-    parts carry no foot: each moves with the trunk whose foot is nearest its middle (the crown hangs over its own trunk); in a mesh with no
-    trunk at all (a small tree drawn by its crown shader alone) each piece stands on its own lowest vertex. The parts of no standing kind are
-    not seated. Returns ({part index: dy}, {vertex: y}): the foot vertices' heights are given exactly (stand's own value), so the census
-    reads the foot on the ground to the last bit; every other vertex moves by its part's dy."""
-    mats = m['materials']
-    kind_of, foot_v = {}, set()
-    for poly in mesh['polys']:
-        mat = mats[poly['material']]
-        if (mat['shader'] or '') in SKIP_SHADERS:
+def tri_info(cols, tri, whole=None):
+    """What `drop` is told of a triangle, model units before any move: (centroid x, centroid z, top y, (the three corners' x, z), the
+    (x, z) of the foot its standing piece stands on, or None for a triangle of no standing piece)."""
+    a, b2, c = tri
+    return ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
+            max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
+            ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2])), whole)
+
+
+def f32(v):
+    """A coordinate as the scene file keeps it (a 32-bit float)."""
+    return struct.unpack('<f', struct.pack('<f', v))[0]
+
+
+def standing_tris(m, mesh, keep, leave_out=None):
+    """[(Let's Go material, shader, (a, b, c), (poly index, first index))] of a mesh's triangles of a standing material
+    (scenery_kinds.standing_piece) that are drawn as `convert` draws them (no SKIP_SHADERS, no `leave_out`) and that `keep(pi, t)` keeps."""
+    out = []
+    for pi, poly in enumerate(mesh['polys']):
+        mat = m['materials'][poly['material']]
+        shader = mat['shader'] or ''
+        name = mat['name'] or ''
+        if shader in SKIP_SHADERS or (leave_out and leave_out(mat)) or scenery_kinds.standing_piece(name) is None:
             continue
-        piece = scenery_kinds.standing_piece(mat['name'] or '')
-        if piece is None:
-            continue
-        for v in poly['faces']:
-            kind_of.setdefault(v, piece)
-        if scenery_kinds.is_foot_part(piece, mat['name'] or '', mat['shader']):
-            foot_v.update(poly['faces'])
-    standing = [ci for ci, comp in enumerate(comps) if any(v in kind_of for v in comp)]
-    # Parts that share a vertex's place are one piece.
-    parent = {ci: ci for ci in standing}
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-    at = {}
-    for ci in standing:
-        for v in comps[ci]:
-            o = at.setdefault(pos[v], ci)
-            if find(o) != find(ci):
-                parent[find(ci)] = find(o)
-    pieces = {}
-    for ci in standing:
-        pieces.setdefault(find(ci), []).append(ci)
-    def drawn(ci):
-        return [v for v in comps[ci] if v in kind_of]
-    feet = {}       # piece root -> its foot vertex
-    for root, cis in pieces.items():
-        fv = [v for ci in cis for v in comps[ci] if v in foot_v]
-        if fv:
-            feet[root] = min(fv, key=lambda v: (pos[v][1], pos[v][0], pos[v][2]))
-    trunked = any(kind_of[feet[r]] == 'tree' for r in feet)
-    dy, exact = {}, {}
-    for root, f in feet.items():
-        x, y, z = pos[f]
-        ground = stand(x, z)
-        for ci in pieces[root]:
-            dy[ci] = ground - y
-        for ci in pieces[root]:
-            for v in comps[ci]:
-                if pos[v][1] == y:
-                    exact[v] = ground
-    for root, cis in pieces.items():
-        if root in feet:
-            continue
-        vs = [v for ci in cis for v in drawn(ci)]
-        if kind_of[vs[0]] == 'tree' and trunked:
-            mx, mz = sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)
-            near = min((r for r in feet if kind_of[feet[r]] == 'tree'), key=lambda r: ((pos[feet[r]][0] - mx) ** 2 + (pos[feet[r]][2] - mz) ** 2, r))
-            for ci in cis:
-                dy[ci] = dy[pieces[near][0]]
-            continue
-        f = min(vs, key=lambda v: (pos[v][1], pos[v][0], pos[v][2]))
-        x, y, z = pos[f]
-        ground = stand(x, z)
-        for ci in cis:
-            dy[ci] = ground - y
-            for v in comps[ci]:
-                if pos[v][1] == y:
-                    exact[v] = ground
-    return dy, exact
+        f = poly['faces']
+        for t in range(0, len(f) - 2, 3):
+            if keep(pi, t):
+                out.append((name, shader, (f[t], f[t + 1], f[t + 2]), (pi, t)))
+    return out
 
 
 def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
@@ -736,6 +690,27 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             pos = [(x + bridge_move[0], y, z + bridge_move[1]) if owner_b.get(v) in moved_b else (x, y, z) for v, (x, y, z) in enumerate(pos)]
         if shift:
             pos = apply_shift(pos, mesh_parts(mesh, len(pos)), gi, shift, seat, seat_keys)
+        if stand is not None:
+            pos = [(f32(x), f32(y), f32(z)) for x, y, z in pos]      # C39: the places the file keeps, so a foot is measured where it is drawn
+        # C39: a tree, hedge or boulder is never cut (Q1, 12-08): each standing triangle's `drop` is told the place of its piece's foot (a crown's:
+        # its trunk's), model units before any move, so the model whose side of a seam holds the foot draws the piece whole and the other none.
+        whole_at = {}
+        drawn_pieces = None
+        if drop is not None or stand is not None:
+            gone0 = set()
+            if skip_parts and any(k[0] == gi for k in skip_parts):
+                for comp in mesh_parts(mesh, len(pos)):
+                    if (gi, min(comp)) in skip_parts:
+                        gone0.update(comp)
+            tris0 = standing_tris(m, mesh, lambda pi, t: mesh['polys'][pi]['faces'][t] not in gone0, leave_out)
+            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces([x[:3] for x in tris0], lambda v: pos[v]))
+            for _, _, tri, key in tris0:
+                fv = feet0[tri[0]]
+                whole_at[key] = (cols[0][fv][0], cols[0][fv][2])
+            if stand is not None:
+                # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
+                drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
+                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v])
         bent_all = False
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
@@ -766,13 +741,18 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     bent = set(range(len(comps))) - solid
             exact = {}
             if stand is not None:
-                seats, exact = standing_seats(m, mesh, pos, comps, stand)
+                seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand)
                 dy.update(seats)
+                if clash:
+                    print(f'{os.path.basename(out)}: group {gi}: {len(clash)} part(s) hold two standing pieces set down by different heights (C39)')
             if bridge is not None and bridge_dy is not None:
+                bridged = set()
                 for poly in mesh['polys']:
                     if bridge(m['materials'][poly['material']]['name'] or ''):
                         for r in {owner[v] for v in poly['faces']}:
                             dy[r] = bridge_dy
+                            bridged.add(r)
+                exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
             floor_v = set()
             if bent and floor_face is not None:
                 nv = cols.get(1)
@@ -828,9 +808,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     a, b2, c = f[t], f[t + 1], f[t + 2]
                     if a in gone:
                         continue
-                    info = ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
-                            max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
-                            ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2])))
+                    info = tri_info(cols, (a, b2, c), whole_at.get((pi, t)))
                     if drop is not None and drop(m['materials'][poly['material']]['name'] or '', info):
                         continue
                     if flat(m['materials'][poly['material']]['name'] or '', info[:2], (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3):
@@ -941,12 +919,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 a, b2, c = f[t], f[t + 1], f[t + 2]
                 if a in gone:
                     continue
-                # drop(material, (centroid x, centroid z, top y, (the three corners' x, z))) in model units, before any move.
-                if drop is not None and drop(mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
-                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
-                                                                  max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
-                                                                  ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]),
-                                                                   (cols[0][c][0], cols[0][c][2])))):
+                # drop(material, tri_info) in model units, before any move.
+                if drop is not None and drop(mat['name'] or '', tri_info(cols, (a, b2, c), whole_at.get((pi, t)))):
                     continue
                 if collapsed is not None and bent_all and collapsed(mat['name'] or '', (abs(nrm[a][1]) + abs(nrm[b2][1]) + abs(nrm[c][1])) / 3,
                                                                     pos[a], pos[b2], pos[c]):
