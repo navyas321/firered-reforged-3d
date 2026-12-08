@@ -738,6 +738,11 @@ function Get-RunOutcome($Job) {
     $lost = @(Get-DeviceLost $dir)
     if ($lost.Count) {
         $o.ending = New-LostFault $dir $lost "$(Pick $prog @('map') '')" (Pick $prog @('cell')) "$(Pick $prog @('beat') $beatNow)" "$(Pick $prog @('script_label', 'label') '')" "$(Get-ActWord $prog)"
+        # The run is not a result (lead 12-08): it files the device-lost record and nothing else (review of #754). Its frame spikes and missing
+        # assets are no game faults of their own here (the loss may be their cause): they are kept in that record's log tail.
+        $o.ending.log_tail = @($o.ending.log_tail) + @($o.extras | ForEach-Object { "spike: $($_.text)" }) + @($o.assets | ForEach-Object { "missing asset: $($_.line)" })
+        $o.extras = @()
+        $o.assets = @()
         return [pscustomobject]$o
     }
     if (-not $res -and -not $ending.Count -and $msg -match $outside) { $o.env_fault = $msg; return [pscustomobject]$o }
@@ -1239,7 +1244,8 @@ function Apply-Run($Oc) {
         }
         return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, a fault outside the game: $($Oc.env_fault)$(if ($held) { '; the same fault twice, so it is HELD (not played again until -Release)' })"; skip_leg = ''; skip_bug = '' }
     }
-    if ($job.kind -eq 'leg' -and -not $env:FR3D_PLAYTEST_NOSHEET) {
+    # (A run that lost its graphics device is not a result: no look sheet is filed for it.)
+    if ($job.kind -eq 'leg' -and -not $env:FR3D_PLAYTEST_NOSHEET -and -not ($Oc.ending -and $Oc.ending.kind -eq 'device-lost')) {
         $sheet = New-LookSheet "$($job.dir)" "$($job.leg)"
         if ($sheet) { $lr = Add-LookSheetRecord $job $sheet $ctx; Say "  $($job.run_id): look sheet filed $($lr.id) ($sheet)" }
     }
@@ -1957,9 +1963,11 @@ function Invoke-TourCommand {
         }
     }
     $missing = @($reachable | Where-Object { -not $pictured.Contains("$_") -and -not $lostMaps.Contains("$_") })
-    if ($lostBatches.Count) { Say "tour: $($lostBatches.Count) batch(es) NOT A RESULT, the graphics device was lost: $($lostBatches -join '; '); their $($lostMaps.Count) map(s) are not counted; removing a batch's result hands it in again" }
+    $seenMaps = @($reachable | Where-Object { $pictured.Contains("$_") })
+    $lostOnly = @($reachable | Where-Object { $lostMaps.Contains("$_") -and -not $pictured.Contains("$_") })
+    if ($lostBatches.Count) { Say "tour: $($lostBatches.Count) batch(es) NOT A RESULT, the graphics device was lost: $($lostBatches -join '; '); $($lostOnly.Count) reachable map(s) of theirs have no picture and are not counted; removing a batch's result hands it in again" }
     if ($bad.Count) { Say "tour: $($bad.Count) batch(es) ended with a failure: $($bad -join '; ')" }
-    Say "tour coverage: $($reachable.Count - $missing.Count - $lostMaps.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($lostBatches.Count) { '; NOT CLEAN: ' + $lostBatches.Count + ' batch(es) not a result' })$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
+    Say "tour coverage: $($seenMaps.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($lostBatches.Count) { '; NOT CLEAN: ' + $lostBatches.Count + ' batch(es) not a result' })$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
     # A map is a fault only when every batch has had its say; with batches still missing the tour is not finished, and starting it again makes them.
     if ($left.Count) {
         Say "tour: NOT FINISHED, no result yet for: $((@($left | ForEach-Object { $_.name })) -join ', '); start -Tour again to make only those; no no-sheet record is filed"
@@ -2003,7 +2011,14 @@ function Invoke-TourBatchChild {
     Get-ChildItem -LiteralPath $dir -Filter 'tour-*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $message = ''
     $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$($b.from)"; $env:FR3D_TOUR_COUNT = "$($plan.batch_size)"
-    try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds 21600 | Out-Null }   # D-707: no time limit on a job; one stuck map is bounded by the game's own per-map frame cap and named, a hung game by this six-hour backstop, which says so in $message
+    try {
+        if ($env:FR3D_PLAYTEST_STANDIN) {
+            # The test's stand-in for the game (tools/test-playtest.ps1), run in the batch's folder as a check's is.
+            $null = & $rs -Mode ride-smoke -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $env:FR3D_PLAYTEST_STANDIN, '--ride-smoke', '--field-scripts')) -Exe (Get-Command powershell.exe).Source -RunDir $dir -InPlace -StampFrom $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE -TimeoutSeconds 120
+        } else {
+            & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds 21600 | Out-Null
+        }
+    }   # D-707: no time limit on a job; one stuck map is bounded by the game's own per-map frame cap and named, a hung game by this six-hour backstop, which says so in $message
     catch { $message = "$($_.Exception.Message)" }
     finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
     $resultFile = Join-Path $dir 'tour-result.json'

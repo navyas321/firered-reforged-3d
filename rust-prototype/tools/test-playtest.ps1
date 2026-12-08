@@ -57,6 +57,8 @@ if ($env:FR3D_TEST_GPU_LOST) {
     [Console]::Error.WriteLine("[gpu] device lost at $ms ms: Unknown: Unexpected error variant (driver implementation is at fault)")
     [Console]::Error.WriteLine("[gpu] memory at the loss, $ms ms: own 2400 MiB of a budget of 11200 MiB (the adapter's memory), own 310 MiB of 15800 MiB (shared system memory); game instances running 6")
     [Console]::Error.WriteLine('thread panicked: Couldn''t get swap chain texture')
+    # A frame spike before the loss: it goes into the device-lost record's log tail, never a record of its own.
+    Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"D1"}]'
     Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"panic","text":"Couldn''t get swap chain texture","map":"m1","cell":[1,1],"beat":"D1","act":0,"act_text":"Go","signature":"panic|window/mod.rs:270"}'
     exit 101
 }
@@ -207,6 +209,21 @@ try {
     $again = Read-Rec 'taken' $k2.bug
     Check (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "waiting\$($k2.bug).json.notfixed")) 'a NOT FIXED verdict moves the waiting file aside'
     Check ([int]$again.count -eq 2 -and @($again.seen).Count -eq 2 -and $p1 -match 'NOT FIXED') "-Prove: the same signature comes back, a seen row, not fixed ($($p1.Trim().Split([char]10)[-1]))"
+    # A proof whose game loses its graphics device is not a result: NOT DECIDED, its wait file ends as .undecided, the leg's row is untouched,
+    # and the record is neither fixed nor seen again (lead 12-08, no replay).
+    $rowOf = { param($id) $r = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id }; "$($r.state)|$($r.bug)|$($r.runs)|$((@($r.reached_beats)) -join ',')|$($r.start_state)" }
+    $k2Before = & $rowOf 'K02'
+    $openBeforeProof = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { $_.Name })
+    $env:FR3D_TEST_GPU_LOST = '70500'
+    $pL = Run-Playtest @('-Prove', '-Id', $k2.bug, '-Exe', $stub)
+    $env:FR3D_TEST_GPU_LOST = $null
+    $k2After = & $rowOf 'K02'
+    $recAfterLost = Read-Rec 'taken' $k2.bug
+    Check ($pL -match "PROVE $($k2.bug): NOT DECIDED, not a result: the graphics device was lost \(BUG-\S+, open\); the proof ends here, -Prove -Id $($k2.bug) hands it in again" -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "waiting\$($k2.bug).json.undecided")) -and -not (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "waiting\$($k2.bug).json")) -and $k2After -eq $k2Before -and [int]$recAfterLost.count -eq 2) "a proof that lost its graphics device is NOT DECIDED, its wait file ends as .undecided, the row is untouched ($k2Before -> $k2After), the record is not seen again (count $($recAfterLost.count))"
+    # (The proof's device-lost record is set aside, so the leg below files its own.)
+    $aside = Join-Path $top 'set-aside'
+    New-Item -ItemType Directory -Force -Path $aside | Out-Null
+    Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { $openBeforeProof -notcontains $_.Name } | Move-Item -Destination $aside -Force
     $env:FR3D_TEST_K02 = 'good'
     $p2 = Run-Playtest @('-Prove', '-Id', $k2.bug, '-Exe', $stub, '-Pr', '999')
     $fixed = Read-Rec 'fixed' $k2.bug
@@ -231,6 +248,19 @@ try {
     $k2r = @($tr.rows) | Where-Object { $_.id -eq 'K02' }
     $k3r = @($tr.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k2r.state -eq 'reached' -and $k3r.state -eq 'not-run' -and $k3r.start_made -eq $false -and "$($k3r.start_state)" -eq "$($k2r.end_state)" -and -not $k3r.resume_state) "a cut leg from a made start plays again from the real start when the leg before it is reached ($($k3r.state), $($k3r.start_state))"
+    # A lost row that ran from a made start stays lost when the leg before it is reached for real, and takes the real start (with no resume), so
+    # handing it in again plays it from the real state.
+    $tl = Get-Content -Raw $tp | ConvertFrom-Json
+    (@($tl.rows) | Where-Object { $_.id -eq 'K02' }).state = 'not-run'
+    $k3l = @($tl.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3l.state = 'lost'; $k3l.start_made = $true; $k3l.start_state = "$($k2r.end_state).made-start"; $k3l.resume_state = "$($k2r.end_state).resume"
+    (ConvertTo-Json -InputObject $tl -Depth 12) | Set-Content -Encoding ascii $tp
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $tl2 = Get-Content -Raw $tp | ConvertFrom-Json
+    $k2l = @($tl2.rows) | Where-Object { $_.id -eq 'K02' }
+    $k3l2 = @($tl2.rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($k2l.state -eq 'reached' -and $k3l2.state -eq 'lost' -and $k3l2.start_made -eq $false -and "$($k3l2.start_state)" -eq "$($k2l.end_state)" -and -not $k3l2.resume_state) "a lost row from a made start stays lost and takes the real start when the leg before it is reached ($($k3l2.state), $($k3l2.start_state))"
+    [void](Run-Playtest @('-Release', '-Leg', 'K03'))
     # A run in which the graphics device was lost stops on a record of the loss with the game's memory lines, never the panic that follows it and
     # never "outside the game" (lead 12-08: K04 lost it three times, twice with no driver reset).
     $openBefore = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json')
@@ -251,7 +281,7 @@ try {
     $k4g = @($tg.rows) | Where-Object { $_.id -eq 'K04' }
     $k3BeatsAfter = (@($k3g.reached_beats) | ForEach-Object { "$_" }) -join ','
     Check ($k3BeatsAfter -eq $k3Beats -and "$($k4g.start_state)" -eq "$($k3g.end_state)" -and $k4g.start_made -eq $true -and "$($k3g.end_state)" -like '*K03.made.json') "the lost run's beats are not added to the row ($k3Beats -> $k3BeatsAfter), and the next leg starts from the made state after it (K04 from $($k4g.start_state), made $($k4g.start_made))"
-    Check ($g1 -match 'K03\.\d+: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open\)' -and $g1 -match 'the leg ends here, -Release -Leg K03 hands it in again' -and $g1 -notmatch 'a fault outside the game' -and $k3g.state -eq 'lost' -and $lostRec.Count -and "$($k3g.bug)" -eq "$($lostRec[0].id)" -and $k3g.end_made -eq $true -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and $lostTail -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and $lostTail -match 'game instances running 6') "a run whose graphics device was lost is not a result: one open record of the loss with the game's memory lines, the row is lost, its end made ($($k3g.state), made end $($k3g.end_made), $(@($newRecs | ForEach-Object { $_.kind }) -join ','); text: $(if ($lostRec.Count) { $lostRec[0].text }); tail: $lostTail)"
+    Check ($g1 -match 'K03\.\d+: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open\)' -and $g1 -match 'the leg ends here, -Release -Leg K03 hands it in again' -and $g1 -notmatch 'a fault outside the game' -and $k3g.state -eq 'lost' -and $lostRec.Count -and "$($k3g.bug)" -eq "$($lostRec[0].id)" -and $k3g.end_made -eq $true -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and $lostTail -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and $lostTail -match 'game instances running 6' -and $lostTail -match 'spike: the worst frame on m1 took 900 ms') "a run whose graphics device was lost is not a result: one open record of the loss with the game's memory lines, the row is lost, its end made ($($k3g.state), made end $($k3g.end_made), $(@($newRecs | ForEach-Object { $_.kind }) -join ','); text: $(if ($lostRec.Count) { $lostRec[0].text }); tail: $lostTail)"
     # A lost row is not played again by itself (no retries, lead 12-08): the next round leaves it; -Release -Leg hands it in again.
     $g1b = Run-Playtest @('-Round', '-Only', 'K03')
     $k3n = @((Get-Content -Raw $tp | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K03' }
@@ -285,6 +315,21 @@ try {
     $tg2 = Get-Content -Raw $tp | ConvertFrom-Json
     (@($tg2.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
     (ConvertTo-Json -InputObject $tg2 -Depth 12) | Set-Content -Encoding ascii $tp
+    # A tour batch whose game loses its graphics device: its result names the device-lost record, its maps are neither pictured nor filed as
+    # having no sheet, the coverage line says NOT CLEAN, and the next start of the tour does not make it again (lead 12-08, no replay).
+    $tourData = Join-Path $top 'tour-data'
+    New-Item -ItemType Directory -Force $tourData | Out-Null
+    '{ "maps": [ { "id": "bedroom", "warps": [ { "map": "house" } ] }, { "id": "house", "warps": [ { "map": "bedroom" } ] }, { "id": "far_isle" } ] }' | Set-Content -Encoding ascii (Join-Path $tourData 'world.json')
+    $env:FR3D_GAME_DATA = $tourData
+    $env:FR3D_TEST_GPU_LOST = '91000'
+    $tour1 = Run-Playtest @('-Tour', '-TourBatch', '2')
+    $env:FR3D_TEST_GPU_LOST = $null
+    $tour2 = Run-Playtest @('-Tour', '-TourBatch', '2')
+    $env:FR3D_GAME_DATA = $gameData
+    $tourResult = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'tour') -Recurse -Filter 'batch-000.result.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json })
+    $noSheet = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { "$($_.signature)" -like 'look|tour|*' })
+    Check ($tourResult.Count -eq 1 -and "$($tourResult[0].device_lost)" -match '^BUG-' -and @($tourResult[0].pictured).Count -eq 0 -and $tour1 -match 'tour tour-000: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open\)' -and $tour1 -match 'tour: 1 batch\(es\) NOT A RESULT, the graphics device was lost: tour-000' -and $tour1 -match '2 reachable map\(s\) of theirs have no picture' -and $tour1 -match 'tour coverage: 0 / 2 reachable maps pictured in this build''s results; 0 of 1 batches have no result; NOT CLEAN: 1 batch\(es\) not a result' -and $tour1 -match '0 maps have no sheet' -and $noSheet.Count -eq 0) "a tour batch that lost its graphics device: its result names the record, its two maps are not counted, the tour is NOT CLEAN, no no-sheet record ($(("$tour1" -split [char]10 | Where-Object { $_ -match 'tour' }) -join ' / '))"
+    Check ($tour2 -match '1 have a result, 0 to make' -and $tour2 -notmatch 'tour: making tour-000') "the next start of the tour does not make the lost batch again ($((("$tour2" -split [char]10) | Where-Object { $_ -match 'have a result' }) -join ' '))"
     # A fault outside the game twice in a row (a dirty build) holds the row; -Release -Leg frees it.
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $dirtyFile
     $h1 = Run-Playtest @('-Round', '-Only', 'K03')

@@ -375,6 +375,11 @@ fn started_hidden() -> bool {
 mod tests {
     use super::*;
 
+    /// The two tests below share this process's mark and its adapter (the line one writes holds the count the other changes): they run
+    /// one at a time (review of #754: the count read after the line raced the mark).
+    #[cfg(windows)]
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// D-237: a test run or hidden window ends at once in its first ten seconds (exit code 3); a player's game
     /// never starts itself again (0.7.3's restart is out) and ends as it did in 0.7.2.
     #[test]
@@ -391,6 +396,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_running_game_is_counted_and_the_memory_line_names_the_instances() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // Only this test marks the test process, so its mark is new here: the count grows by exactly this process.
         assert!(MARK.get().is_none(), "the test process was marked before the test");
         let before = instances().unwrap();
@@ -416,6 +422,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn the_adapter_s_memory_is_read_by_its_ids() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
         // SAFETY: plain DXGI calls on objects this test owns.
         let desc = unsafe {
