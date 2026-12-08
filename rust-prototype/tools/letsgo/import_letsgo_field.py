@@ -931,12 +931,13 @@ def model_steps(grid, res, x, z, d):
 
 def ledge_trenches(fm, grid, res):
     """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
-    upper cell's centre to the cell's jump edge, a low sample half a ledge step (LEDGE_STEP / 2) or more below the ground one stands on (the
-    upper cell's centre, where FireRed stands the player) with ground half a step or more above it further on: a fall and a rise, the
-    trench of a second ledge stood past the model's own step (the 7ffee1a Cerulean import: 0.43 to 0.51 deep on 10 cells). The kit's raised
-    ledge of a town (D-740) rises from the ground one stands on with no fall before it, and is no trench; the model's own unevenness is a
-    tenth of a step at most on the six towns. Returns [(x, z, depth)] (the deepest per cell, depth the smaller of the fall and the rise);
-    none on a good import."""
+    upper cell's centre to the cell's jump edge, a low sample below the ground one stands on (the upper cell's centre, where FireRed stands
+    the player) with ground above it again further on: a fall and a rise. Its depth is the smaller of the two, counted in the game's own
+    unit of height, FireRed's ledge step (LEDGE_STEP, half a tile: one ledge, one elevation step of terrain.firered_ground): a dip that is a
+    whole step to the nearest step is a trench, the second ledge stood past the model's own step (the 7ffee1a Cerulean import: 10 cells,
+    0.43 to 0.51 deep, each one step). The kit's raised ledge of a town (D-740) rises from the ground one stands on with no fall before it,
+    and is no trench; the model's own unevenness rounds to no step (a tenth of a tile at most on the six towns). Returns [(x, z, depth)]
+    (the deepest per cell, in tiles); none on a good import."""
     w = len(fm['tiles'][0])
     rows, cols = len(grid), len(grid[0])
     out = []
@@ -960,7 +961,7 @@ def ledge_trenches(fm, grid, res):
                 hs = [g for _, g in sorted(samples)]
                 for k in range(len(hs) - 1):
                     worst = max(worst, min(stand - hs[k], max(hs[k + 1:]) - hs[k]))
-            if worst >= LEDGE_STEP / 2:
+            if round(worst / LEDGE_STEP) >= 1:
                 out.append((x, z, round(worst, 3)))
     return out
 
