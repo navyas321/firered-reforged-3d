@@ -346,55 +346,17 @@ def kit_covers(m, x, z, lg_trees, centred=False):
     return True
 
 
-KIT_TREE_REACH = [0.8, 0.8, 0.55]   # world_fill.rs: how far a kit tree's crown reaches, by kind (checked by test_wall_faces.py)
-
-
-def _kit_tree_kind(x, z, kinds):
-    """world_fill.rs kit_tree."""
-    seed = abs(x * 31 + z * 17)
-    return (seed // 7 + abs(x // 2 * 3 + z // 2)) % max(kinds, 1)
-
-
 FACE_RULE = True    # D-703 (was D-260): every blocked tree cell gets its undergrowth (world_fill.rs fillers); off to measure the game before it
 
 
-def kit_tree_spots(m, lg_trees, centred, kinds):
-    """world_fill.rs kit_tree_spots: [((x, z), reach)] of the kit trees the game stands."""
-    out = []
-    for z in range(0, len(m['tiles']), 2):
-        for x in range(0, len(m['tiles'][0]), 2):
-            spot = tree_spot(m, x, z, centred)
-            if spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees):
-                out.append((spot[0], KIT_TREE_REACH[min(_kit_tree_kind(x, z, kinds), len(KIT_TREE_REACH) - 1)]))
-    return out
-
-
-def bare_face(m, x, z, spots):
-    """world_fill.rs bare_face: a side of the blocked cell that borders a cell one walks on and that the kit trees' disc
-    reaches over under half of the band of."""
-    w, h = len(m['tiles'][0]), len(m['tiles'])
-    for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-        nx, nz = x + dx, z + dz
-        if not (0 <= nx < w and 0 <= nz < h) or m['tiles'][nz][nx] not in wall_faces.OPEN_TILES:
-            continue
-        x0, x1 = (x, x + 0.5) if dx > 0 else (x - 0.5, x) if dx < 0 else (x - 0.5, x + 0.5)
-        z0, z1 = (z, z + 0.5) if dz > 0 else (z - 0.5, z) if dz < 0 else (z - 0.5, z + 0.5)
-        band = rect_samples(x0, z0, x1, z1)
-        hit = sum(1 for sx, sz in band if any(math.hypot((sx + 0.5) / SUB - 0.5 - s[0], (sz + 0.5) / SUB - 0.5 - s[1]) <= r for s, r in spots))
-        if band and hit / len(band) < wall_faces.FACE_SHOWN:
-            return True
-    return False
-
-
 def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None):
-    """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows (D-260: and a kit tree's cell whose crown
-    leaves a side one meets it from bare). A blocked cell of no kind gets nothing; it is appended to `kindless` as (x, z, metatile)."""
+    """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows (D-703: and every blocked tree cell under a kit tree
+    outside a house, lab or sign prop). A blocked cell of no kind gets nothing; it is appended to `kindless` as (x, z, metatile)."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     signs = {tuple(sg['at']) for sg in m.get('signs', [])} | {tuple(p['at']) for p in m.get('props', []) if p.get('kind') == 'sign'}
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
     def fence(x, z):
         return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and is_fence(m, m['cells'][z * w + x] & 0x3ff)
-    spots = kit_tree_spots(m, lg_trees, centred, kinds) if kit_pass else []
     out = []
     for z in range(h):
         for x in range(w):
@@ -926,7 +888,7 @@ def main(argv=None):
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
         report['maps'][i] = dict(census=(census(m, mats_of[i], heights_of[i]) if i in lg else {}), blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled,
-                                    unclassified=[dict(tilesets=m.get('tilesets'), metatile=k, count=n) for k, n in sorted(unclassified.items(), key=lambda kv: -kv[1])], buildings=buildings,
+                                    unclassified=[dict(tilesets=m['tilesets'], metatile=k, count=n) for k, n in sorted(unclassified.items(), key=lambda kv: -kv[1])], buildings=buildings,
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
@@ -1083,8 +1045,8 @@ def write_markdown(r, out):
             L.append("")
     work = {}
     for i, m in r['maps'].items():
-        for u in m.get('unclassified') or []:
-            ts = tuple(u['tilesets'] or [])
+        for u in m['unclassified']:
+            ts = tuple(u['tilesets'])
             key = (ts[:1] if u['metatile'] < 640 else ts, u['metatile'])   # a primary metatile is the same in every secondary tileset
             work[key] = work.get(key, 0) + u['count']
     L += ["## (a'') Blocked cells with no kind yet (drawn as nothing): the work list for tools/import_world.py KIND_ANCHORS", "",

@@ -1905,19 +1905,19 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 let cave = super::world_fill::is_cave(m);
                 let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match (cave, &a.kit_bush) {
-                    // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE).
-                    (true, Some(bush)) => piece(c, bush, at, seed, super::world_fill::CAVE_BUSH_SCALE * size, 0.01),
-                    (true, None) => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
-                    // Let's Go's small tree at 0.48: about a tile across, so neighbours meet and none leaves its cell.
-                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
-                    (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
-                }
+                // Fillers are made only where the kit is ready (kit_on), and Setup's kit import always writes the bush: none is a broken install.
+                let Some(bush) = &a.kit_bush else {
+                    panic!("{}: the undergrowth at ({}, {}) needs the kit's bush (assets/letsgo/kit/tree3.glb), which is missing", m.id, cell.0, cell.1)
+                };
+                // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
+                // across, so neighbours meet and none leaves its cell.
+                let scale = if cave { super::world_fill::CAVE_BUSH_SCALE } else { super::world_fill::BUSH_SCALE };
+                piece(c, bush, at, seed, scale * size, 0.01);
             }
             // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
             Filler::RoundBush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
-                // Fillers are made only on a Let's Go-dressed map, whose kit Setup made with it: no kit bush there is a broken install.
+                // Fillers are made only where the kit is ready (kit_on), and Setup's kit import always writes the bush: none is a broken install.
                 let Some(bush) = &a.kit_bush else {
                     panic!("{}: the round bush at ({}, {}) needs the kit's bush (assets/letsgo/kit/tree3.glb), which is missing", m.id, cell.0, cell.1)
                 };

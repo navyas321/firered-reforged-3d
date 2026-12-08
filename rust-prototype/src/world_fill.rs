@@ -97,65 +97,11 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
     true
 }
 
-/// D-260: how far a kit tree's crown reaches from where it stands (tiles), by kit kind (Pallet's tree, its second kind,
-/// the small tree): where at least two thirds of the ground under it is covered, measured from the kit's own meshes
-/// (tools/world_gaps_report.py `kit_tree_samples`, yaw and size jitter included).
-pub const KIT_TREE_REACH: [f32; 3] = [0.8, 0.8, 0.55];
-/// A blocked cell's side shows what blocks it when at least this much of its band (the half of the cell nearest the
-/// edge it shares with a cell one walks on) is covered (D-260; tools/letsgo/wall_faces.py FACE_SHOWN).
-pub const FACE_SHOWN: f32 = 0.5;
-/// Samples to a tile side (tools/letsgo/world_fit.py SUB).
-const SUB: i32 = 4;
-
-/// Where each kit tree stands and how far it reaches: `tree_spot` of every even anchor no Let's Go tree stands near,
-/// with the kind `kit_tree` gives it among `kinds`.
-pub fn kit_tree_spots(m: &Map, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Vec2, f32)> {
-    let mut out = Vec::new();
-    for z in (0..m.height() as i32).step_by(2) {
-        for x in (0..m.width() as i32).step_by(2) {
-            if let Some((tx, tz)) = tree_spot(m, x, z, centred) {
-                let at = Vec2::new(tx, tz);
-                if !lg_trees.iter().any(|t| t.distance(at) < LG_TREE_NEAR) {
-                    let (_, kind) = kit_tree(x, z, kinds);
-                    out.push((at, KIT_TREE_REACH[kind.min(KIT_TREE_REACH.len() - 1)]));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// D-260: whether a blocked cell has a side that borders a cell one walks on and that the kit trees' crowns leave under
-/// FACE_SHOWN covered: one walks up to it and stops with nothing standing at the edge. Where the sample centres of the
-/// side's band lie is the importer's (`wall_faces.rect_samples`).
-pub fn bare_face(m: &Map, x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
-    [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dz)| {
-        if !matches!(tile(m, x + dx, z + dz), b'.' | b'p' | b'g' | b'f' | b'L') {
-            return false;
-        }
-        // The band: from the cell's middle to the shared edge, along the whole side.
-        let (x0, x1) = if dx > 0 { (x as f32, x as f32 + 0.5) } else if dx < 0 { (x as f32 - 0.5, x as f32) } else { (x as f32 - 0.5, x as f32 + 0.5) };
-        let (z0, z1) = if dz > 0 { (z as f32, z as f32 + 0.5) } else if dz < 0 { (z as f32 - 0.5, z as f32) } else { (z as f32 - 0.5, z as f32 + 0.5) };
-        let (mut n, mut hit) = (0, 0);
-        for sx in ((x0 + 0.5) * SUB as f32).floor() as i32..((x1 + 0.5) * SUB as f32).ceil() as i32 {
-            for sz in ((z0 + 0.5) * SUB as f32).floor() as i32..((z1 + 0.5) * SUB as f32).ceil() as i32 {
-                let p = Vec2::new((sx as f32 + 0.5) / SUB as f32 - 0.5, (sz as f32 + 0.5) / SUB as f32 - 0.5);
-                if p.x < x0 || p.x > x1 || p.y < z0 || p.y > z1 {
-                    continue;
-                }
-                n += 1;
-                hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
-            }
-        }
-        n > 0 && (hit as f32 / n as f32) < FACE_SHOWN
-    })
-}
-
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
 /// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`); `kinds`:
-/// how many kit tree kinds there are. D-260: a kit tree's cell whose crown leaves a side one meets it from bare gets the
-/// undergrowth too, as a cell nothing covers does.
+/// how many kit tree kinds there are. D-703: a blocked tree cell gets its undergrowth even where a kit tree stands over its
+/// block (outside a house, lab or sign prop), so no tree row shows air under its crowns.
 pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
     let mut out = Vec::new();
     for z in 0..m.height() as i32 {
@@ -1051,26 +997,19 @@ mod tests {
         assert!(seen >= 4);
     }
 
-    /// D-260: a kit tree whose crown leaves a side one meets its cell from bare gets the undergrowth too; a tree that covers
-    /// every such side, or a cell no one walks up to, does not.
+    /// D-703: every blocked tree cell of a row the kit dresses gets its undergrowth, the cells under a kit tree's crown too;
+    /// an open cell gets nothing.
     #[test]
-    fn a_kit_tree_that_leaves_a_side_bare_gets_undergrowth() {
-        // A row of trees along the top of an open lawn: one 2x2 block (cells 0..1) with a tree over its blocked cells' middle.
+    fn every_blocked_tree_cell_the_kit_dresses_gets_undergrowth() {
+        // Two rows of tree tiles over an open lawn: the kit stands a tree over each 2x2 block of them.
         let mut m = map(&["XXXXXXXX", "XXXXXXXX", "........"], vec![0x0e; 24]);
         m.tree_metatiles = Some(vec![0x0e]);
-        let spots = kit_tree_spots(&m, &[], true, 3);
-        assert_eq!(spots.len(), 4, "a tree to each 2x2 block of the two blocked rows");
-        // The tree stands between rows 0 and 1; its south side's band (row 1's lower half) is 0.5 to 1 away from it.
-        let reach = KIT_TREE_REACH[kit_tree(0, 0, 3).1];
-        assert!(bare_face(&m, 0, 1, &[(Vec2::new(0.5, 0.5), reach.min(0.4))]), "a crown that stops short leaves the side bare");
-        assert!(!bare_face(&m, 0, 1, &[(Vec2::new(0.5, 1.5), 1.2)]), "a crown over the side shows it");
-        assert!(!bare_face(&m, 0, 0, &[]), "a cell no open cell borders has no side to show");
-        // Through fillers: with the real spots, every blocked cell of the row that borders the lawn is either under a crown or filled.
         let f = fillers(&m, &|_, _| 0., true, &[], true, 3);
-        for x in 0..8 {
-            assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
-        }
-        assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+        let mut want: Vec<(Cell, Filler)> = (0..2).flat_map(|z| (0..8).map(move |x| (Cell(x, z), Filler::Bush))).collect();
+        let mut got = f.clone();
+        want.sort_by_key(|c| (c.0 .1, c.0 .0));
+        got.sort_by_key(|c| (c.0 .1, c.0 .0));
+        assert_eq!(got, want);
     }
 
     /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is the kit's bush on
