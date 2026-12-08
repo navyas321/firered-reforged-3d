@@ -325,6 +325,8 @@ impl Battle {
         // The scene between the two lines: the stones glow, the sphere, the new model (director and stage).
         self.show(ShowEvent::MegaEvolve { side: side as u8, key: form.key.clone(), shiny: self.mons[side].is_shiny() });
         let record = self.mons[side].mega_apply(form, &data.natures, ability);
+        // formeChange runs setSpecies, which sets weighthg from the new form (sim/pokemon.ts): AUTOTOMIZE's loss is gone.
+        self.autotomized[side] = 0;
         self.mega.evolved[s] = Some(record);
         self.mega.used[s] = true;
         let kind = self.mons[side].species.clone();
