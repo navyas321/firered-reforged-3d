@@ -4,7 +4,7 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
-<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="The player and a following PIDGEOTTO on Route 4 at night, between two BLACK BELTs">
+<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Pallet Town by day: the player and a following CHARMANDER beside the town sign, the two houses and Oak's lab around them">
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -33,7 +33,6 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
-  <br><img src="docs/screenshots/trainer-card.jpg" width="60%" alt="The Trainer Card: name, trainer number, money, Pokédex count and play time, with the eight badge discs">
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **An automatic play test.** A play test walks the whole story from the start, photographs the maps it reaches and writes down the bugs it hits, so faults are found by playing and not only by people reporting them. If the game ever closes by itself, the next start says so and offers to report it.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
@@ -45,6 +44,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 <tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="Viridian Forest: tall grass between the trees, the gatehouse behind"><br><sub>Viridian Forest: tall grass between the trees, the gatehouse behind</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="A battle in the field: CHARIZARD against ONIX, with the move's own look"><br><sub>A battle in the field: CHARIZARD against ONIX, with the move's own look</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="A LAPRAS at Pallet Town's pond, ready to carry you across the water"><br><sub>A LAPRAS at Pallet Town's pond, ready to carry you across the water</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="A flying Pokemon follows you through Route 1's grass"><br><sub>A flying Pokemon follows you through Route 1's grass</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/reforged-center.jpg" width="100%" alt="Healing at a Pokémon Center"><br><sub>Healing at a Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/reforged-mart-room.jpg" width="100%" alt="Viridian City's Mart, from Let's Go's furniture"><br><sub>Viridian City's Mart, from Let's Go's furniture</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/trainer-card.jpg" width="100%" alt="The Trainer Card: name, trainer number, money, Pokédex count and play time, with the eight badge discs"><br><sub>Your Trainer Card: name, money, Pokédex and play time</sub></td><td width="50%"><img src="docs/screenshots/reforged-setup-welcome.jpg" width="100%" alt="Setup's welcome page"><br><sub>Setup: point it at your own games and click Install</sub></td></tr>
 </table>
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
@@ -93,8 +93,6 @@ The areas that are not done can still be walked: every place in the table is rea
 - **Add or change game files later:** open **FireRed Reforged 3D Setup** from the Start menu.
 - **Update:** download the newer setup and open it. Your save, settings and added files stay.
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
-
-![Setup: welcome](docs/screenshots/reforged-setup-welcome.jpg)
 
 ## Your game files
 

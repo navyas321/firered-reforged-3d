@@ -296,3 +296,26 @@ fn the_readme_the_release_notes_and_setup_say_it_is_made_from_scratch() {
         assert!(text.contains("remade from scratch"), "{file} should say \"remade from scratch\"");
     }
 }
+
+/// The README's pictures (the owner, 2026-12-08): apart from the hero at the top, every picture sits in the
+/// "A look at the game" grid, two to a row, so the grid stays even. The Trainer Card hung under its bullet and
+/// Setup's welcome in the Install section before they were moved into the grid.
+#[test]
+fn every_readme_picture_but_the_hero_is_in_the_grid_two_to_a_row() {
+    let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
+    let pictures = |text: &str| text.matches("docs/screenshots/").count();
+    let first_heading = readme.find("\n## ").expect("the README has headings");
+    let top = &readme[..first_heading];
+    assert_eq!(pictures(top), 1, "the README's top should hold the hero picture and no other");
+    assert!(top.contains("docs/screenshots/reforged-hero.jpg"), "the picture at the README's top should be the hero, docs/screenshots/reforged-hero.jpg");
+    let heading = readme.find("## A look at the game").expect("the README has \"## A look at the game\"");
+    let start = heading + readme[heading..].find("<table>").expect("\"A look at the game\" is a table");
+    let len = readme[start..].find("</table>").expect("\"A look at the game\"'s table is closed");
+    let grid = &readme[start..start + len];
+    let in_grid = pictures(grid);
+    assert_eq!(pictures(&readme) - 1, in_grid, "every picture but the hero should be in the \"A look at the game\" table");
+    assert!(in_grid > 0 && in_grid % 2 == 0, "the \"A look at the game\" table should hold an even number of pictures, not {in_grid}");
+    for row in grid.split("<tr>").skip(1) {
+        assert_eq!(pictures(row), 2, "each row of \"A look at the game\" should hold two pictures: {row}");
+    }
+}
