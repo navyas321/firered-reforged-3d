@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn many_glb_loads_at_once_never_run_one_inside_another_on_an_io_thread() {
         let dir = std::env::temp_dir().join(format!("fr3d-gltf-nesting-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         let glb = two_texture_glb();
         let files = 32;
         for i in 0..files {
@@ -134,7 +134,7 @@ mod tests {
             LoadState::Failed(e) => Some(e.to_string()),
             _ => None,
         }).collect();
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
         assert!(failed.is_empty(), "every model loads: {failed:?}");
         let images = app.world().resource::<Assets<Image>>();
         for (path, handle) in &textures {
