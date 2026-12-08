@@ -357,9 +357,15 @@ function Get-Signature($F) {
 # ONE RECORD PER CAUSE. A cause key is the signature with the map names and the numbers taken out, so the same fault met on
 # 216 maps (a ground texture the game does not have, one per map) is one record that lists the maps. The map names are the
 # ids of the game under test's world.json (FR3D_GAME_DATA first, else the checked-in one): missing or unreadable stops with the file named.
+# The world.json of the game under test, the one file every mode reads and the preflight checks: FR3D_GAME_DATA's when it is set, else the
+# worktree's checked-in data\world.json.
+function Get-WorldFile([string]$WtPath) {
+    if ($env:FR3D_GAME_DATA) { return (Join-Path $env:FR3D_GAME_DATA 'world.json') }
+    return (Join-Path $WtPath 'rust-prototype\data\world.json')
+}
 function Get-MapIds {
     if ($script:MapIds) { return $script:MapIds }
-    $file = if ($env:FR3D_GAME_DATA) { Join-Path $env:FR3D_GAME_DATA 'world.json' } else { Join-Path $Wt 'rust-prototype\data\world.json' }
+    $file = Get-WorldFile $Wt
     $world = Read-Json $file
     if (-not $world) { throw "the map names for the cause key are missing or unreadable: $file" }
     $script:MapIds = @(@($world.maps) | ForEach-Object { "$($_.id)" } | Where-Object { $_ } | Sort-Object { $_.Length } -Descending)
@@ -811,8 +817,8 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
             if ($lack.Count) { $misses += "${Who}: the assets lack what the exe's recipes add ($($lack -join '; ')): run Setup again on a full install copy, or give -Assets a newer copy" }
         }
     }
-    # The map data the runner and the game read: FR3D_GAME_DATA's world.json when it is set, else the worktree's checked-in one (Get-ReachableMaps).
-    $world = if ($env:FR3D_GAME_DATA) { Join-Path $env:FR3D_GAME_DATA 'world.json' } else { Join-Path $WtPath 'rust-prototype\data\world.json' }
+    # The map data every mode reads (Get-WorldFile: the tour's and the census's lists, the cause keys) and the game reads.
+    $world = Get-WorldFile $WtPath
     $w = Read-Json $world
     if (-not $w -or -not $w.PSObject.Properties['maps']) { $misses += "${Who}: the game data is missing or unreadable at ${world}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)" }
     return $misses
@@ -1959,7 +1965,8 @@ function Invoke-CensusCommand {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $py = Join-Path $Wt 'rust-prototype\tools\world_gaps_report.py'
     $json = Join-Path $dir 'world-gaps.json'
-    $world = Join-Path $Wt 'rust-prototype\data\world.json'
+    # The same world.json the preflight checked (Get-WorldFile), never the checked-in one behind FR3D_GAME_DATA's back.
+    $world = Get-WorldFile $Wt
     $pyOut = ''
     try { $pyOut = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String } catch { $pyOut = "$($_.Exception.Message)" }
     $rep = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
