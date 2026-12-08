@@ -2025,7 +2025,7 @@ fn paralysed_speed(mon: &Mon, speed: u32, modern_status: bool) -> u32 {
 /// `tailwind`: the battler's side has TAILWIND (an added move: moves.ts 18908-18910, onModifySpe chainModify(2)). It is one of the ModifySpe
 /// modifiers the simulator chains with MACHO BRACE's chainModify(0.5) (items.ts machobrace) and applies at once (finalModify, the 4096-based
 /// rounding of sim/battle.ts modify), before paralysis, which comes after all of them (conditions.ts 30-37): a paralysed SPEED of 101 under
-/// TAILWIND is 202 halved, 101.
+/// TAILWIND is 202 halved, 101. The simulator's speed is at most 10000 (pokemon.ts 658, after every ModifySpe modifier, paralysis included).
 pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool, tailwind: bool) -> u32 {
     if crate::engine_items::quick_claw(held, random_turn) {
         return u32::MAX;
@@ -2038,8 +2038,11 @@ pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::
     if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") {
         modifier = (modifier * 2048 + 2048) >> 12;
     }
+    // speed_before_status is a u16 stat, doubled by SWIFT SWIM or CHLOROPHYLL and at most x4 by its stage, so the chained speed (x2 at most)
+    // stays far inside u32.
     let chained = (u64::from(speed_before_status(mon, weather)) * modifier + 2047) / 4096;
-    paralysed_speed(mon, u32::try_from(chained).unwrap_or(u32::MAX), modern_status)
+    let chained = u32::try_from(chained).expect("a u16 speed x2 x4 x2 fits in u32");
+    paralysed_speed(mon, chained, modern_status).min(10000)
 }
 /// The speed GetWhoStrikesFirst compares for the AI (`end` 0 the user, 1 the target), as the real order reads it (Battle::action_speed).
 fn ai_order_speed(m: &Mon, view: &AiView, end: usize) -> u32 {

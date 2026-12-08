@@ -3474,20 +3474,21 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
     interpret(b, data, r, 0).map(|_| ())
 }
 
-/// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
-/// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
-/// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has INGRAIN (STATUS3_ROOTED), the types with ROOST's change
-/// (roost_types) and LEVITATE; it has no GRAVITY, SMACK DOWN, IRON BALL, MAGNET RISE, TELEKINESIS or AIR BALLOON yet (each moves its own part
-/// of this function in when it is built). The fly, dig and dive states are NOT part of it.
-/// ARENA TRAP's target (data/abilities.ts arenatrap onFoeTrapPokemon: `isGrounded()`): neither FLYING nor LEVITATE, or brought down by SMACK DOWN.
+/// ARENA TRAP's target (data/abilities.ts arenatrap onFoeTrapPokemon: `isGrounded()`): the grounding in force (`grounded_in_force`: GRAVITY,
+/// SMACK DOWN, else neither FLYING nor LEVITATE), the same test the run (run_impossible), the switch and the roamer read.
 pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
-    b.smacked_down[i] || (b.mons[i].ability != 26 && !b.mons[i].types.contains(&2))
+    grounded_in_force(b, i)
 }
 /// The `minimize` flag of Showdown's move (moves.ts: HEAVY SLAM's, 8565) against a MINIMIZED target. FireRed's STOMP does its own in its script;
 /// the other moves Showdown flags (BODY SLAM, DRAGON RUSH, FLYING PRESS, HEAT CRASH, ...) are not built here.
 fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
     data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
 }
+/// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
+/// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
+/// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has GRAVITY, INGRAIN (STATUS3_ROOTED), SMACK DOWN, the types with
+/// ROOST's change (roost_types) and LEVITATE; it has no IRON BALL, MAGNET RISE, TELEKINESIS or AIR BALLOON yet (each moves its own part of this
+/// function in when it is built). The fly, dig and dive states are NOT part of it.
 pub(crate) fn is_grounded(b: &Battle, i: usize) -> bool {
     let m = &b.mons[i];
     if b.gravity_turns != 0 {
@@ -4737,7 +4738,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 // GRAVITY's onModifyAccuracy (moves.ts 7813-7815), after the move's own onModifyMove: the accuracy times 6840/4096 (a sure hit stays one).
                 if b.gravity_turns != 0 && mv.accuracy != 0 {
-                    mv.accuracy = ((u32::from(mv.accuracy) * 6840 + 2048 - 1) / 4096).min(u32::from(u16::MAX)) as u16; // modify(): rounded to nearest, 100 -> 167, 70 -> 117
+                    mv.accuracy = u16::try_from((u32::from(mv.accuracy) * 6840 + 2048 - 1) / 4096).expect("an accuracy of at most 100 x 6840 / 4096 fits in u16"); // modify(): rounded to nearest, 100 -> 167, 70 -> 117
                 }
                 if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle) {
                     r.out.result |= MISSED;
@@ -7695,8 +7696,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         if b.tailwind_turns[side] != 0 {
             b.tailwind_turns[side] -= 1;
             if b.tailwind_turns[side] == 0 {
-                let who = battle::side_of(order.iter().copied().find(|&i| battle::side_of(i) == side).unwrap_or(side));
-                run_script(b, data, "BattleScript_ModernTailwindEnds", who, 0)?;
+                run_script(b, data, "BattleScript_ModernTailwindEnds", side, 0)?;
             }
         }
     }
@@ -11055,12 +11055,12 @@ mod tests {
         assert_eq!(first_to_move(&mut b, &all), 1, "RATTATA is faster than BULBASAUR");
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.trick_room_turns, 5, "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("the dimensions!")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "BULBASAUR twisted the dimensions!"), "{:?}", b.log);
         assert_eq!(first_to_move(&mut b, &all), 0, "the slower moves first");
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.trick_room_turns, 0, "used again it ends: {:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("returned to normal")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "The twisted dimensions returned to normal!"), "{:?}", b.log);
         assert_eq!(first_to_move(&mut b, &all), 1);
         b.trick_room_turns = 2;
         end_of_turn_effects(&mut b, &all).unwrap();
@@ -11092,6 +11092,31 @@ mod tests {
         assert_eq!(b.action_speed(u32::MAX), u32::MAX, "a QUICK CLAW stays first");
     }
 
+    /// The singles turn (Battle::play, its order in play_with) under TAILWIND and TRICK ROOM: BULBASAUR at SPEED 101, the foe's PIDGEY at 100, both
+    /// using SPLASH. Worked by hand (getActionSpeed, pokemon.ts 662-670):
+    /// - nothing up: 101 against 100, BULBASAUR first;
+    /// - TRICK ROOM: (10000 - 101) % 8192 = 1707 against (10000 - 100) % 8192 = 1708, PIDGEY first;
+    /// - TAILWIND on the foe's side: 101 against 200 (modify(100, 8192/4096)), PIDGEY first;
+    /// - TAILWIND on the foe's side and TRICK ROOM: 1707 against (10000 - 200) % 8192 = 1608, BULBASAUR first.
+    #[test]
+    fn the_singles_turn_orders_by_tailwind_and_trick_room() {
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        let first = |trick_room: bool, tailwind: bool| {
+            let (mut b, d2) = engine_battle(&d, &all, 4, &["MOVE_SPLASH"], &["MOVE_SPLASH"]);
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (101, 100);
+            b.trick_room_turns = if trick_room { 5 } else { 0 };
+            b.tailwind_turns[1] = if tailwind { 4 } else { 0 };
+            b.play(&d2, 0).unwrap();
+            b.used.iter().map(|u| u.1).collect::<Vec<usize>>()
+        };
+        assert_eq!(first(false, false), [0, 1]);
+        assert_eq!(first(true, false), [1, 0]);
+        assert_eq!(first(false, true), [1, 0]);
+        assert_eq!(first(true, true), [0, 1]);
+    }
+
     /// TAILWIND (moves.ts 18882-18921): four turns of double speed for the user's side; it fails while up; its own end line.
     #[test]
     fn tailwind_doubles_the_speed_of_its_side_for_four_turns() {
@@ -11100,7 +11125,7 @@ mod tests {
         assert_eq!(first_to_move(&mut b, &all), 1);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.tailwind_turns, [4, 0], "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("Tailwind blew from") && l.contains("behind")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "The Tailwind blew from behind Ally team!"), "{:?}", b.log);
         assert_eq!(first_to_move(&mut b, &all), 0, "BULBASAUR at double speed passes RATTATA");
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
@@ -11126,12 +11151,12 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.gravity_turns, 5, "{:?}", b.log);
         assert!(b.log.iter().any(|l| l == "Gravity intensified!"), "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("PIDGEY fell from the sky") && l.contains("due to the gravity!")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY fell from the sky due to the gravity!"), "{:?}", b.log);
         assert!(is_grounded(&b, 1) && b.mons[1].status3 & (1 << 6) == 0, "grounded, and out of the air");
         assert!(b.is_limited(0, 1), "SPLASH cannot be chosen");
         b.log.clear();
         run_move(&mut b, &all, 0, 1).unwrap();
-        assert!(b.log.iter().any(|l| l.contains("can't use") && l.contains("because of gravity")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "BULBASAUR can't use SPLASH because of gravity!"), "{:?}", b.log);
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.gravity_turns == 5 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
@@ -11224,7 +11249,7 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.magic_room_turns, 5, "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.magic_room_turns == 0 && b.log.iter().any(|l| l.contains("returned to normal")), "{:?}", b.log);
+        assert!(b.magic_room_turns == 0 && b.log.iter().any(|l| l == "Magic Room wore off, and held items' effects returned to normal!"), "{:?}", b.log);
     }
 
     /// WONDER ROOM (moves.ts 20982-21030): DEFENSE and SP. DEF swapped for the damage, five turns; used again it ends.
@@ -11255,7 +11280,7 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.wonder_room_turns, 5, "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.wonder_room_turns == 0 && b.log.iter().any(|l| l.contains("returned to normal")), "{:?}", b.log);
+        assert!(b.wonder_room_turns == 0 && b.log.iter().any(|l| l == "Wonder Room wore off, and DEFENSE and SP. DEF stats returned to normal!"), "{:?}", b.log);
     }
 
     #[test]
