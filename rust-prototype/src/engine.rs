@@ -184,6 +184,35 @@ fn heal_hp(b: &mut Battle, i: usize, amount: u16) -> bool {
     true
 }
 
+/// Showdown's boost from a move (sim/battle.ts 2036-2110) on one battler, `changes` in the boost's order (FireRed's stat ids, ATTACK 1 ... evasion 7),
+/// each through FireRed's ChangeStatBuffs with its line: a raise as the raised one's own (BattleScript_ModernBoostUp), a drop as the move's on its
+/// target (BattleScript_ModernBoostDown: MIST, CLEAR BODY and WHITE SMOKE stop it, their line once for the whole boost, as the simulator's
+/// onTryBoost). `quiet` is the boost's isSelf: a stat with no room says nothing (2093-2097). Whether a stage moved.
+fn boost(b: &mut Battle, data: &BattleData, r: &Run, who: usize, changes: &[(u8, i8)], quiet: bool) -> Result<bool, String> {
+    let mut moved = false;
+    let mut lowered = r.stat_lowered;
+    for &(stat, change) in changes {
+        let i = usize::from(stat) - 1;
+        let stage = b.mons[who].stages[i];
+        if quiet && ((change > 0 && stage == 12) || (change < 0 && stage == 0)) {
+            continue;
+        }
+        let (label, actor) = if change > 0 { ("BattleScript_ModernBoostUp", who) } else { ("BattleScript_ModernBoostDown", r.actor) };
+        let mut s = script_run(data, label, actor, 0)?;
+        (s.foe, s.scr, s.eff, s.move_id, s.stat, s.stat_lowered) = (who, who, who, r.move_id.clone(), (stat, change), lowered);
+        lowered = interpret(b, data, s, 0)?.stat_lowered;
+        moved |= b.mons[who].stages[i] != stage;
+    }
+    Ok(moved)
+}
+
+/// A move's heal of `amount` on `who` (the simulator's heal from a move: '-heal', "[POKEMON] had its HP restored."): the bar, then the line.
+fn heal_said(b: &mut Battle, data: &BattleData, r: &Run, who: usize, amount: u32) -> Result<(), String> {
+    let mut s = script_run(data, "BattleScript_ModernHpRestored", who, -i64::from(amount))?;
+    s.move_id = r.move_id.clone();
+    interpret(b, data, s, 0).map(|_| ())
+}
+
 /// SPIKY SHIELD (moves.ts spikyshield onTryHit): a move that makes contact and is stopped by it costs its user an eighth of its most HP.
 fn spiky_punish(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     if !b.spiky[r.foe] || r.foe == r.actor || b.mons[r.actor].hp == 0 {
@@ -7142,50 +7171,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
-                        // moves.ts acupressure onHit: a random stat that is not at +6 rises two stages (fails when every one is).
-                        "acupressure" => {
-                            // Showdown's boost order, as the engine's stage slots: ATTACK 0, DEFENSE 1, SP. ATK 3, SP. DEF 4, SPEED 2, accuracy 5, evasion 6.
-                            let open: Vec<usize> = [0usize, 1, 3, 4, 2, 5, 6].into_iter().filter(|&i| b.mons[user].stages[i] < 12).collect();
-                            if open.is_empty() {
-                                false
-                            } else {
-                                let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().unwrap_or(0) as u16)) % open.len()];
-                                b.mons[user].stages[pick] = (b.mons[user].stages[pick] + 2).min(12);
-                                r.buff1 = STAT_NAMES[pick + 1].into();
-                                true
-                            }
-                        }
-                        // moves.ts healpulse onHit: half the target's most HP back (three quarters from a MEGA LAUNCHER user); fails at full HP.
+                        // moves.ts healpulse onHit: half the target's most HP back, Math.ceil; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`, the
+                        // 4096-based rounding (battle.ts modify); fails at full HP.
                         "heal_pulse" => {
                             let max = b.mons[target].stats[0];
-                            let amount = if b.mons[user].ability == 178 { max * 3 / 4 } else { max.div_ceil(2) };
+                            let amount = if b.mons[user].ability == 178 { battle::modern_modify(u32::from(max), 3, 4) as u16 } else { max.div_ceil(2) };
                             heal_hp(b, target, amount)
-                        }
-                        // moves.ts lifedew: a quarter of the most HP back for the user and its partner.
-                        "life_dew" => {
-                            let mut any = false;
-                            for i in b.battlers().collect::<Vec<_>>() {
-                                if battle::side_of(i) == battle::side_of(user) {
-                                    let amount = (b.mons[i].stats[0] / 4).max(1);
-                                    any |= heal_hp(b, i, amount);
-                                }
-                            }
-                            any
-                        }
-                        // moves.ts magneticflux onHitSide: DEFENSE and SP. DEF up a stage for each of the user's side with PLUS or MINUS.
-                        "magnetic_flux" => {
-                            let mut any = false;
-                            for i in b.battlers().collect::<Vec<_>>() {
-                                if battle::side_of(i) == battle::side_of(user) && b.mons[i].hp != 0 && matches!(b.mons[i].ability, 57 | 58) {
-                                    for st in [1usize, 4] {
-                                        if b.mons[i].stages[st] < 12 {
-                                            b.mons[i].stages[st] += 1;
-                                            any = true;
-                                        }
-                                    }
-                                }
-                            }
-                            any
                         }
                         // moves.ts magnetrise: five turns afloat; not while smacked down, rooted or already up.
                         "magnet_rise" => {
@@ -7193,28 +7184,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 false
                             } else {
                                 b.magnet_rise[user] = 5;
-                                true
-                            }
-                        }
-                        // moves.ts strengthsap onHit: the target's ATTACK (with its stages) as HP for the user, and its ATTACK down a stage; fails at -6.
-                        "strength_sap" => {
-                            if b.mons[target].stages[0] == 0 {
-                                false
-                            } else {
-                                let amount = battle::stage(b.mons[target].stats[1], b.mons[target].stages[0]) as u16;
-                                b.mons[target].stages[0] -= 1;
-                                heal_hp(b, user, amount);
-                                true
-                            }
-                        }
-                        // moves.ts venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED fall a stage each.
-                        "venom_drench" => {
-                            if b.mons[target].status & ((1 << 3) | (1 << 7)) == 0 {
-                                false
-                            } else {
-                                for st in [0usize, 3, 2] {
-                                    b.mons[target].stages[st] = b.mons[target].stages[st].saturating_sub(1);
-                                }
                                 true
                             }
                         }
@@ -7275,6 +7244,104 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // added-moves-rest (EFFECT_MODERN_ON_HIT, BattleScript_ModernOnHit): an added move whose onHit works through Showdown's boost and heal.
+            // CHECK, before the move's string: what fails it before anything is done (arg 1). DO, after its animation: the work, each battler's
+            // lines as it goes; it fails (arg 1) when nothing came of it (onHit's false).
+            "modernonhit" => {
+                let row = data.moves.get(&r.move_id).ok_or_else(|| format!("{} is not a move of the data", r.move_id))?;
+                let own = row.own.clone().ok_or_else(|| format!("{}: EFFECT_MODERN_ON_HIT with no part of its own", r.move_id))?;
+                let (user, target) = (actor, r.foe);
+                let blocked = target != user && b.mons[target].status2 & (1 << 24) != 0 && !row.bypass_substitute;
+                let check = arg(0) == "CHECK";
+                // The user's side's battlers in their places' order (side.allies()).
+                let allies: Vec<usize> = b.battlers().filter(|&i| battle::side_of(i) == battle::side_of(user) && !b.absent[i] && b.mons[i].hp != 0).collect();
+                let works = match own.as_str() {
+                    // moves.ts 137-167 acupressure onHit: a stat below +6, drawn among them (this.sample, Showdown's boost order: ATTACK, DEFENSE, SP. ATK,
+                    // SP. DEF, SPEED, accuracy, evasion), is boosted two stages; with none it fails.
+                    "acupressure" => {
+                        let open: Vec<u8> = [1u8, 2, 4, 5, 3, 6, 7].into_iter().filter(|&s| b.mons[user].stages[usize::from(s) - 1] < 12).collect();
+                        if !check && !open.is_empty() {
+                            let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().unwrap_or(0) as u16)) % open.len()];
+                            boost(b, data, &r, user, &[(pick, 2)], false)?;
+                        }
+                        !open.is_empty()
+                    }
+                    // moves.ts 10293-10305 lifedew, heal [1, 4] at "allies": each of the user's side, Math.round of a quarter of its most HP
+                    // (battle-actions.ts 1260-1269, generation 5 on), "HP is full!" for one at full HP. It never fails as a whole.
+                    "life_dew" => {
+                        if !check {
+                            for i in allies {
+                                let (hp, max) = (b.mons[i].hp, b.mons[i].stats[0]);
+                                if hp >= max {
+                                    let mut s = script_run(data, "BattleScript_ModernHpFull", user, 0)?;
+                                    (s.foe, s.move_id) = (i, r.move_id.clone());
+                                    interpret(b, data, s, 0)?;
+                                } else {
+                                    let amount = (u32::from(max) + 2) / 4;
+                                    if amount != 0 {
+                                        heal_said(b, data, &r, i, amount.min(u32::from(max - hp)))?;
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    }
+                    // moves.ts 10833-10859 magneticflux onHitSide: each of the user's side with PLUS or MINUS has DEFENSE and SP. DEF boosted a stage (as
+                    // its own: isSelf, so a stat with no room says nothing, sim/battle.ts 2093-2097); none of them, it fails; nothing rose, it fails.
+                    "magnetic_flux" => {
+                        let flux: Vec<usize> = allies.into_iter().filter(|&i| matches!(b.mons[i].ability, 57 | 58)).collect();
+                        if check || flux.is_empty() {
+                            !flux.is_empty()
+                        } else {
+                            let mut any = false;
+                            for i in flux {
+                                any |= boost(b, data, &r, i, &[(2, 1), (5, 1)], true)?;
+                            }
+                            any
+                        }
+                    }
+                    // moves.ts 18181-18200 strengthsap onHit: it fails at -6. The target's ATTACK with its stage (getStat('atk', false, true)) is read
+                    // first; its ATTACK is lowered a stage (isSelf: no line with no room; CLEAR BODY and MIST stop it), then the user heals that much,
+                    // which a LIQUID OOZE target turns into damage (abilities.ts 2403-2411, onSourceTryHeal: before the full-HP test, battle.ts 2286).
+                    // It works when either did.
+                    "strength_sap" => {
+                        if check || blocked || b.mons[target].stages[0] == 0 {
+                            !blocked && b.mons[target].stages[0] != 0
+                        } else {
+                            let atk = battle::stage(b.mons[target].stats[1], b.mons[target].stages[0]).max(1);
+                            let fell = boost(b, data, &r, target, &[(1, -1)], true)?;
+                            let (hp, max) = (b.mons[user].hp, b.mons[user].stats[0]);
+                            let healed = if b.mons[target].ability == 64 {
+                                record_ability(b, target, 64);
+                                let mut s = script_run(data, "BattleScript_ModernLiquidOoze", user, i64::from(atk.min(u32::from(hp))))?;
+                                (s.foe, s.move_id) = (target, r.move_id.clone());
+                                interpret(b, data, s, 0)?;
+                                false
+                            } else if hp != 0 && hp < max {
+                                heal_said(b, data, &r, user, atk.min(u32::from(max - hp)))?;
+                                true
+                            } else {
+                                false
+                            };
+                            fell || healed
+                        }
+                    }
+                    // moves.ts 20343-20363 venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED are lowered a stage in one boost; not poisoned,
+                    // it fails; nothing fell, it fails (`!!this.boost`).
+                    "venom_drench" => {
+                        let poisoned = b.mons[target].status & ((1 << 3) | (1 << 7)) != 0;
+                        if check || blocked || !poisoned {
+                            !blocked && poisoned
+                        } else {
+                            boost(b, data, &r, target, &[(1, -1), (4, -1), (3, -1)], false)?
+                        }
+                    }
+                    other => return Err(format!("{}: the part {other} is not built", r.move_id)),
+                };
+                if !works {
+                    jump(&mut r, arg(1))?;
+                }
+            }
             // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
             "trysetgrudge" => {
                 if b.mons[actor].status3 & STATUS3_GRUDGE != 0 {
@@ -7291,7 +7358,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "modernflowershield", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -7631,14 +7698,6 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         if m.status3 & STATUS3_ROOTED != 0 && m.hp != m.stats[0] && m.hp != 0 {
             run_script(b, data, "BattleScript_IngrainTurnHeal", side, -(max / 16).max(1))?;
         }
-        // MAGNET RISE (moves.ts magnetrise condition, duration 5): a turn less, and its line when it ends.
-        if b.magnet_rise[side] != 0 {
-            b.magnet_rise[side] -= 1;
-            if b.magnet_rise[side] == 0 {
-                let r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
-                say(b, data, "STRINGID_MODERN_MAGNET_RISE_ENDS", &r)?;
-            }
-        }
         // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (a sixteenth back in rain), SHED SKIN (a third, drawn only
         // when there is a status), SPEED BOOST (not on the turn it came in), TRUANT's counter flips (the
         // canceller's TRUANT step reads it).
@@ -7822,6 +7881,15 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         }
         // ENDTURN_TAUNT (1027-1031): a turn less, silently.
         b.taunt_timer[side] = b.taunt_timer[side].saturating_sub(1);
+        // MAGNET RISE (moves.ts 10860-10896, duration 5, onResidualOrder 18: after TAUNT 15, ENCORE 16 and DISABLE 17, before YAWN): a turn
+        // less, and its line when it ends.
+        if b.magnet_rise[side] != 0 {
+            b.magnet_rise[side] -= 1;
+            if b.magnet_rise[side] == 0 {
+                let r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+                say(b, data, "STRINGID_MODERN_MAGNET_RISE_ENDS", &r)?;
+            }
+        }
         // ENDTURN_YAWN (battle_util.c 1032-1049): a turn less; at none left, a battler with no status, not VITAL SPIRIT or
         // INSOMNIA, and no uproar to keep it up (UproarWakeUpCheck: any battler in an uproar, unless it has SOUNDPROOF)
         // falls asleep for 2 to 5 turns, its locked move cancelled (BattleScript_YawnMakesAsleep).
@@ -8327,16 +8395,14 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
             return Ok(());
         }
     }
-    // HEALING WISH (moves.ts healingwish condition onSwap): the one sent in to the place is healed in full and loses its status.
-    if b.healing_wish[side] && b.mons[side].hp != 0 {
+    // HEALING WISH (moves.ts 8354-8388, the slot condition's onSwap): an arrival that is hurt or has a status is healed in full and cured, shown
+    // (BattleScript_ModernHealingWishTrue), and the wish is used; one at full HP with no status leaves it for the next.
+    if b.healing_wish[side] && b.mons[side].hp != 0 && (b.mons[side].hp < b.mons[side].stats[0] || b.mons[side].status != 0) {
         b.healing_wish[side] = false;
-        if b.mons[side].hp < b.mons[side].stats[0] || b.mons[side].status & 0xff != 0 {
-            b.mons[side].hp = b.mons[side].stats[0];
-            b.mons[side].status = 0;
-            let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
-            r.scr = side;
-            say(b, data, "STRINGID_MODERN_HEALING_WISH_TRUE", &r)?;
-        }
+        b.mons[side].status = 0;
+        let mut r = script_run(data, "BattleScript_ModernHealingWishTrue", side, -i64::from(b.mons[side].stats[0] - b.mons[side].hp))?;
+        r.scr = side;
+        interpret(b, data, r, 0)?;
     }
     // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
     // onSwitchIn: a grounded POISON battler takes them away; STEEL ones are spared; the rest are poisoned, badly with two layers).
@@ -11024,60 +11090,100 @@ mod tests {
         assert!(at("absorbed nutrients").is_some_and(|i| i > 0), "{said:?}");
     }
 
-    /// ACUPRESSURE (moves.ts acupressure): a random stat that can still rise goes up two stages.
+    /// Every line said since `from`, its line breaks as spaces.
+    fn said_since(b: &Battle, from: usize) -> Vec<String> {
+        b.log[from..].iter().map(|l| l.replace('\n', " ")).collect()
+    }
+
+    /// ACUPRESSURE (moves.ts 137-167): a stat below +6 drawn among them (this.sample, here the first: ATTACK) is boosted two stages through
+    /// FireRed's stat raise, so at +5 it rises the one stage left and says so; with every stat at +6 it fails.
     #[test]
     fn acupressure_raises_one_stat_two_stages() {
         let (mut b, all) = own_battle(&["MOVE_ACUPRESSURE"], "Rattata");
         assert!(runs_today(&all, "MOVE_ACUPRESSURE"), "{:?}", missing(&all, "MOVE_ACUPRESSURE", BUILT));
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[0].stages.iter().map(|&s| u32::from(s)).sum::<u32>(), 6 * 7 + 2, "{:?}", b.log);
+        let pick = |b: &mut Battle| {
+            battle::tell(serde_json::Map::from_iter([("acupressure:sample".to_string(), serde_json::json!(0))]));
+            let from = b.log.len();
+            run_move(b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            said_since(b, from)
+        };
+        assert_eq!(pick(&mut b), ["BULBASAUR used ACUPRESSURE!", "BULBASAUR's ATTACK sharply rose!"]);
+        assert_eq!(b.mons[0].stages, [8, 6, 6, 6, 6, 6, 6]);
+        b.mons[0].stages[0] = 11;
+        assert_eq!(pick(&mut b), ["BULBASAUR used ACUPRESSURE!", "BULBASAUR's ATTACK rose!"]);
+        assert_eq!(b.mons[0].stages[0], 12);
         b.mons[0].stages = [12; 7];
-        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "everything at +6");
+        assert_eq!(pick(&mut b), ["BULBASAUR used ACUPRESSURE!", "But it failed!"]);
     }
 
-    /// EERIE IMPULSE (moves.ts eerieimpulse): SP. ATK down two stages. TOXIC THREAD: poison and SPEED down a stage.
+    /// EERIE IMPULSE (moves.ts eerieimpulse): SP. ATK down two stages. TOXIC THREAD (moves.ts 19796-19813): the SPEED drop and the poison each on
+    /// their own (battle-actions.ts 1256-1259, then 1282), so a POISON type or one already poisoned still has its SPEED lowered.
     #[test]
     fn eerie_impulse_and_toxic_thread_hit_the_target() {
         let (mut b, all) = own_battle(&["MOVE_EERIE_IMPULSE"], "Rattata");
         assert!(runs_today(&all, "MOVE_EERIE_IMPULSE"), "{:?}", missing(&all, "MOVE_EERIE_IMPULSE", BUILT));
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].stages[3], 4, "{:?}", b.log);
-        let (mut b, all) = own_battle(&["MOVE_TOXIC_THREAD"], "Rattata");
-        assert!(runs_today(&all, "MOVE_TOXIC_THREAD"), "{:?}", missing(&all, "MOVE_TOXIC_THREAD", BUILT));
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[1].status & (1 << 3) != 0 && b.mons[1].stages[2] == 5, "{:?}", b.log);
+        let thread = |setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_TOXIC_THREAD"], "Rattata");
+            assert!(runs_today(&all, "MOVE_TOXIC_THREAD"), "{:?}", missing(&all, "MOVE_TOXIC_THREAD", BUILT));
+            setup(&mut b);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (b.mons[1].stages[2], b.mons[1].status, said_since(&b, 0))
+        };
+        let used = "BULBASAUR used TOXIC THREAD!".to_string();
+        let fell = "Foe RATTATA's SPEED fell!".to_string();
+        assert_eq!(thread(&|_| {}), (5, 1 << 3, vec![used.clone(), fell.clone(), "Foe RATTATA was poisoned!".into()]));
+        assert_eq!(thread(&|b| b.mons[1].types = [3, 3]), (5, 0, vec![used.clone(), fell.clone(), "It doesn't affect Foe RATTATA…".into()]));
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 3), (5, 1 << 3, vec![used, fell, "Foe RATTATA is already poisoned.".into()]));
     }
 
-    /// HEAL PULSE (moves.ts healpulse): half the target's most HP back, three quarters from MEGA LAUNCHER; fails at full HP. LIFE DEW: a quarter
-    /// of the user's side's.
+    /// HEAL PULSE (moves.ts healpulse): Math.ceil of half the target's most HP; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`, the
+    /// 4096-based rounding (a most HP of 5 gives 4); it fails at full HP. LIFE DEW (moves.ts 10293-10305, heal [1, 4]): Math.round of a quarter
+    /// (a most HP of 402 gives 101) with the simulator's '-heal' line, "HP is full!" at full HP.
     #[test]
     fn heal_pulse_and_life_dew_heal() {
         let (mut b, all) = own_battle(&["MOVE_HEAL_PULSE"], "Rattata");
         assert!(runs_today(&all, "MOVE_HEAL_PULSE"), "{:?}", missing(&all, "MOVE_HEAL_PULSE", BUILT));
-        (b.mons[1].stats[0], b.mons[1].hp) = (400, 100);
+        (b.mons[1].stats[0], b.mons[1].hp) = (401, 100);
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[1].hp, 300, "{:?}", b.log);
+        assert_eq!(b.mons[1].hp, 301, "{:?}", b.log);
         b.mons[0].ability = 178;
-        b.mons[1].hp = 100;
+        (b.mons[1].stats[0], b.mons[1].hp) = (5, 1);
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[1].hp, 400, "{:?}", b.log);
+        assert_eq!(b.mons[1].hp, 5, "{:?}", b.log);
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "full HP");
         let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
-        (b.mons[0].stats[0], b.mons[0].hp) = (400, 100);
+        (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[0].hp, 200, "{:?}", b.log);
+        assert_eq!(b.mons[0].hp, 201, "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used LIFE DEW!", "BULBASAUR had its HP restored."]);
+        let from = b.log.len();
+        b.mons[0].hp = 402;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(said_since(&b, from), ["BULBASAUR used LIFE DEW!", "BULBASAUR's HP is full!"]);
     }
 
-    /// MAGNETIC FLUX (moves.ts magneticflux): DEFENSE and SP. DEF up for a PLUS or MINUS user; nothing for others.
+    /// MAGNETIC FLUX (moves.ts 10833-10859): DEFENSE and SP. DEF boosted for each of the user's side with PLUS or MINUS, as its own boost (isSelf: a
+    /// stat with no room says nothing); none with either ability, or nothing rose, it fails.
     #[test]
     fn magnetic_flux_needs_plus_or_minus() {
         let (mut b, all) = own_battle(&["MOVE_MAGNETIC_FLUX"], "Rattata");
         assert!(runs_today(&all, "MOVE_MAGNETIC_FLUX"), "{:?}", missing(&all, "MOVE_MAGNETIC_FLUX", BUILT));
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
         b.mons[0].ability = 57;
+        b.mons[0].stages[1] = 12;
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (7, 7), "{:?}", b.log);
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (12, 7), "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNETIC FLUX!", "BULBASAUR's SP. DEF rose!"]);
+        b.mons[0].stages[4] = 12;
+        let from = b.log.len();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNETIC FLUX!", "But it failed!"]);
     }
 
     /// MAGNET RISE (moves.ts magnetrise): five turns afloat; GROUND moves do not affect the user, who is not grounded.
@@ -11096,43 +11202,99 @@ mod tests {
         assert!(b.magnet_rise[0] == 0 && is_grounded(&b, 0), "{:?}", b.log);
     }
 
-    /// STRENGTH SAP (moves.ts strengthsap): the target's ATTACK as HP for the user, and its ATTACK down a stage; fails at -6.
+    /// STRENGTH SAP (moves.ts 18181-18200): the target's ATTACK with its stage as HP for the user, after its ATTACK is lowered a stage; CLEAR BODY
+    /// keeps the ATTACK and the heal still comes; a LIQUID OOZE target turns the heal into damage (abilities.ts 2403-2411); at -6 it fails.
     #[test]
     fn strength_sap_heals_by_the_targets_attack() {
-        let (mut b, all) = own_battle(&["MOVE_STRENGTH_SAP"], "Rattata");
-        assert!(runs_today(&all, "MOVE_STRENGTH_SAP"), "{:?}", missing(&all, "MOVE_STRENGTH_SAP", BUILT));
-        (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (800, 100, 50);
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!((b.mons[0].hp, b.mons[1].stages[0]), (150, 5), "{:?}", b.log);
-        b.mons[1].stages[0] = 0;
-        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+        let sap = |setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_STRENGTH_SAP"], "Rattata");
+            assert!(runs_today(&all, "MOVE_STRENGTH_SAP"), "{:?}", missing(&all, "MOVE_STRENGTH_SAP", BUILT));
+            (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (800, 100, 50);
+            setup(&mut b);
+            let failed = run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0;
+            (b.mons[0].hp, b.mons[1].stages[0], failed, said_since(&b, 0))
+        };
+        let used = "BULBASAUR used STRENGTH SAP!".to_string();
+        assert_eq!(sap(&|_| {}), (150, 5, false, vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "BULBASAUR had its HP restored.".into()]));
+        assert_eq!(
+            sap(&|b| b.mons[1].ability = 29),
+            (150, 6, false, vec![used.clone(), "Foe RATTATA's CLEAR BODY prevents stat loss!".into(), "BULBASAUR had its HP restored.".into()])
+        );
+        assert_eq!(
+            sap(&|b| b.mons[1].ability = 64),
+            (50, 5, false, vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "It sucked up the liquid ooze!".into()])
+        );
+        assert_eq!(sap(&|b| b.mons[1].stages[0] = 0), (100, 0, true, vec![used, "But it failed!".into()]));
     }
 
-    /// VENOM DRENCH (moves.ts venomdrench): a poisoned target's ATTACK, SP. ATK and SPEED fall a stage; fails on one that is not poisoned.
+    /// VENOM DRENCH (moves.ts 20343-20363): a poisoned target's ATTACK, SP. ATK and SPEED lowered a stage in one boost; not poisoned, CLEAR BODY,
+    /// or every one at -6, it fails (`!!this.boost`).
     #[test]
     fn venom_drench_needs_a_poisoned_target() {
-        let (mut b, all) = own_battle(&["MOVE_VENOM_DRENCH"], "Rattata");
-        assert!(runs_today(&all, "MOVE_VENOM_DRENCH"), "{:?}", missing(&all, "MOVE_VENOM_DRENCH", BUILT));
-        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
-        b.mons[1].status = 1 << 3;
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!((b.mons[1].stages[0], b.mons[1].stages[3], b.mons[1].stages[2]), (5, 5, 5), "{:?}", b.log);
+        let drench = |setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_VENOM_DRENCH"], "Rattata");
+            assert!(runs_today(&all, "MOVE_VENOM_DRENCH"), "{:?}", missing(&all, "MOVE_VENOM_DRENCH", BUILT));
+            b.mons[1].status = 1 << 3;
+            setup(&mut b);
+            let failed = run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0;
+            ((b.mons[1].stages[0], b.mons[1].stages[3], b.mons[1].stages[2]), failed, said_since(&b, 0))
+        };
+        let used = "BULBASAUR used VENOM DRENCH!".to_string();
+        assert_eq!(
+            drench(&|_| {}),
+            (
+                (5, 5, 5),
+                false,
+                vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "Foe RATTATA's SP. ATK fell!".into(), "Foe RATTATA's SPEED fell!".into()]
+            )
+        );
+        assert_eq!(drench(&|b| b.mons[1].status = 0), ((6, 6, 6), true, vec![used.clone(), "But it failed!".into()]));
+        assert_eq!(
+            drench(&|b| b.mons[1].ability = 29),
+            ((6, 6, 6), true, vec![used.clone(), "Foe RATTATA's CLEAR BODY prevents stat loss!".into(), "But it failed!".into()])
+        );
     }
 
-    /// HEALING WISH (moves.ts healingwish): the user faints and the next one sent in to its place is healed in full and cured; it fails with nobody
-    /// to send in.
+    /// HEALING WISH (moves.ts 8354-8388) through a double battle's turn: the user faints and the one the player sends in to its place, hurt and
+    /// poisoned, is healed in full with the line, its bar and its icon; an arrival at full HP with no status leaves the wish for the next one. It
+    /// fails with nobody to send in (onTryHit 8363-8368), and the user stays.
     #[test]
     fn healing_wish_heals_the_next_arrival() {
         let (mut b, all) = own_battle(&["MOVE_HEALING_WISH"], "Rattata");
         assert!(runs_today(&all, "MOVE_HEALING_WISH"), "{:?}", missing(&all, "MOVE_HEALING_WISH", BUILT));
         let alone = run_move(&mut b, &all, 0, 0).unwrap();
-        // Nobody to send in (moves.ts healingwish onTryHit 8363-8368: !canSwitch fails it, and the user does not faint).
-        assert!(b.reserve(0).is_empty() && alone.result & FAILED != 0 && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
-        b.healing_wish[0] = true;
-        (b.mons[0].stats[0], b.mons[0].hp, b.mons[0].status) = (300, 10, 1 << 3);
-        switch_in_effects(&mut b, &all, 0).unwrap();
-        assert_eq!((b.mons[0].hp, b.mons[0].status), (300, 0), "{:?}", b.log);
-        assert!(!b.healing_wish[0]);
+        assert!(alone.result & FAILED != 0 && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
+        let wish = |hurt: bool| {
+            let (d, fire) = data();
+            let _ = DATA.set(Some(fire.clone()));
+            set_modern(true);
+            let all = fire.with_modern_numbers().unwrap();
+            let mut d = d.with_modern_numbers().unwrap();
+            for m in ["MOVE_HEALING_WISH", "MOVE_SPLASH"] {
+                d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+            }
+            let mut reserve = mon(&d, "Rattata", 30, &["MOVE_SPLASH"], &all);
+            if hurt {
+                (reserve.hp, reserve.status) = (10, 1 << 3);
+            }
+            let mine = vec![mon(&d, "Pikachu", 30, &["MOVE_HEALING_WISH"], &all), mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all), reserve];
+            let foes = vec![mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
+            let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
+            (b.split, b.modern_details, b.modern_types) = (true, true, true);
+            let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+            let err = b.play_double(&d, [act(0), act(0), act(1), act(0)]).unwrap_err();
+            assert!(err.contains("need a replacement") && b.mons[0].hp == 0 && b.healing_wish[0], "{err}: {:?}", b.log);
+            let from = b.log.len();
+            b.replace_double(&d, 0, 2, "Go! RATTATA!".into()).unwrap();
+            b.resume_double(&d).unwrap();
+            (b.mons[0].hp, b.mons[0].stats[0], b.mons[0].status, b.healing_wish[0], said_since(&b, from))
+        };
+        let (hp, max, status, left, said) = wish(true);
+        assert_eq!((hp, status, left), (max, 0, false), "{said:?}");
+        assert!(said.contains(&"The healing wish came true for RATTATA!".to_string()), "{said:?}");
+        let (hp, max, status, left, said) = wish(false);
+        assert_eq!((hp, status, left), (max, 0, true), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains("healing wish")), "{said:?}");
     }
 
     /// THROAT CHOP is stopped by every sound move, FireRed's own (GROWL) too (moves.ts throatchop onBeforeMove); a second hit while it lasts leaves its
@@ -11725,10 +11887,8 @@ mod tests {
                     continue;
                 }
                 let shown = b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, side: s, .. } if move_id == m && *s == side));
-                // FireRed plays no animation for a move that did not happen: Cmd_attackanimation (battle_script_commands.c 1684-1697) skips it when gMoveResultFlags has
-                // MOVE_RESULT_NO_EFFECT (missed, failed, or does not affect the target): a miss, a failure, a heal at full HP (ROOST, "HP is full!"), a move the
-                // target is immune to (TOXIC THREAD at a POISON type: "It doesn't affect").
-                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack") || l.contains("doesn't affect"));
+                // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
+                let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"));
                 if shown {
                     played += 1;
                 } else if no_effect {

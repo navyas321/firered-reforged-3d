@@ -335,63 +335,33 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "DEFOG and RAPID SPIN clearing hazards (Modern's added moves, added-moves-shields-guards)",
     ),
     (
-        "STRINGID_MODERN_ACUPRESSURE",
-        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1}
-sharply rose!",
-        "ACUPRESSURE (Modern's added moves, added-moves-rest)",
-    ),
-    (
         "STRINGID_MODERN_HEAL_PULSE",
-        "{B_DEF_NAME_WITH_PREFIX}'s HP
-was restored!",
+        "{B_DEF_NAME_WITH_PREFIX}'s HP\\nwas restored!",
         "HEAL PULSE (Modern's added moves, added-moves-rest)",
     ),
     (
-        "STRINGID_MODERN_LIFE_DEW",
-        "The user's side had its
-HP restored!",
-        "LIFE DEW (Modern's added moves, added-moves-rest)",
-    ),
-    (
-        "STRINGID_MODERN_MAGNETIC_FLUX",
-        "The DEFENSE and SP. DEF of PLUS and
-MINUS Pokemon rose!",
-        "MAGNETIC FLUX (Modern's added moves, added-moves-rest)",
-    ),
-    (
         "STRINGID_MODERN_MAGNET_RISE",
-        "{B_ATK_NAME_WITH_PREFIX} levitated with
-electromagnetism!",
+        "{B_ATK_NAME_WITH_PREFIX} levitated with\\nelectromagnetism!",
         "MAGNET RISE (Modern's added moves, added-moves-rest)",
     ),
     (
         "STRINGID_MODERN_MAGNET_RISE_ENDS",
-        "{B_ATK_NAME_WITH_PREFIX}'s electromagnetism
-wore off!",
+        "{B_ATK_NAME_WITH_PREFIX}'s electromagnetism\\nwore off!",
         "MAGNET RISE ending (Modern's added moves, added-moves-rest)",
     ),
     (
-        "STRINGID_MODERN_STRENGTH_SAP",
-        "{B_ATK_NAME_WITH_PREFIX} sapped
-{B_DEF_NAME_WITH_PREFIX}'s strength!",
-        "STRENGTH SAP (Modern's added moves, added-moves-rest)",
-    ),
-    (
-        "STRINGID_MODERN_VENOM_DRENCH",
-        "{B_DEF_NAME_WITH_PREFIX}'s stats
-fell from the venom!",
-        "VENOM DRENCH (Modern's added moves, added-moves-rest)",
-    ),
-    (
         "STRINGID_MODERN_HEALING_WISH",
-        "{B_ATK_NAME_WITH_PREFIX} sacrificed itself
-for the next Pokemon!",
+        "{B_ATK_NAME_WITH_PREFIX} sacrificed itself\\nfor the next Pokemon!",
         "HEALING WISH (Modern's added moves, added-moves-rest)",
     ),
     (
+        "STRINGID_MODERN_HP_RESTORED",
+        "{B_ATK_NAME_WITH_PREFIX} had its\\nHP restored.",
+        "A move's heal (the simulator's data/text/default.ts 79, heal; outside the in-tree pin)",
+    ),
+    (
         "STRINGID_MODERN_HEALING_WISH_TRUE",
-        "The healing wish came true
-for {B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
+        "The healing wish came true\\nfor {B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
         "HEALING WISH reaching its place (Modern's added moves, added-moves-rest)",
     ),
     (
@@ -705,6 +675,133 @@ impl BattleData {
             ("goto", &["BattleScript_ModernFlowerShieldRaiseEnd"]),
         ]);
         script(&mut out, "BattleScript_ModernFlowerShieldRaiseEnd", &[("end3", &[])]);
+        // added-moves-rest: an added move whose onHit works on battlers through Showdown's boost and heal (`modernonhit`): what fails it before
+        // anything is done fails it as FireRed's status moves fail (BattleScript_ButItFailedAtkStringPpReduce); the work comes after the
+        // animation (the simulator shows a move before its onHit), and nothing coming of it is "But it failed!".
+        script(&mut out, "BattleScript_ModernOnHit", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("modernonhit", &["CHECK", "BattleScript_ButItFailedAtkStringPpReduce"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("modernonhit", &["DO", "BattleScript_ButItFailed"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_ON_HIT".to_string(), script: "BattleScript_ModernOnHit".to_string() });
+        // One stat of a boost raised, as the raised one's own (its attacker): BattleScript_EffectStatUp's layout (battle_scripts_1.s 496-508).
+        script(&mut out, "BattleScript_ModernBoostUp", &[
+            ("statbuffchange", &["MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernBoostEnd"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_INCREASE", "BattleScript_ModernBoostUpSay"]),
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_ATTACKER", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernBoostUpSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostUpSay", &[
+            ("printfromtable", &["gStatUpStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernBoostEnd"]),
+        ]);
+        // One stat of a boost lowered, the move's on its target: BattleScript_EffectStatDown's layout (battle_scripts_1.s 542-555).
+        script(&mut out, "BattleScript_ModernBoostDown", &[
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernBoostEnd"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernBoostDownAnim"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernBoostEnd"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernBoostDownSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostDownAnim", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernBoostDownSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostDownSay", &[
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernBoostEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostEnd", &[("end3", &[])]);
+        // A move's heal on its attacker: the bar, then "[POKEMON] had its HP restored." (BattleScript_WishComesTrue's bar, 3538-3542).
+        script(&mut out, "BattleScript_ModernHpRestored", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_MODERN_HP_RESTORED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // A heal on a target at full HP: "[POKEMON]'s HP is full!" (FireRed's own line).
+        script(&mut out, "BattleScript_ModernHpFull", &[
+            ("printstring", &["STRINGID_PKMNHPFULL"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // LIQUID OOZE against a heal it turns round: the user's bar falls and BattleScript_AbsorbLiquidOoze's line (battle_scripts_1.s 350-358).
+        script(&mut out, "BattleScript_ModernLiquidOoze", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("setbyte", &["cMULTISTRING_CHOOSER", "B_MSG_ABSORB_OOZE"]),
+            ("printfromtable", &["gAbsorbDrainStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // HEALING WISH coming true for an arrival (moves.ts 8354-8388, the slot condition's onSwap): its line, the bar back to full and the status
+        // icon cleared.
+        script(&mut out, "BattleScript_ModernHealingWishTrue", &[
+            ("printstring", &["STRINGID_MODERN_HEALING_WISH_TRUE"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("updatestatusicon", &["BS_ATTACKER"]),
+            ("end3", &[]),
+        ]);
+        // TOXIC THREAD (moves.ts 19796-19813: boosts {spe: -1} and status 'psn', each on its own, battle-actions.ts 1256-1259 then 1282): the SPEED
+        // drop (BattleScript_EffectStatDown's layout), then the poison with BattleScript_EffectPoison's own checks (battle_scripts_1.s 988-1003).
+        script(&mut out, "BattleScript_ModernToxicThread", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("jumpifstatus2", &["BS_TARGET", "STATUS2_SUBSTITUTE", "BattleScript_ButItFailed"]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("setstatchanger", &["STAT_SPEED", "1", "TRUE"]),
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernToxicThreadPoison"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernToxicThreadDrop"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernToxicThreadPoison"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernToxicThreadSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernToxicThreadDrop", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernToxicThreadSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernToxicThreadSay", &[
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernToxicThreadPoison"]),
+        ]);
+        // (A SPEED that won't go lower leaves MOVE_RESULT_MISSED, ChangeStatBuffs's; the poison's own result is read apart from it.)
+        script(&mut out, "BattleScript_ModernToxicThreadPoison", &[
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
+            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ImmunityProtected"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_POISON", "BattleScript_AlreadyPoisoned"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_TOXIC_POISON", "BattleScript_AlreadyPoisoned"]),
+            ("jumpiftype", &["BS_TARGET", "TYPE_POISON", "BattleScript_NotAffected"]),
+            ("jumpiftype", &["BS_TARGET", "TYPE_STEEL", "BattleScript_NotAffected"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_ANY", "BattleScript_ButItFailed"]),
+            ("jumpifsideaffecting", &["BS_TARGET", "SIDE_STATUS_SAFEGUARD", "BattleScript_SafeguardProtected"]),
+            ("setmoveeffect", &["MOVE_EFFECT_POISON"]),
+            ("seteffectprimary", &[]),
+            ("resultmessage", &[]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_TOXIC_THREAD".to_string(), script: "BattleScript_ModernToxicThread".to_string() });
         // added-moves-formula-rest: FINAL GAMBIT and METAL BURST, a fixed damage (SONIC BOOM's script with `modernfixed` for its `setword`).
         script(&mut out, "BattleScript_ModernFixed", &[
             ("attackcanceler", &[]),
