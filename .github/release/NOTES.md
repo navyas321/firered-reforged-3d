@@ -6,25 +6,31 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.17.0: the story to the League and beyond, all at once
+### What's new in 0.18.2
 
-This release carries everything built so far, also what is not yet fully played through. The list at the end says which parts have not been checked in play yet; they are fixed in 0.17.x releases.
+- Vermilion City is whole again, with its harbour and dock laid out as in FireRed.
+- In double battles, PRESSURE now costs the right PP for moves that hit several Pokemon, as in FireRed.
+- Under the Modern rules, POWER SWAP, GUARD SWAP, POWER SPLIT, GUARD SPLIT, WORRY SEED, SOAK and REFLECT TYPE now work.
+- Under the Modern rules, SIMPLE BEAM, ENTRAINMENT and SWITCHEROO now work.
+- In battle, your trainer now steps out of view once the move menu comes up, as in FireRed, so his shoes no longer show under the menu.
+- Every route joins its neighbours where FireRed's does.
+- Play-test tooling only.
+- If the game ever closes by itself, the next start says so and offers to report it.
+- Lifts take your floor choice everywhere (Rocket Hideout, Silph Co., the Department Store, the Trainer Tower).
+- The legendary Pokemon waiting in the world (ZAPDOS, MEWTWO and the rest) now start their battles.
+- A battle that could go on forever now ends.
+- The world no longer draws as empty sky when a Let's Go piece is missing; the plain blocks show instead.
+- After an update without Setup, the game tells you to run Setup's Update instead of drawing a broken world.
+- Double battles against trainers with more than two Pokemon now play to the end.
+- More of FireRed's own scripted moments play as written (teleport pads, falls through holes, auto-scrolling lines).
+- Small scripted details work: the money line after a whiteout, LORELEI's dolls, the Icefall Cave's cracking ice.
+- The "this is as far as the story goes" message is gone; the story goes on.
+- Setup's Update now also repairs room, Pokemon and people files that have gone missing.
+- No more missing-file noise in the log for maps without a Let's Go ground.
+- Every trainer in the game has been fought automatically to check the battle ends properly.
+- Every Pokemon Center's stairs lead upstairs.
+- Teleport pads, spin tiles and holes now bring you in the way FireRed does: the teleport flash, the spin and the fall.
+- Your saves from older versions are checked to keep loading.
+- Developer housekeeping.
 
-- **Story stretch 5** (#427): the POKé FLUTE to the SOULBADGE: the Cycling Road, Routes 12 to 18, Fuchsia City, the Safari Zone game, KOGA.
-- **Story stretches 6, 7 and 8**: Saffron, Silph Co. and the MARSHBADGE; Routes 19 to 21, Seafoam, Cinnabar and the VOLCANOBADGE; the Viridian Gym, Victory Road, the League, the Hall of Fame and the credits.
-- **The Sevii Islands 4 to 7**, the RUBY and the SAPPHIRE, Cape Brink, breeding and eggs, the Trainer Tower with its time board.
-- **MEWTWO and the end**: MEWTWO and its stones, the roaming RAIKOU, ENTEI and SUICUNE, LATIAS and LATIOS, the legendary places.
-- **After the League (Let's Go)**: the Master Trainers, one per kind.
-- **Move animations remade**: every move's animation, with variety and big moments.
-- **Day and night**: the cycle, the sky and the lights.
-- **Pokémon**: shiny Pokémon, wild size and aura, the JUDGE, the EV chart and Pokérus, a Pokémon that follows you, low and high flight.
-- **Before 0.17.0's story**: Mega Evolution part 2 (the Key Stone and the starters' stones), SURF and STRENGTH without HMs and riding on water, RUNNING SHOES by preset, the Route 5 Day Care and the Move Deleter, the VS SEEKER and rematches, the FAME CHECKER, abilities in both forms.
-- **Look and feel**: the look of Celadon, Lavender, Rock Tunnel and the Rocket Hideout; look fixes (Route 3, the Diglett rim, released rooms); the camera never inside foliage; less stutter when changing areas; walk clips timed to the feet.
-
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup imports the new music, the move effects, the new places' scenery and rooms, and the egg pictures once.
-
-**Not yet verified in play (fixed in 0.17.x):** story stretch 5 past the Rocket Hideout lift; story stretches 6 to 8 end to end; the Sevii Islands, MEWTWO's end and the Master Trainers (built, never played); the move animations at the battle camera (EMBER and SURF draw too small); following Pokémon, flight and day and night (built, never played); the Pokémon Tower's look (black floor), Route 17, the S.S. ANNE outside, Route 24's ledges; the short stutter from Pallet Town onto Route 1; some wild Pokémon's feet still slide when they walk; 32 of the game's own checks that still fail (named in the release's pull request, none of them a crash); Brilliant Diamond's models (the Setup row is there, its import is not switched on yet).
-
-**Next:** 0.17.1 brings the look of Victory Road, the Indigo Plateau and the League; 0.17.2 the fixes of everything above.
-
-See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
+**Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
