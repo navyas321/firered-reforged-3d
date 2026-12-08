@@ -4606,7 +4606,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                         "fire_type" => !b.mons[actor].types.contains(&10),
                         // FLING (moves.ts fling onPrepareHit/onTryHit): a thrown item with a table entry leaves its user as the move starts.
-                        "fling" => match b.mons[actor].held_item.clone().filter(|i| fling_of(i).is_some()) {
+                        // In MAGIC ROOM it fails and the item stays (5749 `source.ignoringItem(true)`: magicroom, sim/pokemon.ts 903).
+                        "fling" => match b.mons[actor].held_item.clone().filter(|i| b.magic_room_turns == 0 && fling_of(i).is_some()) {
                             Some(item) => {
                                 let name = std::mem::take(&mut b.mons[actor].held_item_name);
                                 b.mons[actor].held_item = None;
@@ -11378,6 +11379,13 @@ mod tests {
         assert!(b.mons[1].hp == 999 - 7 && b.mons[0].held_item.is_none(), "{} {:?}", b.mons[1].hp, b.log);
         assert!(b.log.iter().any(|l| l == "BULBASAUR flung its LIGHT BALL!"), "{:?}", b.log);
         assert!(b.mons[1].status & (1 << 6) != 0, "paralysed: {:?}", b.log);
+        // In MAGIC ROOM FLING fails and the LIGHT BALL stays held (ignoringItem(true), moves.ts 5749).
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+        (b.mons[0].held_item, b.mons[0].held_item_name, b.magic_room_turns) = (Some("ITEM_LIGHT_BALL".into()), "LIGHT BALL".into(), 5);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED != 0 && b.mons[1].hp == 999 && b.mons[1].status == 0, "{:?}", b.log);
+        assert_eq!((b.mons[0].held_item.as_deref(), b.mons[0].held_item_name.as_str()), (Some("ITEM_LIGHT_BALL"), "LIGHT BALL"), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "But it failed!") && !b.log.iter().any(|l| l.contains("flung")), "{:?}", b.log);
         // A berry is eaten by the target (ORAN BERRY: 10 HP back), STICKY HOLD or not: the flung berry is fed to it, never taken from it, so
         // onTakeItem does not run (moves.ts fling 5755-5765).
         for ability in [0u8, 60] {
