@@ -2998,6 +2998,26 @@ pub struct Battle {
     pub reflect_turns: Side<u8>,
     #[serde(default)]
     pub light_screen_turns: Side<u8>,
+    /// added-moves-shields-guards (Modern's added moves): AURORA VEIL's turns left on each side (it weakens both kinds of hit like a screen).
+    #[serde(default)]
+    pub aurora_veil_turns: Side<u8>,
+    /// AQUA RING on a battler (a sixteenth of its HP back each turn's end).
+    #[serde(default)]
+    pub aqua_ring: Each<bool>,
+    /// LASER FOCUS's turns left (its next move is a sure critical hit).
+    #[serde(default)]
+    pub laser_focus: Each<u8>,
+    /// SPIKY SHIELD up on a battler this turn (a contact move it stops hurts the user).
+    #[serde(default)]
+    pub spiky: Each<bool>,
+    /// QUICK GUARD and WIDE GUARD up on a side this turn.
+    #[serde(default)]
+    pub quick_guard: Side<bool>,
+    #[serde(default)]
+    pub wide_guard: Side<bool>,
+    /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
+    #[serde(default)]
+    pub rage_powder: Side<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3299,6 +3319,13 @@ impl Battle {
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -3479,6 +3506,13 @@ impl Battle {
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -3647,6 +3681,13 @@ impl Battle {
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -4147,10 +4188,12 @@ impl Battle {
         self.unable = [false; 4];
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 4];
+        (self.spiky, self.quick_guard, self.wide_guard) = ([false; 4], [false; 2], [false; 2]);
         self.bounce_move = [false; 4];
         self.steal_move = [false; 4];
         self.helping_hand = [false; 4];
         self.follow_me = [None; 2];
+        self.rage_powder = [false; 2];
         self.lightning_rod_redirected = [false; 4];
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
@@ -4377,6 +4420,7 @@ impl Battle {
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;
         self.protected[side] = false;
+        (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
@@ -5317,7 +5361,7 @@ impl Battle {
         let foes = side_of(actor) ^ 1;
         if kind == "MOVE_TARGET_SELECTED" {
             if let Some(t) = self.follow_me[foes] {
-                if self.mons[t].hp != 0 {
+                if self.mons[t].hp != 0 && !(self.rage_powder[foes] && self.mons[actor].types.contains(&12)) {
                     return Ok(t);
                 }
             }

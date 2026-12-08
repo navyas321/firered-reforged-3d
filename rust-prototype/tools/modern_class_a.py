@@ -47,6 +47,8 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD',
           # added-moves-terrains: the whole field; FireRed's weather moves are MOVE_TARGET_USER.
           'all': 'MOVE_TARGET_USER',
+          # added-moves-shields-guards: a condition on the user's own side (QUICK GUARD, WIDE GUARD, AURORA VEIL), as REFLECT's.
+          'allySide': 'MOVE_TARGET_USER',
           # added-moves-formula-rest: METAL BURST aims at whoever hit its user last (the engine picks it); the row's own target is the selected one.
           'scripted': 'MOVE_TARGET_SELECTED'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
@@ -129,7 +131,8 @@ def effect_of(m, raw_keys=()):
             return None, 'a status move with more than one stat change'
         if not boosts:
             return None, 'a status move without a stat change'
-        if any(k not in STAT or abs(v) > 2 or v == 0 for k, v in boosts.items()):
+        limit = 3 if m.get('name') == 'Cotton Guard' else 2  # COTTON GUARD's +3: DEFENSE UP 2 and one more stage after it
+        if any(k not in STAT or abs(v) > limit or v == 0 for k, v in boosts.items()):
             return None, f'a stat change FireRed has no effect for ({boosts})'
         first = next(k for k in BOOST_ORDER if k in boosts)
         if len(boosts) > 1:
@@ -140,10 +143,13 @@ def effect_of(m, raw_keys=()):
             m['_extras'] = stat_extras({k: v for k, v in boosts.items() if k != first}, m.get('target') == 'self')
             return f"EFFECT_{STAT[first]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
         (stat, n), = boosts.items()
-        if stat not in STAT or n not in (-2, -1, 1, 2):
+        if stat not in STAT or n not in (-2, -1, 1, 2, 3):
             return None, f'a stat change FireRed has no effect for ({stat} {n})'
         if (n > 0) != (m.get('target') == 'self'):
             return None, 'a raise on the foe or a drop on the user'
+        if abs(n) == 3:
+            m['_extras'] = stat_extras({stat: 1}, True)
+            return f"EFFECT_{STAT[stat]}_UP_2", None
         return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
     if boosts or m.get('status'):
         return None, "a damaging move with a status move's fields"
@@ -424,6 +430,18 @@ SPECIALS = [
     (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
     # PHANTOM FORCE: a two-turn move that vanishes (nothing hits it) and breaks through PROTECT.
     (r'name: "Phantom Force"', 'EFFECT_MODERN_PHANTOM', ('own', 'phantom_force')),
+    # added-moves-shields-guards: the protecting, side and hazard moves (engine: `protected_from`, `modernown`, the side conditions, row_after).
+    (r"volatileStatus: 'spikyshield'", 'EFFECT_PROTECT', ('after', 'spiky_shield')),
+    (r"sideCondition: 'quickguard'", 'EFFECT_MODERN_OWN', (('own', 'quick_guard'), ('line', 'STRINGID_MODERN_QUICK_GUARD'))),
+    (r"sideCondition: 'wideguard'", 'EFFECT_MODERN_OWN', (('own', 'wide_guard'), ('line', 'STRINGID_MODERN_WIDE_GUARD'))),
+    (r"This move affects every Grass-type Pokemon in play", 'EFFECT_MODERN_OWN', (('own', 'flower_shield'), ('line', 'STRINGID_MODERN_FLOWER_SHIELD'))),
+    (r"volatileStatus: 'ragepowder'", 'EFFECT_FOLLOW_ME', ('own', 'rage_powder')),
+    (r"sideCondition: 'auroraveil'", 'EFFECT_MODERN_OWN', (('own', 'aurora_veil'), ('line', 'STRINGID_MODERN_AURORA_VEIL'))),
+    (r"sideCondition: 'stickyweb'", 'EFFECT_SPIKES', (('side_condition', 'stickyweb'), ('line', 'STRINGID_MODERN_STICKY_WEB'))),
+    (r"sideCondition: 'toxicspikes'", 'EFFECT_SPIKES', (('side_condition', 'toxicspikes'), ('line', 'STRINGID_MODERN_TOXIC_SPIKES'))),
+    (r"const removeTarget = \['reflect'", 'EFFECT_EVASION_DOWN', ('after', 'defog')),
+    (r"volatileStatus: 'laserfocus'", 'EFFECT_MODERN_OWN', (('own', 'laser_focus'), ('line', 'STRINGID_MODERN_LASER_FOCUS'))),
+    (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 

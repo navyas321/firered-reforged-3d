@@ -151,7 +151,32 @@ pub const WEATHER_HAIL: u16 = 1 << 7;
 
 /// DEFENDER_IS_PROTECTED: the target used PROTECT or DETECT this turn and the move has FLAG_PROTECT_AFFECTED.
 fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
-    b.protected[r.foe] && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_PROTECT_AFFECTED"))
+    let Some(row) = data.moves.get(&r.move_id) else { return false };
+    if !row.flags.iter().any(|f| f == "FLAG_PROTECT_AFFECTED") {
+        return false;
+    }
+    // added-moves-shields-guards: QUICK GUARD stops a move of priority above 0, WIDE GUARD a move at every foe or every battler (moves.ts
+    // quickguard and wideguard onTryHit); both need the protect flag, as PROTECT does.
+    let side = battle::side_of(r.foe);
+    b.protected[r.foe]
+        || (b.quick_guard[side] && row.priority > 0)
+        || (b.wide_guard[side] && matches!(row.target.as_str(), "MOVE_TARGET_BOTH" | "MOVE_TARGET_FOES_AND_ALLY"))
+}
+
+/// SPIKY SHIELD (moves.ts spikyshield onTryHit): a move that makes contact and is stopped by it costs its user an eighth of its most HP.
+fn spiky_punish(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
+    if !b.spiky[r.foe] || r.foe == r.actor || b.mons[r.actor].hp == 0 {
+        return Ok(());
+    }
+    if !data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT")) {
+        return Ok(());
+    }
+    let damage = (b.mons[r.actor].stats[0] / 8).max(1).min(b.mons[r.actor].hp);
+    b.mons[r.actor].hp -= damage;
+    b.hurt_this_turn[r.actor] = true;
+    let mut s = script_run(data, "BattleScript_PrintHurtBySpikes", r.actor, i64::from(damage))?;
+    s.scr = r.actor;
+    say(b, data, "STRINGID_MODERN_SPIKY_SHIELD_HURT", &s)
 }
 
 /// The end of Cmd_adjustnormaldamage, adjustnormaldamage2 (no FALSE SWIPE check) and adjustsetdamage: a hit that
@@ -2778,7 +2803,7 @@ fn called_move_target(b: &mut Battle, data: &BattleData, actor: usize, move_id: 
 fn get_move_target_double(b: &mut Battle, data: &BattleData, actor: usize, move_id: &str) -> Result<usize, String> {
     let mv = data.moves.get(move_id).ok_or_else(|| format!("{move_id} is not a move of the data"))?;
     let foes = battle::side_of(actor) ^ 1;
-    let followed = b.follow_me[foes].filter(|&t| b.mons[t].hp != 0);
+    let followed = b.follow_me[foes].filter(|&t| b.mons[t].hp != 0 && !(b.rage_powder[foes] && b.mons[actor].types.contains(&12)));
     match mv.target.as_str() {
         "MOVE_TARGET_USER" | "MOVE_TARGET_USER_OR_SELECTED" => Ok(actor),
         "MOVE_TARGET_SELECTED" => {
@@ -3061,6 +3086,32 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
         // THROAT CHOP (moves.ts throatchop secondary, 100%): two turns without sound moves for the target.
         Some("throat_chop") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 => {
             b.throat_chop[r.foe] = 2;
+        }
+        // SPIKY SHIELD: PROTECT's stop, with the contact punishment.
+        Some("spiky_shield") if b.protected[r.actor] => b.spiky[r.actor] = true,
+        // DEFOG (moves.ts defog onHit): the target's side loses its screens, SAFEGUARD, MIST and hazards, the user's own side its hazards, and the
+        // terrain goes. (The evasion drop is the row's effect.)
+        Some("defog") if worked && r.foe < b.mons.len() => {
+            const HAZARDS: [&str; 4] = ["stealthrock", "toxicspikes", "toxicspikes2", "stickyweb"];
+            let (theirs, mine) = (battle::side_of(r.foe), battle::side_of(r.actor));
+            let mut cleared = false;
+            for (side, own) in [(theirs, false), (mine, true)] {
+                if b.spikes[side] != 0 {
+                    b.spikes[side] = 0;
+                    cleared = true;
+                }
+                if b.side_conditions[side].iter().any(|c| HAZARDS.contains(&c.as_str())) {
+                    b.side_conditions[side].retain(|c| !HAZARDS.contains(&c.as_str()));
+                    cleared = true;
+                }
+                if !own {
+                    (b.reflect_turns[side], b.light_screen_turns[side], b.aurora_veil_turns[side], b.safeguard_turns[side], b.mist_turns[side]) = (0, 0, 0, 0, 0);
+                }
+            }
+            (b.terrain, b.terrain_turns) = (0, 0);
+            if cleared {
+                say(b, data, "STRINGID_MODERN_DEFOG", r)?;
+            }
         }
         // AUTOTOMIZE (moves.ts autotomize onHit): 100 kg off the user's weight while it is over 0.1 kg.
         Some("autotomize") if worked && weight_hg_of(b, data, r.actor) > 1 => {
@@ -3593,7 +3644,7 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         }
     }
     // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
-    let screen = if physical { b.reflect_turns[battle::side_of(r.foe)] != 0 } else { b.light_screen_turns[battle::side_of(r.foe)] != 0 };
+    let screen = b.aurora_veil_turns[battle::side_of(r.foe)] != 0 || if physical { b.reflect_turns[battle::side_of(r.foe)] != 0 } else { b.light_screen_turns[battle::side_of(r.foe)] != 0 };
     // CalculateBaseDamage's held items (pokemon.c 2450-2477), on the raw stats before GUTS: the attacker's
     // type boost, then each kind's own item and CHOICE BAND's Attack (the in-battle kinds; built items
     // only, D-275). The formula then reads copies with those stats.
@@ -4419,6 +4470,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     cancel_multi(b, actor);
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    spiky_punish(b, data, &r)?;
                 }
             }
             "cancelmultiturnmoves" => {
@@ -4470,6 +4522,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    spiky_punish(b, data, &r)?;
                     jump(&mut r, arg(0))?;
                 } else if modern_immune(b, &r) {
                     // MB-7: MEAN LOOK and its kin on a GHOST, the newest types' immunity: "It doesn't affect" (the
@@ -4497,6 +4550,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    spiky_punish(b, data, &r)?;
                     jump(&mut r, arg(0))?;
                     continue;
                 }
@@ -4627,7 +4681,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "critcalc" => {
                 // MA-3 part 1: a sure critical hit (the row's will_crit) draws nothing; BATTLE ARMOR and SHELL ARMOR
                 // still stop it, as they stop critcalc's.
-                if data.moves.get(&r.move_id).is_some_and(|m| m.will_crit) {
+                if data.moves.get(&r.move_id).is_some_and(|m| m.will_crit) || b.laser_focus[actor] != 0 {
                     r.out.critical = !matches!(b.mons[r.foe].ability, 4 | 75) && (!b.first_battle || b.flags & 1 != 0);
                 } else {
                     let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
@@ -5138,7 +5192,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // reads beyond the table, into sMovesForbiddenToCopy (MOVE_METRONOME, STRUGGLE, SKETCH, MIMIC).
             "setprotectlike" => {
                 let last = b.last_resulting_move[actor].as_deref();
-                if !matches!(last, Some("MOVE_PROTECT" | "MOVE_DETECT" | "MOVE_ENDURE")) {
+                if !matches!(last, Some("MOVE_PROTECT" | "MOVE_DETECT" | "MOVE_ENDURE" | "MOVE_SPIKY_SHIELD" | "MOVE_QUICK_GUARD" | "MOVE_WIDE_GUARD")) {
                     b.protect_uses[actor] = 0;
                 }
                 const RATES: [u16; 8] = [u16::MAX, u16::MAX / 2, u16::MAX / 4, u16::MAX / 8, 118, 165, 166, 102];
@@ -5423,6 +5477,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, "BattleScript_ButItFailed")?;
                 } else {
                     b.follow_me[battle::side_of(actor)] = Some(actor);
+                    b.rage_powder[battle::side_of(actor)] = r.move_id == "MOVE_RAGE_POWDER";
                 }
             }
             // Cmd_trysethelpinghand (8779-8795): the target is the user's partner (position ^ BIT_FLANK); in a double battle, with the
@@ -6039,8 +6094,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, "BattleScript_SpikesFree")?;
                 } else if b.side_conditions[battle::side_of(actor)].iter().any(|c| c == "stealthrock") {
                     // D-374 (CF-5): RAPID SPIN clears the user's side of the hazard STEALTH ROCK, with its line.
-                    b.side_conditions[battle::side_of(actor)].retain(|c| c != "stealthrock");
+                    b.side_conditions[battle::side_of(actor)].retain(|c| !matches!(c.as_str(), "stealthrock" | "toxicspikes" | "toxicspikes2" | "stickyweb"));
                     say(b, data, "STRINGID_MODERN_STEALTH_ROCK_FREE", &r)?;
+                } else if b.side_conditions[battle::side_of(actor)].iter().any(|c| matches!(c.as_str(), "toxicspikes" | "toxicspikes2" | "stickyweb")) {
+                    // moves.ts rapidspin onAfterHit: TOXIC SPIKES and STICKY WEB go with the rest.
+                    b.side_conditions[battle::side_of(actor)].retain(|c| !matches!(c.as_str(), "toxicspikes" | "toxicspikes2" | "stickyweb"));
+                    say(b, data, "STRINGID_MODERN_DEFOG", &r)?;
                 }
             }
             // jumpifbattletype BATTLE_TYPE_TRAINER (jumpifword CMP_COMMON_BITS, gBattleTypeFlags): a trainer battle.
@@ -6446,8 +6505,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = battle::opposite(actor);
                 let immune = b.modern_details
                     && type_table(data)?.iter().any(|&(atk, def, mul)| atk == r.mv.move_type && b.mons[target_of(b, &r, actor)].types.contains(&def) && mul == 0);
-                if !immune && (b.reflect_turns[battle::side_of(side)] != 0 || b.light_screen_turns[battle::side_of(side)] != 0) {
-                    (b.reflect_turns[battle::side_of(side)], b.light_screen_turns[battle::side_of(side)]) = (0, 0);
+                if !immune && (b.reflect_turns[battle::side_of(side)] != 0 || b.light_screen_turns[battle::side_of(side)] != 0 || b.aurora_veil_turns[battle::side_of(side)] != 0) {
+                    (b.reflect_turns[battle::side_of(side)], b.light_screen_turns[battle::side_of(side)], b.aurora_veil_turns[battle::side_of(side)]) = (0, 0, 0);
                     r.anim_turn = 1;
                 } else {
                     r.anim_turn = 0;
@@ -6496,7 +6555,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = battle::opposite(actor);
                 // D-374, family 2 (CF-1, CF-2): a row's side condition in place of SPIKES' layer; it fails while up.
                 if let Some(name) = data.moves.get(&r.move_id).and_then(|m| m.side_condition.clone()) {
-                    if b.side_conditions[battle::side_of(side)].contains(&name) {
+                    let layers = &mut b.side_conditions[battle::side_of(side)];
+                    if name == "toxicspikes" && layers.contains(&name) && !layers.iter().any(|c| c == "toxicspikes2") {
+                        // moves.ts toxicspikes onSideRestart: a second layer.
+                        layers.push("toxicspikes2".to_string());
+                    } else if layers.contains(&name) {
                         r.no_pressure = true; // the command's failure, as SPIKES' (8116)
                         jump(&mut r, arg(0))?;
                     } else {
@@ -6877,6 +6940,64 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
+                        // moves.ts quickguard, wideguard (onTry: not when the user moves last; sideCondition: not twice; the stall counter counts them).
+                        "quick_guard" | "wide_guard" => {
+                            let chain = matches!(
+                                b.last_resulting_move[user].as_deref(),
+                                Some("MOVE_PROTECT" | "MOVE_DETECT" | "MOVE_ENDURE" | "MOVE_SPIKY_SHIELD" | "MOVE_QUICK_GUARD" | "MOVE_WIDE_GUARD")
+                            );
+                            if !chain {
+                                b.protect_uses[user] = 0;
+                            }
+                            let side = battle::side_of(user);
+                            let up = if own == "quick_guard" { b.quick_guard[side] } else { b.wide_guard[side] };
+                            if up || !not_last_action(b, &r) {
+                                false
+                            } else {
+                                if own == "quick_guard" {
+                                    b.quick_guard[side] = true;
+                                } else {
+                                    b.wide_guard[side] = true;
+                                }
+                                b.protect_uses[user] = b.protect_uses[user].saturating_add(1);
+                                true
+                            }
+                        }
+                        // moves.ts flowershield onHitField: every GRASS battler in play has its DEFENSE raised a stage (fails when none can be).
+                        "flower_shield" => {
+                            let mut any = false;
+                            for i in b.battlers().collect::<Vec<_>>() {
+                                if b.mons[i].hp != 0 && b.mons[i].types.contains(&12) && b.mons[i].stages[1] < 12 {
+                                    b.mons[i].stages[1] += 1;
+                                    any = true;
+                                }
+                            }
+                            any
+                        }
+                        // moves.ts auroraveil: only in hail, five turns, not while up (the damage side is `screen`).
+                        "aurora_veil" => {
+                            let side = battle::side_of(user);
+                            if b.aurora_veil_turns[side] != 0 || !weather_has_effect(b) || b.weather & WEATHER_HAIL == 0 {
+                                false
+                            } else {
+                                b.aurora_veil_turns[side] = 5;
+                                true
+                            }
+                        }
+                        // moves.ts laserfocus: the user's next move (this turn's later ones, the next turn's) is a sure critical hit; two turns.
+                        "laser_focus" => {
+                            b.laser_focus[user] = 2;
+                            true
+                        }
+                        // moves.ts aquaring: a sixteenth of its most HP back at every turn's end; not twice.
+                        "aqua_ring" => {
+                            if b.aqua_ring[user] {
+                                false
+                            } else {
+                                b.aqua_ring[user] = true;
+                                true
+                            }
+                        }
                         other => return Err(format!("{}: the part {other} is not built", r.move_id)),
                     };
                 if !works {
@@ -7106,18 +7227,19 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
     }
     // DoFieldEndTurnEffects (battle_util.c 505-578): REFLECT, then LIGHT SCREEN, then MIST, side 0 then 1: a turn
     // less, at 0 "<side>'s <move> wore off!" (BattleScript_SideStatusWoreOff, the setter's side). Then SAFEGUARD.
-    for (which, name) in [(0, "MOVE_REFLECT"), (1, "MOVE_LIGHT_SCREEN"), (2, "MOVE_MIST")] {
+    for (which, name) in [(0, "MOVE_REFLECT"), (1, "MOVE_LIGHT_SCREEN"), (2, "MOVE_MIST"), (3, "MOVE_AURORA_VEIL")] {
         for side in 0..2 {
             let turns = match which {
                 0 => &mut b.reflect_turns[battle::side_of(side)],
                 1 => &mut b.light_screen_turns[battle::side_of(side)],
+                3 => &mut b.aurora_veil_turns[battle::side_of(side)],
                 _ => &mut b.mist_turns[battle::side_of(side)],
             };
             if *turns != 0 {
                 *turns -= 1;
                 if *turns == 0 {
                     let mut r = script_run(data, "BattleScript_SideStatusWoreOff", side, 0)?;
-                    r.buff1 = data.move_names.get(name).cloned().unwrap_or_default();
+                    r.buff1 = data.move_names.get(name).cloned().unwrap_or_else(|| name.trim_start_matches("MOVE_").replace('_', " "));
                     interpret(b, data, r, 0)?;
                 }
             }
@@ -7131,6 +7253,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
                 run_script(b, data, "BattleScript_SafeguardEnds", side, 0)?;
             }
         }
+    }
+    // LASER FOCUS (duration 2): a turn less.
+    for t in b.laser_focus.iter_mut() {
+        *t = t.saturating_sub(1);
     }
     // THROAT CHOP's volatile (duration 2): a turn less.
     for t in b.throat_chop.iter_mut() {
@@ -7229,6 +7355,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         let m = &b.mons[side];
         if m.status3 & STATUS3_ROOTED != 0 && m.hp != m.stats[0] && m.hp != 0 {
             run_script(b, data, "BattleScript_IngrainTurnHeal", side, -(max / 16).max(1))?;
+        }
+        // AQUA RING (moves.ts aquaring onResidual, order 6): a sixteenth back (at least 1).
+        if b.aqua_ring[side] && b.mons[side].hp != 0 && b.mons[side].hp != b.mons[side].stats[0] {
+            run_script(b, data, "BattleScript_ModernTerrainHeal", side, -(max / 16).max(1))?;
         }
         // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (a sixteenth back in rain), SHED SKIN (a third, drawn only
         // when there is a status), SPEED BOOST (not on the turn it came in), TRUANT's counter flips (the
@@ -7908,6 +8038,34 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
         say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
         if b.mons[side].hp == 0 {
             return Ok(());
+        }
+    }
+    // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
+    // onSwitchIn: a grounded POISON battler takes them away; STEEL ones are spared; the rest are poisoned, badly with two layers).
+    if b.mons[side].hp != 0 && terrain_grounded(b, side) {
+        let sc = battle::side_of(side);
+        if b.side_conditions[sc].iter().any(|c| c == "stickyweb") {
+            let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+            r.scr = side;
+            say(b, data, "STRINGID_MODERN_STICKY_WEB_HIT", &r)?;
+            if b.mons[side].stages[2] > 0 {
+                b.mons[side].stages[2] -= 1;
+                say(b, data, "STRINGID_MODERN_STICKY_WEB_FELL", &r)?;
+            }
+        }
+        if b.side_conditions[sc].iter().any(|c| c == "toxicspikes") {
+            let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+            (r.scr, r.eff) = (side, side);
+            if b.mons[side].types.contains(&3) {
+                b.side_conditions[sc].retain(|c| c != "toxicspikes" && c != "toxicspikes2");
+                say(b, data, "STRINGID_MODERN_TOXIC_SPIKES_GONE", &r)?;
+            } else if !b.mons[side].types.contains(&8) && b.mons[side].status & 0xff == 0 && b.safeguard_turns[sc] == 0 && b.terrain != 3 {
+                let bad = b.side_conditions[sc].iter().any(|c| c == "toxicspikes2");
+                b.mons[side].status = if bad { 1 << 7 } else { 1 << 3 };
+                say(b, data, if bad { "STRINGID_PKMNBADLYPOISONED" } else { "STRINGID_PKMNWASPOISONED" }, &r)?;
+                let icons = vec![(side as u8, b.mons[side].status, b.mons[side].status2)];
+                b.show(ShowEvent::UpdateStatusIcon { icons });
+            }
         }
     }
     on_switch_in(b, side);
@@ -9777,17 +9935,17 @@ mod tests {
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_AURORA_VEIL",
-        "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
-        "MOVE_DEFOG", "MOVE_EERIE_IMPULSE", 
-        "MOVE_FLOWER_SHIELD", "MOVE_GASTRO_ACID", 
+        "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH",
+        "MOVE_COPYCAT",
+        "MOVE_EERIE_IMPULSE", 
+        "MOVE_GASTRO_ACID", 
         "MOVE_GRAVITY", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
-        "MOVE_LASER_FOCUS", "MOVE_LIFE_DEW",
+        "MOVE_LIFE_DEW",
         "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE",
-        "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
-        "MOVE_RAGE_POWDER", "MOVE_SPIKY_SHIELD",
-        "MOVE_STICKY_WEB", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", 
-        "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
+        "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH",
+       
+        "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", 
+        "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_WONDER_ROOM",
         
     ];
 
@@ -10137,6 +10295,154 @@ mod tests {
         b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// SPIKY SHIELD (moves.ts spikyshield): PROTECT's stop; a contact move it stops costs its user an eighth of its most HP.
+    #[test]
+    fn spiky_shield_hurts_contact_attackers() {
+        let (mut b, all) = own_battle(&["MOVE_SPIKY_SHIELD"], "Rattata");
+        assert!(runs_today(&all, "MOVE_SPIKY_SHIELD"), "{:?}", missing(&all, "MOVE_SPIKY_SHIELD", BUILT));
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+        assert!(b.protected[0] && b.spiky[0], "{:?}", b.log);
+        let before = b.mons[1].hp;
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
+        assert_eq!(before - b.mons[1].hp, (b.mons[1].stats[0] / 8).max(1), "{:?}", b.log);
+    }
+
+    /// QUICK GUARD and WIDE GUARD (moves.ts quickguard, wideguard): the first stops a move of priority above 0, the second a move at every foe;
+    /// others get through.
+    #[test]
+    fn quick_guard_and_wide_guard_stop_their_moves() {
+        for (guard, stopped, passes) in [("MOVE_QUICK_GUARD", "MOVE_QUICK_ATTACK", "MOVE_TACKLE"), ("MOVE_WIDE_GUARD", "MOVE_SURF", "MOVE_TACKLE")] {
+            let hit = |foe_move: &str| {
+                let (mut b, all) = own_battle(&[guard], "Rattata");
+                assert!(runs_today(&all, guard), "{:?}", missing(&all, guard, BUILT));
+                b.mons[1].moves[0] = foe_move.into();
+                run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                assert!(b.quick_guard[0] || b.wide_guard[0], "{guard}: {:?}", b.log);
+                run_move(&mut b, &all, 1, 0).unwrap();
+                b.mons[0].hp
+            };
+            assert_eq!(hit(stopped), 999, "{guard} stops {stopped}");
+            assert!(hit(passes) < 999, "{guard} lets {passes} through");
+        }
+    }
+
+    /// FLOWER SHIELD (moves.ts flowershield): the DEFENSE of every GRASS battler in play rises a stage. COTTON GUARD: three stages.
+    #[test]
+    fn flower_shield_and_cotton_guard_raise_defense() {
+        let (mut b, all) = own_battle(&["MOVE_FLOWER_SHIELD"], "Squirtle");
+        assert!(runs_today(&all, "MOVE_FLOWER_SHIELD"), "{:?}", missing(&all, "MOVE_FLOWER_SHIELD", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[1], b.mons[1].stages[1]), (7, 6), "{:?}", b.log);
+        let (mut b, all) = own_battle(&["MOVE_COTTON_GUARD"], "Squirtle");
+        assert!(runs_today(&all, "MOVE_COTTON_GUARD"), "{:?}", missing(&all, "MOVE_COTTON_GUARD", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].stages[1], 9, "{:?}", b.log);
+    }
+
+    /// RAGE POWDER (moves.ts ragepowder): FOLLOW ME's draw, but a GRASS attacker is not drawn.
+    #[test]
+    fn rage_powder_draws_foes_moves() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let _ = DATA.set(Some(all.clone()));
+        let d = d.with_modern_numbers().unwrap();
+        assert!(runs_today(&all, "MOVE_RAGE_POWDER"), "{:?}", missing(&all, "MOVE_RAGE_POWDER", BUILT));
+        let party = |a: &str, c: &str| vec![mon(&d, a, 30, &["MOVE_RAGE_POWDER"], &all), mon(&d, c, 30, &["MOVE_RAGE_POWDER"], &all)];
+        let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu"), party("Pidgey", "Rattata"), 4).unwrap();
+        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        run_move_at(&mut b, &all, 2, 0, false, None).unwrap();
+        assert!(b.follow_me[0] == Some(2) && b.rage_powder[0], "{:?}", b.log);
+        assert_eq!(get_move_target_double(&mut b, &all, 1, "MOVE_TACKLE").unwrap(), 2);
+    }
+
+    /// AURORA VEIL (moves.ts auroraveil): only in hail; five turns; hits on its side do less.
+    #[test]
+    fn aurora_veil_needs_hail_and_weakens_hits() {
+        let (mut b, all) = own_battle(&["MOVE_AURORA_VEIL"], "Rattata");
+        assert!(runs_today(&all, "MOVE_AURORA_VEIL"), "{:?}", missing(&all, "MOVE_AURORA_VEIL", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.aurora_veil_turns[0] == 0, "no hail");
+        b.weather |= WEATHER_HAIL;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.aurora_veil_turns[0], 5, "{:?}", b.log);
+        let lost = |veil: bool| {
+            let (mut b, all) = own_battle(&["MOVE_GROWL"], "Rattata");
+            b.mons[1].moves[0] = "MOVE_TACKLE".into();
+            b.mons[1].stats[1] = 200;
+            b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
+            run_move(&mut b, &all, 1, 0).unwrap();
+            999 - b.mons[0].hp
+        };
+        let (open, veiled) = (lost(false), lost(true));
+        assert!(veiled > 0 && veiled < open, "{veiled} < {open}");
+    }
+
+    /// STICKY WEB and TOXIC SPIKES (moves.ts stickyweb, toxicspikes): set on the foe's side; a grounded battler sent in has its SPEED lowered, or is
+    /// poisoned (badly with a second layer); a POISON one takes the spikes away.
+    #[test]
+    fn sticky_web_and_toxic_spikes_catch_the_one_sent_in() {
+        let (mut b, all) = own_battle(&["MOVE_STICKY_WEB"], "Rattata");
+        assert!(runs_today(&all, "MOVE_STICKY_WEB"), "{:?}", missing(&all, "MOVE_STICKY_WEB", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.side_conditions[1].contains(&"stickyweb".to_string()), "{:?}", b.log);
+        switch_in_effects(&mut b, &all, 1).unwrap();
+        assert_eq!(b.mons[1].stages[2], 5, "{:?}", b.log);
+        let (mut b, all) = own_battle(&["MOVE_TOXIC_SPIKES"], "Rattata");
+        assert!(runs_today(&all, "MOVE_TOXIC_SPIKES"), "{:?}", missing(&all, "MOVE_TOXIC_SPIKES", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        switch_in_effects(&mut b, &all, 1).unwrap();
+        assert_eq!(b.mons[1].status & 0xff, 1 << 3, "{:?}", b.log);
+        b.mons[1].status = 0;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.side_conditions[1].contains(&"toxicspikes2".to_string()), "{:?}", b.log);
+        switch_in_effects(&mut b, &all, 1).unwrap();
+        assert_eq!(b.mons[1].status & 0xff, 1 << 7, "{:?}", b.log);
+        b.mons[1].status = 0;
+        b.mons[1].types = [3, 3];
+        switch_in_effects(&mut b, &all, 1).unwrap();
+        assert!(b.mons[1].status == 0 && !b.side_conditions[1].iter().any(|c| c.starts_with("toxicspikes")), "{:?}", b.log);
+    }
+
+    /// DEFOG (moves.ts defog): evasion down, and both sides' hazards, the foe's screens and the terrain go.
+    #[test]
+    fn defog_clears_hazards_screens_and_terrain() {
+        let (mut b, all) = own_battle(&["MOVE_DEFOG"], "Rattata");
+        assert!(runs_today(&all, "MOVE_DEFOG"), "{:?}", missing(&all, "MOVE_DEFOG", BUILT));
+        b.side_conditions[1].push("stealthrock".into());
+        b.side_conditions[0].push("stickyweb".into());
+        (b.spikes[0], b.reflect_turns[1], b.terrain, b.terrain_turns) = (2, 5, 2, 5);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.side_conditions[0].is_empty() && b.side_conditions[1].is_empty(), "{:?}", b.log);
+        assert_eq!((b.spikes[0], b.reflect_turns[1], b.terrain, b.mons[1].stages[6]), (0, 0, 0, 5), "{:?}", b.log);
+    }
+
+    /// LASER FOCUS (moves.ts laserfocus): the next move is a sure critical hit, for two turns.
+    #[test]
+    fn laser_focus_makes_the_next_move_critical() {
+        let (mut b, all) = own_battle(&["MOVE_LASER_FOCUS", "MOVE_TACKLE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_LASER_FOCUS"), "{:?}", missing(&all, "MOVE_LASER_FOCUS", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.laser_focus[0], 2, "{:?}", b.log);
+        assert!(run_move(&mut b, &all, 0, 1).unwrap().critical, "{:?}", b.log);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert_eq!(b.laser_focus[0], 1);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert_eq!(b.laser_focus[0], 0);
+    }
+
+    /// AQUA RING (moves.ts aquaring): a sixteenth of the most HP back at every turn's end.
+    #[test]
+    fn aqua_ring_heals_each_turn() {
+        let (mut b, all) = own_battle(&["MOVE_AQUA_RING"], "Rattata");
+        assert!(runs_today(&all, "MOVE_AQUA_RING"), "{:?}", missing(&all, "MOVE_AQUA_RING", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.aqua_ring[0], "{:?}", b.log);
+        (b.mons[0].stats[0], b.mons[0].hp) = (800, 500);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].hp, 550, "{:?}", b.log);
     }
 
     /// FLING (moves.ts fling): the held item leaves the user, its power is the item's, and its own effect lands on the target (a status, a

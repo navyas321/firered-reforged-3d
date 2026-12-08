@@ -269,6 +269,84 @@ nimble!",
         "FLING throwing its held item (Modern's added moves, added-moves-formula-rest)",
     ),
     (
+        "STRINGID_MODERN_SPIKY_SHIELD_HURT",
+        "{B_SCR_ACTIVE_NAME_WITH_PREFIX} was hurt
+by the SPIKY SHIELD!",
+        "SPIKY SHIELD punishing a contact move (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_QUICK_GUARD",
+        "QUICK GUARD protected
+{B_ATK_NAME_WITH_PREFIX}'s team!",
+        "QUICK GUARD going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_WIDE_GUARD",
+        "WIDE GUARD protected
+{B_ATK_NAME_WITH_PREFIX}'s team!",
+        "WIDE GUARD going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_FLOWER_SHIELD",
+        "The DEFENSE of every GRASS
+Pokemon rose!",
+        "FLOWER SHIELD (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_AURORA_VEIL",
+        "AURORA VEIL made {B_ATK_NAME_WITH_PREFIX}'s
+team stronger against attacks!",
+        "AURORA VEIL going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_LASER_FOCUS",
+        "{B_ATK_NAME_WITH_PREFIX} concentrated
+intensely!",
+        "LASER FOCUS (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_AQUA_RING",
+        "{B_ATK_NAME_WITH_PREFIX} surrounded itself
+with a veil of water!",
+        "AQUA RING (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_STICKY_WEB",
+        "A sticky web spreads out
+on the foe's side!",
+        "STICKY WEB going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_TOXIC_SPIKES",
+        "Poison spikes were scattered
+on the ground around the foe's team!",
+        "TOXIC SPIKES going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_STICKY_WEB_HIT",
+        "{B_SCR_ACTIVE_NAME_WITH_PREFIX} was caught
+in a sticky web!",
+        "STICKY WEB at a send-in (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_STICKY_WEB_FELL",
+        "{B_SCR_ACTIVE_NAME_WITH_PREFIX}'s SPEED
+fell!",
+        "STICKY WEB at a send-in (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_TOXIC_SPIKES_GONE",
+        "The poison spikes disappeared
+from the ground around the team!",
+        "TOXIC SPIKES taken away by a POISON send-in (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_DEFOG",
+        "The hazards around the team
+were blown away!",
+        "DEFOG and RAPID SPIN clearing hazards (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
