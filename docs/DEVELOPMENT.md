@@ -11,6 +11,7 @@ releasing. Background on the three projects in this repository is in [PROJECTS.m
 | `installer/` | The setup program (Rust + egui) and the script that packs the game into it |
 | `FireRedLeafGreenRecomp/` | The C++ Remaster; its `variants/firered/symbols/*.tsv` symbol tables are used by the importers |
 | `.github/workflows/build.yml` | CI: builds the game and the setup, tests them, publishes releases |
+| `.github/workflows/game-exe.yml` | CI: a pull request's release game exe (the `game-exe` artifact), built only while it carries the label `game-exe` |
 
 ## Build the game from source
 
