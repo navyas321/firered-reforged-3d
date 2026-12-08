@@ -930,10 +930,14 @@ def model_steps(grid, res, x, z, d):
 
 
 def ledge_trenches(fm, grid, res):
-    """#755: the ledge cells where the ground dips and rises again before the jump edge: along every line of samples toward the drop, from the
-    upper cell's centre to the cell's jump edge, a sample standing LEDGE_MIN or more above the lowest one before it (a ledge's height,
-    after a fall). Returns [(x, z, depth)] (the deepest per cell); none on a good import."""
-    w, hh = len(fm['tiles'][0]), len(fm['tiles'])
+    """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
+    upper cell's centre to the cell's jump edge, a low sample half a ledge step (LEDGE_STEP / 2) or more below the ground one stands on (the
+    upper cell's centre, where FireRed stands the player) with ground half a step or more above it further on: a fall and a rise, the
+    trench of a second ledge stood past the model's own step (the 7ffee1a Cerulean import: 0.43 to 0.51 deep on 10 cells). The kit's raised
+    ledge of a town (D-740) rises from the ground one stands on with no fall before it, and is no trench; the model's own unevenness is a
+    tenth of a step at most on the six towns. Returns [(x, z, depth)] (the deepest per cell, depth the smaller of the fall and the rise);
+    none on a good import."""
+    w = len(fm['tiles'][0])
     rows, cols = len(grid), len(grid[0])
     out = []
     for z, row in enumerate(fm['tiles']):
@@ -942,6 +946,7 @@ def ledge_trenches(fm, grid, res):
             if not d:
                 continue
             a = (abs(d[1]), abs(d[0]))
+            stand = terrain.sample(res, grid, x - d[0], z - d[1])
             lines = {}
             for j in range(max(0, int((z - 1.5) * res)), min(rows - 1, int((z + 1.5) * res)) + 1):
                 for i in range(max(0, int((x - 1.5) * res)), min(cols - 1, int((x + 1.5) * res)) + 1):
@@ -952,12 +957,10 @@ def ledge_trenches(fm, grid, res):
                         lines.setdefault(round(u, 6), []).append((along, grid[j][i]))
             worst = 0.0
             for samples in lines.values():
-                lowest = None
-                for _, g in sorted(samples):
-                    if lowest is not None:
-                        worst = max(worst, g - lowest)
-                    lowest = g if lowest is None else min(lowest, g)
-            if worst >= LEDGE_MIN:
+                hs = [g for _, g in sorted(samples)]
+                for k in range(len(hs) - 1):
+                    worst = max(worst, min(stand - hs[k], max(hs[k + 1:]) - hs[k]))
+            if worst >= LEDGE_STEP / 2:
                 out.append((x, z, round(worst, 3)))
     return out
 

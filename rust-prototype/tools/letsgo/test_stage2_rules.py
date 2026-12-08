@@ -113,6 +113,19 @@ def test_755_a_ridge_rises_from_no_lower_than_the_upper_cell():
     assert imp.ledge_trenches(fm, grid, res) == []
 
 
+def test_755_the_kit_s_raised_ledge_on_flat_ground_is_no_trench():
+    # D-740: on a town's flat ground the ledge cell is the kit's raised ledge, rising from the upper cell's ground to the lip with no fall
+    # before it: the trench check finds none (the real import's 13 Viridian and 14 Celadon ridges were read as trenches before).
+    rows = ['...', '.L.', '...', '...']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    fm['behaviors'][4] = 0x3b
+    res = 4
+    grid = [[0.0 for _ in range(3 * res)] for _ in range(4 * res)]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert max(max(row) for row in grid) >= imp.LEDGE_MIN
+    assert imp.ledge_trenches(fm, grid, res) == []
+
+
 def test_755_no_town_s_imported_ledge_has_a_trench():
     # Your own import (FIRERED_LETSGO_ASSETS: the folder that holds letsgo/<map>_height.json; skipped without it): every ledge cell of the
     # six towns with ledges (installer/recipes.json town-ledges-raised) has no trench, on Let's Go's real ground.
