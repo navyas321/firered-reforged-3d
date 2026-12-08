@@ -790,7 +790,7 @@ pub(super) fn drive(
                     let kind = session.data.species_id_name(id);
                     let map = session.state.roamers.area_of(&kind).map(str::to_string);
                     let section = map.as_deref().and_then(|m| s.world.maps.iter().find(|w| w.id == m)).map(|w| w.region_section.clone());
-                    match section.as_deref().and_then(|sec| pa::DEX_AREAS_KANTO.iter().find(|(at, _)| *at == sec)) {
+                    match section.as_deref().and_then(|sec| firered_native_prototype::pokedex_area_tables::DEX_AREAS_KANTO.iter().find(|(at, _)| *at == sec)) {
                         Some((_, area)) => Ok(vec![*area]),
                         None => Err(format!("the roamer {kind} is on {map:?} (section {section:?}), which has no Kanto area")),
                     }
