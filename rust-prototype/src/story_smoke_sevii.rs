@@ -23,6 +23,8 @@ macro_rules! into {
 
 /// FLAG_FOUGHT_MOLTRES (constants/flags.h): MOLTRES's battle leaves no trainer and no line; its own flag is the witness.
 const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
+/// VAR_MAP_SCENE_THREE_ISLAND (vars.h 175): ThreeIsland scripts.inc 260 sets it to 4 once the bikers are beaten and gone.
+const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
 /// A line the game (or a battle) said, lower case, a line break a space.
 fn said(w: &Seen, words: &str) -> bool {
     w.said.iter().any(|l| l.contains(words))
@@ -58,7 +60,7 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "Three Island")],
     },
     Beat { name: "Three Island's bikers fought", // ThreeIsland scripts.inc 260: VAR_MAP_SCENE_THREE_ISLAND (0x407B) is set to 4 once the bikers are beaten and gone.
-    reached: |w| w.session.state.events.var_get(0x407B) == Ok(4), acts: &[Act::Go("three_island", None), Act::Spar] },
+    reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", None), Act::Spar] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| said(w, "hypno"), acts: &[Act::Talk("berry_forest", "Lostelle")] },
     Beat {

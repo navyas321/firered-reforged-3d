@@ -138,6 +138,9 @@ pub(super) struct Beat {
 }
 
 /// FireRed's order (BL-2872-opening-to-the-pokedex.md; S-3, S-4, S-8).
+/// VAR_MAP_SCENE_ROUTE22 (vars.h 136): 1 once the POKeDEX is given (the early rival waits), 2 after his battle is won
+/// (Route22_EventScript_EarlyRival sets it only after the fight), 3 after GIOVANNI (the second fight).
+const VAR_MAP_SCENE_ROUTE22: u16 = 0x4054;
 const BEATS: &[Beat] = &[
     Beat { name: "Oak's welcome names you and your rival", reached: |w| w.session.state.player_name.is_some(), acts: &[] },
     Beat { name: "Downstairs at home", reached: |w| w.s.game.map == "home", acts: &[Act::Go("home", None)] },
@@ -157,7 +160,7 @@ const BEATS: &[Beat] = &[
     // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end. A player trains first
     // (the rival's highest Pokemon, as for the other rivals), and the beat is the fight WON: Route22_EventScript_EarlyRival sets the scene
     // variable to 2 only after the battle (trainerbattle_earlyrival with flags 0 whites out on a loss and the rival comes again).
-    Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(0x4054), Ok(v) if v >= 2),
+    Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ROUTE22), Ok(v) if v >= 2),
         acts: &[Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
