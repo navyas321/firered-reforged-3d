@@ -70,6 +70,9 @@ pub(super) struct PokedexScreen {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    /// The AREA page the screen has put up: the kind's number, and whether its map picture is up (false: the page says what stopped it).
+    /// None on the other tabs. The sign a picture of the page waits for.
+    pub area_drawn: Option<(u16, bool)>,
 }
 
 impl PokedexScreen {
@@ -174,7 +177,9 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     if !dex.open || hand.keys_used() {
         return;
     }
-    let len = dex_list(&session.data, session.state.national_pokedex_enabled()).len().max(1);
+    let list = dex_list(&session.data, session.state.national_pokedex_enabled());
+    let len = list.len().max(1);
+    let seen = |i: usize| list.get(i).is_some_and(|(_, id)| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
     if [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
         dex.open = false;
         dex.just_closed = true;
@@ -187,18 +192,31 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     let mut steps = if up { -1i32 } else if down { 1 } else { 0 };
     let fresh = !repeat.repeated;
     if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
-        dex.tab = (dex.tab + 1) % TABS.len();
+        let mut tab = (dex.tab + 1) % TABS.len();
+        // FireRed opens a kind's page, and so its AREA page, only for a kind seen (pokedex_screen.c 1621): the AREA tab is passed over while
+        // the kind highlighted has not been seen.
+        if tab == 2 && !seen(dex.cursor) {
+            tab = (tab + 1) % TABS.len();
+        }
+        dex.tab = tab;
         return;
     }
     // FOUND HERE is the place the player stands in; the list and AREA move over the kinds.
     if dex.tab == 1 {
         return;
     }
+    // DexScreen_TryScrollMonsVertical (pokedex_screen.c 2034-2100): Up or Down goes to the next kind seen that way, past the ones not seen,
+    // and stays at either end of the list.
     if dex.tab == 2 {
-        let next = dex.cursor as i32 + steps;
         if steps != 0 {
-            dex.cursor = if fresh && steps.abs() == 1 { next.rem_euclid(len as i32) as usize } else { next.clamp(0, len as i32 - 1) as usize };
-            dex.form = 0;
+            let mut i = dex.cursor as i32 + steps.signum();
+            while i >= 0 && (i as usize) < list.len() && !seen(i as usize) {
+                i += steps.signum();
+            }
+            if i >= 0 && (i as usize) < list.len() {
+                dex.cursor = i as usize;
+                dex.form = 0;
+            }
         }
         return;
     }
@@ -329,7 +347,8 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
 /// player has unlocked) with a red marker on every area the kind is wild in, or the ellipse "AREA UNKNOWN" for none. The pictures are the ones
 /// Setup made from the ROM; an install that has not run Setup since the recipe row `pokedex-area-page` was added has the game's own start-up line
 /// (`imports::still_missing`), and this page says the same plainly instead of drawing a made-up map.
-fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &Result<firered_native_prototype::pokedex_area::AreaPage, String>) {
+/// True when the map picture was put up.
+fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &Result<firered_native_prototype::pokedex_area::AreaPage, String>) -> bool {
     use firered_native_prototype::pokedex_area as pa;
     const SCALE: f32 = 3.;
     // The page says plainly what stopped it: no pictures (Setup not run since the recipe row), or the named error of the kind's areas.
@@ -345,14 +364,14 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
         Ok(page) => page,
         Err(e) => {
             stopped(format!("The AREA page stopped: {e}"), format!("the AREA page stopped: {e}"));
-            return;
+            return false;
         }
     };
     let picture = match area_pictures() {
         Ok(pictures) => pa::compose(&pictures, page),
         Err(why) => {
             stopped("The AREA map is not in this install yet: run Setup again to add it.".to_string(), format!("the AREA page has no pictures: {why}"));
-            return;
+            return false;
         }
     };
     let handle = images.add(Image::new(
@@ -398,6 +417,7 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
             });
         }
     });
+    true
 }
 
 /// The pictures of the area map, read from the player's file (Setup's import_battle_art.py pokedex_area_art); the reason when one is not there
@@ -451,6 +471,7 @@ pub(super) fn draw(
             c.entity(root).despawn();
         }
         dex.drawn = None;
+        dex.area_drawn = None;
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
@@ -497,6 +518,7 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     dex.drawn = Some(state);
+    let mut area_drawn = None;
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Leaf;
     let data = &session.data;
@@ -516,7 +538,7 @@ pub(super) fn draw(
                 r.spawn(kit.text(t::CHIP, format!("SEEN {}   OWN {}", shown.seen, shown.owned), accent.text()));
             });
             if let (2, Some((title, page))) = (shown.tab, &shown.area_page) {
-                area_tab(root, &kit, &mut images, title, page);
+                area_drawn = Some((shown.cursor_number, area_tab(root, &kit, &mut images, title, page)));
                 parts::help_line(root, &kit, "Where the POKéMON lives. A red mark is a place it is wild in.");
                 let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
                 parts::prompt_bar(root, &kit, &pr);
@@ -600,6 +622,7 @@ pub(super) fn draw(
             parts::prompt_bar(root, &kit, &pr);
         })
         .id();
+    dex.area_drawn = area_drawn;
     dex.root = Some(root);
     dex.shown = shown;
 }

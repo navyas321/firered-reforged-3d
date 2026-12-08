@@ -37,8 +37,8 @@ pub(super) struct TeamSmoke {
     /// The AREA tab's pictures (steps 2000 to 2002): a picture's name and the kind it is of, and which one is next.
     area_targets: Vec<(&'static str, u16)>,
     area_next: usize,
-    /// The AREA cursor before the last Up or Down: each key must move it.
-    area_cursor: Option<usize>,
+    /// Where the last key of steps 2000 and 2001 must lead: the tab, and the cursor (FireRed's rule for each key).
+    area_expect: Option<(usize, usize)>,
     /// The Down hold of step 12 (BL-3111): the cursor as last seen, and how many times the game moved it.
     cursor_seen: usize,
     cursor_moves: u32,
@@ -699,15 +699,21 @@ pub(super) fn drive(
                 sm.check(&format!("{pic}: its kind is set seen"), seen.is_ok(), format!("kind {id}: {seen:?}"));
             }
             sm.area_targets = targets;
-            sm.area_cursor = None;
             sm.area_next = 0;
             sm.step_frames = 0;
+            // E from FOUND HERE: the AREA tab when the kind highlighted has been seen, else it is passed over for the list (pokedex_screen.c
+            // 1621: a kind's page opens only once seen).
+            let list = pokedex_screen::dex_list(data, st.national_pokedex_enabled());
+            let seen = list.get(dex.cursor).is_some_and(|(_, k)| st.pokedex.seen(*k) || st.pokedex.caught(*k));
+            sm.area_expect = Some((if seen { 2 } else { 0 }, dex.cursor));
             keys.press(KeyCode::KeyE);
             sm.step = 2001;
-            sm.wait = 20;
+            sm.wait = 2;
         }
-        // Up or Down until the cursor is on the next picture's kind (the AREA tab moves over the kinds, one a key). A kind that is not on the
-        // list is a failed check and its picture is not taken.
+        // To the next picture's kind as a player gets there: on the list, Up or Down one kind (a single step wraps), then E twice (FOUND HERE,
+        // then AREA, the kind being seen); on the AREA tab, Up or Down to the next kind seen that way (DexScreen_TryScrollMonsVertical). After
+        // each key the tab and the cursor must be where that rule puts them, else a named failure. A kind that is not on the list is a failed
+        // check and its picture is not taken.
         2001 => {
             let list = pokedex_screen::dex_list(&session.data, session.state.national_pokedex_enabled());
             let Some((name, id)) = sm.area_targets.get(sm.area_next).copied() else {
@@ -720,27 +726,46 @@ pub(super) fn drive(
                 sm.area_next += 1;
                 return;
             };
-            if dex.tab != 2 {
-                sm.check("RB from FOUND HERE opens the AREA tab", false, format!("tab {}", dex.tab));
+            let seen = |i: usize| list.get(i).is_some_and(|(_, k)| session.state.pokedex.seen(*k) || session.state.pokedex.caught(*k));
+            if let Some((tab, cursor)) = sm.area_expect.take()
+                && (dex.tab, dex.cursor) != (tab, cursor)
+            {
+                sm.check(&format!("{name}: the key leads to tab {tab}, kind {cursor} (FireRed's rule)"), false, format!("tab {}, cursor {}", dex.tab, dex.cursor));
                 sm.step = 97;
                 sm.wait = 10;
                 return;
             }
-            if sm.area_cursor == Some(dex.cursor) {
-                sm.check(&format!("{name}: Up or Down moves the AREA cursor"), false, format!("the cursor stayed at {}", dex.cursor));
-                sm.step = 97;
-                sm.wait = 10;
-                return;
-            }
-            if dex.cursor == at {
-                sm.area_cursor = None;
-                sm.step = 2002;
-                sm.wait = 30;
-            } else {
-                let forward = (at + list.len() - dex.cursor % list.len()) % list.len() <= list.len() / 2;
-                keys.press(if forward { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
-                sm.area_cursor = Some(dex.cursor);
-                sm.wait = 2;
+            let len = list.len();
+            match dex.tab {
+                2 if dex.cursor == at => {
+                    sm.step = 2002;
+                }
+                2 => {
+                    let step: i32 = if at > dex.cursor { 1 } else { -1 };
+                    let mut i = dex.cursor as i32 + step;
+                    while i >= 0 && (i as usize) < len && !seen(i as usize) {
+                        i += step;
+                    }
+                    keys.press(if step > 0 { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
+                    sm.area_expect = Some((2, i as usize));
+                    sm.wait = 2;
+                }
+                0 if dex.cursor == at => {
+                    keys.press(KeyCode::KeyE);
+                    sm.area_expect = Some((1, at));
+                    sm.wait = 2;
+                }
+                0 => {
+                    let forward = (at + len - dex.cursor % len) % len <= len / 2;
+                    keys.press(if forward { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
+                    sm.area_expect = Some((0, if forward { (dex.cursor + 1) % len } else { (dex.cursor + len - 1) % len }));
+                    sm.wait = 2;
+                }
+                _ => {
+                    keys.press(KeyCode::KeyE);
+                    sm.area_expect = Some((if seen(dex.cursor) { 2 } else { 0 }, dex.cursor));
+                    sm.wait = 2;
+                }
             }
         }
         2002 => {
@@ -748,6 +773,10 @@ pub(super) fn drive(
             // sections, sDexAreas; FireRed's tables, islands One to Three unlocked).
             use firered_native_prototype::pokedex_area as pa;
             let (name, id) = sm.area_targets[sm.area_next];
+            // The picture waits for the screen's sign that this kind's AREA page is up (PokedexScreen::area_drawn), not for a number of frames.
+            let number = pokedex_screen::dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(_, k)| *k == id).map(|(n, _)| *n);
+            let Some((_, map_up)) = dex.area_drawn.filter(|(n, _)| Some(*n) == number) else { return };
+            sm.check(&format!("{name}: the AREA page put up its map picture"), map_up, format!("{:?}", dex.shown.area_page));
             let want: Result<Vec<&str>, String> = match name {
                 "area-pidgey" => Ok(vec![
                     "DEX_AREA_ROUTE_1", "DEX_AREA_ROUTE_2", "DEX_AREA_ROUTE_3", "DEX_AREA_ROUTE_5", "DEX_AREA_ROUTE_6", "DEX_AREA_ROUTE_7", "DEX_AREA_ROUTE_8",
