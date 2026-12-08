@@ -242,3 +242,36 @@ def row_faults(table, maps):
 def unclassified(materials):
     """The materials of a list that no row covers."""
     return sorted({m for m in materials if kind(m) is None})
+
+# C39: what stands on the ground and the one vertex it stands on, one rule for the importer (gf2glb.convert `stand`, which sets that vertex on
+# FireRed's ground) and the census (float_census.py, which checks it is there), so both measure the same point. Read from the Let's Go
+# material's own name and shader, which the importer has and the made scene keeps (the material's name before '|', `extras.lg.shader`).
+_HEDGE = re.compile(r'plant|hedge', re.I)
+_BOULDER = re.compile(r'(^|[|_])rock\d', re.I)
+
+
+def standing_piece(material):
+    """'tree', 'hedge' or 'boulder' for a Let's Go material (its own name) of a piece that stands on the ground, else None."""
+    k = kind(material)
+    if k == 'tree':
+        return 'tree'
+    if k == 'prop' and _HEDGE.search(material or ''):
+        return 'hedge'
+    if k == 'rock' and _BOULDER.search(material or ''):
+        return 'boulder'
+    return None
+
+
+def is_foot_part(piece, material, shader):
+    """Whether a part (one material) of a standing piece is what it stands on: a tree's trunk (the parts no FieldTreeShader draws: the
+    crown's cards hang from the trunk and touch nothing), a boulder's rock (not the grass blended round it), all of a hedge."""
+    if piece == 'tree':
+        return not (shader or '').startswith('FieldTreeShader')
+    if piece == 'boulder':
+        return kind(material) == 'rock'
+    return True
+
+
+def foot(vertices):
+    """The vertex a piece stands on: its lowest, and of the lowest the one of least x, then z."""
+    return min(vertices, key=lambda v: (v[1], v[0], v[2]))

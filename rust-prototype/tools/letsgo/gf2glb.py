@@ -10,6 +10,7 @@ import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
+import scenery_kinds
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -522,6 +523,83 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
     return moved
 
 
+def standing_seats(m, mesh, pos, comps, stand):
+    """C39: where the standing pieces of one mesh are set down. A piece is a tree, hedge or boulder (scenery_kinds.standing_piece) made of the
+    connected parts that share a vertex's place (a trunk split at its picture's seams is one piece); it stands on its foot
+    (scenery_kinds.is_foot_part, scenery_kinds.foot), which goes onto the ground the game draws: stand(x, z), model units. A tree's crown
+    parts carry no foot: each moves with the trunk whose foot is nearest its middle (the crown hangs over its own trunk); in a mesh with no
+    trunk at all (a small tree drawn by its crown shader alone) each piece stands on its own lowest vertex. The parts of no standing kind are
+    not seated. Returns ({part index: dy}, {vertex: y}): the foot vertices' heights are given exactly (stand's own value), so the census
+    reads the foot on the ground to the last bit; every other vertex moves by its part's dy."""
+    mats = m['materials']
+    kind_of, foot_v = {}, set()
+    for poly in mesh['polys']:
+        mat = mats[poly['material']]
+        if (mat['shader'] or '') in SKIP_SHADERS:
+            continue
+        piece = scenery_kinds.standing_piece(mat['name'] or '')
+        if piece is None:
+            continue
+        for v in poly['faces']:
+            kind_of.setdefault(v, piece)
+        if scenery_kinds.is_foot_part(piece, mat['name'] or '', mat['shader']):
+            foot_v.update(poly['faces'])
+    standing = [ci for ci, comp in enumerate(comps) if any(v in kind_of for v in comp)]
+    # Parts that share a vertex's place are one piece.
+    parent = {ci: ci for ci in standing}
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    at = {}
+    for ci in standing:
+        for v in comps[ci]:
+            o = at.setdefault(pos[v], ci)
+            if find(o) != find(ci):
+                parent[find(ci)] = find(o)
+    pieces = {}
+    for ci in standing:
+        pieces.setdefault(find(ci), []).append(ci)
+    def drawn(ci):
+        return [v for v in comps[ci] if v in kind_of]
+    feet = {}       # piece root -> its foot vertex
+    for root, cis in pieces.items():
+        fv = [v for ci in cis for v in comps[ci] if v in foot_v]
+        if fv:
+            feet[root] = min(fv, key=lambda v: (pos[v][1], pos[v][0], pos[v][2]))
+    trunked = any(kind_of[feet[r]] == 'tree' for r in feet)
+    dy, exact = {}, {}
+    for root, f in feet.items():
+        x, y, z = pos[f]
+        ground = stand(x, z)
+        for ci in pieces[root]:
+            dy[ci] = ground - y
+        for ci in pieces[root]:
+            for v in comps[ci]:
+                if pos[v][1] == y:
+                    exact[v] = ground
+    for root, cis in pieces.items():
+        if root in feet:
+            continue
+        vs = [v for ci in cis for v in drawn(ci)]
+        if kind_of[vs[0]] == 'tree' and trunked:
+            mx, mz = sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)
+            near = min((r for r in feet if kind_of[feet[r]] == 'tree'), key=lambda r: ((pos[feet[r]][0] - mx) ** 2 + (pos[feet[r]][2] - mz) ** 2, r))
+            for ci in cis:
+                dy[ci] = dy[pieces[near][0]]
+            continue
+        f = min(vs, key=lambda v: (pos[v][1], pos[v][0], pos[v][2]))
+        x, y, z = pos[f]
+        ground = stand(x, z)
+        for ci in cis:
+            dy[ci] = ground - y
+            for v in comps[ci]:
+                if pos[v][1] == y:
+                    exact[v] = ground
+    return dy, exact
+
+
 def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
     """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made only
     of floor and wall) then set by bend_fn(x, z, y, is_floor_vertex): a floor vertex lands on the walking height where one walks, a wall
@@ -583,7 +661,7 @@ def fence_units(pos, idx, margin=30.0):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, stand=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -608,6 +686,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     bridge_move: with `bridge`, (dx, dz) in model units: every object one material of which is a bridge's moves by it before anything else
     (Route 24: Nugget Bridge is drawn by two models of one Let's Go frame, each registered at a root of its own; the second model's bridge pieces
     are moved onto the first model's root so that the two halves are one bridge, C37).
+    stand(x, z): with `lift`, the height (model units) of the ground the game draws under (x, z): each tree, hedge and boulder is set down
+    on it by its foot, whatever `lift` and `thing_lift` say for it (C39, `standing_seats`).
     building: True for the scene of one building (a house, a Center, a gym): its materials carry `building` and the cutaway rule is the building's (cutaway.rs).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
@@ -684,6 +764,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     dy[r] += thing_lift(sx / k, sz / k)
                 if bend is not None:
                     bent = set(range(len(comps))) - solid
+            exact = {}
+            if stand is not None:
+                seats, exact = standing_seats(m, mesh, pos, comps, stand)
+                dy.update(seats)
             if bridge is not None and bridge_dy is not None:
                 for poly in mesh['polys']:
                     if bridge(m['materials'][poly['material']]['name'] or ''):
@@ -700,7 +784,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if floor_face(name, ny):
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
-            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
+                                                                                    for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
