@@ -9,7 +9,7 @@
     {"id": "move-sounds-missing", "area": "Battle", "sees": "In battle, each move's own sound is still missing.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
 
     {"id": "crash-at-start-stack", "area": "Start", "sees": "The game closed once right after it started, with no message. It has not been reproduced and its cause is not found.", "since": "0.18.0", "kind": "fault", "in_readme": false},
-    {"id": "no-softlock-watch", "area": "Game", "sees": "If a story script gets stuck, nothing in the game notices; I'm stuck (U) is the way out.", "since": "0.17.0", "kind": "fault", "in_readme": false},
+    {"id": "no-softlock-watch", "area": "Game", "sees": "If a story script gets stuck, the game writes a line to its log after a minute (the F8 report carries it) but does not get you out; I'm stuck (U) is the way out.", "since": "0.17.0", "kind": "fault", "in_readme": false},
     {"id": "scripts-end-early", "area": "Story", "sees": "Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).", "since": "0.18.0", "kind": "not-built", "in_readme": false},
     {"id": "flight-landing-unwalkable", "area": "Field moves", "sees": "The bicycle is slower than FireRed's.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "puzzles-unplayed", "area": "Story", "sees": "No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.", "since": "0.18.0", "kind": "fault", "in_readme": false},

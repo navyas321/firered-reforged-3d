@@ -19,7 +19,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Field moves: FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Start: The game closed once right after it started, with no message. It has not been reproduced and its cause is not found.
-- Game: If a story script gets stuck, nothing in the game notices; I'm stuck (U) is the way out.
+- Game: If a story script gets stuck, the game writes a line to its log after a minute (the F8 report carries it) but does not get you out; I'm stuck (U) is the way out.
 - Field moves: The bicycle is slower than FireRed's.
 - Story: No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.
 - Maps: About 78 doors in buildings have no marker drawn on them, most of them on the S.S. ANNE (35) and in Silph Co. (11).
