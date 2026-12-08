@@ -3026,7 +3026,20 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 (s.foe, s.last_item) = (t, name.clone());
                 say(b, data, "STRINGID_MODERN_FLING", &s)?;
                 if let Some(f) = f {
-                    if f.berry && b.mons[t].ability != 60 {
+                    if item == "ITEM_WHITE_HERB" {
+                        // items.ts whiteherb fling effect: every lowered stage back to normal (silent).
+                        for st in b.mons[t].stages.iter_mut().filter(|st| **st < 6) {
+                            *st = 6;
+                        }
+                    } else if item == "ITEM_MENTAL_HERB" {
+                        // items.ts mentalherb fling effect: if the target has any of attract, taunt, encore, torment, disable, all of them end.
+                        let (infatuated, tormented) = (b.mons[t].status2 & (0xF << 16) != 0, b.mons[t].status2 & (1 << 31) != 0);
+                        if infatuated || tormented || b.taunt_timer[t] != 0 || b.encore_timer[t] != 0 || b.disable_timer[t] != 0 {
+                            b.mons[t].status2 &= !((0xF << 16) | (1 << 31));
+                            (b.taunt_timer[t], b.encore_timer[t], b.disable_timer[t]) = (0, 0, 0);
+                            (b.encored_move[t], b.disabled_move[t]) = (None, None);
+                        }
+                    } else if f.berry && b.mons[t].ability != 60 {
                         eat_berry(b, data, t, &item, &name)?;
                     } else if b.substitute_hp[t] == 0 {
                         let effect = match (f.status.as_deref(), f.flinch) {
@@ -10145,6 +10158,22 @@ mod tests {
         b.mons[1].hp = 500;
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[0].held_item.is_none() && b.ate_berry[1] && b.mons[1].hp > 500, "{:?}", b.log);
+    }
+
+    /// FLING's herbs (items.ts whiteherb and mentalherb fling effects): the target's lowered stages go back, or its attract, taunt, encore, torment
+    /// and disable end.
+    #[test]
+    fn fling_herbs_act_on_the_target() {
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+        b.mons[0].held_item = Some("ITEM_WHITE_HERB".into());
+        (b.mons[1].stages[1], b.mons[1].stages[2]) = (3, 8);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[1].stages[1], b.mons[1].stages[2]), (6, 8), "{:?}", b.log);
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+        b.mons[0].held_item = Some("ITEM_MENTAL_HERB".into());
+        (b.taunt_timer[1], b.encore_timer[1]) = (3, 2);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.taunt_timer[1], b.encore_timer[1]), (0, 0), "{:?}", b.log);
     }
 
     /// PHANTOM FORCE (moves.ts phantomforce): the user vanishes for a turn (nothing reaches it) and strikes on the next.
