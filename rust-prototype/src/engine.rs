@@ -10188,8 +10188,7 @@ mod tests {
         b.mons[1].hp = 999;
         b.play(&d2, 0).unwrap();
         assert!(b.mons[0].status3 & PHANTOM_BIT != 0 && b.mons[1].hp == 999, "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.replace('
-', " ").contains("vanished instantly")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.replace('\n', " ").contains("vanished instantly")), "{:?}", b.log);
         b.play(&d2, 1).unwrap();
         assert!(b.mons[1].hp < 999 && b.mons[0].status3 & PHANTOM_BIT == 0, "{:?}", b.log);
     }
