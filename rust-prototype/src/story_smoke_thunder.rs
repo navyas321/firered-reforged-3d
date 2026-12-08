@@ -90,7 +90,7 @@ pub(super) const BEATS: &[Beat] = &[
     // The ship's trainers that see the player are fought on the way; the rival waits in the corridor before the captain's door.
     Beat {
         name: "The ship's trainers and the rival",
-        reached: |w| w.fought.iter().any(|m| m.as_str() == "ssanne_2f_corridor"),
+        reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_SS_ANNE_CHARMANDER"),
         acts: &[Act::Go("ssanne_captains_office", None)],
     },
     Beat {
