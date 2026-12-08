@@ -1604,7 +1604,7 @@ pub const GRAVITY_BANNED: &[&str] = &[
     "MOVE_SPLASH", "MOVE_TELEKINESIS",
 ];
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
-    const END: u8 = 16;
+    const END: u8 = 15;
     let a = r.actor;
     while r.canceller < END {
         let step = r.canceller;
@@ -1692,18 +1692,18 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
+            // GRAVITY (moves.ts gravity onBeforeMove, priority 6: after DISABLE (7), before TAUNT (5), as Showdown asks it, so it shares TAUNT's step and goes first):
+            // a move flagged `gravity` stops with "can't use X because of gravity!".
+            7 if b.gravity_turns != 0 && GRAVITY_BANNED.contains(&r.move_id.as_str()) => {
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_ModernMoveUsedGravity"));
+            }
             // CANCELLER_TAUNTED (battle_util.c 1385-1394): a move without power stops ("can't use X after the TAUNT!").
             7 if b.taunt_timer[a] != 0 && r.mv.power == 0 => {
                 b.unable[a] = true;
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsTaunted"));
-            }
-            // GRAVITY (moves.ts gravity onBeforeMove, priority 6: Showdown asks it before TAUNT; here after the cancellers FireRed has, as the last step):
-            // a move flagged `gravity` stops with "can't use X because of gravity!".
-            15 if b.gravity_turns != 0 && GRAVITY_BANNED.contains(&r.move_id.as_str()) => {
-                b.unable[a] = true;
-                cancel_multi(b, a);
-                return Some(Then::Goto("BattleScript_ModernMoveUsedGravity"));
             }
             // CANCELLER_IMPRISONED (battle_util.c 1396-1404): a move the other side's IMPRISON user knows stops ("can't
             // use the sealed X!").
