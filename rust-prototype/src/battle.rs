@@ -1284,8 +1284,8 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
 /// MB-3: what the newest games do after the random factor (modifyDamage): the same-type bonus (1.5, as a
 /// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), the burn's ATTACK cut
 /// (`burn`, MB-6: 0.5 as a modifier, a physical move of a burned user without GUTS), then REFLECT or LIGHT SCREEN
-/// (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
-pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: bool) -> u32 {
+/// (`screen`, not on a critical hit: its modifier out of 4096, 0 for none; ModifyDamage), and at least 1.
+pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: u32) -> u32 {
     if stab {
         damage = modern_modify(damage, 3, 2);
     }
@@ -1298,8 +1298,8 @@ pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, sc
     if burn {
         damage = modern_modify(damage, 1, 2);
     }
-    if screen {
-        damage = modern_modify(damage, 1, 2);
+    if screen != 0 {
+        damage = modern_modify(damage, screen, 4096);
     }
     damage.max(1)
 }
@@ -5392,6 +5392,19 @@ impl Battle {
     /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
     /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
     /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
+    /// A FOLLOW ME on the other side draws `actor`'s move: RAGE POWDER's draw (moves.ts 14622-14630 onFoeRedirectTarget) passes over an attacker
+    /// that `runStatusImmunity('powder')` (sim/pokemon.ts, outside the in-tree pin) lets off: the typechart's powder immunity (GRASS, while the
+    /// newest types are on, MB-7), and the Immunity event's OVERCOAT (abilities.ts 3111, Showdown's number 142) and SAFETY GOGGLES (items.ts 5489).
+    pub(crate) fn drawn_by_follow_me(&self, actor: usize) -> Option<usize> {
+        let foes = side_of(actor) ^ 1;
+        let t = self.follow_me[foes].filter(|&t| self.mons[t].hp != 0)?;
+        let a = &self.mons[actor];
+        let powder_immune = (self.modern_types && a.types.contains(&12))
+            || (self.modern_abilities && a.ability == 142)
+            || a.held_item.as_deref() == Some("ITEM_SAFETY_GOGGLES");
+        (!(self.rage_powder[foes] && powder_immune)).then_some(t)
+    }
+
     /// FOLLOW ME and LIGHTNING ROD (D-5), as HandleAction_UseMove picks the target (battle_main.c 4026-4112): a FOLLOW ME up on the
     /// other side draws a MOVE_TARGET_SELECTED move to its user while that one has HP (4027-4033); with none up, an ELECTRIC move
     /// aimed at another battler (every kind but MOVE_TARGET_USER, 4036-4037) goes to a foe with LIGHTNING ROD (the first in turn order, `order`, other than
@@ -5403,10 +5416,8 @@ impl Battle {
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;
         if kind == "MOVE_TARGET_SELECTED" {
-            if let Some(t) = self.follow_me[foes] {
-                if self.mons[t].hp != 0 && !(self.rage_powder[foes] && self.mons[actor].types.contains(&12)) {
-                    return Ok(t);
-                }
+            if let Some(t) = self.drawn_by_follow_me(actor) {
+                return Ok(t);
             }
         }
         // gBattleStruct->moveTarget[attacker]: where the choice aimed the move, before HandleAction_UseMove's absent-place change.
@@ -7015,7 +7026,7 @@ mod tests {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
             let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
-            assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
+            assert_eq!(modern_final(base * random / 100, stab, steps, false, 0), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
             fr = match steps { -1 => fr * 5 / 10, 1 => fr * 20 / 10, _ => fr };
@@ -7045,7 +7056,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, 0);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -7062,8 +7073,8 @@ mod tests {
         m.status = 1 << 6;
         assert_eq!(weather_speed(&m, 0, true), speed / 2);
         assert_eq!(weather_speed(&m, 0, false), speed / 4);
-        assert_eq!(modern_final(41, false, 0, true, false), 20);
-        assert_eq!(modern_final(41, false, 0, false, false), 41);
+        assert_eq!(modern_final(41, false, 0, true, 0), 20);
+        assert_eq!(modern_final(41, false, 0, false, 0), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0).unwrap();
         m.status = 1 << 4;
         let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
