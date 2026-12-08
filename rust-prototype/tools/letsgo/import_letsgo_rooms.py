@@ -2455,8 +2455,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                 size = room_cover.straight_run(src, os.path.join(dest, run_file))
                 if size:
                     art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
-                elif os.path.exists(os.path.join(dest, run_file)):
-                    os.remove(os.path.join(dest, run_file))
+                else:
+                    if os.path.exists(os.path.join(dest, run_file)):
+                        os.remove(os.path.join(dest, run_file))
+                    if k in cornered:
+                        log(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner stays open")
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")

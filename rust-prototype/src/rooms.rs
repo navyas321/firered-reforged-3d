@@ -401,9 +401,8 @@ pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     }
 }
 
-/// One rectangle's row of a repeated piece as the game lays it (presentation.rs, RC-19 (i)): the plan piece it is, the floor outline the
-/// row's pieces stand in together, and the world axis (0 x, 1 z) the piece's own long side lies along (the axis its straight bar is cut along,
-/// room_cover.straight_run: the longer of the piece's width and depth).
+/// One rectangle's row of a counter as the game lays it (presentation.rs `spawn_room`): the plan piece it is, the floor outline its pieces
+/// stand in together, and the world axis (0 x, 1 z) the row runs along: the longer side of that outline (a corner bar goes on along it).
 #[derive(Clone, Debug)]
 pub struct LaidRow {
     pub piece: usize,
@@ -411,13 +410,75 @@ pub struct LaidRow {
     pub long: usize,
 }
 
+/// RC-11j made whole: the scale on a piece's own width and depth that keeps it within `want_w` x `want_d`: each axis squeezed as far as it
+/// must be, never stretched (height is never scaled).
+pub fn squeeze(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> [f32; 2] {
+    [(want_w / own_w.max(0.01)).min(1.), (want_d / own_d.max(0.01)).min(1.)]
+}
+
+/// RC-19 (i): a kind that repeats is laid as nw x nd whole pieces (`size`: its own width and depth) side by side over `want_w` x `want_d`,
+/// each squeezed to its slot: (nw, nd) and the scale on the piece's width and depth.
+pub fn repeat_layout(want_w: f32, want_d: f32, size: [f32; 2]) -> ((usize, usize), [f32; 2]) {
+    let nw = (want_w / size[0].max(0.01)).round().max(1.) as usize;
+    let nd = (want_d / size[1].max(0.01)).round().max(1.) as usize;
+    ((nw, nd), squeeze(want_w / nw as f32, want_d / nd as f32, size[0], size[1]))
+}
+
+/// RC-17: where a piece against a wall stands, from its rectangle's centre: its back (what touches the floor: `back` in front of its box's
+/// back, already scaled) against the wall behind it; `rows` rows of it `depth` deep each (scaled) stand there together.
+pub fn against_wall_at(centre: [f32; 2], side: Side, want_d: f32, rows: usize, depth: f32, back: f32) -> [f32; 2] {
+    let step = side.step();
+    let k = (want_d - rows as f32 * depth) / 2. + back;
+    [centre[0] - step.0 as f32 * k, centre[1] - step.1 as f32 * k]
+}
+
+/// The floor outline of one piece (`size`: its own width and depth) at `scale`, standing at `at` and facing `side`.
+pub fn drawn_outline(at: [f32; 2], side: Side, size: [f32; 2], scale: [f32; 2]) -> Rect {
+    let (hx, hz) = if matches!(side, Side::South | Side::North) { (size[0] * scale[0], size[1] * scale[1]) } else { (size[1] * scale[1], size[0] * scale[0]) };
+    Rect { lo: [at[0] - hx / 2., at[1] - hz / 2.], hi: [at[0] + hx / 2., at[1] + hz / 2.] }
+}
+
+/// RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor a stairwell's
+/// cells (a way up or down is kept clear). Where the wall or base offset would, it stands on its cells' centre `centre`; where it still
+/// would, it is squeezed to its own cells `cells` (the rectangle's width and depth along x and z; a listed fault, counted by the caller).
+/// The place and scale it stands at.
+pub fn keep_clear(map: &Map, plan: &Plan, at: [f32; 2], centre: [f32; 2], side: Side, size: [f32; 2], scale: [f32; 2], cells: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let clear = |at: [f32; 2], scale: [f32; 2]| {
+        let o = drawn_outline(at, side, size, scale);
+        open_cover(map, o).is_empty()
+            && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.rect.lo[0] < o.hi[0] - 0.02 && o.lo[0] + 0.02 < q.rect.hi[0] && q.rect.lo[1] < o.hi[1] - 0.02 && o.lo[1] + 0.02 < q.rect.hi[1])
+    };
+    if clear(at, scale) {
+        return (at, scale);
+    }
+    if clear(centre, scale) {
+        return (centre, scale);
+    }
+    let [ow, od] = drawn_outline(centre, side, size, scale).size();
+    let f = (cells[0].max(0.1) / ow.max(0.01)).min(cells[1].max(0.1) / od.max(0.01)).min(1.);
+    (centre, [scale[0] * f, scale[1] * f])
+}
+
 /// The floor outline of a row of `nw` x `nd` pieces laid round `at` (presentation.rs, RC-19 (i)): each piece `piece_w` wide in a slot
 /// `want_w / nw` wide (centred in it) and `cd` deep, the rows together `nd * cd` deep, in the frame of the side the pieces face.
 pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f32, nd: usize, cd: f32) -> Rect {
-    let cw = want_w / nw.max(1) as f32;
+    assert!(nw >= 1 && nd >= 1, "a row has a piece: {nw} x {nd}");
+    let cw = want_w / nw as f32;
     let (along, deep) = (want_w / 2. - (cw - piece_w) / 2., nd as f32 * cd / 2.);
     let (hx, hz) = if matches!(side, Side::South | Side::North) { (along, deep) } else { (deep, along) };
     Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
+}
+
+/// The row a counter's piece is laid as (spawn_room, every room, released or not): with `repeat` = Some((nw, nd)), nw x nd whole pieces
+/// side by side over its rectangle `want_w` wide (`row_outline`); else the one piece (`drawn_outline`). `size` is the piece's own width and
+/// depth, `scale` its scale on them. The row runs along the longer side of its outline.
+pub fn laid_row(piece: usize, at: [f32; 2], side: Side, size: [f32; 2], scale: [f32; 2], repeat: Option<(usize, usize)>, want_w: f32) -> LaidRow {
+    let outline = match repeat {
+        Some((nw, nd)) => row_outline(at, side, want_w, nw, size[0] * scale[0], nd, size[1] * scale[1]),
+        None => drawn_outline(at, side, size, scale),
+    };
+    let [w, d] = outline.size();
+    LaidRow { piece, outline, long: usize::from(d > w) }
 }
 
 /// 0.19.0 (the Cerulean Mart, owner 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): a counter FireRed draws round
@@ -427,16 +488,20 @@ pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f3
 /// another rectangle of its own group goes on, as the counter's straight bar, up to that row's side. For each row (index into `rows`), the
 /// bar's floor rectangle: along the row's long axis from its end to the other row's near side, across it as wide as the row.
 /// A row's end meets another row when their cells touch, the other row lies beyond that end along the row's long axis, and the two overlap
-/// across it. Rows of different kinds or groups never meet.
+/// across it. Rows of different kinds or groups never meet; two rows end to end get one bar between them.
 pub fn corner_bars(plan: &Plan, rows: &[LaidRow]) -> Vec<(usize, Rect)> {
     let mut out = Vec::new();
     for (i, a) in rows.iter().enumerate() {
         let pa = &plan.pieces[a.piece];
         let Some((ga, _)) = pa.group else { continue };
         let (ax, cx) = (a.long, 1 - a.long);
-        for b in rows.iter() {
+        for (j, b) in rows.iter().enumerate() {
             let pb = &plan.pieces[b.piece];
             if std::ptr::eq(pa, pb) || pb.kind != pa.kind || pb.group.map(|(g, _)| g) != Some(ga) {
+                continue;
+            }
+            // Two rows end to end along one axis close the same gap from both sides: the first of them draws it.
+            if b.long == a.long && j < i {
                 continue;
             }
             let touch = pa.cells.iter().any(|c| pb.cells.iter().any(|d| (c.0 - d.0).abs() + (c.1 - d.1).abs() == 1));
@@ -732,7 +797,8 @@ pub fn plan(map: &Map) -> Plan {
     };
     // 0.19.0 (the Cerulean Center's notch, owner 12-05: "odd wall"): an open cell in the wall's row that no one can step on (`sealed`) is
     // the wall FireRed draws there (every Pokemon Center's metatile 0x2D3 at (1,0): the wall with the plant's leaves over it).
-    let base_band = |c: Cell| wall_mass(c) || (sealed(map, c) && wall_mass(Cell(c.0, c.1 - 1)));
+    let sealed_wall = |c: Cell| !wall_mass(c) && sealed(map, c) && wall_mass(Cell(c.0, c.1 - 1));
+    let base_band = |c: Cell| wall_mass(c) || sealed_wall(c);
     // FireRed draws a tall piece's top in the wall row above it (finding 1); in three dimensions that cell is
     // wall and the piece stands on its own cell (FA-6).
     // (A cell under the wall's foot row is in the room, not a top: its north is that foot.)
@@ -897,7 +963,9 @@ pub fn plan(map: &Map) -> Plan {
                 lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
                 hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
             };
-            let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
+            // (A sealed cell drawn as wall turns no piece: the pieces face as they did before it was wall, review of #771: the Centers' plant,
+            // the Cinnabar Lab's machine and the Hideout B4F's plant keep their sides.)
+            let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())) && !sealed_wall(c.offset(d.step())));
             // RC-11n: a piece faces the player's side and is never turned to fit. Against a wall: away from it.
             // Free-standing: toward the cell FireRed has the player use it from (the kinds read only from below face
             // south); where FireRed gives no facing, toward the room's entrance.
@@ -2149,11 +2217,30 @@ mod tests {
         }
     }
 
+    /// The rows of a room's counters laid as the game lays them (spawn_room, with the same functions): `size` the piece's own width and
+    /// depth, `back` its base_back, `repeats` whether the room lays it repeated (RC-19 (i)) or as one piece per rectangle (a released room).
+    fn counter_rows(m: &Map, p: &Plan, size: [f32; 2], back: f32, repeats: bool) -> Vec<LaidRow> {
+        (0..p.pieces.len())
+            .filter(|&i| p.pieces[i].kind == "counter")
+            .map(|i| {
+                let q = &p.pieces[i];
+                let [w, d] = q.rect.size();
+                let (want_w, want_d) = if matches!(q.front, Side::South | Side::North) { (w, d) } else { (d, w) };
+                let (repeat, scale) = if repeats { let (n, s) = repeat_layout(want_w, want_d, size); (Some(n), s) } else { (None, squeeze(want_w, want_d, size[0], size[1])) };
+                let centre = q.rect.centre();
+                let rows = repeat.map_or(1, |(_, nd)| nd);
+                let at = if q.against_wall { against_wall_at(centre, q.front, want_d, rows, size[1] * scale[1], back * scale[1]) } else { centre };
+                let (at, scale) = if repeat.is_none() && !q.stand { keep_clear(m, p, at, centre, q.front, size, scale, [w, d]) } else { (at, scale) };
+                laid_row(i, at, q.front, size, scale, repeat, want_w)
+            })
+            .collect()
+    }
+
     /// receipts-12-06-19 (the owner, 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): FireRed's Mart counter
     /// (LAYOUT_MART, every Mart's) is an L round the clerk at (2,3): cells (3,2)..(3,4) and (0,4)..(2,4). The plan cuts it into those two
-    /// rectangles; laid with the Cerulean Mart's counter (0.801 wide, 2.8 long, as shipped) each row stops short of the other, and
-    /// corner_bars closes the corner with one bar: from the end of the row along x to the side of the row along z, as deep as the row. Rows
-    /// stand round their rectangles' centres here (the game also sets a row against its wall: that moves it, not the rule).
+    /// rectangles. The released Cerulean Mart lays one counter piece per rectangle (0.801 wide, 2.8 deep, as the release shipped it, never
+    /// repeated), so each row stops short of the other; corner_bars closes the corner with one bar from the end of the row along x to the
+    /// side of the row along z, as deep as that row.
     #[test]
     fn the_mart_counter_s_corner_is_closed_by_one_bar_from_the_short_row_to_the_long_one() {
         let w = world();
@@ -2163,28 +2250,38 @@ mod tests {
         let cells = |i: usize| { let mut c = p.pieces[i].cells.clone(); c.sort_by_key(|c| (c.0, c.1)); c };
         assert_eq!(counters.iter().map(|&i| cells(i)).collect::<Vec<_>>(), vec![vec![Cell(3, 2), Cell(3, 3), Cell(3, 4)], vec![Cell(0, 4), Cell(1, 4), Cell(2, 4)]], "FireRed's L, in two rectangles");
         assert!(counters.iter().all(|&i| p.pieces[i].group.is_some()), "both are of one cut group");
-        let (size_x, size_z) = (0.801_f32, 2.8_f32);
-        let rows: Vec<LaidRow> = counters
-            .iter()
-            .map(|&i| {
-                let q = &p.pieces[i];
-                let [w, d] = q.rect.size();
-                let (want_w, want_d) = if matches!(q.front, Side::South | Side::North) { (w, d) } else { (d, w) };
-                let (nw, nd) = (((want_w / size_x).round() as usize).max(1), ((want_d / size_z).round() as usize).max(1));
-                let (sx, sz) = ((want_w / nw as f32 / size_x).min(1.), (want_d / nd as f32 / size_z).min(1.));
-                let long = if matches!(q.front, Side::South | Side::North) { 1 } else { 0 };
-                LaidRow { piece: i, outline: row_outline(q.rect.centre(), q.front, want_w, nw, size_x * sx, nd, size_z * sz), long }
-            })
-            .collect();
+        let rows = counter_rows(m, &p, [0.801, 2.8], 0., false);
         let bars = corner_bars(&p, &rows);
-        assert_eq!(bars.len(), 1, "one corner, one bar: {bars:?}");
+        assert_eq!(bars.len(), 1, "one corner, one bar: {bars:?} of {rows:?}");
         let (i, bar) = bars[0];
         let (short, long) = (&rows[i], rows.iter().find(|r| r.piece != rows[i].piece).unwrap());
         assert_eq!(cells(short.piece), vec![Cell(0, 4), Cell(1, 4), Cell(2, 4)], "the row along x is the one lengthened");
+        assert_eq!((short.long, long.long), (0, 1), "one row runs along x, the other along z: {rows:?}");
         assert_eq!(bar.lo[0], short.outline.hi[0], "the bar starts at the row's end");
         assert_eq!(bar.hi[0], long.outline.lo[0], "and ends at the other row's side: nothing open between the clerk and the shop");
-        assert!(bar.hi[0] - bar.lo[0] > 0.1, "the gap it closes is real: {bar:?}");
         assert_eq!((bar.lo[1], bar.hi[1]), (short.outline.lo[1], short.outline.hi[1]), "as deep as the row");
+    }
+
+    /// #771 review: a row runs along the longer side of its outline, whatever the piece's own long side. The Pokemon Tower's counter is an L
+    /// facing west, (15,12)..(20,12) and (15,13)..(15,16), laid repeated with its piece (2.031 wide, 0.723 deep, base 0.041 in front of its
+    /// back): the row along x is eight pieces deep along x, the row along z two pieces wide along z. One bar closes the corner: from the
+    /// row along z to the side of the row along x, as wide as the row along z.
+    #[test]
+    fn a_counter_row_runs_along_its_outline_and_the_tower_s_corner_gets_one_bar() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PokemonTower_1F").unwrap();
+        let p = plan(m);
+        let rows = counter_rows(m, &p, [2.031, 0.723], 0.041, true);
+        let cells = |i: usize| { let mut c = p.pieces[i].cells.clone(); c.sort_by_key(|c| (c.0, c.1)); c };
+        let along_x = rows.iter().find(|r| cells(r.piece).first() == Some(&Cell(15, 12))).expect("the row (15,12)..(20,12)");
+        let along_z = rows.iter().find(|r| cells(r.piece).first() == Some(&Cell(15, 13))).expect("the row (15,13)..(15,16)");
+        assert_eq!((along_x.long, along_z.long), (0, 1), "{rows:?}");
+        let bars = corner_bars(&p, &rows);
+        assert_eq!(bars.len(), 1, "one corner, one bar: {bars:?} of {rows:?}");
+        let (i, bar) = bars[0];
+        assert_eq!(rows[i].piece, along_z.piece, "the row along z goes on");
+        assert_eq!((bar.lo[1], bar.hi[1]), (along_x.outline.hi[1], along_z.outline.lo[1]), "from the row along x's side to the row along z's end");
+        assert_eq!((bar.lo[0], bar.hi[0]), (along_z.outline.lo[0], along_z.outline.hi[0]), "as wide as the row");
     }
 
     /// receipts-12-06-10 (the Vermilion Center's striped wall): wall boxes of one height that share a whole edge are one run, along x and

@@ -2615,7 +2615,8 @@ pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32
 /// the cells (never stretched); a squeeze past a half is counted by the import and printed here.
 /// The scale on the piece's own width, height, depth.
 pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> Vec3 {
-    Vec3::new((want_w / own_w.max(0.01)).min(1.), 1., (want_d / own_d.max(0.01)).min(1.))
+    let [w, d] = firered_native_prototype::rooms::squeeze(want_w, want_d, own_w, own_d);
+    Vec3::new(w, 1., d)
 }
 /// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
 /// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
@@ -2771,11 +2772,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // piece keeps its height and may be squeezed along its depth or width alone.
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
         // BL-3291: and so is one that would leave a thing FireRed lays on its cells in the air (rooms::laid_whole).
-        let repeat = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none()
+        let repeat_lay = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none()
             && (art.repeat || firered_native_prototype::rooms::laid_whole(m, p, [art.size.x, art.size.z])))
-            .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
-        let mut scale = if let Some((nw, nd)) = repeat {
-            squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
+            .then(|| firered_native_prototype::rooms::repeat_layout(want_w, want_d, [art.size.x, art.size.z]));
+        let repeat = repeat_lay.map(|(n, _)| n);
+        let mut scale = if let Some((_, [sx, sz])) = repeat_lay {
+            Vec3::new(sx, 1., sz)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
@@ -2797,8 +2799,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         } else if p.against_wall && p.stairs.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
-            let rows = repeat.map_or(1, |(_, nd)| nd) as f32;
-            at -= front * ((want_d - rows * art.size.z * scale.z) / 2. + art.base_back * scale.z);
+            let rows = repeat.map_or(1, |(_, nd)| nd);
+            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art.size.z * scale.z, art.base_back * scale.z);
+            (at.x, at.z) = (x, z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -2810,36 +2813,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
         // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
         if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() {
-            let outline_of = |at: Vec3, scale: Vec3| {
-                let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
-                let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
-                Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] }
-            };
-            let clear = |at: Vec3, scale: Vec3| {
-                let o = outline_of(at, scale);
-                firered_native_prototype::rooms::open_cover(m, o).is_empty()
-                    && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.rect.lo[0] < o.hi[0] - 0.02 && o.lo[0] + 0.02 < q.rect.hi[0] && q.rect.lo[1] < o.hi[1] - 0.02 && o.lo[1] + 0.02 < q.rect.hi[1])
-            };
-            if !clear(at, scale) {
-                let centred = Vec3::new(cx, at.y, cz);
-                if clear(centred, scale) {
-                    at = centred;
-                } else {
-                    at = centred;
-                    let o = outline_of(at, scale);
-                    let [ow, od] = o.size();
-                    let f = (w.max(0.1) / ow.max(0.01)).min(d.max(0.1) / od.max(0.01)).min(1.);
-                    scale.x *= f;
-                    scale.z *= f;
-                }
-            }
+            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art.size.x, art.size.z], [scale.x, scale.z], [w, d]);
+            (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
         }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {
-            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
-            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
-            let outline = Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] };
+            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z]);
             let over = firered_native_prototype::rooms::open_cover(m, outline);
             if !over.is_empty() {
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
@@ -2847,6 +2827,19 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         if scale.x < 0.5 || scale.z < 0.5 {
             eprintln!("[rooms] squeezed past a half: {} {} at {:?} (width {:.2}, depth {:.2})", m.source, p.kind, p.cells[0], scale.x, scale.z);
+        }
+        // 0.19.0: a row of a counter cut into rectangles (an L round every Mart's clerk), in every room, released or not, is kept for
+        // `corner_bars` below: its outline as laid, and the turn that lays its bar's own x (room_cover.straight_run, made along the piece's
+        // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
+        if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
+            if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
+                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z], repeat, want_w);
+                let deep = art.size.z > art.size.x;
+                let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+                // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
+                let piece_long = usize::from(matches!(side, Side::South | Side::North) == deep);
+                corner_rows.push((row, rotation * turn, piece_long, run.clone(), *run_size));
+            }
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
@@ -2869,17 +2862,6 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
                     c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                 }
-            }
-            // A row of a counter cut into rectangles (an L round the Mart's clerk) is kept for `corner_bars` below.
-            if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
-                let outline = firered_native_prototype::rooms::row_outline([at.x, at.z], side, want_w, nw, art.size.x * scale.x, nd, cd);
-                // The piece's long side is its own depth or width; facing south or north its depth lies along z, else along x.
-                let deep = art.size.z > art.size.x;
-                let long = if matches!(side, Side::South | Side::North) == deep { 1 } else { 0 };
-                // The bar's own x is the piece's long side (room_cover.straight_run turned a deep piece's bar a quarter to lay it along x):
-                // turned back with the piece, and as wide across as the piece stands.
-                let (turn, across) = if deep { (Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), art.size.x * scale.x) } else { (Quat::IDENTITY, art.size.z * scale.z) };
-                corner_rows.push((firered_native_prototype::rooms::LaidRow { piece: pi, outline, long }, rotation * turn, across, run.clone(), *run_size));
             }
             continue;
         }
@@ -2906,15 +2888,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
     }
-    // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar (made lying along x, room_cover.straight_run;
-    // a piece whose long side is its depth was turned a quarter to make it) from a row's end to the side of the row it meets, as deep as the row's
-    // pieces, turned as they are. Its length is the gap's; its height is the piece's own.
+    // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
+    // meets, as deep as the row. The bar's own x lies along the row (a row may run along the piece's short side, as the Pokemon Tower's
+    // counter facing west runs along z: then the bar is turned a quarter more); its length is the gap's, its height the piece's own.
     let rows: Vec<_> = corner_rows.iter().map(|(r, ..)| r.clone()).collect();
     for (i, bar) in firered_native_prototype::rooms::corner_bars(plan, &rows) {
-        let (row, rotation, across, run, size) = &corner_rows[i];
+        let (row, turned, piece_long, run, size) = &corner_rows[i];
+        let (along, across) = (bar.size()[row.long], bar.size()[1 - row.long]);
+        let rotation = if *piece_long == row.long { *turned } else { *turned * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
         let [bx, bz] = bar.centre();
-        let s = Vec3::new(bar.size()[row.long] / size.x, 1., across / size.z);
-        c.spawn((geo(), SceneRoot(run.clone()), Transform::from_translation(Vec3::new(bx, 0., bz) + origin()).with_rotation(*rotation).with_scale(s)));
+        let s = Vec3::new(along / size.x, 1., across / size.z);
+        c.spawn((geo(), SceneRoot(run.clone()), Transform::from_translation(Vec3::new(bx, 0., bz) + origin()).with_rotation(rotation).with_scale(s)));
     }
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in

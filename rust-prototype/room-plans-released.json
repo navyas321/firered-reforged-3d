@@ -1796,7 +1796,7 @@
      ],
      "group": null,
      "kind": "plant",
-     "side": "south",
+     "side": "east",
      "size": [
       0.9200000166893005,
       0.9200000166893005
@@ -5399,7 +5399,7 @@
      ],
      "group": null,
      "kind": "plant",
-     "side": "south",
+     "side": "east",
      "size": [
       0.9200000166893005,
       0.9200000166893005
@@ -6872,7 +6872,7 @@
      ],
      "group": null,
      "kind": "plant",
-     "side": "south",
+     "side": "east",
      "size": [
       0.9200000166893005,
       0.9200000166893005
@@ -7892,7 +7892,7 @@
      ],
      "group": null,
      "kind": "plant",
-     "side": "south",
+     "side": "east",
      "size": [
       0.9200000166893005,
       0.9200000166893005
