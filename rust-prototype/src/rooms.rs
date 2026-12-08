@@ -184,6 +184,13 @@ pub enum CellKind {
     Missing(u16),
 }
 
+/// An open cell of FireRed's that no one can step on: plain (not a fixture: no behaviour, no collision) and every cell beside it blocked or
+/// off the map. FireRed leaves such a cell open where it draws something over a wall (a Pokemon Center's plant top at (1,0)) because the
+/// player can never reach it; a room in three dimensions draws it as the wall it stands in when its north is wall (`plan`).
+pub fn sealed(map: &Map, c: Cell) -> bool {
+    map.shipped_walkable(c) && !is_fixture(map, c) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !map.shipped_walkable(c.offset(*d)))
+}
+
 /// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
 /// MB_NORMAL or its collision bits are set.
 pub fn is_fixture(map: &Map, c: Cell) -> bool {
@@ -714,7 +721,7 @@ pub fn plan(map: &Map) -> Plan {
     }
     let blocked = |c: Cell| !map.shipped_walkable(c);
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
-    let base_band = |c: Cell| {
+    let wall_mass = |c: Cell| {
         !map.in_bounds(c)
             || matches!(name(c), Some("void" | "wall" | "exit opening"))
             || class(c) == Some(Class::Wall)
@@ -723,6 +730,9 @@ pub fn plan(map: &Map) -> Plan {
             // edge cell: FireRed blocks it) is the wall it stands in.
             || (name(c) == Some("exit mat") && blocked(c))
     };
+    // 0.19.0 (the Cerulean Center's notch, owner 12-05: "odd wall"): an open cell in the wall's row that no one can step on (`sealed`) is
+    // the wall FireRed draws there (every Pokemon Center's metatile 0x2D3 at (1,0): the wall with the plant's leaves over it).
+    let base_band = |c: Cell| wall_mass(c) || (sealed(map, c) && wall_mass(Cell(c.0, c.1 - 1)));
     // FireRed draws a tall piece's top in the wall row above it (finding 1); in three dimensions that cell is
     // wall and the piece stands on its own cell (FA-6).
     // (A cell under the wall's foot row is in the room, not a top: its north is that foot.)
@@ -2068,6 +2078,70 @@ mod tests {
         for c in inner {
             assert!(drawn.iter().any(|b| b.rect.covers(c) > 0.9), "{c:?}: the block's cell has no top");
         }
+    }
+
+    /// receipts-12-06-19 (the owner, 12-05: "Cerulean Centre odd wall"): every Pokemon Center's (1,0) is FireRed's metatile 0x2D3, open
+    /// (no collision, no behaviour) with blocked cells all round it: the wall with the plant's leaves drawn over it. The plan draws it as
+    /// wall, not a floor notch in the back wall. Every sealed cell under the wall in a built room, exactly (30), each a wall box and no floor.
+    #[test]
+    fn a_sealed_open_cell_under_the_wall_is_wall_not_a_notch_of_floor() {
+        let w = world();
+        let mut got: Vec<(String, i32, i32)> = Vec::new();
+        for m in w.maps.iter().filter(|m| room(m).is_some()) {
+            let p = plan(m);
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !sealed(m, c) || p.floor.contains(&c) {
+                        continue;
+                    }
+                    if p.walls.iter().any(|b| b.rect == Rect::of_cell(c)) {
+                        got.push((m.source.clone(), x, z));
+                    }
+                }
+            }
+        }
+        got.sort();
+        // Every Pokemon Center's 1F (one layout) and 13 cells of other rooms.
+        let mut want: Vec<(String, i32, i32)> = [
+            ("ViridianCity_PokemonCenter_1F", 1, 0),
+            ("PewterCity_PokemonCenter_1F", 1, 0),
+            ("Route4_PokemonCenter_1F", 1, 0),
+            ("CeruleanCity_PokemonCenter_1F", 1, 0),
+            ("VermilionCity_PokemonCenter_1F", 1, 0),
+            ("Route10_PokemonCenter_1F", 1, 0),
+            ("LavenderTown_PokemonCenter_1F", 1, 0),
+            ("CeladonCity_PokemonCenter_1F", 1, 0),
+            ("FuchsiaCity_PokemonCenter_1F", 1, 0),
+            ("SaffronCity_PokemonCenter_1F", 1, 0),
+            ("CinnabarIsland_PokemonCenter_1F", 1, 0),
+            ("TwoIsland_PokemonCenter_1F", 1, 0),
+            ("ThreeIsland_PokemonCenter_1F", 1, 0),
+            ("FourIsland_PokemonCenter_1F", 1, 0),
+            ("FiveIsland_PokemonCenter_1F", 1, 0),
+            ("SixIsland_PokemonCenter_1F", 1, 0),
+            ("SevenIsland_PokemonCenter_1F", 1, 0),
+            ("SSAnne_1F_Corridor", 0, 19),
+            ("SSAnne_1F_Corridor", 4, 19),
+            ("SSAnne_B1F_Corridor", 21, 1),
+            ("PokemonTower_7F", 9, 2),
+            ("PokemonTower_7F", 13, 2),
+            ("CeladonCity_Gym", 6, 0),
+            ("RocketHideout_B4F", 1, 2),
+            ("CinnabarIsland_Gym", 5, 0),
+            ("CinnabarIsland_PokemonLab_Entrance", 18, 1),
+            ("CinnabarIsland_PokemonLab_ExperimentRoom", 14, 2),
+            ("PokemonMansion_2F", 11, 12),
+            ("PokemonMansion_2F", 36, 20),
+            ("PokemonMansion_B1F", 36, 27),
+        ]
+        .iter()
+        .map(|(s, x, z)| (s.to_string(), *x, *z))
+        .collect();
+        want.sort();
+        assert_eq!(got, want, "the sealed open cells under a wall, drawn as wall");
+        let cerulean = w.maps.iter().find(|m| m.source == "CeruleanCity_PokemonCenter_1F").unwrap();
+        assert_eq!(metatile(cerulean, Cell(1, 0)).1, 0x2d3, "the Center's plant-top metatile");
     }
 
     /// receipts-12-06-19 (the owner, 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): FireRed's Mart counter
