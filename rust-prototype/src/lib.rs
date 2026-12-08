@@ -1934,9 +1934,10 @@ mod tests {
     }
 
     /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
-    /// whiteout places), and the player FLY lands there takes a real step off it (the world's own tick, not only the collision rule). The
-    /// landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
-    /// (`town_map::fly_destination`, the Town Map's A), and he is put on the map and cell it answers.
+    /// whiteout places), and the player put on any heal spot takes a real step off it (the world's own tick, not only the collision rule).
+    /// The landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
+    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the Kanto page
+    /// (region_map_layout_kanto.h), so the Sevii Islands' heal spots are stepped off here but not flown to.
     #[test]
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
@@ -1958,14 +1959,15 @@ mod tests {
         let fly = &w.town_map.as_ref().expect("the FLY map").fly;
         let mut sections: Vec<(&String, &u16)> = fly.iter().collect();
         sections.sort();
-        let mut landed = std::collections::BTreeSet::new();
+        assert!(!sections.is_empty(), "the FLY map has no section to fly to");
         for (section, heal) in sections {
             let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
             let r = &w.respawns[usize::from(*heal) - 1];
             assert_eq!((Some(dest.map.as_str()), dest.cell), (r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), "FLY to {section} lands on its heal spot");
-            landed.insert(*heal);
-            let map = dest.map.clone();
-            let at = dest.cell;
+        }
+        for r in &spots {
+            let map = r.fly_map.clone().expect("a FLY spot");
+            let at = Cell(r.fly_x, r.fly_y);
             let moved = [NORTH, SOUTH, WEST, EAST].iter().any(|d| {
                 let mut g = Game::new(&w, &map);
                 g.position = at;
@@ -1987,7 +1989,6 @@ mod tests {
             }
         }
         assert!(stuck.is_empty(), "FLY spots he cannot step off: {stuck:?}");
-        assert_eq!(landed.len(), spots.len(), "FLY's map reaches every heal spot");
     }
 
     /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
