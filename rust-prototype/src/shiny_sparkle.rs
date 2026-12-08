@@ -71,6 +71,7 @@ pub(super) fn battle_stars(
         Ok(cam) if screen.active => battle_places(&screen, &director, &catalog, *cam.right()),
         _ => Vec::new(),
     };
+    if director.player.sparkle.is_some() { eprintln!("[stars] sparkle {:?} places {} camera_ok {} active {}", director.player.sparkle, places.len(), camera.single().is_ok(), screen.active); }
     let rotation = camera.single().map_or(Quat::IDENTITY, |cam| cam.compute_transform().rotation);
     let mut free = places.into_iter();
     for (entity, mut at) in &mut stars {
