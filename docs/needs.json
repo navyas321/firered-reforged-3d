@@ -1,0 +1,16 @@
+{
+  "measured": false,
+  "setup_download_mb": null,
+  "installed_mb": {
+    "firered": null,
+    "firered_letsgo": null,
+    "firered_letsgo_diamond": null
+  },
+  "setup_peak_free_disk_mb": null,
+  "game_peak_memory_mb_30min": null,
+  "lowest_graphics_frame_ms": {
+    "value": null,
+    "options": []
+  },
+  "report": "reports/setup-proof-1.0.0.txt"
+}
