@@ -1403,7 +1403,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
-        lane_map = fm if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
+        lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
@@ -1412,7 +1412,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         rails = lane_fit.rail_cells(fm, area_rules.walkable, keep_out=lambda x, z: area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
         fm = dict(fm, rails=rails)
         log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, the road's ground {lane['ends'][0]} to {lane['ends'][1]} laid on rows -0.5 to "
-            f"{len(fm['tiles']) - 0.5}, {lane['outside']} thing(s) past the map's ends, {len(rails)} rail cells")
+            f"{len(fm['tiles']) - 0.5}, rails of {lane['beyond'][0]} row(s) of the map north and {lane['beyond'][1]} south, {len(rails)} rail cells")
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
     # one and the carried one are 1.5 cells apart): the second model's bridge pieces take the first model's root, so the halves are one bridge.
     frame_of = MAPS.get(mid, {}).get('bridge_frame')
