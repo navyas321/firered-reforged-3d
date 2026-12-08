@@ -483,9 +483,6 @@ def sill_dy(parts, src_face, dst_face, k, ground, low):
 
 
 
-FLOAT_NOISE = 1e-9    # R3: the rounding of the height arithmetic (a vertex exactly on the ground is not below it)
-
-
 def _world(v, src_face, dst_face, k, dy, kx=1.0, kz=1.0):
     return (dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1]))
 
@@ -495,6 +492,37 @@ def building_floor(parts, k, dy, low=None):
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     return k * low + dy
+
+
+def edge_samples(p, q, res):
+    """R2: every sample (i, j) of a height grid (`res` per cell, sample i spanning x from i / res - 0.5 to (i + 1) / res - 0.5) whose square the
+    straight line from plan point p to plan point q touches, its ends and corners included: the squares are stepped through in the order the line
+    crosses their edges (a grid walk), so none is passed over, however short its piece of the line."""
+    x0, z0, x1, z1 = (p[0] + 0.5) * res, (p[1] + 0.5) * res, (q[0] + 0.5) * res, (q[1] + 0.5) * res
+    i, j = math.floor(x0), math.floor(z0)
+    i_end, j_end = math.floor(x1), math.floor(z1)
+    di, dj = (x1 > x0) - (x1 < x0), (z1 > z0) - (z1 < z0)
+    out = {(i, j)}
+
+    def t_next(a0, a1, cell, step):     # where along the line (0 at p, 1 at q) it crosses the next square edge on this axis; none when it does not move on it
+        if step == 0:
+            return math.inf
+        return ((cell + 1 if step > 0 else cell) - a0) / (a1 - a0)
+
+    while (i, j) != (i_end, j_end):
+        tx, tz = t_next(x0, x1, i, di), t_next(z0, z1, j, dj)
+        if tx > 1 and tz > 1:
+            break
+        if tx < tz:
+            i += di
+        elif tz < tx:
+            j += dj
+        else:                            # through a corner: the line touches all four squares there
+            out.add((i + di, j))
+            out.add((i, j + dj))
+            i, j = i + di, j + dj
+        out.add((i, j))
+    return out
 
 
 def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=1.0, kz=1.0):
@@ -513,16 +541,13 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
             i0, i1 = int(math.floor((min(xs) + 0.5) * res)), int(math.floor((max(xs) + 0.5) * res))
             j0, j1 = int(math.floor((min(zs) + 0.5) * res)), int(math.floor((max(zs) + 0.5) * res))
             (ax, _, az), (bx, _, bz), (cx, _, cz) = t
-            # (a wall stands on its plan's edge: a vertical triangle has no plan, so every edge of it is walked sample by sample too)
+            # (a wall stands on its plan's edge: a vertical triangle has no plan, so every sample square each edge of it touches is taken too)
             for (px, _, pz), (qx, _, qz) in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
-                steps = max(1, int(math.ceil(math.hypot(qx - px, qz - pz) * res * 2)))
-                for n_ in range(steps + 1):
-                    ex, ez = px + (qx - px) * n_ / steps, pz + (qz - pz) * n_ / steps
-                    ei, ej = int(math.floor((ex + 0.5) * res)), int(math.floor((ez + 0.5) * res))
-                    if 0 <= ei < width * res and 0 <= ej < height * res and y_part < out.get((ei, ej), 1e9):
+                for ei, ej in edge_samples((px, pz), (qx, qz), res):
+                    if 0 <= ei < width * res and 0 <= ej < height * res and y_part < out.get((ei, ej), math.inf):
                         out[(ei, ej)] = y_part
             den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-            if abs(den) < 1e-9:
+            if den == 0:                 # no plan (a vertical triangle): its edges were taken above
                 continue
             for j in range(max(0, j0), min(height * res - 1, j1) + 1):
                 z = (j + 0.5) / res - 0.5
@@ -530,7 +555,7 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
                     x = (i + 0.5) / res - 0.5
                     u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den
                     v_ = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den
-                    if u >= 0 and v_ >= 0 and u + v_ <= 1 and y_part < out.get((i, j), 1e9):
+                    if u >= 0 and v_ >= 0 and u + v_ <= 1 and y_part < out.get((i, j), math.inf):
                         out[(i, j)] = y_part
     return out
 
@@ -551,11 +576,11 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
         for di in (-1, 0, 1):
             for dj in (-1, 0, 1):
                 q = (i + di, j + dj)
-                if 0 <= q[0] < width * res and 0 <= q[1] < height * res and y < target.get(q, 1e9):
+                if 0 <= q[0] < width * res and 0 <= q[1] < height * res and y < target.get(q, math.inf):
                     target[q] = y
     changed = set()
     for (i, j), y in target.items():
-        if grid[j][i] > y + 1e-6:
+        if grid[j][i] > y:
             grid[j][i] = y
             changed.add((i, j))
     return changed
@@ -563,7 +588,9 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
 
 def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     """R3: [(node name, depth)] for the parts of a placed building that have a vertex below the final ground under it (depth: the
-    deepest, cells), the worst first. A light-table sheet (a doormat, a step) lies on the ground and is not counted."""
+    deepest, cells), the worst first: below means lower than `ground` there at all (`ground` is terrain.sample_lerp: where the samples round a point
+    are equal it is that value exactly, so a vertex on ground set to its own height is not below it). A light-table sheet (a doormat, a step) lies on
+    the ground and is not counted."""
     worst = {}
     for p in parts:
         for n, tri in p['tris']:
@@ -572,7 +599,7 @@ def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
             for v in tri:
                 x, y, z = _world(v, src_face, dst_face, k, dy, kx, kz)
                 d = ground(x, z) - y
-                if d > FLOAT_NOISE and d > worst.get(n, 0.0):
+                if d > 0 and d > worst.get(n, 0.0):
                     worst[n] = d
     return sorted(worst.items(), key=lambda kv: -kv[1])
 

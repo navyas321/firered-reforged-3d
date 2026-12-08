@@ -35,35 +35,76 @@ def test_the_ground_meets_a_building_and_nothing_stays_sunk():
 
 
 def test_a_door_set_back_in_its_front_is_a_recess_not_a_depth_of_the_building():
-    # A front 1.3 cells before the door's slab (a gate's wings): the recess is that, and 0 for a door that is the front.
+    # A front 1.25 cells before the door's slab (a gate's wings): the recess is that, and 0 for a door that is the front.
     part = box_building(0.0, 4.0, 3.0, 6.0)
     import import_letsgo_field as f
-    down = dict(opening='down', bbox=(1.5, 2.5, 4.6, 4.7))
-    assert abs(f.door_recess([part], (2.0, 4.7), down) - 1.3) < 1e-6
+    down = dict(opening='down', bbox=(1.5, 2.5, 4.625, 4.75))
+    assert f.door_recess([part], (2.0, 4.75), down) == 1.25
     assert f.door_recess([part], (2.0, 6.0), down) == 0.0
     # Steps lying wholly in front of the door's wall are no wall: the recess is that of the walls.
     steps = box_building(1.0, 3.0, 5.0, 7.0)
-    assert abs(f.door_recess([part, steps], (2.0, 4.7), down) - 1.3) < 1e-6
+    assert f.door_recess([part, steps], (2.0, 4.75), down) == 1.25
 
 
-def test_a_recessed_door_is_placed_by_the_front_of_its_walls_as_the_one_rule():
-    # R1 as the rule (reviewer-2 on #685): a door set back 1.3 cells in its walls is placed with the FRONT of its walls on the entry's far edge,
-    # the first time, not as a second chance after another placement failed; a door that is the front is placed by its own face.
+def gate_and_house(rows, wall_front):
+    """place_building on a map of `rows`, for a building 8 cells wide whose walls stand `wall_front` (z) and whose door slab is at z 4.0."""
     import import_letsgo_field as f
-    import world_fit
     from test_area_rules import made_map
-    fm = made_map(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........'])
-    wall = box_building(0.0, 8.0, 1.0, 5.2)
-    door = dict(opening='down', bbox=(3.0, 5.0, 3.9, 4.0), centre=(4.0, 3.95), node='door', parts=[(1, 0)], kind='gate')
+    fm = made_map(rows)
+    wall = box_building(0.0, 8.0, 1.0, wall_front)
+    door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='m')
     models = type('M', (), {'aparts': staticmethod(lambda r: [wall])})()
-    entry = dict(at=(4.0, 5.0), kind='gate', map='m', cells=[(3, 5), (4, 5)])
-    ground = lambda x, z: 0.0
-    pl = f.place_building(models, [(rec, door, 'own')], entry, fm, ground)
+    entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
+    return f.place_building(models, [(rec, door, 'own')], entry, fm, lambda x, z: 0.0), door, entry
+
+
+def test_a_gate_in_firered_s_alcove_stands_a_row_back_by_the_front_of_its_walls():
+    # R1 (reviewer-2 on #685): Route 2's gate: FireRed's door cells have a walkable cell each side (an alcove a row deep): the FRONT of the walls
+    # stands on the alcove's far edge, one row in from the entry's face, and the door stands back inside the walls by the model's own recess.
+    import world_fit
+    pl, door, entry = gate_and_house(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........', '........'], 4.5)
     assert pl is not None and pl['cells'] == []
-    face, shift = world_fit.door_face(door), f.door_recess([wall], world_fit.door_face(door), door)
-    assert shift > 0 and abs(pl['src'][1] - (face[1] + shift)) < 1e-9
-    assert abs(pl['dst'][1] - (world_fit.tile_face(entry['at'], 'down')[1] - 1)) < 1e-9
+    assert pl['src'] == (world_fit.door_face(door)[0], world_fit.door_face(door)[1] + 0.5)
+    assert pl['dst'] == (world_fit.tile_face(entry['at'], 'down')[0], world_fit.tile_face(entry['at'], 'down')[1] - 1)
+
+
+def test_a_house_door_set_in_its_frame_moves_back_by_its_recess_only_never_a_whole_cell():
+    # R1 (the Opus read on #685: "any recess moves a full cell"): a door with walls beside it in FireRed (no alcove) is placed with the front of
+    # the walls on the entry's own face: the building goes back by the model's recess (a quarter cell here), not by a cell.
+    import world_fit
+    import import_letsgo_field as f
+    from test_area_rules import made_map
+    rows = ['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XX....XX', '........', '........', '........']
+    pl, door, entry = gate_and_house(rows, 4.25)
+    assert f.alcove_depth(made_map(rows), entry['cells'], 'down') == 1      # (3, 4) and (4, 4) have (2, 4) and (5, 4) beside them: walkable
+    rows = ['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXX..XXX', '........', '........', '........']
+    assert f.alcove_depth(made_map(rows), entry['cells'], 'down') == 0
+    pl, door, entry = gate_and_house(rows, 4.25)
+    assert pl is not None
+    assert pl['src'] == (world_fit.door_face(door)[0], world_fit.door_face(door)[1] + 0.25)
+    assert pl['dst'] == world_fit.tile_face(entry['at'], 'down')
+
+
+def test_a_wall_s_plan_edge_takes_every_sample_square_it_touches():
+    # R2: the edge walk is exact: a line that clips a square's corner takes it, one through a corner takes the four squares there.
+    import area_rules
+    # res 1: square i spans x from i - 0.5 to i + 0.5. From (0, 0) to (2, 0.75): it rises into row 1 past x 0.67, so squares (0,0) (1,0) (1,1) (2,1).
+    assert area_rules.edge_samples((0.0, 0.0), (2.0, 0.75), 1) == {(0, 0), (1, 0), (1, 1), (2, 1)}
+    # Through the corner (0.5, 0.5) on a diagonal: the two squares beside the corner too.
+    assert area_rules.edge_samples((0.0, 0.0), (1.0, 1.0), 1) == {(0, 0), (1, 0), (0, 1), (1, 1)}
+    # Backwards, and a point: the same squares, and its own.
+    assert area_rules.edge_samples((2.0, 0.75), (0.0, 0.0), 1) == {(0, 0), (1, 0), (1, 1), (2, 1)}
+    assert area_rules.edge_samples((0.25, 0.25), (0.25, 0.25), 2) == {(1, 1)}
+
+
+def test_a_vertex_on_ground_set_to_its_own_height_is_not_below_it():
+    # R3: the census reads the ground with terrain.sample_lerp: equal samples give their own value exactly, whatever the point between them.
+    import terrain
+    y = 0.1 + 0.2                      # a height with no short binary form
+    grid = [[y] * 4 for _ in range(4)]
+    for x, z in ((0.3, 0.7), (0.123, 0.987), (1.0 / 3.0, 2.0 / 3.0)):
+        assert terrain.sample_lerp(2, grid, x, z) == y
 
 
 def test_a_canopy_over_the_door_is_no_wall_for_the_recess():
