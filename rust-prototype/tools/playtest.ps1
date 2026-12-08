@@ -54,6 +54,7 @@
 #                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
 #                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
 #                                picture waits for the scenery to report loaded, with no cap.
+#                                -TourMaps route2,route3 tours only those maps (a plan of its own beside the whole tour's; a name the game lacks stops it).
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
 #   -Publish [-Out file]         the play test's result as a fact in the repo: <wt>\rust-prototype\playtest-results.json (or -Out), one row per
 #                                leg and check of the table: id, kind, state (reached, bug, owes, not-run), the commit of the exe and the date
@@ -78,7 +79,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [string[]]$TourMaps, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -1916,9 +1917,16 @@ function Invoke-TourCommand {
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
+    # -TourMaps route2,route3: only those maps, as a plan of its own (beside the whole tour's, which keeps its results).
+    if ($TourMaps) { $TourMaps = @($TourMaps | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }); $planDir = $planDir + '-maps' }
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
+    if ($TourMaps) {
+        $unknown = @($TourMaps | Where-Object { $reachable -notcontains $_ })
+        if ($unknown.Count) { throw "-TourMaps names no map of the game under test: $($unknown -join ', ')" }
+        $reachable = @($reachable | Where-Object { $TourMaps -contains $_ })
+    }
     $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
     $todo = @(Get-MissingTourBatches $planDir $plan)
     Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
