@@ -1594,3 +1594,172 @@ mod tests {
         assert!([NORTH, SOUTH, EAST, WEST].contains(&d));
     }
 }
+
+// ---- The game itself (the app, its screens and smoke runs): they were the binary's own modules in main.rs and are
+// compiled here, once, so the binary is a thin `fn main` and the tests of these modules are library tests (the
+// binary's test program, a second compile of all of it, is gone). Declared AFTER everything above on purpose: the
+// eprintln! macro below (the report's log, report.rs) is meant for these modules only, as it was in main.rs.
+// `extern crate self` keeps the paths written `firered_native_prototype::...` in them valid.
+#[cfg(feature = "renderer")]
+extern crate self as firered_native_prototype;
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem
+/// carries (RP-4, report.rs). Defined before the modules, so it stands in for std's in all of them.
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        ::std::eprintln!("{line}");
+        $crate::report::log_line(&line);
+    }};
+}
+#[cfg(feature = "renderer")]
+mod bag_draw;
+#[cfg(feature = "renderer")]
+mod boxes_screen;
+#[cfg(feature = "renderer")]
+mod bag_screen;
+#[cfg(feature = "renderer")]
+mod choice_screen;
+#[cfg(feature = "renderer")]
+mod choice_smoke;
+#[cfg(feature = "renderer")]
+mod battle_director;
+#[cfg(feature = "renderer")]
+mod battle_flow_smoke;
+#[cfg(feature = "renderer")]
+mod sound_proof;
+#[cfg(feature = "renderer")]
+mod battle_screen;
+#[cfg(feature = "renderer")]
+mod hand_back;
+#[cfg(feature = "renderer")]
+mod item_flow;
+#[cfg(feature = "renderer")]
+mod gpu_watch;
+#[cfg(feature = "renderer")]
+mod battle_stage;
+#[cfg(feature = "renderer")]
+mod display;
+#[cfg(feature = "renderer")]
+mod letsgo_material;
+#[cfg(feature = "renderer")]
+mod evolution_screen;
+#[cfg(feature = "renderer")]
+mod field_hud;
+#[cfg(feature = "renderer")]
+mod field_screen;
+#[cfg(feature = "renderer")]
+mod gamepad;
+#[cfg(feature = "renderer")]
+mod input_gate;
+#[cfg(feature = "renderer")]
+mod menu_sounds;
+#[cfg(feature = "renderer")]
+mod music;
+#[cfg(feature = "renderer")]
+mod sound_device;
+#[cfg(feature = "renderer")]
+mod models;
+#[cfg(feature = "renderer")]
+mod files;
+#[cfg(feature = "renderer")]
+mod imports;
+#[cfg(feature = "renderer")]
+mod launcher;
+#[cfg(feature = "renderer")]
+mod launcher_smoke;
+#[cfg(feature = "renderer")]
+mod story_smoke;
+#[cfg(feature = "renderer")]
+mod menu_repeat;
+#[cfg(feature = "renderer")]
+mod prompt_keys;
+// The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
+#[allow(dead_code)]
+#[cfg(feature = "renderer")]
+mod palette;
+#[cfg(feature = "renderer")]
+mod dex_model;
+#[cfg(feature = "renderer")]
+mod fade;
+#[cfg(feature = "renderer")]
+mod scenery_fit;
+#[cfg(feature = "renderer")]
+mod persistence;
+#[cfg(feature = "renderer")]
+mod presentation;
+#[cfg(feature = "renderer")]
+mod slice_start;
+#[cfg(feature = "renderer")]
+mod setup_marker;
+#[cfg(feature = "renderer")]
+mod story_bot;
+#[cfg(feature = "renderer")]
+mod smoke;
+#[cfg(feature = "renderer")]
+mod motion_probe;
+#[cfg(feature = "renderer")]
+mod grass_smoke;
+#[cfg(feature = "renderer")]
+mod roaming;
+#[cfg(feature = "renderer")]
+mod roam_smoke;
+#[cfg(feature = "renderer")]
+mod model_sheet;
+#[cfg(feature = "renderer")]
+mod model_probe;
+#[cfg(feature = "renderer")]
+mod look_sheet;
+#[cfg(feature = "renderer")]
+mod world_shots;
+#[cfg(feature = "renderer")]
+mod world_fill;
+#[cfg(feature = "renderer")]
+mod portraits;
+#[cfg(feature = "renderer")]
+mod start_menu;
+#[cfg(feature = "renderer")]
+mod style_sheet;
+#[cfg(feature = "renderer")]
+mod ui_icons;
+#[cfg(feature = "renderer")]
+mod ui_parts;
+#[cfg(feature = "renderer")]
+mod ui_tokens;
+#[cfg(feature = "renderer")]
+mod name_entry;
+#[cfg(feature = "renderer")]
+mod mon_pic;
+// Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
+#[cfg(feature = "renderer")]
+mod welcome;
+#[cfg(feature = "renderer")]
+mod stage_scale;
+#[cfg(feature = "renderer")]
+mod welcome_screen;
+#[cfg(feature = "renderer")]
+mod option_screen;
+#[cfg(feature = "renderer")]
+mod pokedex_screen;
+#[cfg(feature = "renderer")]
+mod pokemon_screen;
+#[cfg(feature = "renderer")]
+mod team_screen;
+#[cfg(feature = "renderer")]
+mod trainer_card;
+#[cfg(feature = "renderer")]
+mod report;
+#[cfg(feature = "renderer")]
+mod team_smoke;
+#[cfg(feature = "renderer")]
+mod service_smoke;
+#[cfg(feature = "renderer")]
+mod shop_draw;
+#[cfg(feature = "renderer")]
+mod shop_screen;
+#[cfg(feature = "renderer")]
+mod shop_smoke;
+#[cfg(feature = "renderer")]
+mod smoke_report;
+#[cfg(feature = "renderer")]
+include!("app.rs");
