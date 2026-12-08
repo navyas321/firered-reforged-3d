@@ -2931,9 +2931,10 @@ mod tests {
                     .cells
                     .iter()
                     .flat_map(|c| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(move |d| c.offset(d)))
+                    .map(|c| (c.0, c.1))
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
-                    .flat_map(|c| m.warps.iter().filter(move |x| x.source_index != LANE && x.at == c))
+                    .flat_map(|c| m.warps.iter().filter(move |x| x.source_index != LANE && (x.at.0, x.at.1) == c))
                     .map(|x| format!("{:?} behaviour {:#04X} to {}", x.at, m.behavior(x.at), x.map))
                     .collect();
                 undecided.push(format!("{} {} at {:?}: {}", m.source, q.kind, q.cells, if beside.is_empty() { "no warp on or beside it".to_string() } else { format!("warps beside it: {}", beside.join("; ")) }));
