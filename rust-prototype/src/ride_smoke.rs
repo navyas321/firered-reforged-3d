@@ -25,9 +25,13 @@ use std::path::PathBuf;
 /// the places capture holds a place this long.
 const SETTLE_NEXT_SECS: f32 = 12.;
 
+/// The places capture's first place (the area models and every texture load), on the clock: what --capture --shots waited before it
+/// asked the scenery signal (find-world-shots-ask-before-scenes-load moved the shots to the signal; this smoke keeps its own clock).
+const SETTLE_FIRST_SECS: f32 = 14.;
+
 /// Whether a place has been held long enough for the picture: `waited` real seconds since it was made, `first` for the run's first place.
 fn held_enough(waited: f32, first: bool) -> bool {
-    waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
+    waited >= if first { SETTLE_FIRST_SECS } else { SETTLE_NEXT_SECS }
 }
 
 use super::flat_check::flat_pictures;

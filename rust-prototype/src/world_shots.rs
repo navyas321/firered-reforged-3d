@@ -8,8 +8,9 @@
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
 //! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6);
-//! - `wait`: optional, seconds before the picture of a shot on the same map as the one before (people walking:
-//!   pictures about a second apart, 0.9.0 C-3); otherwise the camera's settling time.
+//! - `wait`: optional, content: the moment of the picture, seconds after the shot is placed (people walking: pictures about a second apart,
+//!   0.9.0 C-3). No shot waits a time for its place: a picture is asked for only once the place's scenery is drawn (the game's
+//!   own signal, `scenery_loaded`), and taken once the render side has it on the GPU (#730, `flat_check::PendingShot`).
 //!
 //! - `window`: optional, true takes the whole window (the field's HUD and the darkness of a dark map, darkness.rs, which are
 //!   not part of the scene's own picture) instead of the scene's picture;
@@ -32,12 +33,8 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
 use std::path::PathBuf;
 
-/// Seconds before the first picture (the area models and every texture load), and before each next one (a new
-/// map: its pieces are made and drawn; the same map: the camera settles).
-pub(super) const FIRST: f32 = 14.;
-pub(super) const NEW_MAP: f32 = 5.;
-const SAME_MAP: f32 = 1.6;
-const AFTER: f32 = 0.6;
+/// Exit code of a run whose place has a scene file that can never load (`SceneryLoaded::failed`): named, never waited for.
+const SCENE_FAILED: i32 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shot {
@@ -81,7 +78,8 @@ pub(super) struct WorldShots {
     taken: bool,
     /// Ways through the fade had seen when the shot was placed.
     fades: u32,
-    first: bool,
+    /// Every picture is taken and the run's end is asked for.
+    done: bool,
     probe: bool,
 }
 
@@ -131,7 +129,7 @@ impl WorldShots {
             Vec::new()
         });
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir: Some(dir), shots, first: true, probe: args.iter().any(|a| a == "--sky-probe"), ..default() }
+        Self { dir: Some(dir), shots, probe: args.iter().any(|a| a == "--sky-probe"), ..default() }
     }
     pub fn active(&self) -> bool {
         self.dir.is_some()
@@ -196,6 +194,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     mut clear: ResMut<ClearColor>,
     fade: Res<super::fade::Fade>,
+    loaded: Res<super::scenery_loaded::SceneryLoaded>,
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
@@ -204,9 +203,9 @@ pub(super) fn drive(
         p.effects = false;
     }
     let Some(shot) = w.shots.get(w.index).cloned() else {
-        if w.since >= 0. {
+        if !w.done {
             println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
-            w.since = -1.;
+            w.done = true;
             // A flat picture among them is a failed capture (flat_check): the exit code says so.
             exit.write(super::flat_check::exit_code());
         }
@@ -251,8 +250,7 @@ pub(super) fn drive(
             Some(false) => firered_native_prototype::flash::reset(&mut session.state),
             None => {}
         }
-        w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { shot.wait.unwrap_or(SAME_MAP) };
-        w.first = false;
+        w.wait = shot.wait.unwrap_or(0.);
         w.placed = true;
         w.taken = false;
         w.since = 0.;
@@ -266,18 +264,31 @@ pub(super) fn drive(
         // when a place's first frames had it start again at the player.
         let _ = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, s.free.position, shot.look);
     }
-    // A shot entered through a warp is taken at the first frame after its fade has lifted (and not before the fade began).
-    let ready = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { w.since >= w.wait };
+    // A scene file of the place that failed to load never arrives: the run ends and names it (no wait for a time to pass).
+    if loaded.map == s.game.map && !loaded.failed.is_empty() {
+        eprintln!("world shots: {}: the scenery of {} can never be drawn: {}", shot.name, s.game.map, loaded.failed.join(", "));
+        w.done = true;
+        w.index = w.shots.len();
+        exit.write(AppExit::from_code(SCENE_FAILED as u8));
+        return;
+    }
+    // The picture is asked for once the place's scenery is drawn (every scene file of the drawn maps loaded with what it needs,
+    // made, fitted and shown: SceneResidency's pending is 0 and more, `scenery_loaded::track`); a shot entered through a warp at
+    // the first frame after its fade has lifted (the fade itself waits for the arriving map's scenes). `flat_check` then takes it
+    // once the render side has uploaded everything (#730). A shot's own `wait` is content, not a wait
+    // for the scene: it picks the moment of a picture of people walking (0.9.0 C-3), counted from when the shot is placed.
+    let drawn = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { loaded.is(&s.game.map) };
+    let ready = drawn && w.since >= w.wait;
+    let file = dir.join(format!("{}.png", shot.name));
     if !w.taken && ready {
-        let file = dir.join(format!("{}.png", shot.name));
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
             crate::flat_check::shoot_image(&mut c, target.0.clone(), file);
         }
         w.taken = true;
-        w.since = 0.;
-    } else if w.taken && w.since >= AFTER {
+    } else if w.taken && super::flat_check::captured(&file) {
+        // The next place only once this picture is captured and saved (its file written): the camera never moves under it.
         w.index += 1;
         w.placed = false;
     }
@@ -376,6 +387,91 @@ mod tests {
         with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
         assert_eq!(session.state.party.len(), 1);
         assert!(!trail.moving(), "it stands, it does not walk on the spot");
+    }
+
+    /// Through the real shot path (`drive`, `flat_check::shoot_image`, its `PendingShot` and `release_shots`, the capture observers): no
+    /// picture is asked for while the place's scenery is not drawn, however much time passes (no time stands in for the game's signal), nor
+    /// on the signal of another map; it is asked for the frame `SceneryLoaded` says the place is drawn; and the camera moves to the next
+    /// place only once that picture is captured and saved.
+    #[test]
+    fn a_shot_is_asked_for_only_once_its_scenery_is_drawn_and_the_next_waits_for_its_picture() {
+        use super::super::scenery_loaded::SceneryLoaded;
+        use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let dir = std::env::temp_dir().join(format!("fr3d-shot-drawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
+        let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
+            {"name": "b", "map": "pallet", "x": 6, "z": 8, "look": 90, "pitch": 0.42}]"#).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Default::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(Preferences::load(Default::default()))
+        .insert_resource(WorldShots { dir: Some(dir.clone()), shots, ..default() })
+        .init_resource::<ViewOverride>()
+        .init_resource::<super::super::follow_field::Follow>()
+        .insert_resource(display::SceneTarget(Handle::default()))
+        .init_resource::<Time<Real>>()
+        .init_resource::<ClearColor>()
+        .init_resource::<super::super::fade::Fade>()
+        .init_resource::<SceneryLoaded>()
+        .add_message::<AppExit>()
+        .add_systems(PreUpdate, drive)
+        .add_systems(Last, super::super::flat_check::release_shots);
+        let second = |app: &mut App| {
+            app.world_mut().resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_secs(1));
+            app.update();
+        };
+        let stills = |app: &mut App| app.world_mut().query::<&Screenshot>().iter(app.world()).count();
+        let position = |app: &App| app.world().resource::<Simulation>().free.position;
+        second(&mut app);
+        assert_eq!(position(&app), [12., 8.], "the first shot is placed");
+        for _ in 0..120 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), 0, "two minutes pass and the scenery is not drawn: no picture is asked for");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), 0, "the scenery of another map is drawn, not this one's: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), 1, "asked for the frame its scenery is drawn, and taken with nothing left to upload");
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!((stills(&mut app), position(&app)), (1, [12., 8.]), "the camera stays until the picture is captured");
+        let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).unwrap();
+        let (w, h) = (64u32, 64u32);
+        let pixels: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, 128, 255]).collect();
+        let image = Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            pixels,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image });
+        assert!(dir.join("a.png").exists(), "the capture observers wrote the picture");
+        second(&mut app);
+        second(&mut app);
+        assert_eq!(position(&app), [6., 8.], "captured and saved: the next shot is placed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

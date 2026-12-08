@@ -77,6 +77,11 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
     n < below
 }
 
+/// Whether the picture `file` is captured and saved: `on_captured` notes it after `save_to_disk` (the observer before it) wrote it.
+pub fn captured(file: &std::path::Path) -> bool {
+    PICTURES.lock().map(|v| v.iter().any(|p| p.0 == file)).unwrap_or(false)
+}
+
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
