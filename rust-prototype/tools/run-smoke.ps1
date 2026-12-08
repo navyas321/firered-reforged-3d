@@ -314,8 +314,21 @@ try {
     }
     # A team-smoke is frame-locked (a fixed 1/60 s clock per frame): the game's own frame guard names a stuck step, so wall time never
     # decides it. Another mode, or a team-smoke asked for a limit, keeps its seconds.
+    # The game's guard only ends a game that still runs. A game that has written Rust's allocation-failure line is in its abort: it is over
+    # even while Windows still holds the process (12-08: two team-smokes sat 'not responding' for two hours after the PC ran out of memory,
+    # an abort Windows never finished). That line, read as the game writes it, ends the wait; the tree is stopped. (A lost graphics device
+    # ends a test run by itself, exit code 3: gpu_watch.)
     $noClock = $Mode -eq 'team-smoke' -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
-    if ($noClock) { $p.WaitForExit() }
+    if ($noClock) {
+        while (!$p.WaitForExit(15000)) {
+            $dead = if (Test-Path "$Log-errors.log") { Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' | Select-Object -First 1 }
+            if ($dead) {
+                & taskkill.exe /T /F /PID $p.Id | Out-Null
+                $p.WaitForExit()
+                break
+            }
+        }
+    }
     elseif (!$p.WaitForExit($TimeoutSeconds * 1000)) {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
