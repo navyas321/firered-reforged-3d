@@ -10907,7 +10907,8 @@ mod tests {
             b.mons[1].moves[0] = foe_move.into();
             run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
             assert!(b.protected[0] && b.spiky[0], "{:?}", b.log);
-            b.mons[1].hp = foe_hp;
+            // The foe's most HP is 999 (own_battle gives it 999 HP of a level 30 RATTATA's 67): an eighth is 124.
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, foe_hp);
             let before = b.log.len();
             run_move(&mut b, &all, 1, 0).unwrap();
             assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
@@ -10945,11 +10946,12 @@ mod tests {
                 if !up {
                     (b.quick_guard[0], b.wide_guard[0]) = (false, false);
                 }
-                // The foe's move with its rolls told: it hits, no critical hit, the damage roll's highest (100 percent).
+                // The foe's move with its rolls told: it hits, no critical hit, the damage roll's highest (100 percent), no secondary effect.
                 battle::tell(serde_json::Map::from_iter([
                     ("hit".to_string(), serde_json::json!(true)),
                     ("crit".to_string(), serde_json::json!(false)),
                     ("damage".to_string(), serde_json::json!("high")),
+                    ("secondary".to_string(), serde_json::json!(false)),
                 ]));
                 let ran = run_move(&mut b, &all, 1, 0);
                 let told = battle::untell();
@@ -11059,11 +11061,12 @@ mod tests {
             b.mons[1].moves[0] = "MOVE_TACKLE".into();
             b.mons[1].stats[1] = 200;
             b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
-            // The rolls told (it hits, no critical hit, the highest damage roll): the veil is the one difference.
+            // The rolls told (it hits, no critical hit, the highest damage roll, no secondary effect): the veil is the one difference.
             battle::tell(serde_json::Map::from_iter([
                 ("hit".to_string(), serde_json::json!(true)),
                 ("crit".to_string(), serde_json::json!(false)),
                 ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
             ]));
             let ran = run_move(&mut b, &all, 1, 0);
             let told = battle::untell();
@@ -11088,6 +11091,7 @@ mod tests {
                 ("hit".to_string(), serde_json::json!(true)),
                 ("crit".to_string(), serde_json::json!(false)),
                 ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
             ]));
             let ran = run_move_at(&mut b, &all, 1, 0, false, Some(0));
             let told = battle::untell();
