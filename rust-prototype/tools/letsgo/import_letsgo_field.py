@@ -29,7 +29,8 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   one walks on; the manifest marks it `cave` (no sky).
 - Ground: a map with ledge cells its model's ground does not step down at (under half of them) has FireRed's own
   ground (D-184, LS-3b), met to the maps beside it (WR-7), and is dressed by the game (`overlay`); others keep the
-  model's own ground, whose holes the game fills (BL-3103).
+  model's own ground, whose holes the game fills (BL-3103). D-740: a town (FireRed's MAP_TYPE_TOWN) always keeps the model's ground,
+  and its ledges are the kit's raised ledge (`ledge_ground`), never FireRed's map-wide steps.
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
 import gc
@@ -534,13 +535,24 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+RIDGE_FRONT = 0.4  # D-740: the kit's raised ledge (world_fill.rs KIT_LEDGE_FRONT): its top reaches LEDGE_STEP this far toward the drop from the cell's centre
+RIDGE_END = 0.35   # and slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
+
+
+def town(fm):
+    """D-740: FireRed's own map type says a town: its one-way ledges are short pieces in the streets, never a step of the whole map."""
+    return fm.get('map_type') == 'MAP_TYPE_TOWN'
 
 
 def ledge_ground(fm, grid, res, log=print):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
     does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
-    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed."""
+    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed.
+    D-740: in a town the ground beyond a ledge is not lower (lowering it near the ledge alone left a pit, Cerulean's "brown open boxes"): the
+    ledge cell itself is the kit's raised ledge (world_fill.rs kit_ridge, D-360) on the ground, rising over its depth from the upper side to
+    LEDGE_STEP above the ground beyond at RIDGE_FRONT, flat to the jump edge, sloping down over RIDGE_END at an open end of its run; no
+    other cell changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     todo = []
     for z, row in enumerate(fm['tiles']):
@@ -551,6 +563,29 @@ def ledge_ground(fm, grid, res, log=print):
     if not todo:
         return 0
     old = [row[:] for row in grid]
+    if town(fm):
+        def drop_at(cx, cz):
+            b = fm['behaviors'][cz * w + cx] if 0 <= cx < w and 0 <= cz < hh and fm['tiles'][cz][cx] == 'L' else None
+            return LEDGE_DROPS.get(b)
+        for x, z, d in todo:
+            a = (abs(d[1]), abs(d[0]))      # along the run
+            open_lo, open_hi = drop_at(x - a[0], z - a[1]) != d, drop_at(x + a[0], z + a[1]) != d
+            for j in range(max(0, int(z * res)), min(hh * res - 1, int((z + 1.0) * res)) + 1):
+                pz = (j + 0.5) / res - 0.5
+                for i in range(max(0, int(x * res)), min(w * res - 1, int((x + 1.0) * res)) + 1):
+                    px = (i + 0.5) / res - 0.5
+                    if not (abs(px - x) < 0.5 and abs(pz - z) < 0.5):
+                        continue
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    rise = min(1.0, (along + 0.5) / (RIDGE_FRONT + 0.5))
+                    lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
+                    hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
+                    low = terrain.sample(res, old, px + d[0] * (1.0 - along), pz + d[1] * (1.0 - along))
+                    top = max(old[j][i], low + LEDGE_STEP)
+                    grid[j][i] = round(old[j][i] + (top - old[j][i]) * rise * max(0.0, min(lo, hi)), 3)
+        log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at are the kit's raised ledge (a town, D-740)")
+        return len(todo)
     best = {}
     for x, z, d in todo:
         high = terrain.sample(res, old, x - d[0], z - d[1])
@@ -1420,7 +1455,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+    # MC-2: a cave's floor is always the model's own; D-740: so is a town's (its ledges are raised ledges, ledge_ground)
+    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not town(fm) and not MAPS.get(mid, {}).get('own_ground')
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)

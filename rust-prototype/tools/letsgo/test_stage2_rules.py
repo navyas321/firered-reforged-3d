@@ -38,6 +38,35 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
     assert abs(drop - 0.5) < 1e-6, drop              # FireRed's ledge: one step of half a tile
 
 
+def test_d740_a_town_s_ledge_is_the_kit_s_raised_ledge_and_leaves_no_pit():
+    # Cerulean's two ledges by the gym (MB_JUMP_SOUTH, a run of three cells): on a town's flat ground the ledge stands up from the
+    # ground, half a tile above the ground beyond at its jump edge, and no cell but the ledge's own moves (the old drop left a pit).
+    rows = ['.....', '.LLL.', '.....', '.....']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2, 3):
+        fm['behaviors'][5 + x] = 0x3b
+    res = 8
+    grid = [[1.0] * (5 * res) for _ in range(4 * res)]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 3
+    for j in range(4 * res):
+        for i in range(5 * res):
+            x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+            if not (0.5 < x < 3.5 and 0.5 < z < 1.5):
+                assert grid[j][i] == 1.0, (x, z, grid[j][i])           # no pit, no step beyond the ledge's own cells
+    # The middle cell's last sample before the jump edge (0.4375 toward the drop, past the kit's front 0.4) stands half a tile up;
+    # its first sample from the upper side rises 0.0625 / 0.9 of it.
+    at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
+    assert at(2.0625, 1.4375) == 1.5
+    assert at(2.0625, 0.5625) == round(1.0 + 0.5 * (0.0625 / 0.9), 3)
+    # The run's open ends slope to the ground: the west cell's first sample along the run (0.0625 from its open end) rises 0.0625 / 0.35 of it.
+    assert at(0.5625, 1.4375) == round(1.0 + 0.5 * (0.0625 / 0.35), 3)
+
+
+def test_d740_a_town_keeps_its_model_s_ground_a_route_may_take_firered_s():
+    assert imp.town(rows_map('t', ['.'], map_type='MAP_TYPE_TOWN'))
+    assert not imp.town(rows_map('r', ['.'], map_type='MAP_TYPE_ROUTE'))
+
+
 def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_own_at_the_best_scale_of_a_quarter():
     class Models:
         def aparts(self, rec):
