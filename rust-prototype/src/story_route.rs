@@ -447,34 +447,41 @@ mod tests {
     /// chain, and a leg whose proof reads the variable its script sets (0.18.2): a rival fight can no longer fall out of the route unseen. No window.
     #[test]
     fn every_place_the_rival_is_fought_has_a_beat_and_a_proof() {
-        // (decomp map, a word of its beat's name, the variable its script sets, or None where a battle's own flag is the proof, the leg that proves it)
-        const PLACES: [(&str, &str, Option<&str>, &str); 6] = [
-            ("PalletTown_ProfessorOaksLab", "rival's first battle", None, "K01"),
-            ("Route22", "Route 22's rival", Some("VAR_MAP_SCENE_ROUTE22"), "K19"),
-            ("CeruleanCity", "Nugget Bridge's end", Some("VAR_MAP_SCENE_CERULEAN_CITY_RIVAL"), "K05"),
-            ("SSAnne_2F_Corridor", "ship's trainers and the rival", None, "K06"),
-            ("PokemonTower_2F", "Tower's second floor", Some("VAR_MAP_SCENE_POKEMON_TOWER_2F"), "K10"),
-            ("SilphCo_7F", "rival on 7F", Some("VAR_MAP_SCENE_SILPH_CO_7F"), "K14"),
+        // (decomp map, its beat's name in the chain, the variable its script sets after the fight, the leg that proves it)
+        const PLACES: [(&str, &str, &str, &str); 6] = [
+            // PalletTown_ProfessorOaksLab/scripts.inc 478: the lab's scene moves on after the first battle; K01 proves its later value 6 (678).
+            ("PalletTown_ProfessorOaksLab", "Your rival's first battle", "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "K01"),
+            ("Route22", "Route 22's rival", "VAR_MAP_SCENE_ROUTE22", "K19"),
+            ("CeruleanCity", "The rival at the Nugget Bridge's end", "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "K05"),
+            ("SSAnne_2F_Corridor", "The ship's trainers and the rival", "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "K06"),
+            ("PokemonTower_2F", "The rival on the Tower's second floor", "VAR_MAP_SCENE_POKEMON_TOWER_2F", "K10"),
+            ("SilphCo_7F", "The rival on 7F", "VAR_MAP_SCENE_SILPH_CO_7F", "K14"),
         ];
         let root = std::path::Path::new("reference/pokefirered/data/maps");
-        let mut fought_in: Vec<String> = std::fs::read_dir(root)
-            .unwrap_or_else(|e| panic!("the decomp's maps ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)"))
-            .flatten()
-            .filter(|d| std::fs::read_to_string(d.path().join("scripts.inc")).is_ok_and(|t| t.contains("TRAINER_RIVAL_")))
-            .map(|d| d.file_name().to_string_lossy().into_owned())
-            .collect();
+        let mut fought_in: Vec<String> = Vec::new();
+        for d in std::fs::read_dir(root).unwrap_or_else(|e| panic!("the decomp's maps ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)")) {
+            let d = d.unwrap_or_else(|e| panic!("reading {}: {e}", root.display()));
+            // The maps folder also holds files (map_groups.json, .gitignore); each map is a folder.
+            if !d.file_type().unwrap_or_else(|e| panic!("{}: {e}", d.path().display())).is_dir() {
+                continue;
+            }
+            let scripts = d.path().join("scripts.inc");
+            // Every map folder of the decomp has its scripts.inc; one that cannot be read stops the census by name.
+            let text = std::fs::read_to_string(&scripts).unwrap_or_else(|e| panic!("{}: {e}", scripts.display()));
+            if text.contains("TRAINER_RIVAL_") {
+                fought_in.push(d.file_name().to_string_lossy().into_owned());
+            }
+        }
         fought_in.sort();
         let mut known: Vec<&str> = PLACES.iter().map(|p| p.0).collect();
         known.sort();
         assert_eq!(fought_in.iter().map(String::as_str).collect::<Vec<_>>(), known, "FireRed fights the rival in these maps; each needs a row here, a beat and a proof");
         let chain = super::super::story_smoke::chain();
         let route = route();
-        for (map, word, var, leg) in PLACES {
-            assert!(chain.iter().any(|b| b.name.contains(word)), "{map}: no beat of the chain says {word:?}");
-            if let Some(var) = var {
-                let leg = route.leg(leg).unwrap_or_else(|| panic!("no leg {leg}"));
-                assert!(leg.proofs.iter().any(|p| matches!(p, Proof::Var { name, .. } if name == var)), "{map}: leg {} does not prove {var}", leg.id);
-            }
+        for (map, beat, var, leg) in PLACES {
+            assert!(chain.iter().any(|b| b.name == beat), "{map}: no beat of the chain is named {beat:?}");
+            let leg = route.leg(leg).unwrap_or_else(|| panic!("no leg {leg}"));
+            assert!(leg.proofs.iter().any(|p| matches!(p, Proof::Var { name, .. } if name == var)), "{map}: leg {} does not prove {var}", leg.id);
         }
         // Route 22's second fight, the one before Victory Road, has its beat in the League's half.
         assert!(chain.iter().any(|b| b.name == "Route 22's rival, the second fight"));

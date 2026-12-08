@@ -1099,19 +1099,28 @@ pub(super) fn drive(
             if case == Case::Mega {
                 let persistence::Session { data, state, .. } = &mut *session;
                 let stone = data.ids.get("ITEM_BEEDRILLITE").copied();
-                match (stone, firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_BEEDRILL"], 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1)) {
-                    (Some(stone), Ok(mut beedrill)) => {
-                        beedrill.held_item = stone;
-                        beedrill.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
-                        beedrill.pp = [35, 0, 0, 0];
-                        state.party = vec![beedrill];
-                        if !state.bag.add(data, &mut state.events, firered_native_prototype::mega::KEY_STONE_ITEM, 1) {
-                            sm.failures.push(format!("{tag}: the KEY STONE did not go into the bag"));
-                            sm.case += 1;
-                            return;
-                        }
+                let Some(stone) = stone else {
+                    sm.failures.push(format!("{tag}: no ITEM_BEEDRILLITE in the data"));
+                    sm.case += 1;
+                    return;
+                };
+                let mut beedrill = match firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_BEEDRILL"], 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1) {
+                    Ok(beedrill) => beedrill,
+                    Err(e) => {
+                        sm.failures.push(format!("{tag}: the BEEDRILL could not be made: {e}"));
+                        sm.case += 1;
+                        return;
                     }
-                    _ => sm.failures.push(format!("{tag}: no BEEDRILL or no BEEDRILLITE in the data")),
+                };
+                beedrill.held_item = stone;
+                let tackle = data.ids["MOVE_TACKLE"];
+                beedrill.moves = [tackle, 0, 0, 0];
+                beedrill.pp = [data.max_pp(tackle, beedrill.pp_bonuses, 0), 0, 0, 0];
+                state.party = vec![beedrill];
+                if !state.bag.add(data, &mut state.events, firered_native_prototype::mega::KEY_STONE_ITEM, 1) {
+                    sm.failures.push(format!("{tag}: the KEY STONE did not go into the bag"));
+                    sm.case += 1;
+                    return;
                 }
             }
             if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 3, slot, &mut field, &mut s, &mut session, &mut battle) {

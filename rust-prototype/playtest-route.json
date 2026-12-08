@@ -144,21 +144,24 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_GOT_HM01", "number": "0x237"},
-        {"kind": "flag", "name": "FLAG_BADGE03_GET", "number": "0x822"}
+        {"kind": "flag", "name": "FLAG_BADGE03_GET", "number": "0x822"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1, "note": "the rival fought and gone on the ship's 2F corridor (SSAnne_2F_Corridor/scripts.inc 49)"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_GOT_HM01", "number": "0x237"},
           {"name": "FLAG_BADGE03_GET", "number": "0x822"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_HM01", "quantity": 1},
           {"item": "ITEM_TM34", "quantity": 1}
         ],
         "place": {"map": "vermilion_gym"},
         "team": {"leader": "TRAINER_LEADER_LT_SURGE"},
-        "trainers": ["TRAINER_LEADER_LT_SURGE"],
+        "trainers": ["TRAINER_RIVAL_SS_ANNE_CHARMANDER", "TRAINER_LEADER_LT_SURGE"],
         "healed_at": "vermilion_center"
       }
     },
@@ -1410,8 +1413,8 @@
       "script": "rust-prototype/tools/real-setup-run.ps1",
       "script_args": [],
       "makes": "setup-run.ok",
-      "covers": "installer/test-setup.ps1 run once on this PC's own FireRed ROM (and Let's Go files when FR3D_LETSGO names them) with Setup's TEMP and install inside the run's own folder; the Setup exe is named by FR3D_SETUP_EXE",
-      "owed": "the O4 strip after the run"
+      "covers": "installer/test-setup.ps1 run once on this PC's own FireRed ROM (and Let's Go files with their keys when FR3D_LETSGO and FR3D_KEYS name them) with Setup's TEMP and install inside the run's own folder; the Setup exe is named by FR3D_SETUP_EXE",
+      "owed": "the O4 strip after the run; the Brilliant Diamond models (test-setup.ps1 takes no Brilliant Diamond files, so this run cannot prove them)"
     },
     {
       "id": "C12",

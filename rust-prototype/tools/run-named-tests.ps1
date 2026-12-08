@@ -5,13 +5,15 @@ param(
 )
 # Playtest check script (kind_of_run "script-run"): the named tests only, headless, no window. Writes named-tests.ok in $Out last,
 # only when every named test passed: each one, by its exact name, has its own "test <name> ... ok" line. Exit 0 = passed, 1 = a named
-# test failed or did not run, 3 = no result (the build did not run).
+# test failed or did not run, or the build failed, 3 = no result (no cargo on this PC).
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $okFile = Join-Path $Out 'named-tests.ok'
 if (Test-Path -LiteralPath $okFile) { Remove-Item -LiteralPath $okFile }
 $proto = Split-Path $PSScriptRoot -Parent
+# No cargo on this PC: no result (exit 3), the only case that is not a verdict.
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host 'no cargo on this PC: no result'; exit 3 }
 $log = Join-Path $Out 'named-tests.log'
 Push-Location $proto
 try {
@@ -20,7 +22,8 @@ try {
     $code = $LASTEXITCODE
 } finally { Pop-Location }
 $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
-if ($text -notmatch 'test result') { Write-Host 'no test result'; exit 3 }
+# No "test result" line: the tests never ran. A build that failed is a failure (exit 1, cargo's exit named), not "no result".
+if ($text -notmatch 'test result') { Write-Host "the build failed: cargo exit $code, no test ran (see $log)"; exit 1 }
 $missing = @($filters | Where-Object { $text -notmatch ('(?m)^test ' + [regex]::Escape($_) + ' \.\.\. ok' + [char]13 + '?$') })
 if ($code -ne 0 -or $missing.Count -gt 0) { Write-Host "exit $code; named tests that did not pass: $($missing -join ', ')"; exit 1 }
 Set-Content -LiteralPath $okFile -Value "passed: $($filters -join ', ')" -Encoding ASCII

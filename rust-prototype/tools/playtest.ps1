@@ -2186,8 +2186,12 @@ function Invoke-OneCheck($Rr, $Build) {
         # `makes` file it writes last mean reached; exit 3 is no result; any other exit is one record. Used by C08 (named headless tests)
         # and C11 (one real Setup run). The script runs in its own powershell.exe -File, which gives each parameter one value: a list is
         # one comma-joined value (C08's -Tests).
-        $script = Join-Path $Wt "$(Pick $raw @('script') '')"
-        $makes = Join-Path $dir "$(Pick $raw @('makes') '')"
+        $scriptRel = "$(Pick $raw @('script') '')"
+        $makesRel = "$(Pick $raw @('makes') '')"
+        # A script-run check names both: without them the joined path would be the folder itself, which is there, and exit 0 would pass.
+        if (-not $scriptRel -or -not $makesRel) { throw "${cid}: a script-run check needs both script and makes in the route (script '$scriptRel', makes '$makesRel')" }
+        $script = Join-Path $Wt $scriptRel
+        $makes = Join-Path $dir $makesRel
         if (-not (Test-Path -LiteralPath $script)) { return @{ verdict = "${cid}: NOT A RESULT, the script $script is not in the tree"; record = ''; passed = $false; env_fault = $true } }
         $extra = @(Pick $raw @('script_args') @())
         $hold = Enter-PcLock -Slot heavy -Job "playtest $cid script"
