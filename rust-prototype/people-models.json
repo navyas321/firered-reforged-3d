@@ -142,6 +142,7 @@
     "VAR_2": {"kind": "person", "variable": "VAR_OBJ_GFX_ID_2"},
     "VAR_3": {"kind": "person", "variable": "VAR_OBJ_GFX_ID_3"},
     "TUBER_M_WATER": {"kind": "person", "pack": "tr0036_00_swimmerm", "note": "Let's Go has no tuber (the same gap as TUBER_F); the swimmer is the nearest person, as for the water swimmers (0.19.0, Routes 19 to 21)", "id": 36},
+    "TUBER_M_LAND": {"kind": "person", "pack": "tr0036_00_swimmerm", "note": "Let's Go has no tuber (the same gap as TUBER_M_WATER); the swimmer is the nearest person. FireRed draws the Trainer Tower's SIS_AND_BRO pair as SWIMMER_F_LAND and TUBER_M_LAND (trainer_tower.c 201) (0.19.0)", "id": 38},
     "WORKER_M": {"kind": "person", "pack": "tr0042_00_engineer", "id": 47},
     "WORKER_F": {"kind": "person", "pack": "tr0080_00_stafff", "id": 48},
     "POLICEMAN": {"kind": "person", "pack": "tr0075_00_guard", "id": 60},
