@@ -676,7 +676,8 @@ pub(super) fn unveil_squeeze(t: f32) -> (f32, bool) {
     }
 }
 /// The lengths of the ball's own clips (Let's Go's capture01 clips of the Poke Ball's pack, in frames of 60 a second;
-/// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
+/// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts. A ball model whose clip is another length has it
+/// stretched over the beat (battle_stage `clip_moment`).
 pub(super) const ABSORB_SECS: f32 = 20. / 60.;
 pub(super) const OPEN_SECS: f32 = 21. / 60.;
 /// SH-4: the seconds a sparkle waits once the Pokemon stands: AnimTask_ShinySparkles' 60 frames count from the moment its sprite is

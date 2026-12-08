@@ -416,6 +416,8 @@ pub(super) struct BallClips {
     key: &'static str,
     slot: usize,
     nodes: [AnimationNodeIndex; 9],
+    /// Each clip's own length, seconds (`AnimationClip::duration`): the director's beat is stretched over it (`clip_moment`).
+    lengths: [f32; 9],
     current: Option<usize>,
     /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
     /// it left it, so each clip starts from this.
@@ -439,6 +441,7 @@ pub(super) fn ball_model(
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
     mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
+    clip_assets: Res<Assets<AnimationClip>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         for (name, t, target, parent) in &bones {
@@ -494,13 +497,19 @@ pub(super) fn ball_model(
                 ball_log(&format!("clips found {} of {}: {:?}", names.len(), BALL_CLIP_NAMES.len(), gltf.named_animations.keys().collect::<Vec<_>>()));
                 continue;
             }
+            // Each clip's own length, once the clips are in the assets (they come with the file).
+            let Some(lengths) = names.iter().map(|h| clip_assets.get(h).map(|a| a.duration())).collect::<Option<Vec<f32>>>() else {
+                ball_log("clips not loaded");
+                continue;
+            };
+            let lengths: [f32; 9] = std::array::from_fn(|i| lengths[i]);
             let (graph, indices) = AnimationGraph::from_clips(names);
             let graph = graphs.add(graph);
             let bind: Vec<(Entity, Transform)> = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|(_, t, _, _)| (e, *t))).collect();
             model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), lengths, current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -571,7 +580,7 @@ pub(super) fn ball_model(
                     clips.current = Some(i);
                 }
                 if let Some(active) = player.animation_mut(clips.nodes[i]) {
-                    active.seek_to(t);
+                    active.seek_to(clip_moment(i, t, clips.lengths[i]));
                     active.pause();
                 }
             }
@@ -583,6 +592,23 @@ pub(super) fn ball_model(
         }
     }
     }
+}
+
+/// Where in clip `i` (BALL_CLIP_NAMES' order) the ball is `t` seconds into the director's beat for it: the beat lasts the
+/// director's own time (battle_director's ABSORB_SECS and the rest, Let's Go's clip lengths, FireRed's pace), and a model's
+/// clip of another length (Brilliant Diamond's balls play theirs at 30 frames a second, longer) is stretched over it, so it
+/// begins and ends with the beat. A Let's Go clip is its beat's length, and plays as it is.
+fn clip_moment(i: usize, t: f32, length: f32) -> f32 {
+    use super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+    let beat = match i {
+        0 => ABSORB_SECS,
+        1 => OPEN_SECS,
+        2 => FALL_SECS,
+        3..=5 => ROCK_SECS[i - 3],
+        7 => CLICK_SECS,
+        _ => panic!("the director asks for no {} clip", BALL_CLIP_NAMES[i]),
+    };
+    t / beat * length
 }
 
 /// Places the balls the director describes: in an arc from the player's side to the Pokemon, then on the
