@@ -1189,6 +1189,7 @@ mod tests {
             "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": cells, "behaviors": vec![0; cells.len()],
             "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
             "encounter_types": vec![0; cells.len()], "allow_running": true, "source": "test", "width": w,
+            "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [],
         });
         serde_json::from_value(json).expect("a made-up map")
     }
