@@ -572,7 +572,6 @@ if ($RunOne) {
     $s = Read-Json $Spec
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
-    Set-Content -LiteralPath (Join-Path $s.dir 'playtest-run.pid') -Value "$PID" -Encoding ascii
     # What an earlier run of this folder left is never read as this run's.
     Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
@@ -1113,7 +1112,7 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
         $cur = Read-Json $idx
         $all = if ($cur) { @($cur) } else { @() }
