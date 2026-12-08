@@ -702,7 +702,13 @@ fn step(
             if ready.contains(&false) {
                 // A model whose file is missing or broken never appears: give it up (its card keeps the
                 // fallback picture) and draw the others again.
-                let broken = |d: usize| scenes.get(portraits.models[d]).is_ok_and(|s| matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_)));
+                // The scene's file, or any file it needs (a mesh, a texture), failed to load.
+                let broken = |d: usize| {
+                    scenes.get(portraits.models[d]).is_ok_and(|s| {
+                        matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_))
+                            || matches!(server.recursive_dependency_load_state(s.0.id()), bevy::asset::RecursiveDependencyLoadState::Failed(_))
+                    })
+                };
                 let given_up: Vec<usize> = (0..ready.len()).filter(|&d| !ready[d] && broken(d)).collect();
                 if !given_up.is_empty() {
                     for d in given_up {

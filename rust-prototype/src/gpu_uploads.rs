@@ -239,7 +239,8 @@ fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<Prepared
 }
 
 /// What the main world shows that has not loaded yet: a shown UI picture whose image is not in `Assets<Image>`, a shown text
-/// whose font is not in `Assets<Font>`, a shown scene not spawned whole (`SceneSpawner::instance_is_ready`), and a shown Let's Go mesh
+/// whose font is not in `Assets<Font>`, a scene not spawned whole (`SceneSpawner::instance_is_ready`; hidden ones too: a model is spawned
+/// hidden and shown once it is ready, models::spawn), and a shown Let's Go mesh
 /// whose material `letsgo_material::swap` has not taken yet. An asset whose load failed is not counted: it never comes, and what shows it
 /// is the step's own check.
 fn loading(main: &mut World) -> usize {
@@ -248,7 +249,7 @@ fn loading(main: &mut World) -> usize {
     use bevy::scene::{SceneInstance, SceneSpawner};
     let mut ui = main.query::<(&ImageNode, &InheritedVisibility)>();
     let mut texts = main.query::<(&TextFont, &InheritedVisibility)>();
-    let mut scenes = main.query::<(&SceneRoot, Option<&SceneInstance>, &InheritedVisibility)>();
+    let mut scenes = main.query::<(&SceneRoot, Option<&SceneInstance>)>();
     let mut unswapped = main.query_filtered::<&InheritedVisibility, (With<GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<super::letsgo_material::LgSeen>)>();
     let world: &World = main;
     let (Some(server), Some(images), Some(fonts), Some(spawner), Some(scene_assets)) =
@@ -262,7 +263,7 @@ fn loading(main: &mut World) -> usize {
     n += texts.iter(world).filter(|(t, v)| v.get() && !fonts.contains(t.font.id()) && !failed(t.font.id().untyped())).count();
     n += scenes
         .iter(world)
-        .filter(|(root, instance, v)| v.get() && !failed(root.0.id().untyped()) && !(scene_assets.contains(root.0.id()) && instance.is_some_and(|i| spawner.instance_is_ready(**i))))
+        .filter(|(root, instance)| !failed(root.0.id().untyped()) && !(scene_assets.contains(root.0.id()) && instance.is_some_and(|i| spawner.instance_is_ready(**i))))
         .count();
     n += unswapped.iter(world).filter(|v| v.get()).count();
     n

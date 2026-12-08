@@ -164,9 +164,6 @@ fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<
     }
 }
 
-/// Frames Down is held in step 12: the game's own frames, not real time (BL-3111).
-const HOLD_FRAMES: u32 = 30;
-
 /// One frame of step 12: a cursor that differs from the one last seen is one move (the screen takes one press a
 /// frame, team_screen.rs).
 fn track_cursor(seen: &mut usize, moves: &mut u32, cursor: usize) {
@@ -176,14 +173,16 @@ fn track_cursor(seen: &mut usize, moves: &mut u32, cursor: usize) {
     }
 }
 
-/// Step 12 holds Down until HOLD_FRAMES frames have gone and the game has moved the cursor once: its own signal, never a count that ends it.
-fn hold_is_over(frames_held: u32, cursor_moves: u32) -> bool {
-    frames_held >= HOLD_FRAMES && cursor_moves >= 1
+/// Step 12 holds Down until the game has moved the cursor twice: the press, then the held key's first repeat (menu_repeat::REPEAT_AFTER).
+/// The hold is as long as the game's own repeat takes, never a count of frames; through all of it the world would move the player if it
+/// did not stand still.
+fn hold_is_over(cursor_moves: u32) -> bool {
+    cursor_moves >= 2
 }
 
-/// Step 12's verdict: the player did not move, and the game moved the cursor at least once while Down was held.
+/// Step 12's verdict: the player did not move, and the game moved the cursor for the press and repeated it while Down was held.
 fn held_down_passes(still: bool, cursor_moves: u32) -> bool {
-    still && cursor_moves >= 1
+    still && cursor_moves >= 2
 }
 
 /// Lines drawn in the text box against lines written: more drawn means a line wrapped.
@@ -245,7 +244,7 @@ pub(super) fn drive(
         sm.since = Some(uploads.extracts);
         return;
     }
-    let now = uploads.extracts;
+    let pressed_at = uploads.extracts;
     // The text box as drawn (the field prompt), and what the POKéMON screen shows.
     let (text, layout) = hud.single().map(|(t, l)| (t.0.clone(), l.clone())).unwrap_or_default();
     let shown = screen.shown.clone();
@@ -281,6 +280,9 @@ pub(super) fn drive(
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
     let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
     let finish = sm.frames > limit || sm.step == 99;
+    if finish && sm.step == 99 {
+        sm.check("no model of the team's or the boxes' pictures drew nothing in a frame drawn whole, over the whole run", pictures.errors.is_empty() && kept.errors().is_empty(), format!("{:?} {:?}", pictures.errors, kept.errors()));
+    }
     if finish {
         if sm.frames > limit {
             let (step, in_step) = (sm.step, sm.step_frames);
@@ -343,7 +345,7 @@ pub(super) fn drive(
             s.place("route1", Cell(10, 6), None);
             sm.step = 1;
             // The route's scenery is waited for at step 1 by its own signal (the residency says the drawn map's scenes are in).
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The field prompt names T; open the screen with one Pokemon.
         1 => {
@@ -358,30 +360,30 @@ pub(super) fn drive(
             sm.check("the field's chip and bar: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "field-at-rest");
             sm.step = 200;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // F1 hides the chip and the bar together (D-102); F1 again shows them.
         200 => {
             keys.press(KeyCode::F1);
             sm.step = 201;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         201 => {
             sm.check("F1 hides the field's chip and bar", !field_hud.shown.visible && field_hud.root.is_none(), format!("{:?}", field_hud.shown));
             shot(sm, &mut c, "field-hidden");
             sm.step = 202;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         202 => {
             keys.press(KeyCode::F1);
             sm.step = 203;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         203 => {
             sm.check("F1 again shows them", field_hud.shown.visible && field_hud.root.is_some(), format!("{:?}", field_hud.shown));
             keys.press(KeyCode::KeyT);
             sm.step = 2;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         2 => {
             sm.check("opens with T", team.open, format!("open = {}", team.open));
@@ -392,12 +394,12 @@ pub(super) fn drive(
             );
             shot(sm, &mut c, "team-one");
             sm.step = 3;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         3 => {
             keys.press(KeyCode::KeyT);
             sm.step = 4;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // Closed with T; fill the team (one fainted, a nickname) and one more for the PC.
         4 => {
@@ -421,7 +423,7 @@ pub(super) fn drive(
             sm.order_before = species(&session);
             keys.press(KeyCode::KeyT);
             sm.step = 5;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         5 => {
             // The pictures of the new team are drawn first (the cards show a letter until they are): the pictures below show models.
@@ -440,31 +442,31 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-six");
             sm.position = Some((s.game.position, s.free.position));
             sm.step = 50;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A on slot 1 opens its actions (SUMMARY first); B back to the cards; SELECT (N) picks it up (after the picture, so it shows the team as it opens).
         50 => {
             keys.press(KeyCode::Space);
             sm.step = 36;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         36 => {
             sm.check("A on a card focuses SUMMARY, it does not pick up", team.mode == team_screen::Mode::Actions(0) && team.picked.is_none(), format!("{:?}, picked {:?}", team.mode, team.picked));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 37;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         37 => {
             keys.release(KeyCode::ShiftLeft);
             sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
             keys.press(team_screen::SELECT_KEY);
             sm.step = 6;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         6 | 7 => {
             keys.press(KeyCode::ArrowDown);
             sm.step += 1;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // Released between presses.
         8 => {
@@ -473,13 +475,13 @@ pub(super) fn drive(
             // The picture of the screen mid-move: the picked card in its own halo, the selector ring on slot 3.
             shot(sm, &mut c, "team-move");
             sm.step = 54;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The picture is taken before this A moves the card.
         54 => {
             keys.press(KeyCode::Space);
             sm.step = 9;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A on slot 3 swaps the two.
         9 => {
@@ -490,21 +492,19 @@ pub(super) fn drive(
             sm.check("the healthy new slot 1 goes first", first == ["RATTATA"], format!("{first:?}"));
             keys.press(KeyCode::Space);
             sm.step = 10;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // B with a slot picked up puts it back; the screen stays open.
         10 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 11;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         11 => {
             sm.check("B puts a picked-up slot back", team.open && team.picked.is_none(), format!("open {}, picked {:?}", team.open, team.picked));
-            // Hold Down (BL-3111). The world gets HOLD_FRAMES of the game's own frames in which it would move the
+            // Hold Down (BL-3111) until the game repeats it (hold_is_over): through all of it the world would move the
             // player if it did not stand still. The cursor's moves are counted frame by frame as the game makes
-            // them: menu_repeat.rs repeats a held key by real seconds, so a loaded, slow frame rate repeats within
-            // fewer frames and the cursor wraps past the last slot (seen: 0 and 1 with three games at once). A
-            // count of moves reads that right; a final cursor position cannot.
+            // them, so a repeat that wraps the cursor past the last slot is read right; a final cursor position cannot.
             keys.press(KeyCode::ArrowDown);
             sm.cursor_seen = team.cursor;
             sm.cursor_moves = 0;
@@ -514,9 +514,9 @@ pub(super) fn drive(
         12 => {
             sm.step_frames += 1;
             track_cursor(&mut sm.cursor_seen, &mut sm.cursor_moves, team.cursor);
-            // Held for HOLD_FRAMES frames, and until the first move is seen (the game's own signal: a cursor that never moves is
-            // a stuck step, named by the hang guard).
-            if !hold_is_over(sm.step_frames, sm.cursor_moves) {
+            // Held until the press and the game's first repeat are seen (a cursor that never moves is a stuck step, named by the
+            // hang guard).
+            if !hold_is_over(sm.cursor_moves) {
                 return;
             }
             keys.release(KeyCode::ArrowDown);
@@ -530,7 +530,7 @@ pub(super) fn drive(
             // Esc closes; reaching the field it would close the game.
             keys.press(KeyCode::Escape);
             sm.step = 13;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
@@ -538,21 +538,21 @@ pub(super) fn drive(
             s.game.dialogue = Some(("SIGN".into(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         14 => {
             sm.check("does not open during text", !team.open, format!("open = {}", team.open));
             // BL-3245: FireRed's money character in a running line of the field's box is drawn as the Poke Dollar.
             shot(sm, &mut c, "money-field-box");
             sm.step = 141;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         141 => {
             s.game.dialogue = None;
             sm.position = Some((s.game.position, s.free.position));
             sm.step_frames = 0;
             sm.step = 15;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A step afterwards.
         15 => {
@@ -563,7 +563,7 @@ pub(super) fn drive(
                 keys.release(KeyCode::ArrowDown);
                 sm.check("the player can walk after it closes", moved, format!("{} frames, at {:?}", sm.step_frames, s.game.position));
                 sm.step = 16;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         // The start menu (BL-2977): Enter opens it; the cards' pictures, once the models are drawn.
@@ -575,7 +575,7 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::Enter);
             sm.step = 17;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         17 => {
             if !pictures.settled() {
@@ -602,13 +602,13 @@ pub(super) fn drive(
             sm.check("no team model drew nothing in a frame drawn whole, and none has a pipeline that cannot be made", pictures.errors.is_empty(), format!("{:?}", pictures.errors));
             shot(sm, &mut c, "team-menu");
             sm.step = 18;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The menu opens on POKeDEX (the quick start gives the Pokédex, BL-2981): open it first.
         18 if menu.current(true, true) == Some(start_menu::Entry::Pokedex) => {
             keys.press(KeyCode::Space);
             sm.step = 90;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         90 => {
             let d = &dex.shown;
@@ -631,19 +631,19 @@ pub(super) fn drive(
                 sm.check("the Pokédex shows the caught kind's model, live", live.picture(&key).is_some() || sm.no_models, format!("key {key:?}, ready {}", live.ready));
                 shot(sm, &mut c, "pokedex");
                 sm.step = 91;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         91 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 92;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         92 => {
             sm.check("Right jumps a page", dex.cursor == pokedex_screen::ROWS, format!("cursor {}", dex.cursor));
             keys.press(KeyCode::ArrowUp);
             sm.step = 93;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         93 => {
             let unseen = dex.shown.panel == ["-----"];
@@ -651,7 +651,7 @@ pub(super) fn drive(
             shot(sm, &mut c, "pokedex-unseen");
             sm.step = 98;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // Down held on the Pokédex (BL-3025 point 8, menu_repeat.rs): one step, then it repeats.
         98 => {
@@ -661,7 +661,7 @@ pub(super) fn drive(
             if moved >= 6 {
                 sm.check("Down held on the Pokédex repeats", moved >= 6, format!("moved {moved} in {} frames", sm.step_frames));
                 sm.step = 94;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         // FOUND HERE (BL-2910): a kind met in battle on this map (as a wild battle records it; the
@@ -672,7 +672,7 @@ pub(super) fn drive(
             session.state.meet_here(&map, pidgey);
             keys.press(KeyCode::KeyE);
             sm.step = 96;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         96 => {
             let rows = dex.shown.here.clone().unwrap_or_default();
@@ -682,31 +682,31 @@ pub(super) fn drive(
             sm.check("FOUND HERE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "pokedex-found-here");
             sm.step = 97;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         97 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 95;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         95 => {
             sm.check("B closes the Pokédex and the menu comes back", !dex.open && menu.open, format!("dex {}, start menu {}", dex.open, menu.open));
             keys.press(KeyCode::ArrowDown);
             sm.step = 18;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // POKeMON opens the POKeMON screen.
         18 => {
             keys.press(KeyCode::Space);
             sm.step = 19;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         19 => {
             sm.check("POKeMON in the start menu opens the POKeMON screen", team.open && !menu.open && !team.order, format!("team {}, start menu {}, order {}", team.open, menu.open, team.order));
             shot(sm, &mut c, "team-menu-pokemon");
             sm.then_press = Some(KeyCode::Space);
             sm.step = 40;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A opens SUMMARY and ITEM; A on SUMMARY opens its first page.
         40 => {
@@ -714,7 +714,7 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-actions");
             sm.then_press = Some(KeyCode::Space);
             sm.step = 41;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         41 => {
             let ok = team.mode == team_screen::Mode::Summary(0) && shown.panel.iter().any(|l| l.ends_with(" nature.")) && shown.panel.iter().any(|l| l.starts_with("No. "));
@@ -724,7 +724,7 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-summary-info");
             // The picture is taken at the end of a later frame: Right waits for it, or it shows SKILLS.
             sm.step = 38;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         38 => {
             // SU-6: SKILLS' picture is taken with a nature that raises one stat and lowers another (MODEST: SP. ATK up,
@@ -741,7 +741,7 @@ pub(super) fn drive(
             sm.check("a forced roll infects one team member with POKeRUS", infected.is_some_and(|i| firered_native_prototype::pokerus::has_now(session.state.party[i].pokerus)), format!("{infected:?}"));
             keys.press(KeyCode::ArrowRight);
             sm.step = 42;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         42 => {
             let ok = team.mode == team_screen::Mode::Summary(1)
@@ -761,12 +761,12 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-summary-skills");
             // The picture is taken at the end of a later frame: A waits for it.
             sm.step = 172;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         172 => {
             keys.press(KeyCode::Space);
             sm.step = 170;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // JE-1, JE-8: A is the JUDGE: each stat shows the word of its IV (0, 15 and 31), never a number.
         170 => {
@@ -777,22 +777,22 @@ pub(super) fn drive(
             sm.check("the JUDGE page: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-judge");
             sm.step = 173;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         173 => {
             keys.press(KeyCode::Space);
             sm.step = 171;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         171 => {
             sm.check("A again brings the numbers back", shown.judge.is_empty() && !team.judge, format!("{:?}", shown.judge));
             sm.step = 39;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         39 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 43;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         43 => {
             let known = session.state.party[team.cursor].moves.iter().filter(|m| **m != 0).count();
@@ -808,7 +808,7 @@ pub(super) fn drive(
             sm.check("the summary: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-moves");
             sm.step = 150;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // REMEMBER MOVES (BL-3012): a move the Pokemon forgot is listed; A learns it into a free slot.
         150 => {
@@ -824,7 +824,7 @@ pub(super) fn drive(
             sm.step_frames = u32::from(pick);
             keys.press(KeyCode::Space);
             sm.step = 165;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // SU-3: A on the MOVES page opens MOVE MEMORY's small menu; its first row, REMEMBER A MOVE, is chosen with A.
         165 => {
@@ -836,12 +836,12 @@ pub(super) fn drive(
             // The picture is taken at the end of a later frame: the next key waits for it.
             shot(sm, &mut c, "team-summary-menu");
             sm.step = 166;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         166 => {
             keys.press(KeyCode::Space);
             sm.step = 151;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         151 => {
             let name = firered_native_prototype::learn::move_label(&session.data, sm.step_frames as u16);
@@ -852,7 +852,7 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-remember");
             sm.then_press = Some(KeyCode::Space);
             sm.step = 152;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         152 => {
             let pick = sm.step_frames as u16;
@@ -862,29 +862,29 @@ pub(super) fn drive(
             // line (c06-remember-move-b-key: this step once expected two screens back, through the small menu, which the learned line replaced).
             keys.press(KeyCode::ShiftLeft);
             sm.step = 153;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         153 => {
             sm.check("B closes the learned line and the screen stays on the MOVES page", team.mode == team_screen::Mode::Summary(2) && team.note.is_none(), format!("{:?} {:?}", team.mode, team.note));
             keys.press(KeyCode::Space);
             sm.step = 156;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         156 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 157;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         157 => {
             keys.press(KeyCode::Space);
             sm.step = 158;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         158 => {
             sm.check("FORGET A MOVE asks which move, in FireRed's words", team.mode == team_screen::Mode::Forget(0) && shown.help == "Which move should be forgotten?", format!("{:?} {:?}", team.mode, shown.help));
             keys.press(KeyCode::ArrowDown);
             sm.step = 159;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         159 => {
             let m = &session.state.party[team.cursor];
@@ -892,7 +892,7 @@ pub(super) fn drive(
             sm.cursor_moves = m.moves.iter().filter(|x| **x != 0).count() as u32;
             keys.press(KeyCode::Space);
             sm.step = 160;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         160 => {
             let ok = team.mode == team_screen::Mode::ForgetAsk(1, true) && shown.help.starts_with("Hm! ") && shown.help.ends_with("? That move should be forgotten?");
@@ -901,12 +901,12 @@ pub(super) fn drive(
             sm.check("FORGET A MOVE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-forget");
             sm.step = 167;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         167 => {
             keys.press(KeyCode::Space);
             sm.step = 161;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         161 => {
             let gone = sm.step_frames as u16;
@@ -916,7 +916,7 @@ pub(super) fn drive(
             sm.check("YES forgets it: gone from the moves, on the forgotten list, FireRed's line", ok, format!("{:?} {:?} {known} of {}, {:?}", team.mode, shown.help, sm.cursor_moves, m.moves));
             keys.press(KeyCode::Space);
             sm.step = 162;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // SU-3: with the rule off the MOVES page has no A action and shows no A prompt.
         162 => {
@@ -925,14 +925,14 @@ pub(super) fn drive(
             session.state.rules = Some(r);
             keys.press(KeyCode::Space);
             sm.step = 163;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         163 => {
             let off = !shown.prompts.iter().any(|(_, a)| a == "MOVE MEMORY");
             sm.check("with MOVE MEMORY off, A does nothing on the MOVES page and no A is shown", team.mode == team_screen::Mode::Summary(2) && off, format!("{:?} {:?}", team.mode, shown.prompts));
             shot(sm, &mut c, "team-summary-moves-off");
             sm.step = 168;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         168 => {
             let mut r = session.state.rules();
@@ -940,7 +940,7 @@ pub(super) fn drive(
             session.state.rules = Some(r);
             keys.press(KeyCode::ShiftLeft);
             sm.step = 44;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // B back to the actions, B again to the cards; NICKNAME's own key (F) opens the name entry.
         44 | 45 => {
@@ -951,13 +951,13 @@ pub(super) fn drive(
                 keys.release(KeyCode::ShiftLeft);
             }
             sm.step += 1;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         46 => {
             sm.check("B on the row of choices goes back to the cards", team.mode == team_screen::Mode::List, format!("{:?}", team.mode));
             keys.press(team_screen::NICKNAME_KEY);
             sm.step = 47;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The name entry with the controller's keys only: B (Shift) clears the name, A (Space) types the
         // highlighted key, right moves, Menu (Enter) finishes.
@@ -970,22 +970,22 @@ pub(super) fn drive(
             let typed = if let team_screen::Mode::Name(e) = &team.mode { e.name() } else { String::new() };
             if !typed.is_empty() {
                 keys.press(KeyCode::ShiftLeft);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             keys.press(KeyCode::Space);
             sm.step = 49;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         49 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 51;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         51 => {
             keys.press(KeyCode::Space);
             sm.step = 52;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         52 => {
             let typed = if let team_screen::Mode::Name(e) = &team.mode { e.name() } else { String::new() };
@@ -993,7 +993,7 @@ pub(super) fn drive(
             shot(sm, &mut c, "team-nickname");
             sm.then_press = Some(KeyCode::Enter);
             sm.step = 53;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         53 => {
             let nick = session.state.party.get(team.cursor).and_then(|m| m.nickname.clone());
@@ -1003,37 +1003,37 @@ pub(super) fn drive(
                 format!("{nick:?} {names:?}"),
             );
             sm.step = 20;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         20 => {
             keys.press(KeyCode::KeyT);
             sm.step = 21;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         21 => {
             sm.check("closing the Team screen returns to the start menu", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
             keys.press(KeyCode::Backspace);
             sm.step = 22;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         22 => {
             sm.check("B closes the start menu", !menu.open, format!("open = {}", menu.open));
             keys.press(KeyCode::Enter);
             sm.step = 23;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
         // the game says so) and closes the menu.
         23 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 60;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The BAG (BL-2979): the starter's three POTIONs and five POKe BALLS are in it.
         60 => {
             keys.press(KeyCode::Space);
             sm.step = 61;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         61 => {
             let b = &bag_shown.shown;
@@ -1043,7 +1043,7 @@ pub(super) fn drive(
             sm.check("the Bag: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "bag-items");
             sm.step = 81;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         62 => {
             let b = &bag_shown.shown;
@@ -1051,36 +1051,36 @@ pub(super) fn drive(
             // USE, GIVE, TOSS, CANCEL (FireRed's sContextMenuItems_ItemsPocket; GIVE came with the held items): two to the right is TOSS.
             keys.press(KeyCode::ArrowRight);
             sm.step = 58;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         58 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 63;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         63 => {
             keys.press(KeyCode::Space);
             sm.step = 64;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         64 => {
             let d = bag_shown.shown.dialog.clone().unwrap_or_default();
             sm.check("TOSS asks how many", bag.mode == bag_screen::Mode::TossCount(1) && d == "Toss out how many POTION(s)?", format!("{:?} {d:?}", bag.mode));
             keys.press(KeyCode::ArrowUp);
             sm.step = 65;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         65 => {
             shot(sm, &mut c, "bag-toss-count");
             sm.step = 82;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         66 => {
             let d = bag_shown.shown.dialog.clone().unwrap_or_default();
             sm.check("up to 2, then FireRed's question", bag.mode == bag_screen::Mode::TossConfirm(2, true) && d == "Throw away 2 of this item?", format!("{:?} {d:?}", bag.mode));
             shot(sm, &mut c, "bag-toss-confirm");
             sm.step = 83;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         67 => {
             let d = bag_shown.shown.dialog.clone().unwrap_or_default();
@@ -1088,25 +1088,25 @@ pub(super) fn drive(
             sm.check("YES: two thrown away, one left", d == "Threw away 2 POTION(s)." && left == Some(1), format!("{d:?} {left:?}"));
             keys.press(KeyCode::Space);
             sm.step = 68;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         68 => {
             keys.press(KeyCode::KeyE);
             sm.step = 69;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         69 => {
             sm.check("RB: the KEY ITEMS pocket", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
             keys.press(KeyCode::KeyE);
             sm.step = 70;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         70 => {
             let b = &bag_shown.shown;
             sm.check("RB again: the POKe BALLS pocket with the five balls", b.pocket == "POKé BALLS" && b.rows.iter().any(|r| r.0 == "POKé BALL" && r.1 == 5), format!("{} {:?}", b.pocket, b.rows));
             shot(sm, &mut c, "bag-balls");
             sm.step = 84;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A on a ball opens GIVE, TOSS, CANCEL, no USE (item_menu.c sContextMenuItems_BallsPocket); B closes it.
         71 => {
@@ -1114,19 +1114,19 @@ pub(super) fn drive(
             sm.check("A on a ball: GIVE, TOSS, CANCEL, no USE", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["GIVE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
             shot(sm, &mut c, "bag-use");
             sm.step = 72;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         72 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 300;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // 0.10.0 S-7: a POTION from the Bag. The chooser asks who; on the fainted lead it "won't have any effect" and is kept;
         // on a hurt one it heals 20 HP, is used up, says FireRed's line, and the Bag comes back.
         300 => {
             keys.press(KeyCode::KeyE);
             sm.step = 301;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         301 => {
             let b = &bag_shown.shown;
@@ -1139,63 +1139,63 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::Space);
             sm.step = 302;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         302 => {
             keys.press(KeyCode::Space);
             sm.step = 303;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         303 => {
             sm.check("USE on a POTION opens the POKéMON screen as the chooser", team.open && team.item.is_some() && shown.help == "Use on which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
             shot(sm, &mut c, "team-use-chooser");
             sm.step = 304;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         304 => {
             keys.press(KeyCode::Space);
             sm.step = 305;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         305 => {
             sm.check("a POTION on the fainted lead: it won't have any effect", shown.help == "It won't have any effect.", shown.help.clone());
             shot(sm, &mut c, "team-use-no-effect");
             sm.step = 313;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The key goes in a step of its own: the picture is of the line, not of what A does next.
         313 => {
             keys.press(KeyCode::Space);
             sm.step = 306;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         314 => {
             keys.press(KeyCode::Space);
             sm.step = 320;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         306 => {
             let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
             sm.check("A closes it: the Bag is back and the POTION was kept", !team.open && bag.open && !bag.hidden && left == Some(1), format!("team {}, bag {}, potions {left:?}", team.open, bag.open));
             keys.press(KeyCode::Space);
             sm.step = 307;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         307 => {
             keys.press(KeyCode::Space);
             sm.step = 308;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         308 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 311;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         311 => {
             sm.check("Down moves the chooser's cursor", team.cursor == 1, format!("cursor {}, open {}, item {:?}, mode {:?}, note {:?}, bag {:?} hidden {}", team.cursor, team.open, team.item, team.mode, team.note, bag.mode, bag.hidden));
             keys.press(KeyCode::ArrowUp);
             sm.step = 312;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         312 => {
             sm.check("Up moves it back", team.cursor == 0, format!("cursor {}", team.cursor));
@@ -1204,12 +1204,12 @@ pub(super) fn drive(
                 m.hp = 1;
             }
             sm.step = 309;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         309 => {
             keys.press(KeyCode::Space);
             sm.step = 310;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         310 => {
             let hp = session.state.party.first().map(|m| (m.hp, m.stats[0]));
@@ -1220,7 +1220,7 @@ pub(super) fn drive(
             sm.check("the POTION is used up", session.state.bag.has(&session.data, session.data.ids["ITEM_POTION"], 1) == false && left.is_none(), format!("{left:?}"));
             shot(sm, &mut c, "team-use-healed");
             sm.step = 314;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // 0.10.0 S-7 piece 4: the TM CASE from the key items. HM01 (CUT) is learned into a free slot; then TM06 (TOXIC) with four
         // moves: the question, YES, which move: CUT (an HM's) is refused, GROWL is forgotten; the TM is used up.
@@ -1236,26 +1236,26 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::KeyE);
             sm.step = 321;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         321 => {
             let h = bag_shown.shown.highlighted.clone().unwrap_or_default();
             if h != "TM CASE" && (sm.step_frames as usize) < bag_shown.shown.rows.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             } else {
                 sm.check("the KEY ITEMS pocket holds the TM CASE the first TM brought", bag_shown.shown.pocket == "KEY ITEMS" && h == "TM CASE", format!("{} {:?}", bag_shown.shown.pocket, bag_shown.shown.rows));
                 sm.step_frames = 0;
                 keys.press(KeyCode::Space);
                 sm.step = 322;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         322 => {
             keys.press(KeyCode::Space);
             sm.step = 323;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         323 => {
             let b = &bag_shown.shown;
@@ -1265,17 +1265,17 @@ pub(super) fn drive(
             sm.check("the TM CASE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-case-list");
             sm.step = 324;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         324 => {
             keys.press(KeyCode::Space);
             sm.step = 325;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         325 => {
             keys.press(KeyCode::Space);
             sm.step = 326;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         326 => {
             sm.check("a machine asks who: Teach which POKéMON?", team.open && team.item.is_some() && shown.help == "Teach which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
@@ -1286,12 +1286,12 @@ pub(super) fn drive(
             if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             } else {
                 sm.step_frames = 0;
                 keys.press(KeyCode::Space);
                 sm.step = 328;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         328 => {
@@ -1300,7 +1300,7 @@ pub(super) fn drive(
             sm.check("HM01 is learned into a free slot, and an HM is not used up", b.as_ref().is_some_and(|m| m.moves.contains(&cut)) && shown.help.ends_with("learned CUT!") && session.state.bag.has(&session.data, session.data.ids["ITEM_HM01"], 1), format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
             keys.press(KeyCode::Space);
             sm.step = 329;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         329 => {
             sm.check("A closes the lines: the TM CASE is back", !team.open && bag.open && !bag.hidden && bag_shown.shown.pocket == "TM CASE", format!("team {}, bag {}, {}", team.open, bag.open, bag_shown.shown.pocket));
@@ -1311,103 +1311,103 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::ArrowDown);
             sm.step = 330;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         330 => {
             keys.press(KeyCode::Space);
             sm.step = 331;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         331 => {
             keys.press(KeyCode::Space);
             sm.step = 332;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         332 => {
             let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
             if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             } else {
                 sm.step_frames = 0;
                 keys.press(KeyCode::Space);
                 sm.step = 333;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         333 => {
             sm.check("with four moves FireRed says it wants to learn the move", shown.help.ends_with("wants to learn the move TOXIC."), shown.help.clone());
             keys.press(KeyCode::Space);
             sm.step = 334;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         334 => {
             keys.press(KeyCode::Space);
             sm.step = 335;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         335 => {
             sm.check("then asks: should a move be deleted and replaced", team.mode == team_screen::Mode::TeachAsk(true) && shown.help == "Should a move be deleted and replaced with TOXIC?", format!("{:?} {:?}", team.mode, shown.help));
             keys.press(KeyCode::Space);
             sm.step = 336;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         336 => {
             sm.check("YES: which move should be forgotten", shown.help == "Which move should be forgotten?", shown.help.clone());
             keys.press(KeyCode::Space);
             sm.step = 337;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         337 => {
             sm.check("the four moves are offered", matches!(team.mode, team_screen::Mode::Teach(_, 0)), format!("{:?}", team.mode));
             shot(sm, &mut c, "team-case-forget");
             sm.step = 338;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         338 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 339;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         339 => {
             keys.press(KeyCode::Space);
             sm.step = 340;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         340 => {
             sm.check("an HM's move (CUT) cannot be forgotten", shown.help == "HM moves can't be forgotten now.", shown.help.clone());
             keys.press(KeyCode::Space);
             sm.step = 341;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         341 => {
             sm.check("and the moves are offered again", matches!(team.mode, team_screen::Mode::Teach(_, 1)), format!("{:?}", team.mode));
             keys.press(KeyCode::ArrowDown);
             sm.step = 342;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         342 => {
             keys.press(KeyCode::Space);
             sm.step = 343;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         343 => {
             sm.check("GROWL is forgotten with FireRed's Poof", shown.help.contains("Poof!"), shown.help.clone());
             keys.press(KeyCode::Space);
             sm.step = 344;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         344 => {
             sm.check("said as it forgot how to use GROWL", shown.help.ends_with("forgot how to use GROWL."), shown.help.clone());
             keys.press(KeyCode::Space);
             sm.step = 345;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         345 => {
             keys.press(KeyCode::Space);
             sm.step = 346;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         346 => {
             let b = session.state.party.iter().find(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).cloned();
@@ -1417,12 +1417,12 @@ pub(super) fn drive(
             sm.check("TOXIC is learned in GROWL's place and the TM is kept or used up as the rules say", shown.help.ends_with("learned TOXIC!") && b.as_ref().is_some_and(|m| m.moves[2] == toxic) && session.state.bag.has(&session.data, session.data.ids["ITEM_TM06"], 1) == kept, format!("{:?} {:?}", shown.help, b.map(|m| m.moves)));
             shot(sm, &mut c, "team-case-learned");
             sm.step = 347;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         347 => {
             keys.press(KeyCode::Space);
             sm.step = 348;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         348 => {
             let names: Vec<String> = bag_shown.shown.rows.iter().map(|r| r.0.clone()).collect();
@@ -1431,23 +1431,23 @@ pub(super) fn drive(
             sm.check("back on the TM CASE: the HM, and the TM too when the rules keep it", !team.open && bag_shown.shown.pocket == "TM CASE" && names == want, format!("{} {names:?}", bag_shown.shown.pocket));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 349;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         349 => {
             sm.check("B leaves the TM CASE for the KEY ITEMS", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
             sm.step = 73;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         73 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 74;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // After each Bag picture: the press that follows it, a few frames later.
         81..=85 => {
             keys.press(KeyCode::Space);
             sm.step = [62, 66, 67, 71, 300][(sm.step - 81) as usize];
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         74 => {
             sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
@@ -1464,14 +1464,14 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::ArrowDown);
             sm.step = 75;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // RED (BL-2980): the Trainer Card with FireRed's labels and no badges yet.
         75 => {
             keys.press(KeyCode::Space);
             sm.step = 76;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // BL-3132: RED's picture is drawn when his portrait is ready (portraits.rs, on its own time): wait for it
         // The portraits' own signal (settled: drawn or given up, with the card showing what they say), never a count of frames.
@@ -1490,66 +1490,66 @@ pub(super) fn drive(
             shot(sm, &mut c, "trainer-card");
             // The still is taken a few frames after it is asked for: the card stays as it is until it has been taken, then turns over.
             sm.step = 761;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
         761 => {
             keys.press(KeyCode::Space);
             sm.step = 760;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         760 => {
             sm.check("A turns the Trainer Card over", card.open && card.shown.back, format!("open {}, back {}", card.open, card.shown.back));
             shot(sm, &mut c, "trainer-card-back");
             sm.step = 77;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         77 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 78;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         78 => {
             sm.check("B closes the card and the menu comes back", !card.open && menu.open, format!("card {}, start menu {}", card.open, menu.open));
             keys.press(KeyCode::ArrowDown);
             sm.step = 24;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         24 => {
             keys.press(KeyCode::Space);
             sm.step = 25;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         25 => {
             sm.check("SAVE asks first, YES highlighted", menu.open && menu.asking == Some(true), format!("open {}, asking {:?}", menu.open, menu.asking));
             shot(sm, &mut c, "team-menu-save");
             sm.step = 26;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         26 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 27;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         27 => {
             sm.check("right moves to NO", menu.asking == Some(false), format!("asking {:?}", menu.asking));
             keys.press(KeyCode::Space);
             sm.step = 28;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         28 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone());
             sm.check("NO goes back to the menu without saving", menu.open && menu.asking.is_none() && notice.is_none(), format!("open {}, asking {:?}, notice {notice:?}", menu.open, menu.asking));
             keys.press(KeyCode::Space);
             sm.step = 29;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         29 => {
             sm.check("SAVE again asks again", menu.asking == Some(true), format!("asking {:?}", menu.asking));
             // Enter on YES answers YES (the usual keyboard key for yes).
             keys.press(KeyCode::Enter);
             sm.step = 30;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         30 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
@@ -1562,34 +1562,34 @@ pub(super) fn drive(
             keys.press(KeyCode::Enter);
             sm.step = 31;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         31 => {
             sm.step_frames += 1;
             if menu.current(true, true) != Some(start_menu::Entry::Save) {
                 keys.press(KeyCode::ArrowDown);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             keys.press(KeyCode::Space);
             sm.step = 32;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         32 => {
             keys.press(KeyCode::Space);
             sm.step = 33;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         33 => {
             sm.check("with a saved file, YES asks FireRed's overwrite question", menu.open && menu.asking == Some(true) && matches!(menu.save_ask, Some(start_menu::SaveAsk::Overwrite(_))), format!("open {}, asking {:?}, question {:?}", menu.open, menu.asking, menu.save_ask));
             shot(sm, &mut c, "team-menu-overwrite");
             sm.step = 35;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         35 => {
             keys.press(KeyCode::Space);
             sm.step = 34;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         34 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
@@ -1602,27 +1602,27 @@ pub(super) fn drive(
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(persistence::recovery_path(&path));
             sm.step = 109;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The picture above is taken first: the menu opening hides the text box.
         109 => {
             keys.press(KeyCode::Enter);
             sm.step = 110;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // OPTION (D-101): every group in turn, then back to the start menu.
         110 => {
             sm.step_frames += 1;
             if menu.current(true, true) != Some(start_menu::Entry::Option) {
                 keys.press(KeyCode::ArrowDown);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             keys.press(KeyCode::Space);
             sm.step = 111;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         111 => {
             let g = sm.step_frames as usize;
@@ -1635,17 +1635,17 @@ pub(super) fn drive(
             // RULES (BL-3218): the page's own steps, before the next group.
             if option_screen::GROUPS[g].0 == "RULES" {
                 sm.step = 600;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
-            // GAME's last row, GAME SPEED (BL-3025 point 10): Up wraps to it, Right steps 1x -> 2x.
+            // GAME's last row, GAME SPEED (BL-3025 point 10): Up wraps to it, Right steps 1x -> 2x. Up waits for the still.
             if g == 0 {
-                keys.press(KeyCode::ArrowUp);
+                sm.then_press = Some(KeyCode::ArrowUp);
                 sm.step = 114;
             } else {
                 sm.step = 112;
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The RULES page (BL-3218): 1 PRESET highlighted on MODERN; 2 one rule changed, its row highlighted; then up from
         // PRESET to the list's end, and A on PRESET puts every rule back. A picture is taken a frame or more after the step
@@ -1657,17 +1657,17 @@ pub(super) fn drive(
             sm.check("RULES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "rules-final-1");
             sm.step = 602;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         602 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 603;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         603 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 604;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         604 => {
             let row = option.shown.rows.iter().find(|r| r.2).cloned().unwrap_or_default();
@@ -1677,17 +1677,17 @@ pub(super) fn drive(
             sm.check("RULES: the changed rule, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "rules-final-2");
             sm.step = 606;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         606 => {
             keys.press(KeyCode::ArrowUp);
             sm.step = 607;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         607 => {
             keys.press(KeyCode::ArrowUp);
             sm.step = 608;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         608 => {
             let on = option.shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
@@ -1696,23 +1696,23 @@ pub(super) fn drive(
             sm.check("RULES: the list's end, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             keys.press(KeyCode::ArrowDown);
             sm.step = 609;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         609 => {
             keys.press(KeyCode::Space);
             sm.step = 610;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         610 => {
             let first = option.shown.rows.first().cloned().unwrap_or_default();
             sm.check("RULES: A on PRESET puts every rule back to MODERN", first.1 == "MODERN" && first.2 && option.shown.differs.iter().all(|d| !d), format!("{:?}", option.shown));
             sm.step = 112;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         114 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 115;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         115 => {
             let row = option.shown.rows.iter().find(|r| r.2).cloned().unwrap_or_default();
@@ -1720,18 +1720,18 @@ pub(super) fn drive(
             // Twice more: 4x, then back to 1x for the rest of the run.
             keys.press(KeyCode::ArrowRight);
             sm.step = 116;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         116 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 117;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         117 => {
             sm.check("OPTION GAME SPEED: 4x, then back to 1x", prefs.game_speed == 1 && option.shown.rows.iter().any(|r| r.0 == "GAME SPEED" && r.1 == "1x"), format!("speed {}", prefs.game_speed));
             keys.press(KeyCode::ArrowDown);
             sm.step = 112;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         112 => {
             if (sm.step_frames as usize) + 1 < option_screen::GROUPS.len() {
@@ -1742,30 +1742,30 @@ pub(super) fn drive(
                 keys.press(KeyCode::Tab);
                 sm.step = 113;
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         113 => {
             sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
             sm.step = 130;
             sm.step_frames = 0;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // BOXES (BL-3011): from the POKeMON screen, deposit the first Pokemon into BOX 1.
         130 => {
             sm.step_frames += 1;
             if menu.current(true, true) != Some(start_menu::Entry::Pokemon) {
                 keys.press(KeyCode::ArrowUp);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             keys.press(KeyCode::Space);
             sm.step = 131;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         131 => {
             keys.press(KeyCode::KeyX);
             sm.step = 132;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         132 => {
             let b = &boxes.shown;
@@ -1781,7 +1781,7 @@ pub(super) fn drive(
                 state.storage.boxes[0][i] = Some(mon.into());
             }
             sm.step = 1320;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1320 => {
             // The box's set is drawn (portraits::BoxPortraits::busy): every kind's picture is made or given up.
@@ -1795,29 +1795,29 @@ pub(super) fn drive(
             sm.check("no box model drew nothing in a frame drawn whole, and none has a pipeline that cannot be made", kept.errors().is_empty(), format!("{:?}", kept.errors()));
             shot(sm, &mut c, "boxes");
             sm.step = 133;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         133 => {
             sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
             keys.press(KeyCode::Space);
             sm.step = 134;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         134 => {
             sm.check("A on a party Pokemon shows MOVE, SUMMARY, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
             keys.press(KeyCode::ArrowDown);
             sm.step = 1340;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1340 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 135;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         135 => {
             keys.press(KeyCode::Space);
             sm.step = 136;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         136 => {
             let (party_before, box_before) = ((sm.step_frames / 100) as usize, (sm.step_frames % 100) as usize);
@@ -1827,35 +1827,35 @@ pub(super) fn drive(
             // SUMMARY on a boxed Pokemon (the owner's find): the cursor on BOX 1's first place, A, SUMMARY.
             boxes.cursor = super::boxes_screen::Place::Box(0);
             sm.step = 1360;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1360 => {
             keys.press(KeyCode::Space);
             sm.step = 1361;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1361 => {
             sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
             keys.press(KeyCode::ArrowDown);
             sm.step = 1362;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1362 => {
             keys.press(KeyCode::Space);
             sm.step = 1363;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1363 => {
             sm.check("SUMMARY opens the summary screen over the boxes", boxes.viewing() && matches!(team.mode, team_screen::Mode::Summary(_)), format!("{:?} viewing {}", team.mode, boxes.viewing()));
             shot(sm, &mut c, "box-summary-info");
             // The picture is taken at the end of a later frame: the next key waits for it.
             sm.step = 1366;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1366 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 1364;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1364 => {
             sm.check("RIGHT turns the box summary to SKILLS, still over the boxes", boxes.viewing() && team.open && matches!(team.mode, team_screen::Mode::Summary(1)), format!("{:?} viewing {} open {}", team.mode, boxes.viewing(), team.open));
@@ -1863,30 +1863,30 @@ pub(super) fn drive(
             sm.check("the box's SKILLS: the text box leaves the EV chart whole", clear, why);
             shot(sm, &mut c, "box-summary-skills");
             sm.step = 1367;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1367 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 1365;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         1365 => {
             sm.check("B closes the box's summary and the box is back where it was", !boxes.viewing() && boxes.open && boxes.cursor == super::boxes_screen::Place::Box(0), format!("viewing {} cursor {:?}", boxes.viewing(), boxes.cursor));
             sm.check("the START menu did not open over the boxes when the summary closed", !menu.open && boxes.open && !session.party_lent, format!("menu {}, lent {}", menu.open, session.party_lent));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 137;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         137 => {
             sm.check("B closes the BOXES and the POKeMON screen is back", !boxes.open && team.open, format!("boxes {}, team {}", boxes.open, team.open));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 138;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         138 => {
             keys.press(KeyCode::Backspace);
             sm.step = 120;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // Evolution (BL-3010): the Caterpie reaches level 7 as a battle would leave it; after the battle it
         // evolves into Metapod.
@@ -1904,7 +1904,7 @@ pub(super) fn drive(
             fight.evolve_after.push(slot);
             sm.step_frames = slot as u32;
             sm.step = 121;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // BL-3132: the scene runs on real time (HOLD_SECS, then the change), so wait for it to start, never a
         // frame count: 30 frames outlasted the 1.5 s hold below 20 frames a second (seen: 13 a second under load).
@@ -1914,7 +1914,7 @@ pub(super) fn drive(
             sm.check("a Caterpie at level 7 starts evolving: What? ... is evolving!", ok, format!("{:?}", evo.shown));
             shot(sm, &mut c, "evolution");
             sm.step = 122;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // The hold and the change take 2.1 s of real time: wait for the scene, not for frames.
         122 if evo.run.as_ref().is_some_and(|r| r.phase != evolution_screen::Phase::Done) => {}
@@ -1924,12 +1924,12 @@ pub(super) fn drive(
             sm.check("it evolves: Metapod is on the team", ok, format!("{:?}, kind {}", evo.shown, session.state.party[sm.step_frames as usize].species));
             shot(sm, &mut c, "evolution-done");
             sm.step = 123;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         123 => {
             keys.press(KeyCode::Space);
             sm.step = 124;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         124 if evo.run.is_some() => {
             // The press came while the cry or the fanfare still sounded: the scene stays until the fanfare ends, then the next press ends it.
@@ -1937,7 +1937,7 @@ pub(super) fn drive(
             if !sound.sounds.fanfare_waiting() {
                 keys.press(KeyCode::Space);
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         124 => {
             let fanfare = sound.sounds.waits.last().copied();
@@ -1950,14 +1950,14 @@ pub(super) fn drive(
             let want = [Request::Cry { species: old, mode: CryMode::Normal, pan: 0 }, Request::Effect(song_number("MUS_EVOLUTION_INTRO").unwrap_or(0)), Request::Cry { species: new, mode: CryMode::Normal, pan: 0 }, Request::Fanfare(song_number("MUS_EVOLVED").unwrap_or(0))];
             sm.check("the evolution sounds come in FireRed's order", in_order(sound.sounds.requests(), &want), format!("{:?}", sound.sounds.requests()));
             sm.step = if sm.strip { 400 } else { 500 };
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A script's chooser (`special ChoosePartyMon`, as Daisy's grooming asks it): the screen opens as FireRed's chooser, "Choose a
         // POKéMON.", no card menu; Down and A answer slot 2 in VAR_0x8004; opened again, B answers SLOT_CANCEL (7).
         500 => {
             team.open_for_choice();
             sm.step = 501;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         501 => {
             let a_choose = shown.prompts.iter().any(|(_, a)| a == "CHOOSE");
@@ -1965,30 +1965,30 @@ pub(super) fn drive(
             shot(sm, &mut c, "party-chooser");
             sm.then_press = Some(KeyCode::ArrowDown);
             sm.step = 502;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         502 => {
             keys.press(KeyCode::Space);
             sm.step = 503;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         503 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("A on slot 2 answers it in VAR_0x8004 and closes the screen", !team.open && answer == 1, format!("open {}, VAR_0x8004 {answer}", team.open));
             team.open_for_choice();
             sm.step = 504;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         504 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 505;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         505 => {
             let answer = session.state.events.var_get(0x8004).unwrap_or(99);
             sm.check("B answers SLOT_CANCEL (7) and closes the screen", !team.open && answer == 7, format!("open {}, VAR_0x8004 {answer}", team.open));
             sm.step = 506;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // An in-game trade through the script (REYLEY's, Route 2's house: A on him starts `Route2_House_EventScript_Reyley`): an ABRA is
         // put in the team's last place, the script asks (YES), the chooser opens (the ABRA's card, A), the scene runs; six stills in
@@ -2012,13 +2012,13 @@ pub(super) fn drive(
                     sm.step = if sm.lesson { 420 } else { 99 };
                 }
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         507 => {
             // The script's chooser: down to the ABRA's card, A.
             if team.open && team.mode == team_screen::Mode::Choose {
                 keys.press(if team.cursor != sm.trade_slot { KeyCode::ArrowDown } else { KeyCode::Space });
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             let Some(run) = evo.run.clone() else {
@@ -2027,7 +2027,7 @@ pub(super) fn drive(
                     // The script's lines and its YES / NO, answered when the field waits for a button (FieldScreen::waits_for_button).
                     if field.waits_for_button() {
                         keys.press(KeyCode::Space);
-                        sm.since = Some(now);
+                        sm.since = Some(pressed_at);
                     }
                     return;
                 }
@@ -2042,7 +2042,7 @@ pub(super) fn drive(
                     format!("{:?}", got.map(|m| (m.species, m.nickname.clone(), m.ot_name.clone(), m.friendship))),
                 );
                 sm.step = 5080;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             };
             let (times, lines) = trade_stills(evolution_screen::trade_mode(&run));
@@ -2061,14 +2061,14 @@ pub(super) fn drive(
                 shot(sm, &mut c, &format!("trade-{}", sm.strip_shot + 1));
                 sm.strip_shot += 1;
                 // The last still is taken before A ends the scene (the step waits for the still).
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             // A ends the last line.
             if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == times.len() + 1 {
                 keys.press(KeyCode::Space);
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // D-566, an in-game trade of a BOXED Pokemon through the real path (Vermilion's ELYSSA wants a SPEAROW for her FARFETCH'D): a SPEAROW is
         // put in box 1's last place, the script asks (YES), X on the chooser opens the boxes, A on the SPEAROW chooses it, the scene runs,
@@ -2092,7 +2092,7 @@ pub(super) fn drive(
                     sm.step = if sm.lesson { 420 } else { 99 };
                 }
             }
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         5081 => {
             // The boxes, opened by the chooser: the cursor on the SPEAROW, A.
@@ -2100,13 +2100,13 @@ pub(super) fn drive(
                 boxes.box_id = 0;
                 boxes.cursor = super::boxes_screen::Place::Box(29);
                 keys.press(KeyCode::Space);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             if team.open && team.mode == team_screen::Mode::Choose {
                 sm.check("a trade's chooser offers the boxes (X BOXES)", team.trade_boxes && shown.prompts.iter().any(|(_, a)| a == "BOXES"), format!("{} {:?}", team.trade_boxes, shown.prompts));
                 keys.press(KeyCode::KeyX);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             if let Some(run) = evo.run.clone() {
@@ -2114,13 +2114,13 @@ pub(super) fn drive(
                 if matches!(run.phase, evolution_screen::Phase::Done) {
                     keys.press(KeyCode::Space);
                 }
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
                 if field.waits_for_button() {
                     keys.press(KeyCode::Space);
-                    sm.since = Some(now);
+                    sm.since = Some(pressed_at);
                 }
                 return;
             }
@@ -2134,7 +2134,7 @@ pub(super) fn drive(
             sm.check("the party is as it was: no one came in, no one left", session.state.party.len() == sm.trade_slot && !session.state.party.iter().any(|m| m.species == farfetchd), format!("{} in the party", session.state.party.len()));
             sm.check("the save holds it as one step", s.game.dialogue.is_none() && session.snapshot(&s.game).is_ok(), String::new());
             sm.step = if sm.lesson { 420 } else { 99 };
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         // A on a person runs that person's own script (BL-3248, rule 16): from the real A key (Space) through the key table and the field's update
         // to the person's script label having started. Nothing is named: the first people of the world's maps that have a script and no service.
@@ -2171,12 +2171,12 @@ pub(super) fn drive(
             prefs.field_scripts = true;
             s.place(&map, from, Some(face));
             sm.step = 422;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         422 => {
             keys.press(KeyCode::Space);
             sm.step = 423;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         423 => {
             let script = sm.a_cases[sm.a_try].3.clone();
@@ -2201,7 +2201,7 @@ pub(super) fn drive(
             let started = super::field_screen::begin_script_for_smoke("ViridianCity_EventScript_TutorialStart", &mut field, &mut s);
             sm.check("the old man's script starts", started.is_ok(), format!("{started:?}"));
             sm.step = if started.is_ok() { 411 } else { 99 };
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         411 => {
             if fight.active {
@@ -2231,12 +2231,12 @@ pub(super) fn drive(
             if field.active() || s.game.dialogue.is_some() {
                 if field.waits_for_button() {
                     keys.press(KeyCode::Space);
-                    sm.since = Some(now);
+                    sm.since = Some(pressed_at);
                 }
                 return;
             }
             sm.step = 412;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         412 => {
             let lines = sm.lesson_lines.clone();
@@ -2282,12 +2282,12 @@ pub(super) fn drive(
             fight.evolve_after.push(0);
             sm.strip_shot = 0;
             sm.step = 401;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         401 if evo.run.is_none() => {}
         401 => {
             sm.step = 402;
-            sm.since = Some(now);
+            sm.since = Some(pressed_at);
         }
         402 => {
             let (from, into, _, stop) = STRIP[sm.strip_case];
@@ -2305,7 +2305,7 @@ pub(super) fn drive(
                 }
                 sm.strip_case += 1;
                 sm.step = 400;
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             };
             let phase = run.phase;
@@ -2324,14 +2324,14 @@ pub(super) fn drive(
                 if stop && sm.strip_shot == 1 {
                     sm.then_press = Some(KeyCode::ShiftLeft);
                 }
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
                 return;
             }
             // The end of the scene: A closes the line that waits (the last picture is taken first).
             let waits = matches!(phase, evolution_screen::Phase::Done | evolution_screen::Phase::Stopped);
             if waits && sm.strip_shot >= if stop { 3 } else { 7 } {
                 keys.press(KeyCode::Space);
-                sm.since = Some(now);
+                sm.since = Some(pressed_at);
             }
         }
         _ => {}
@@ -2340,7 +2340,7 @@ pub(super) fn drive(
 
 #[cfg(test)]
 mod tests {
-    use super::{HOLD_FRAMES, held_down_passes, hold_is_over, track_cursor};
+    use super::{held_down_passes, hold_is_over, track_cursor};
 
     /// Plays step 12's frames: the cursor the game shows on each frame, from the one seen when Down went down.
     fn hold(start: usize, frames: &[usize]) -> u32 {
@@ -2351,35 +2351,33 @@ mod tests {
         moves
     }
 
-    /// BL-3111: under load the repeat (real seconds) comes within the 30 frames and wraps the cursor past the last
-    /// slot: 2 -> 3, 4, 5, 0, 1. The old check (cursor >= 3) failed on that; counting the moves passes it.
+    /// BL-3111: a repeat that wraps the cursor past the last slot (2 -> 3, 4, 5, 0) is counted move by move, never read from a final slot.
     #[test]
     fn a_hold_that_wraps_the_cursor_still_counts_its_moves() {
-        let mut frames = vec![3; 5];
-        frames.extend([4, 5, 0, 1]);
-        frames.resize(HOLD_FRAMES as usize, 1);
-        assert_eq!(hold(2, &frames), 5);
+        let mut frames = vec![3; 24];
+        frames.extend([4, 4, 5, 0]);
+        assert_eq!(hold(2, &frames), 4);
         assert!(held_down_passes(true, hold(2, &frames)));
     }
 
-    /// Unloaded: one move at the first frame and no repeat within the hold.
+    /// The press alone is one move: the hold goes on until the game repeats it.
     #[test]
-    fn a_hold_without_a_repeat_is_one_move() {
-        assert_eq!(hold(2, &[3; HOLD_FRAMES as usize]), 1);
-        assert!(held_down_passes(true, 1));
+    fn the_press_alone_does_not_end_the_hold() {
+        assert_eq!(hold(2, &[3; 24]), 1);
+        assert!(!hold_is_over(1) && !held_down_passes(true, 1));
+        assert!(hold_is_over(2) && held_down_passes(true, 2));
     }
 
     /// It cannot pass by accident: a cursor that never moves fails, whatever its slot; a player who moved fails.
     #[test]
     fn no_move_or_a_moving_player_fails() {
-        // The hold ends on the cursor's first move, however many frames have gone: no number of still frames ends it.
+        // The hold ends on the game's moves, however many frames have gone: no number of still frames ends it.
         let mut never = (3, 0);
-        for f in 1..=HOLD_FRAMES * 100 {
+        for f in 1..=3_000 {
             track_cursor(&mut never.0, &mut never.1, 3);
-            assert!(!hold_is_over(f, never.1), "a cursor that never moved ended the hold at frame {f}");
+            assert!(!hold_is_over(never.1), "a cursor that never moved ended the hold at frame {f}");
         }
         assert_eq!(never.1, 0);
-        assert!(!hold_is_over(HOLD_FRAMES - 1, 1) && hold_is_over(HOLD_FRAMES, 1));
         assert!(!held_down_passes(true, 0));
         assert!(!held_down_passes(false, 4));
     }
