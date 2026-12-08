@@ -6061,8 +6061,8 @@
    "ids": [
     "2c8"
    ],
-   "kind": "unclear",
-   "note": "pink panels with dots on the wall: decoration or menus"
+   "kind": "notice",
+   "note": "pink panels with dots on the wall: the restaurant's menu boards"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -6313,8 +6313,8 @@
     "2a5",
     "2a6"
    ],
-   "kind": "unclear",
-   "note": "red and grey striped panels: shutters or heaters"
+   "kind": "gate",
+   "note": "the lower cells of the quiz gates (a script sets them shut and open: 29d 29e above them); red and grey striped panels"
   },
   {
    "tileset": "secondary/cinnabar_gym",
@@ -6452,8 +6452,8 @@
    "ids": [
     "29f"
    ],
-   "kind": "unclear",
-   "note": "pink heart on a gold stand: an ornament"
+   "kind": "picture",
+   "note": "pink heart on a gold stand hung on the wall: an ornament"
   },
   {
    "tileset": "secondary/saffron_gym",
@@ -6510,7 +6510,7 @@
    "ids": [
     "2a5"
    ],
-   "kind": "unclear",
+   "kind": "picture",
    "note": "gold medallion on the wall: an ornament"
   },
   {
