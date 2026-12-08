@@ -1781,12 +1781,17 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         134 => {
-            sm.check("A on a party Pokemon shows MOVE, SUMMARY, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            sm.check("A on a party Pokemon shows MOVE, SUMMARY, ITEM, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
             keys.press(KeyCode::ArrowDown);
             sm.step = 1340;
             sm.wait = 6;
         }
         1340 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 1341;
+            sm.wait = 6;
+        }
+        1341 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 135;
             sm.wait = 6;
@@ -1812,8 +1817,48 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         1361 => {
-            sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, ITEM, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
             keys.press(KeyCode::ArrowDown);
+            sm.step = 13610;
+            sm.wait = 6;
+        }
+        // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); the same Pokemon made to hold a
+        // berry shows TAKE / CANCEL; B goes back to the list and up to SUMMARY.
+        13610 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 13611;
+            sm.wait = 6;
+        }
+        13611 => {
+            keys.press(KeyCode::Space);
+            sm.step = 13612;
+            sm.wait = 12;
+        }
+        13612 => {
+            let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
+            sm.check("A on ITEM opens its menu with GIVE and CANCEL for a Pokemon holding nothing", words(&boxes) == Some((vec!["GIVE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-give");
+            let persistence::Session { data, state, .. } = &mut *session;
+            if let Some(m) = state.storage.boxes[0][0].as_mut() {
+                m.held_item = data.ids["ITEM_ORAN_BERRY"];
+            }
+            sm.step = 13613;
+            sm.wait = 12;
+        }
+        13613 => {
+            let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
+            sm.check("the same Pokemon holding a berry shows TAKE and CANCEL", words(&boxes) == Some((vec!["TAKE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-take");
+            if let Some(m) = session.state.storage.boxes[0][0].as_mut() {
+                m.held_item = 0;
+            }
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 13614;
+            sm.wait = 12;
+        }
+        13614 => {
+            sm.check("B on the item menu goes back to the list, on ITEM", boxes.item_menu.is_none() && boxes.actions == Some(2), format!("{:?} {:?}", boxes.item_menu, boxes.actions));
+            keys.press(KeyCode::ArrowUp);
             sm.step = 1362;
             sm.wait = 6;
         }

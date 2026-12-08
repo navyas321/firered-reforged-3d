@@ -114,6 +114,9 @@ pub(super) struct BagScreen {
     /// Opened from a card's ITEM menu, GIVE (party_menu.c CursorCB_Give: the BAG in PARTY_GIVE mode): A on an item gives it to the
     /// Pokemon in this slot at once, no menu; B goes back to the card.
     pub give: Option<usize>,
+    /// Opened from the boxes' ITEM menu, GIVE (the PC's MENU_TEXT_GIVE2 -> GoToBagMenu): A on an item gives it to the Pokémon at this
+    /// place at once; B goes back to the boxes.
+    pub pc_give: Option<firered_native_prototype::held_items::At>,
     /// SELECT's move: the place in the list the lifted item came from (it is carried up and down, A or SELECT puts it down, B puts it back).
     pub moving: Option<usize>,
 }
@@ -527,8 +530,20 @@ pub(super) fn controls(
     mut menu: ResMut<super::start_menu::StartMenu>,
     mut fame: ResMut<super::fame_screen::FameScreen>,
     mut field: ResMut<super::field_screen::Field>,
+    mut boxes: Option<ResMut<super::boxes_screen::BoxesScreen>>,
 ) {
     bag.just_closed = false;
+    // GIVE in the boxes' ITEM menu: the boxes step aside and the BAG opens to pick the item.
+    if let Some(at) = boxes.as_mut().and_then(|b| b.want_bag.take()) {
+        bag.open_bag();
+        bag.pocket = 0;
+        bag.pc_give = Some(at);
+        if let Some(b) = boxes.as_mut() {
+            b.open = false;
+        }
+        hand.by_key();
+        return;
+    }
     if !bag.open || bag.hidden || evolution.run.is_some() {
         return;
     }
@@ -672,6 +687,59 @@ pub(super) fn controls(
             }
         }
         // GIVE from a card's ITEM menu: the BAG only picks (PARTY_GIVE). B goes back to the card; A on an item gives it at once.
+        if let Some(at) = bag.pc_give {
+            if matches!(bag.mode, Mode::Message(_)) {
+                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+            } else if press == Press::Back && !in_pouch(bag.pocket) {
+                bag.open = false;
+                bag.pc_give = None;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
+                if let Some(b) = boxes.as_mut() {
+                    b.resume(None);
+                }
+                hand.by_key();
+                break;
+            } else if press == Press::Confirm && matches!(bag.mode, Mode::List) {
+                if let Some((id, _)) = current {
+                    if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id).filter(|_| bag.pocket == 1) {
+                        bag.pocket = pouch;
+                        bag.cursors[pouch] = 0;
+                        break;
+                    }
+                    match firered_native_prototype::held_items::offer(&session.data, id) {
+                        firered_native_prototype::held_items::Offer::Hold => {
+                            bag.open = false;
+                            bag.pc_give = None;
+                            bag.just_closed = true;
+                            bag.mode = Mode::List;
+                            let persistence::Session { data, state, .. } = &mut *session;
+                            let mon = super::boxes_screen::name_of_at(data, state, at);
+                            let line = if firered_native_prototype::held_items::give_at(data, state, at, id) {
+                                firered_native_prototype::held_items::gave_line(&mon, &firered_native_prototype::held_items::item_name(data, id))
+                            } else {
+                                firered_native_prototype::item_use::wont_have_effect(data)
+                            };
+                            if let Some(b) = boxes.as_mut() {
+                                b.resume(Some(line));
+                            }
+                            hand.by_key();
+                        }
+                        firered_native_prototype::held_items::Offer::CantBeHeld => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
+                        }
+                        firered_native_prototype::held_items::Offer::Mail => {
+                            super::sound_device::ask("menu.refuse");
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
+                        }
+                    }
+                }
+                break;
+            } else if press == Press::Confirm {
+                break;
+            }
+        }
         if let Some(slot) = bag.give {
             if matches!(bag.mode, Mode::Message(_)) {
                 // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.

@@ -149,6 +149,64 @@ pub fn give(data: &Data, state: &mut State, slot: usize, item: u16) -> bool {
     true
 }
 
+/// Where a Pokemon stands for ITEM in the boxes: a party slot, or a place (box, slot) of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Party(usize),
+    Box(usize, usize),
+}
+
+/// The item the Pokemon at `at` holds, if any (a boxed Pokemon keeps its held item: BoxMon's heldItem).
+pub fn held_at(state: &State, at: At) -> Option<u16> {
+    match at {
+        At::Party(slot) => held(state, slot),
+        At::Box(b, k) => state.storage.boxes.get(b).and_then(|row| row.get(k)).and_then(Option::as_ref).map(|m| m.held_item).filter(|i| *i != 0),
+    }
+}
+
+/// Whether there is a Pokemon at `at`, and whether it is an EGG (SetMenuTextsForItem, pokemon_storage_system_data.c 1811: an EGG gets no
+/// item menu at all).
+pub fn mon_at(state: &State, at: At) -> Option<bool> {
+    match at {
+        At::Party(slot) => state.party.get(slot).map(|m| m.is_egg),
+        At::Box(b, k) => state.storage.boxes.get(b).and_then(|row| row.get(k)).and_then(Option::as_ref).map(|m| m.is_egg),
+    }
+}
+
+/// TAKE for a Pokemon in the boxes (the PC's MENU_TEXT_TAKE, INPUT_TAKE_ITEM): the held item goes back into the BAG, as the party menu's does.
+pub fn take_at(data: &Data, state: &mut State, at: At) -> Take {
+    let (b, k) = match at {
+        At::Party(slot) => return take(data, state, slot),
+        At::Box(b, k) => (b, k),
+    };
+    let Some(item) = held_at(state, at) else { return Take::NotHolding };
+    let State { bag, events, storage, .. } = state;
+    if !bag.add(data, events, item, 1) {
+        return Take::BagFull(item);
+    }
+    if let Some(m) = storage.boxes[b][k].as_mut() {
+        m.held_item = 0;
+    }
+    Take::Took(item)
+}
+
+/// GIVE for a Pokemon in the boxes (the PC's MENU_TEXT_GIVE2: the BAG picks, the item goes on a Pokemon that holds nothing). False
+/// (nothing changed) for an EGG, a Pokemon that holds something already, or an item the BAG does not have.
+pub fn give_at(data: &Data, state: &mut State, at: At, item: u16) -> bool {
+    let (b, k) = match at {
+        At::Party(slot) => return give(data, state, slot, item),
+        At::Box(b, k) => (b, k),
+    };
+    if mon_at(state, at) != Some(false) || held_at(state, at).is_some() || !state.bag.has(data, item, 1) {
+        return false;
+    }
+    state.bag.remove(data, item, 1);
+    if let Some(m) = state.storage.boxes[b][k].as_mut() {
+        m.held_item = item;
+    }
+    true
+}
+
 /// What switching two items did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
