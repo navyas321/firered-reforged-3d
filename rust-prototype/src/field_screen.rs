@@ -4014,9 +4014,10 @@ pub(super) fn update(
         }
     }
     if !field.active() {
-        // With the map's scenes on, a person who walked is where the world's data says only once this puts them there: the
-        // cell the player talks to is the one the person stands on (as the fixture's people have it, every frame).
-        if !field.actors.fixture && !field.actors.map.is_empty() {
+        // A person who walked is where the world's data says only once this puts them there: the cell the player talks to is
+        // the one the person stands on. That holds for the fixture's people too (MAP SCENES off): their sync further down in
+        // this system is never reached while no script runs, so a walker was talked to on the cell they had left.
+        if !field.actors.map.is_empty() {
             field.actors.sync_fixture(&mut simulation.world);
         }
         if let Err(e) = tick_result {
@@ -7395,6 +7396,80 @@ mod trainer_battle_tests {
         assert!(lines[2].ends_with(&tower::time_text(4000)), "{}", lines[2]);
         assert!(lines[0].ends_with(&tower::time_text(tower::MAX_TIME)), "{}", lines[0]);
         Ok(())
+    }
+    /// MAP SCENES off (the fixture's people), no script running: a person who walked is in the world's data on the cell they
+    /// walked to, the one the player talks to, after the field's own update. Pallet Town's fat man is put two tiles from his home.
+    #[test]
+    fn a_walker_of_the_fixture_is_talked_to_where_he_stands_while_no_script_runs() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.map = "pallet".into();
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = false;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        let (who, home) = {
+            let field = app.world().resource::<Field>();
+            assert!(field.actors.fixture && field.actors.map == "pallet", "the fixture's people of Pallet Town");
+            let fat = field.actors.actors.iter().find(|a| a.object.script.contains("FatMan")).expect("the fat man");
+            (fat.object.local_id, fat.home)
+        };
+        let to = {
+            let sim = app.world().resource::<Simulation>();
+            let map = sim.world.map("pallet");
+            [Cell(0, 2), Cell(0, -2), Cell(2, 0), Cell(-2, 0)]
+                .into_iter()
+                .map(|d| Cell(home.0 + d.0, home.1 + d.1))
+                .find(|c| map.walkable(*c) && !map.npcs.iter().any(|n| n.at == *c) && *c != sim.game.position)
+                .expect("a free cell two tiles from his home")
+        };
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            let a = field.actors.object(who).expect("the fat man");
+            a.at = to;
+            a.walk = Default::default();
+        }
+        app.update();
+        assert!(app.world().resource::<Field>().vm.is_none(), "no script runs");
+        let stands = app.world_mut().resource_mut::<Field>().actors.object(who).map(|a| a.at).expect("the fat man");
+        let data: Vec<Cell> = app.world().resource::<Simulation>().world.map("pallet").npcs.iter().filter(|n| n.local_id == who).map(|n| n.at).collect();
+        assert_ne!(stands, home, "he stands away from his home");
+        assert_eq!(data, vec![stands], "the world's data has him where he stands");
     }
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
