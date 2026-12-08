@@ -100,6 +100,30 @@ def warp_looks(fm):
     return out
 
 
+def opened(fm, warps):
+    """SV-6: the blocked cells a warp leaves open, {cell: side}, `side` the way out (dx, dz): an arrow warp's neighbour on the
+    side one walks out by; a cave door's neighbour opposite the one side one walks in from (FireRed draws a cave's door as a
+    notch in its wall: blocked on three sides). Such a cell is drawn as floor with no wall, so the wall runs round it stand on
+    either side of the way out. A cave door that is not a notch (not exactly one side open) stops the import (SeviiError).
+    A neighbour off the map, or not blocked, is no wall to open."""
+    t = fm['tiles']
+    h, w = len(t), len(t[0])
+    blocked = lambda x, z: not (0 <= x < w and 0 <= z < h) or t[z][x] == 'X'
+    out = {}
+    for (x, z), (look, side) in sorted(warps.items()):
+        if look == 'opening':
+            ins = [(dx, dz) for dx, dz in ((0, -1), (1, 0), (0, 1), (-1, 0)) if not blocked(x + dx, z + dz)]
+            if len(ins) != 1:
+                raise SeviiError(f"{fm.get('id')}: the cave door at {[x, z]} is open on {len(ins)} sides, not a notch in a wall")
+            side = (-ins[0][0], -ins[0][1])
+        elif look != 'arrow':
+            continue
+        cx, cz = x + side[0], z + side[1]
+        if 0 <= cx < w and 0 <= cz < h and t[cz][cx] == 'X':
+            out[(cx, cz)] = side
+    return out
+
+
 # SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
 # as the importer calls a floor face (terrain/scenery_kinds FLOOR_NORMAL), and wall when it points up less than its complement.
 FLOOR_NORMAL = 0.65
@@ -236,16 +260,16 @@ def material_picture(path, material, dest):
     return None
 
 
-def made_faces(fm, ground, looks, is_wall):
+def made_faces(fm, ground, looks, is_wall, holes=()):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
-    names a quad from the ground up to its top."""
+    names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall = [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or fm['tiles'][z][x] == 'W':
+            if is_wall(x, z) or fm['tiles'][z][x] == 'W' or (x, z) in holes:
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):

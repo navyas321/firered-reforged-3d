@@ -78,6 +78,34 @@ def test_a_made_face_repeats_its_picture_as_often_as_on_the_donor():
     assert abs(stand_in.picture_rate(faces, 'rock') - 0.5) < 1e-9
 
 
+def test_an_arrow_warp_and_a_cave_door_leave_their_wall_open_and_a_fall_warp_has_no_floor():
+    rows = ['XXXXX',
+            'XX.XX',
+            '.....',
+            'XXXXX']
+    beh = [0] * 20
+    beh[2 * 5 + 0] = 0x63                  # MB_WEST_ARROW_WARP at the map's edge: nothing to open
+    beh[2 * 5 + 4] = 0x65                  # MB_SOUTH_ARROW_WARP: the wall south of it opens
+    beh[1 * 5 + 2] = stand_in.MB_CAVE_DOOR  # a notch, entered from the south: the wall north of it opens
+    beh[2 * 5 + 2] = stand_in.MB_FALL_WARP
+    fm = made(rows, 'secondary/cave', warps=[(0, 2), (4, 2), (2, 1), (2, 2)], behaviors=beh)
+    warps = stand_in.warp_looks(fm)
+    assert stand_in.opened(fm, warps) == {(4, 3): (0, 1), (2, 0): (0, -1)}
+    open_ = stand_in.opened(fm, warps)
+    is_wall = lambda x, z: rows[z][x] == 'X' and (x, z) not in open_
+    holes = {c for c, (look, _) in warps.items() if look == 'hole'}
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), is_wall, holes)
+    floors = {(round(sum(p[0] for p in q) / 4), round(sum(p[2] for p in q) / 4)) for q in faces['floor']}
+    assert (4, 3) in floors and (2, 0) in floors and (2, 2) not in floors
+    fm['tiles'] = ['XXXXX', 'X...X', '.....', 'XXXXX']           # a cave door open on two sides is not a notch
+    try:
+        stand_in.opened(fm, warps)
+    except stand_in.SeviiError as e:
+        assert '[2, 1]' in str(e)
+    else:
+        raise AssertionError('a cave door that is no notch must stop the import')
+
+
 def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_height():
     import tempfile
     fm = made(['XXX', 'X.X', 'XXX'], 'secondary/cave')

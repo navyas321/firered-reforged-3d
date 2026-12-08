@@ -2459,10 +2459,14 @@ def make_sevii(mid, fm, models, out, log=print):
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
-    is_wall = lambda x, z: fm['tiles'][z][x] == 'X'
+    warps = stand_in.warp_looks(fm)
+    open_ = stand_in.opened(fm, warps)       # SV-6: an arrow warp's or a cave door's way out
+    holes = {c for c, (look, _) in warps.items() if look == 'hole'}
+    is_wall = lambda x, z: fm['tiles'][z][x] == 'X' and (x, z) not in open_
     dst = os.path.join(out, '%s_0.glb' % mid)
-    stand_in.write_faces(dst, stand_in.made_faces(fm, ground, looks, is_wall), pictures, rates)
-    heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if is_wall(x, z) else 0.0 for x in range(w)] for z in range(h)],
+    stand_in.write_faces(dst, stand_in.made_faces(fm, ground, looks, is_wall, holes), pictures, rates)
+    # every blocked cell is covered (cover 1.0): the made walls stand on it, or it is a warp's way out, which no filler closes
+    heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if fm['tiles'][z][x] == 'X' else 0.0 for x in range(w)] for z in range(h)],
                    buildings=[], fill=[], trees=[], walked_ground=False)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
