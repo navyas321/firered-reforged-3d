@@ -612,6 +612,9 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (54, "TRUANT: battle_script_commands.c 5003, battle_util.c 1868 (every other turn the holder loafs); data/abilities.ts truant"),
     (59, "FORECAST: battle_util.c 1739-1742, 2290 (CASTFORM's form follows the weather); data/abilities.ts forecast"),
     (77, "AIR LOCK: weather_has_effect (battle_util.c: no weather effect while it is on the field); data/abilities.ts airlock"),
+    (86, "SIMPLE: its stat changes doubled (change_stat_buffs; data/abilities.ts simple onChangeBoost); FireRed has no SIMPLE"),
+    (89, "IRON FIST: a punching move's power 4915/4096 (calculate_base_damage; data/abilities.ts ironfist); FireRed has no IRON FIST"),
+    (76, "CACOPHONY: no battle read in FireRed's code (decomp: its name and description only), so no effect, built as that; ability_forms Same"),
     (185, "PARENTAL BOND: a damaging single-target move hits twice, the second at a quarter of the damage (data/abilities.ts 3171-3188; sim/battle-actions.ts 1796-1800 modifyDamage: the bond modifier 0.25 after the +2), on the scripts that end in BattleScript_EffectHit and its entries (BattleScript_ModernParentalBond)"),
 ];
 
@@ -2203,6 +2206,15 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     if mon.hp == 0 || (mon.status2 & (1 << 24) != 0 && !affects_user && !r.bypass_sub) {
         return Ok(Then::Next); // fainted, or behind a substitute
     }
+    // The terrains' onSetStatus (moves.ts): ELECTRIC keeps a grounded battler awake, MISTY keeps it from any status and from confusion; a
+    // status move says so, a secondary effect is silent.
+    if (effect == 1 && terrain_blocks_sleep(b, e)) || ((2..=7).contains(&effect) && b.terrain == 3 && terrain_grounded(b, e)) {
+        if !primary {
+            return Ok(Then::Next);
+        }
+        r.chooser = if b.terrain == 1 { 3 } else { 4 };
+        return Ok(Then::Call("BattleScript_ModernTerrainBlocks"));
+    }
     let (status, ability) = (mon.status, mon.ability);
     let sunny = weather_has_effect(b) && b.weather & WEATHER_SUN != 0;
     let changed = match effect {
@@ -3159,6 +3171,32 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
     interpret(b, data, r, 0).map(|_| ())
 }
 
+/// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
+/// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
+/// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has INGRAIN (STATUS3_ROOTED), the types with ROOST's change
+/// (roost_types) and LEVITATE; it has no GRAVITY, SMACK DOWN, IRON BALL, MAGNET RISE, TELEKINESIS or AIR BALLOON yet (each moves its own part
+/// of this function in when it is built). The fly, dig and dive states are NOT part of it.
+fn is_grounded(b: &Battle, i: usize) -> bool {
+    let m = &b.mons[i];
+    if m.status3 & STATUS3_ROOTED != 0 {
+        return true; // INGRAIN
+    }
+    !m.types.contains(&2) && m.ability != 26
+}
+/// Showdown's isSemiInvulnerable(): in the air (FLY, BOUNCE), under the ground (DIG) or under the water (DIVE). PHANTOM FORCE, SHADOW FORCE
+/// and SKY DROP are not built.
+fn is_semi_invulnerable(b: &Battle, i: usize) -> bool {
+    b.mons[i].status3 & (1 << 6 | 1 << 7 | 1 << 18) != 0
+}
+/// `isGrounded() && !isSemiInvulnerable()`, the test most of the terrains' conditions make (moves.ts electricterrain, grassyterrain, mistyterrain).
+fn terrain_grounded(b: &Battle, i: usize) -> bool {
+    is_grounded(b, i) && !is_semi_invulnerable(b, i)
+}
+/// Whether the terrain keeps this battler from falling asleep (ELECTRIC and MISTY: 1 and 3).
+fn terrain_blocks_sleep(b: &Battle, i: usize) -> bool {
+    matches!(b.terrain, 1 | 3) && terrain_grounded(b, i)
+}
+
 /// CalculateBaseDamage (pokemon.c 2392-2652) for the move `r` runs: its power (a dynamic one first) with the sports'
 /// and the pinch abilities' changes, the screen of its branch, the held items on the raw stats, then the formula.
 /// damagecalc multiplies it; SPIT UP (stockpiletobasedamage) takes it times the stockpile.
@@ -3196,6 +3234,25 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         }
         if ability == 178 && flag("FLAG_PULSE") {
             power = battle::modern_modify(u32::from(power), 3, 2) as u16;
+        }
+        // IRON FIST (data/abilities.ts ironfist, onBasePower 4915/4096): a punching move.
+        if ability == 89 && flag("FLAG_PUNCH") {
+            power = battle::modern_modify(u32::from(power), 4915, 4096) as u16;
+        }
+        // The terrains' onBasePower (moves.ts electricterrain, grassyterrain, mistyterrain; priority 6): ELECTRIC and GRASSY moves of a
+        // grounded user 5325/4096; GRASSY halves EARTHQUAKE, BULLDOZE and MAGNITUDE on a grounded target; MISTY halves a DRAGON move on one.
+        if b.terrain != 0 {
+            // ELECTRIC's boost asks isGrounded() and not semi-invulnerable of the user, GRASSY's only isGrounded(); GRASSY's and MISTY's halving ask
+            // both of the target.
+            let user_on = terrain_grounded(b, actor);
+            let target_on = terrain_grounded(b, r.foe);
+            let user_grounded = is_grounded(b, actor);
+            let move_type = r.mv.move_type;
+            if (b.terrain == 1 && move_type == 13 && user_on) || (b.terrain == 2 && move_type == 12 && user_grounded && !matches!(r.move_id.as_str(), "MOVE_EARTHQUAKE" | "MOVE_BULLDOZE" | "MOVE_MAGNITUDE")) {
+                power = battle::modern_modify(u32::from(power), 5325, 4096) as u16;
+            } else if (b.terrain == 2 && matches!(r.move_id.as_str(), "MOVE_EARTHQUAKE" | "MOVE_BULLDOZE" | "MOVE_MAGNITUDE") && target_on) || (b.terrain == 3 && move_type == 16 && target_on) {
+                power = battle::modern_modify(u32::from(power), 2048, 4096) as u16;
+            }
         }
     } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
         || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
@@ -3759,6 +3816,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     let ability = b.mons[t].ability;
                     record_ability(b, t, ability); // 6560
                     r.chooser = 2; // B_MSG_STAYED_AWAKE_USING
+                    jump(&mut r, arg(0))?;
+                } else if terrain_blocks_sleep(b, t) {
+                    r.eff = t;
+                    r.chooser = if b.terrain == 1 { 3 } else { 4 }; // the terrains' entries of gUproarAwakeStringIds
                     jump(&mut r, arg(0))?;
                 }
             }
@@ -5269,8 +5330,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_setyawn (YAWN): fails on a target already drowsy or with any status; else drowsy, asleep at the end of
             // the next turn (STATUS3_YAWN_TURN(2), counted down at ENDTURN_YAWN).
             "setyawn" => {
+                // ELECTRIC TERRAIN's onTryAddVolatile: a grounded target cannot be made drowsy.
+                let kept_up = b.terrain == 1 && terrain_grounded(b, r.foe);
                 let t = &mut b.mons[r.foe];
-                if t.status3 & STATUS3_YAWN != 0 || t.status & 0xff != 0 {
+                if kept_up || t.status3 & STATUS3_YAWN != 0 || t.status & 0xff != 0 {
                     jump(&mut r, arg(0))?;
                 } else {
                     t.status3 |= 2 * STATUS3_YAWN_TURN;
@@ -6457,6 +6520,20 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 }
                             }
                         }
+                        // moves.ts electricterrain, grassyterrain, mistyterrain: the field's terrain for five turns; it fails where that terrain is up already.
+                        "electric_terrain" | "grassy_terrain" | "misty_terrain" => {
+                            let which = match own.as_str() {
+                                "electric_terrain" => 1,
+                                "grassy_terrain" => 2,
+                                _ => 3,
+                            };
+                            if b.terrain == which {
+                                false
+                            } else {
+                                (b.terrain, b.terrain_turns) = (which, 5);
+                                true
+                            }
+                        }
                         other => return Err(format!("{}: the part {other} is not built", r.move_id)),
                     };
                 if !works {
@@ -6790,6 +6867,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
             continue;
         }
         let max = i64::from(b.mons[side].stats[0]);
+        // GRASSY TERRAIN's onResidual (moves.ts grassyterrain, order 5): a grounded battler heals a sixteenth of its HP (at least 1).
+        if b.terrain == 2 && terrain_grounded(b, side) && b.mons[side].hp != b.mons[side].stats[0] {
+            run_script(b, data, "BattleScript_ModernTerrainHeal", side, -(max / 16).max(1))?;
+        }
         // ENDTURN_INGRAIN (battle_util.c 760-772): rooted, hurt and not fainted, a sixteenth back (at least 1).
         let m = &b.mons[side];
         if m.status3 & STATUS3_ROOTED != 0 && m.hp != m.stats[0] && m.hp != 0 {
@@ -6985,7 +7066,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
             b.mons[side].status3 -= STATUS3_YAWN_TURN;
             let m = &b.mons[side];
             let uproar = m.ability != 43 && b.mons.iter().any(|x| x.status2 & 0x70 != 0);
-            if m.status3 & STATUS3_YAWN == 0 && m.status & 0xff == 0 && !matches!(m.ability, 72 | 15) && !uproar {
+            if m.status3 & STATUS3_YAWN == 0 && m.status & 0xff == 0 && !matches!(m.ability, 72 | 15) && !uproar && !terrain_blocks_sleep(b, side) {
                 cancel_multi(b, side);
                 let turns = (b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2)) & 3) + 2;
                 b.mons[side].status |= u32::from(turns);
@@ -6999,6 +7080,16 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         items_normal(b, data, side, true)?;
     }
     pickup_today(b, data, &order);
+    // The terrain's onFieldResidual (order 27): a turn less; at none left it ends with its line.
+    if b.terrain != 0 {
+        b.terrain_turns = b.terrain_turns.saturating_sub(1);
+        if b.terrain_turns == 0 {
+            let mut r = script_run(data, "BattleScript_ModernTerrainEnds", order[0], 0)?;
+            r.chooser = usize::from(b.terrain - 1);
+            b.terrain = 0;
+            interpret(b, data, r, 0)?;
+        }
+    }
     Ok(())
 }
 
@@ -9332,11 +9423,11 @@ mod tests {
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
         "MOVE_ACROBATICS", "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_ASSURANCE", "MOVE_AURORA_VEIL",
         "MOVE_AUTOTOMIZE", "MOVE_AVALANCHE", "MOVE_BELCH", "MOVE_BRINE", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
-        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRIC_TERRAIN", "MOVE_ELECTRO_BALL", 
-        "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", "MOVE_GRASSY_TERRAIN",
+        "MOVE_DEFOG", "MOVE_ECHOED_VOICE", "MOVE_EERIE_IMPULSE", "MOVE_ELECTRO_BALL", 
+        "MOVE_FELL_STINGER", "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_FREEZE_DRY", "MOVE_GASTRO_ACID", 
         "MOVE_GRASS_KNOT", "MOVE_GRAVITY", "MOVE_GYRO_BALL", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
         "MOVE_HEAVY_SLAM", "MOVE_HEX", "MOVE_HURRICANE", "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
-        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_MISTY_TERRAIN", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
+        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_PAYBACK", "MOVE_PHANTOM_FORCE",
         "MOVE_PLUCK", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
         "MOVE_RAGE_POWDER", "MOVE_ROUND", "MOVE_SMACK_DOWN", "MOVE_SPIKY_SHIELD",
         "MOVE_STICKY_WEB", "MOVE_STOMPING_TANTRUM", "MOVE_STORED_POWER", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
@@ -9411,6 +9502,129 @@ mod tests {
         b.mons[1].status2 |= 1 << 24;
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.mons[1].ability != 15 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    /// The damage a move does to the second battler with `terrain` up (0 none), the same seed every time.
+    fn terrain_damage(mv: &str, terrain: u8, foe: &str) -> u16 {
+        let (mut b, all) = own_battle(&[mv], foe);
+        (b.terrain, b.terrain_turns) = (terrain, 5);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        999 - b.mons[1].hp
+    }
+
+    /// ELECTRIC TERRAIN (moves.ts electricterrain): five turns of it with its line; ELECTRIC moves of a grounded user are 5325/4096; a grounded
+    /// battler cannot fall asleep (SPORE says so; a FLYING one still can); the move fails while it is up; it ends after its fifth turn.
+    #[test]
+    fn electric_terrain_boosts_electric_moves_keeps_the_grounded_awake_and_ends_after_five_turns() {
+        let (mut b, all) = own_battle(&["MOVE_ELECTRIC_TERRAIN"], "Rattata");
+        assert!(runs_today(&all, "MOVE_ELECTRIC_TERRAIN"), "{:?}", missing(&all, "MOVE_ELECTRIC_TERRAIN", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.terrain, b.terrain_turns), (1, 5), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("An electric current runs across")), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!") && b.terrain_turns == 5, "up already: {:?}", b.log);
+        // The boost.
+        let (plain, boosted) = (terrain_damage("MOVE_THUNDERBOLT", 0, "Rattata"), terrain_damage("MOVE_THUNDERBOLT", 1, "Rattata"));
+        assert!(plain > 0 && (125..=135).contains(&(u32::from(boosted) * 100 / u32::from(plain))), "{plain} -> {boosted}");
+        assert_eq!(terrain_damage("MOVE_VINE_WHIP", 1, "Rattata"), terrain_damage("MOVE_VINE_WHIP", 0, "Rattata"), "only ELECTRIC moves");
+        // The sleep block: a grounded target stays awake, with the line; a FLYING one sleeps; no terrain, it sleeps.
+        for (foe, terrain, asleep) in [("Rattata", 1, false), ("Pidgey", 1, true), ("Rattata", 0, true)] {
+            let (mut b, all) = own_battle(&["MOVE_SPORE"], foe);
+            (b.terrain, b.terrain_turns) = (terrain, 5);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].status & 7 != 0, asleep, "{foe} under terrain {terrain}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.contains("with electrified terrain!")), !asleep && terrain == 1, "{foe}: {:?}", b.log);
+        }
+        // The end of the fifth turn: a turn less each, then its line.
+        let (mut b, all) = own_battle(&["MOVE_ELECTRIC_TERRAIN"], "Rattata");
+        (b.terrain, b.terrain_turns) = (1, 2);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert_eq!((b.terrain, b.terrain_turns), (1, 1), "{:?}", b.log);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert_eq!(b.terrain, 0, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("The electric current disappeared")), "{:?}", b.log);
+    }
+
+    /// GRASSY TERRAIN (moves.ts grassyterrain): GRASS moves of a grounded user 5325/4096; EARTHQUAKE halved against a grounded target (not a
+    /// FLYING one, which it misses anyway: the DIGGING one is checked by the grounded rule); a grounded battler heals a sixteenth each end of turn.
+    #[test]
+    fn grassy_terrain_boosts_grass_halves_earthquake_and_heals_the_grounded() {
+        let (mut b, all) = own_battle(&["MOVE_GRASSY_TERRAIN"], "Rattata");
+        assert!(runs_today(&all, "MOVE_GRASSY_TERRAIN"), "{:?}", missing(&all, "MOVE_GRASSY_TERRAIN", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.terrain, b.terrain_turns), (2, 5), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("Grass grew to cover")), "{:?}", b.log);
+        let (plain, boosted) = (terrain_damage("MOVE_VINE_WHIP", 0, "Rattata"), terrain_damage("MOVE_VINE_WHIP", 2, "Rattata"));
+        assert!(plain > 0 && (125..=135).contains(&(u32::from(boosted) * 100 / u32::from(plain))), "{plain} -> {boosted}");
+        let (plain, halved) = (terrain_damage("MOVE_EARTHQUAKE", 0, "Rattata"), terrain_damage("MOVE_EARTHQUAKE", 2, "Rattata"));
+        assert!(plain > 0 && (45..=55).contains(&(u32::from(halved) * 100 / u32::from(plain))), "{plain} -> {halved}");
+        // The heal: a sixteenth of the most HP for the grounded; the FLYING one (PIDGEY) is not healed.
+        for (foe, grows) in [("Rattata", true), ("Pidgey", false)] {
+            let (mut b, all) = own_battle(&["MOVE_GRASSY_TERRAIN"], foe);
+            (b.terrain, b.terrain_turns) = (2, 5);
+            (b.mons[0].hp, b.mons[1].hp) = (10, 10);
+            let (max0, max1) = (b.mons[0].stats[0], b.mons[1].stats[0]);
+            end_of_turn_effects(&mut b, &all).unwrap();
+            assert_eq!(b.mons[0].hp, 10 + (max0 / 16).max(1), "the grounded user: {:?}", b.log);
+            assert_eq!(b.mons[1].hp, if grows { 10 + (max1 / 16).max(1) } else { 10 }, "{foe}: {:?}", b.log);
+        }
+        // One terrain at a time: another replaces it, and the same one fails.
+        let (mut b, all) = own_battle(&["MOVE_GRASSY_TERRAIN"], "Rattata");
+        (b.terrain, b.terrain_turns) = (3, 2);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.terrain, b.terrain_turns), (2, 5), "{:?}", b.log);
+    }
+
+    /// MISTY TERRAIN (moves.ts mistyterrain): a grounded battler takes no status (SPORE, TOXIC say so); a DRAGON move against a grounded target
+    /// is halved; five turns, then its end line.
+    #[test]
+    fn misty_terrain_blocks_status_and_halves_dragon_moves_on_the_grounded() {
+        let (mut b, all) = own_battle(&["MOVE_MISTY_TERRAIN"], "Rattata");
+        assert!(runs_today(&all, "MOVE_MISTY_TERRAIN"), "{:?}", missing(&all, "MOVE_MISTY_TERRAIN", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.terrain, b.terrain_turns), (3, 5), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("Mist swirled about")), "{:?}", b.log);
+        let (plain, halved) = (terrain_damage("MOVE_DRAGON_CLAW", 0, "Rattata"), terrain_damage("MOVE_DRAGON_CLAW", 3, "Rattata"));
+        assert!(plain > 0 && (45..=55).contains(&(u32::from(halved) * 100 / u32::from(plain))), "{plain} -> {halved}");
+        for (mv, foe, terrain, hit) in [("MOVE_SPORE", "Rattata", 3, false), ("MOVE_TOXIC", "Rattata", 3, false), ("MOVE_TOXIC", "Pidgey", 3, true), ("MOVE_TOXIC", "Rattata", 0, true)] {
+            let (mut b, all) = own_battle(&[mv], foe);
+            (b.terrain, b.terrain_turns) = (terrain, 5);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].status & 0xff != 0, hit, "{mv} on {foe} under terrain {terrain}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.contains("with a protective mist!")), !hit, "{mv} {foe}: {:?}", b.log);
+        }
+        let (mut b, all) = own_battle(&["MOVE_MISTY_TERRAIN"], "Rattata");
+        (b.terrain, b.terrain_turns) = (3, 1);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert!(b.terrain == 0 && b.log.iter().any(|l| l.contains("The mist disappeared")), "{:?}", b.log);
+    }
+
+    /// Showdown's isGrounded() (sim/pokemon.ts 2170-2182) as far as the engine has its parts: INGRAIN grounds a FLYING battler; a FLYING type, then
+    /// LEVITATE, does not; the fly, dig and dive states are not part of it (isSemiInvulnerable is a separate question the terrains also ask).
+    #[test]
+    fn grounded_is_showdown_s_is_grounded() {
+        let (mut b, _) = own_battle(&["MOVE_SPLASH"], "Rattata");
+        assert!(is_grounded(&b, 0) && is_grounded(&b, 1));
+        b.mons[1].types = [2, 2]; // FLYING
+        assert!(!is_grounded(&b, 1));
+        b.mons[1].status3 |= STATUS3_ROOTED; // INGRAIN comes first
+        assert!(is_grounded(&b, 1));
+        b.mons[1].status3 &= !STATUS3_ROOTED;
+        b.mons[1].types = [0, 0];
+        b.mons[1].ability = 26; // LEVITATE
+        assert!(!is_grounded(&b, 1));
+        b.mons[1].ability = 0;
+        b.mons[1].types = [4, 4]; // ROOST has taken the FLYING type off (roost_types): grounded again
+        assert!(is_grounded(&b, 1));
+        // In the air, under the ground, under the water: still grounded by isGrounded, but the terrains' conditions that ask for
+        // isSemiInvulnerable too see none of them.
+        for bit in [1u32 << 6, 1 << 7, 1 << 18] {
+            b.mons[1].status3 |= bit;
+            assert!(is_grounded(&b, 1) && is_semi_invulnerable(&b, 1) && !terrain_grounded(&b, 1));
+            b.mons[1].status3 &= !bit;
+        }
+        assert!(terrain_grounded(&b, 1));
     }
 
     #[test]
@@ -15568,7 +15782,7 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, want);
         // What waits only shrinks: the abilities not built, with a difference.
-        assert!(count(Forms::Waiting) <= 11, "abilities that wait unbuilt with a difference (none since 0.17.2; the count only shrinks)");
+        assert!(count(Forms::Waiting) == 0, "abilities that wait unbuilt with a difference (none since 0.17.2)");
         assert_eq!(count(Forms::Same) + count(Forms::Both) + count(Forms::Waiting), 77);
         // The abilities of the kinds in the game (the first 151 among them) are each `Same` or `Both` or built: none waits.
         let (d, _) = data();
@@ -16700,6 +16914,40 @@ and found its ORAN BERRY!"), "{:?}", go(true));
             assert!(coat * 10 <= plain * 6, "FUR COAT on a physical hit (modern {modern}): {plain} {coat}");
             let (plain, coat) = (hit(0, "MOVE_EMBER", 0), hit(0, "MOVE_EMBER", 169));
             assert_eq!(plain, coat, "FUR COAT leaves a special hit (modern {modern})");
+        }
+    }
+
+    /// IRON FIST (an added ability, the simulator's data/abilities.ts ironfist: a punching move's power 4915/4096) through the
+    /// battle: FIRE PUNCH hits about a fifth harder, a move that is no punch (EMBER) is as it was, and under FireRed's rules the
+    /// ability does nothing. The three abilities of this piece stand on the whole-built list.
+    #[test]
+    fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let rules = if modern { all.with_modern_numbers().unwrap() } else { all.clone() };
+            let hit = |ability: u8, mv: &str| {
+                let mut b = Battle::new(&d, 9);
+                under_rules(&mut b, modern);
+                b.mons[0] = mon(&d, "Pidgey", 40, &[mv], &all);
+                b.mons[0].ability = ability;
+                b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+                b.mons[1].types = [0, 0];
+                b.mons[1].ability = 0;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                told_move(&mut b, &rules, 0, false, serde_json::json!({})).unwrap();
+                999 - b.mons[1].hp
+            };
+            let (plain, fist) = (hit(0, "MOVE_FIRE_PUNCH"), hit(89, "MOVE_FIRE_PUNCH"));
+            if modern {
+                assert!(plain > 0 && fist * 100 >= plain * 115 && fist * 100 <= plain * 125, "IRON FIST on FIRE PUNCH: {plain} {fist}");
+            } else {
+                assert_eq!(plain, fist, "FireRed's abilities have no IRON FIST");
+            }
+            assert_eq!(hit(0, "MOVE_EMBER"), hit(89, "MOVE_EMBER"), "no punch, no change (modern {modern})");
+        }
+        for ability in [86, 89, 76] {
+            assert!(ability_whole(ability), "ability {ability} is on the whole-built list");
         }
     }
 
