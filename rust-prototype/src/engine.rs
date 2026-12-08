@@ -10350,12 +10350,12 @@ mod tests {
     fn rage_powder_draws_foes_moves() {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
-        let _ = DATA.set(Some(all.clone()));
+        set_modern(true); // the thread's own data, never the process's first DATA.set
         let d = d.with_modern_numbers().unwrap();
         assert!(runs_today(&all, "MOVE_RAGE_POWDER"), "{:?}", missing(&all, "MOVE_RAGE_POWDER", BUILT));
         let party = |a: &str, c: &str| vec![mon(&d, a, 30, &["MOVE_RAGE_POWDER"], &all), mon(&d, c, 30, &["MOVE_RAGE_POWDER"], &all)];
         let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu"), party("Pidgey", "Rattata"), 4).unwrap();
-        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        b.set_modern_rules(true);
         run_move_at(&mut b, &all, 2, 0, false, None).unwrap();
         assert!(b.follow_me[0] == Some(2) && b.rage_powder[0], "{:?}", b.log);
         assert_eq!(get_move_target_double(&mut b, &all, 1, "MOVE_TACKLE").unwrap(), 2);
