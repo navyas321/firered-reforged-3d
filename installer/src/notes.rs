@@ -375,7 +375,9 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
 /// game draws itself (the same rule the game draws by, rust-prototype models.rs `entry_left_out`, so what Setup repairs is what the
 /// game's start-up line says is missing); the rooms' (`assets/letsgo/rooms/rooms.json`) names each room's scene, rail and
 /// textures; the models' (`assets/models/slice-models.json`) names each model's file and its shiny file, the Pokémon's
-/// being the entries with a `dex`, the people's and things' the rest.
+/// being the entries with a `dex`, the people's and things' the rest. The item pictures' listings (`assets/letsgo_items/items.json`,
+/// `assets/items/icons/icons.json`) name each picture (the balls the game draws from models are the people's), and a listing that is
+/// gone or cannot be read is itself missing: the game's rule (rust-prototype item_picture.rs `Listings`), where such a picture is blank.
 fn files_missing(dir: &Path, r: &Recipe) -> bool {
     let assets = dir.join("assets");
     let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -395,6 +397,20 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
                 paths.into_iter().any(|p| gone(p))
             })
         }),
+        "letsgo_items" => !manifest("letsgo_items/items.json").is_some_and(|m| {
+            let view = &m["ball_view"];
+            let balls = view["balls"].as_object();
+            let view_whole = view["rotation"].as_array().is_some_and(|r| r.len() == 4 && r.iter().all(|x| x.is_number()))
+                && view["fov"].is_number()
+                && view["fill"].is_number()
+                && balls.is_some_and(|b| b.values().all(|v| v.is_string()));
+            view_whole
+                && m["items"].as_object().is_some_and(|items| {
+                    items.iter().all(|(key, e)| e["file"].as_str().is_some_and(|f| balls.is_some_and(|b| b.contains_key(key)) || assets.join(f).is_file()))
+                })
+        }),
+        "firered_items" => !manifest("items/icons/icons.json")
+            .is_some_and(|m| m["items"].as_object().is_some_and(|items| items.keys().all(|key| assets.join(format!("items/icons/{key}.png")).is_file()))),
         "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
             let pokemon = r.group == "letsgo_pokemon";
             m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
@@ -492,6 +508,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
                 "letsgo_rooms" => "room",
                 "letsgo_pokemon" => "Pokémon",
                 "letsgo_people" => "people",
+                "letsgo_items" | "firered_items" => "item picture",
                 _ => "game",
             })]),
             _ => None,
@@ -769,6 +786,54 @@ mod tests {
             assert_eq!(d.iter().filter(|g| ["letsgo_rooms", "letsgo_pokemon", "letsgo_people"].contains(&g.as_str())).collect::<Vec<_>>(), [&group.to_string()], "{gone}");
             assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
             put(gone, "x");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The item pictures hold up to the same rule (D-592, #705): a note that says made and a listing that names a picture that is not
+    /// there, or a listing that is gone or cannot be read, and the group is made again. A ball's own Let's Go icon is not needed (the game
+    /// draws the ball from its model, which the people's group makes).
+    #[test]
+    fn an_item_group_whose_listing_or_picture_is_gone_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        for r in recipes().iter().filter(|r| r.group == "letsgo_items" || r.group == "firered_items") {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            std::fs::create_dir_all(dir.join(&r.folder)).unwrap();
+            std::fs::write(dir.join(&r.folder).join("import.json"), format!(r#"[{{"group":"{}","rows":[{rows}],"version":"0.19.0","date":"2026-12-08","counts":"","sources":{sources}}}]"#, r.group)).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        let lg = r#"{"size": 128, "items": {"potion": {"file": "letsgo_items/potion.png"}, "poke_ball": {"file": "letsgo_items/poke_ball.png"}}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke"}}}"#;
+        let fr = r#"{"size": 96, "items": {"antidote": {"item": "ITEM_ANTIDOTE"}}}"#;
+        put("letsgo_items/items.json", lg);
+        put("letsgo_items/potion.png", "x");
+        put("items/icons/icons.json", fr);
+        put("items/icons/antidote.png", "x");
+        let damaged = |dir: &Path| {
+            let mut d: Vec<String> = status(dir).into_iter().filter(|(r, s, _)| *s == State::Damaged && r.group.ends_with("_items")).map(|(r, _, _)| r.group).collect();
+            d.sort();
+            d
+        };
+        assert!(damaged(&dir).is_empty(), "every listed picture is there (the ball's own icon is not needed): none is damaged");
+        for (gone, group) in [("letsgo_items/potion.png", "letsgo_items"), ("items/icons/antidote.png", "firered_items"), ("letsgo_items/items.json", "letsgo_items"), ("items/icons/icons.json", "firered_items")] {
+            let text = std::fs::read_to_string(dir.join("assets").join(gone)).unwrap();
+            std::fs::remove_file(dir.join("assets").join(gone)).unwrap();
+            assert_eq!(damaged(&dir), [group], "{gone}");
+            let from = if group == "letsgo_items" { "Let's Go" } else { "FireRed" };
+            assert!(to_make(&dir, from, &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
+            put(gone, &text);
+        }
+        // A listing that cannot be read, or one without Let's Go's view of the balls.
+        for (listing, bad, group) in [("letsgo_items/items.json", "{", "letsgo_items"), ("letsgo_items/items.json", r#"{"items": {}}"#, "letsgo_items"), ("items/icons/icons.json", "[]", "firered_items")] {
+            let text = std::fs::read_to_string(dir.join("assets").join(listing)).unwrap();
+            put(listing, bad);
+            assert_eq!(damaged(&dir), [group], "{listing}: {bad}");
+            put(listing, &text);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -32,15 +32,18 @@ pub(super) struct BagDraw {
     pub shown: Shown,
 }
 
-/// The picture an item shows (D-592: the ball the game draws from its Let's Go model, Let's Go's icon, then FireRed's, found by the item's
-/// constant), loaded; None when none is there and the drawn family picture is used.
-pub(super) fn item_image(server: &AssetServer, balls: Option<&super::item_balls::BallPictures>, data: &Data, id: u16) -> Option<Handle<Image>> {
+/// The picture an item shows (D-592: the ball the game draws from its Let's Go model, Let's Go's icon, then FireRed's, as Setup's listings
+/// name them, item_picture::pick), loaded; None when no listing names the item and the drawn family picture is used. A picture the install
+/// does not have is blank (a clear image, or a listed file that is gone, which loads to nothing), never another in its place
+/// (item_balls names it).
+pub(super) fn item_image(server: &AssetServer, pictures: Option<&super::item_balls::ItemPictures>, data: &Data, id: u16) -> Option<Handle<Image>> {
     use firered_native_prototype::item_picture::{pick, Pick};
-    let root = super::models::asset_root();
+    let pictures = pictures?;
     let constant = data.items.get(&id)?.fields.get("itemId")?.as_str()?;
-    match pick(constant, &|k| balls.is_some_and(|b| b.images.contains_key(k)), &|f| root.join(f).is_file()) {
-        Pick::Model(k) => balls.and_then(|b| b.of(&k)),
+    match pick(constant, &pictures.listings) {
+        Pick::Model(k) => Some(pictures.of(&k).unwrap_or(bevy::image::TRANSPARENT_IMAGE_HANDLE)),
         Pick::File(f) => Some(server.load(f)),
+        Pick::Blank => Some(bevy::image::TRANSPARENT_IMAGE_HANDLE),
         Pick::Drawn => None,
     }
 }
@@ -119,7 +122,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     shops: Res<super::shop_screen::ShopScreen>,
-    (server, balls): (Res<AssetServer>, Option<Res<super::item_balls::BallPictures>>),
+    (server, balls): (Res<AssetServer>, Option<Res<super::item_balls::ItemPictures>>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;

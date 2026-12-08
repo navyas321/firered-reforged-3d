@@ -202,6 +202,16 @@ mod tests {
         }
         (guard, dir)
     }
+    /// An item group's listing as Setup writes it, whole (nothing listed): a note that says the group was made with no listing beside it is a
+    /// damaged group (notes.rs `files_missing`).
+    fn item_listing(dir: &Path, group: &str) {
+        let (file, text) = match group {
+            "letsgo_items" => ("assets/letsgo_items/items.json", r#"{"items": {}, "ball_view": {"rotation": [0, 0, 0, 1], "fov": 0.5, "fill": 0.5, "balls": {}}}"#),
+            _ => ("assets/items/icons/icons.json", r#"{"items": {}}"#),
+        };
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+    }
     /// The notes of a FireRed import whose music group is at the number `music`: below the last number it is an older
     /// version's note (the number alone), at it the current one, above it a newer version's.
     fn firered_import(dir: &Path, music: u32) {
@@ -210,7 +220,7 @@ mod tests {
             n = n.made_before_rows(music);
         }
         n.recipe = music;
-        notes::write(dir, &[n, notes::note("firered_battle", vec![], ""), notes::note("firered_items", vec![], "")]).unwrap();
+        notes::write(dir, &[n, notes::note("firered_battle", vec![], ""), notes::note("firered_items", vec![], "")]).unwrap();        item_listing(dir, "firered_items");
     }
 
     #[test]
@@ -269,6 +279,7 @@ mod tests {
     #[test]
     fn lets_go_is_added_again_only_with_every_file_it_used() {
         let (_g, dir) = install("choices-letsgo");
+        item_listing(&dir, "letsgo_items");
         let n = notes::note("letsgo_pokemon", vec![], "").made_before_rows(1);
         notes::write(&dir, &[n, notes::note("letsgo_items", vec![], "")]).unwrap();
         let (game, update, keys) = (dir.join("g.nsp"), dir.join("u.nsp"), dir.join("prod.keys"));
@@ -297,6 +308,7 @@ mod tests {
     #[test]
     fn scenery_made_by_an_older_version_is_added_again_by_an_update() {
         let (_g, dir) = install("choices-scenery");
+        item_listing(&dir, "letsgo_items");
         let scenery = notes::note("letsgo_scenery", vec![], "").made_before_rows(2);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_items", vec![], ""), scenery]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
@@ -328,6 +340,7 @@ mod tests {
     #[test]
     fn people_made_by_an_older_version_are_added_again_by_an_update() {
         let (_g, dir) = install("choices-people");
+        item_listing(&dir, "letsgo_items");
         let people = notes::note("letsgo_people", vec![], "").made_before_rows(1);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));

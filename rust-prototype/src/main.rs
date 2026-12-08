@@ -942,9 +942,9 @@ fn main() {
             persistence.notice = Some((line, 10.));
         }
     }
-    // The same for a ball model the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
+    // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
     if !qa && persistence.notice.is_none() {
-        if let Some(line) = imports::stale_balls(&asset_root) {
+        if let Some(line) = imports::stale_items(&asset_root) {
             persistence.notice = Some((line, 10.));
         }
     }
@@ -1597,7 +1597,7 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
-        .init_resource::<item_balls::BallPictures>()
+        .init_resource::<item_balls::ItemPictures>()
         .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))

@@ -1,5 +1,5 @@
 //! Which picture an item shows (D-592, 0.19.0). The owner: "Use Let's Go 3D models and FireRed images only as backup". The order, first
-//! one there wins:
+//! one Setup's listings name wins:
 //! 1. its Let's Go model, drawn by the game (the five balls Let's Go has a model of: src/item_balls.rs, in Let's Go's own view),
 //! 2. Let's Go's own item icon (`letsgo_items/<key>.png`, tools/letsgo/import_letsgo_items.py),
 //! 3. FireRed's icon (`items/icons/<key>.png`, tools/import_item_icons.py),
@@ -8,15 +8,25 @@
 //! `<key>` is the item's constant lowercase without ITEM_ (ITEM_PARALYZE_HEAL -> `paralyze_heal`): both importers write that name, and the
 //! Let's Go one finds which Let's Go picture an item is by tools/letsgo/item_twins.json, never by the English name (Let's Go renamed some:
 //! X SPECIAL is its X Sp. Atk).
+//!
+//! The choice is made from what Setup made, as its listings say (letsgo_items/items.json, items/icons/icons.json), never from which files
+//! are on the disk: an item a listing names shows that picture, and when the file is gone the picture is blank (never the next one in
+//! its place), the log names the file (`Listings::gaps`) and Setup makes the group again (installer notes.rs: the group is "damaged").
+//! A listing Setup made (its folder's import.json has the group's note) that is gone or cannot be read leaves every item blank: which items
+//! it names is not known.
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// What an item draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
     /// The picture the game draws from the item's Let's Go model, by the item's key.
     Model(String),
-    /// A file under the assets folder: Let's Go's icon or FireRed's icon.
+    /// A file under the assets folder a listing names: Let's Go's icon or FireRed's icon.
     File(String),
-    /// Neither exists: the drawn family picture.
+    /// Nothing: a listing Setup made is gone or cannot be read, so which picture the item has is not known (Setup makes it again).
+    Blank,
+    /// No listing names the item: the drawn family picture.
     Drawn,
 }
 
@@ -26,19 +36,122 @@ pub fn key(constant: &str) -> Option<String> {
     constant.strip_prefix("ITEM_").filter(|k| !k.is_empty() && *k != "NONE").map(str::to_ascii_lowercase)
 }
 
-/// The files to try for an item, best first.
-pub fn candidates(key: &str) -> [String; 2] {
-    [format!("letsgo_items/{key}.png"), format!("items/icons/{key}.png")]
+/// What one importer's listing says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listing {
+    /// Setup did not make this group (its folder has no note of it): the game does without it.
+    NotMade,
+    /// Setup made it, but the listing (this file) is gone or cannot be read.
+    Unreadable(String),
+    /// {the item's key: its picture's file}.
+    Lists(BTreeMap<String, String>),
 }
 
-/// `Model` when the game draws the item from its model (`modelled`, by key), else the first of `candidates` that `exists`; `Drawn` when
-/// none is there (or `constant` is no item's).
-pub fn pick(constant: &str, modelled: &dyn Fn(&str) -> bool, exists: &dyn Fn(&str) -> bool) -> Pick {
+/// Let's Go's view of a ball, as the importer wrote it (items.json `ball_view`, tools/letsgo/import_letsgo_items.py), and the balls the
+/// game draws from their models in it.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct BallView {
+    /// The camera's turn, x, y, z, w.
+    pub rotation: [f32; 4],
+    /// Its vertical field of view, radians.
+    pub fov: f32,
+    /// The share of the picture's side the ball spans.
+    pub fill: f32,
+    /// {the item's key: the model's key} of the balls with a model.
+    pub balls: BTreeMap<String, String>,
+}
+
+/// Both importers' listings, and Let's Go's view of the balls the game draws (None without a readable Let's Go listing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listings {
+    pub letsgo: Listing,
+    pub firered: Listing,
+    pub view: Option<BallView>,
+}
+
+/// The listing files, under the assets folder, and the group each is the listing of (installer/recipes.json).
+pub const LETSGO_LISTING: &str = "letsgo_items/items.json";
+pub const FIRERED_LISTING: &str = "items/icons/icons.json";
+
+#[derive(serde::Deserialize)]
+struct LetsGoFile {
+    items: BTreeMap<String, LetsGoItem>,
+    ball_view: BallView,
+}
+#[derive(serde::Deserialize)]
+struct LetsGoItem {
+    file: String,
+}
+#[derive(serde::Deserialize)]
+struct FireRedFile {
+    items: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+/// Whether Setup made `group` into `folder` (the folder's import.json holds its note, installer notes.rs).
+fn made(assets: &Path, folder: &str, group: &str) -> bool {
+    let notes: serde_json::Value = std::fs::read_to_string(assets.join(folder).join("import.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    notes.as_array().into_iter().flatten().any(|n| n["group"] == group)
+}
+
+impl Listings {
+    /// The listings of the install whose assets folder is `assets`. A listing that is there is read whether or not a note says so (an
+    /// install from before the notes); one that is not there is `Unreadable` when a note says Setup made it, else `NotMade`.
+    pub fn read(assets: &Path) -> Self {
+        let text = |f: &str| std::fs::read_to_string(assets.join(f)).ok();
+        let (letsgo, view) = match text(LETSGO_LISTING).map(|t| serde_json::from_str::<LetsGoFile>(&t)) {
+            Some(Ok(l)) => (Listing::Lists(l.items.into_iter().map(|(k, i)| (k, i.file)).collect()), Some(l.ball_view)),
+            Some(Err(_)) => (Listing::Unreadable(LETSGO_LISTING.into()), None),
+            None if made(assets, "letsgo_items", "letsgo_items") => (Listing::Unreadable(LETSGO_LISTING.into()), None),
+            None => (Listing::NotMade, None),
+        };
+        let firered = match text(FIRERED_LISTING).map(|t| serde_json::from_str::<FireRedFile>(&t)) {
+            Some(Ok(l)) => Listing::Lists(l.items.into_keys().map(|k| { let f = format!("items/icons/{k}.png"); (k, f) }).collect()),
+            Some(Err(_)) => Listing::Unreadable(FIRERED_LISTING.into()),
+            None if made(assets, "items", "firered_items") => Listing::Unreadable(FIRERED_LISTING.into()),
+            None => Listing::NotMade,
+        };
+        Listings { letsgo, firered, view }
+    }
+
+    fn modelled(&self, key: &str) -> bool {
+        self.view.as_ref().is_some_and(|v| v.balls.contains_key(key))
+    }
+
+    /// What the listings name that the install does not have: a listing that is gone or cannot be read, and each listed picture file not
+    /// on the disk (the balls' pictures are drawn from models: item_balls checks those).
+    pub fn gaps(&self, assets: &Path) -> Vec<String> {
+        let mut gaps = Vec::new();
+        for l in [&self.letsgo, &self.firered] {
+            match l {
+                Listing::NotMade => {}
+                Listing::Unreadable(f) => gaps.push(f.clone()),
+                Listing::Lists(files) => gaps.extend(files.iter().filter(|(k, f)| !self.modelled(k) && !assets.join(f).is_file()).map(|(_, f)| f.clone())),
+            }
+        }
+        gaps
+    }
+}
+
+/// The item's picture by the owner's order, from the listings: `Model` for a ball the game draws, else the first listing that names it
+/// (Let's Go's, then FireRed's); `Blank` when a listing Setup made cannot be read (it might have named the item); `Drawn` when none
+/// names it (or `constant` is no item's).
+pub fn pick(constant: &str, listings: &Listings) -> Pick {
     let Some(k) = key(constant) else { return Pick::Drawn };
-    if modelled(&k) {
+    if listings.modelled(&k) {
         return Pick::Model(k);
     }
-    candidates(&k).into_iter().find(|f| exists(f)).map_or(Pick::Drawn, Pick::File)
+    for l in [&listings.letsgo, &listings.firered] {
+        match l {
+            Listing::NotMade => {}
+            Listing::Unreadable(_) => return Pick::Blank,
+            Listing::Lists(files) => {
+                if let Some(f) = files.get(&k) {
+                    return Pick::File(f.clone());
+                }
+            }
+        }
+    }
+    Pick::Drawn
 }
 
 /// How far a camera of vertical field of view `fov` (radians) stands from the middle of a ball of `radius` for the ball's outline to
@@ -61,19 +174,30 @@ mod tests {
         assert_eq!(key("MOVE_TACKLE"), None);
     }
 
+    fn lists(pairs: &[(&str, &str)]) -> Listing {
+        Listing::Lists(pairs.iter().map(|(k, f)| (k.to_string(), f.to_string())).collect())
+    }
+
     #[test]
     fn the_order_is_model_then_lets_go_icon_then_firered_then_drawn() {
-        fn has<'a>(set: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
-            move |f| set.iter().any(|s| *s == f)
-        }
-        let all = ["letsgo_items/master_ball.png", "items/icons/master_ball.png"];
-        assert_eq!(pick("ITEM_MASTER_BALL", &|_| false, &has(&all)), Pick::File(all[0].into()));
-        assert_eq!(pick("ITEM_MASTER_BALL", &|_| false, &has(&all[1..])), Pick::File(all[1].into()));
-        assert_eq!(pick("ITEM_MASTER_BALL", &|_| false, &has(&[])), Pick::Drawn);
-        assert_eq!(pick("ITEM_NONE", &|_| true, &|_| true), Pick::Drawn);
+        let mut l = Listings { letsgo: lists(&[("master_ball", "letsgo_items/master_ball.png"), ("potion", "letsgo_items/potion.png")]), firered: lists(&[("master_ball", "items/icons/master_ball.png"), ("antidote", "items/icons/antidote.png")]), view: None };
+        assert_eq!(pick("ITEM_MASTER_BALL", &l), Pick::File("letsgo_items/master_ball.png".into()));
+        assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::File("items/icons/antidote.png".into()));
+        assert_eq!(pick("ITEM_ESCAPE_ROPE", &l), Pick::Drawn);
+        assert_eq!(pick("ITEM_NONE", &l), Pick::Drawn);
         // A ball the game draws from its model goes before both files.
-        assert_eq!(pick("ITEM_MASTER_BALL", &|k| k == "master_ball", &has(&all)), Pick::Model("master_ball".into()));
-        assert_eq!(pick("ITEM_POTION", &|k| k == "master_ball", &|_| true), Pick::File("letsgo_items/potion.png".into()));
+        l.view = Some(BallView { rotation: [0., 0., 0., 1.], fov: 0.5, fill: 0.5, balls: BTreeMap::from([("master_ball".into(), "ball_master".into())]) });
+        assert_eq!(pick("ITEM_MASTER_BALL", &l), Pick::Model("master_ball".into()));
+        assert_eq!(pick("ITEM_POTION", &l), Pick::File("letsgo_items/potion.png".into()));
+        // A listing Setup made that cannot be read: blank, never FireRed's icon or the drawn picture in its place.
+        l.letsgo = Listing::Unreadable(LETSGO_LISTING.into());
+        l.view = None;
+        assert_eq!(pick("ITEM_POTION", &l), Pick::Blank);
+        assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::Blank);
+        // Without Let's Go's items made, FireRed's icons are the item's pictures (Let's Go is an optional game).
+        l.letsgo = Listing::NotMade;
+        assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::File("items/icons/antidote.png".into()));
+        assert_eq!(pick("ITEM_POTION", &l), Pick::Drawn);
     }
 
     /// The ball of Let's Go's real size (battle_stage BALL_RADIUS 0.0423 m), Let's Go's lens and its icons' 18 of 32 pixels: the camera
@@ -102,21 +226,41 @@ mod tests {
         assert_eq!(["ITEM_PARALYZE_HEAL", "ITEM_X_SPECIAL", "ITEM_ELIXIR", "ITEM_MAX_ELIXIR"].map(lg), [Some(22), Some(61), Some(40), Some(41)]);
     }
 
-    /// The one real-path test (D-592): an assets folder that holds only a FireRed icon for an item (what a Setup with no Let's Go
-    /// items leaves) gives that icon, found the way the BAG and shops look for it, on the disk.
+    /// The real path (D-592): listings on a disk, read as the game reads them. A listed picture that is gone stays the listed file (the
+    /// game shows it blank) and is named; only an item no listing names is drawn.
     #[test]
-    fn an_item_with_only_a_firered_icon_shows_that_icon() {
+    fn a_listed_picture_that_is_gone_is_named_and_never_replaced() {
         let root = std::env::temp_dir().join(format!("fr3d-item-picture-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("items/icons")).unwrap();
-        std::fs::write(root.join("items/icons/potion.png"), b"png").unwrap();
-        let on_disk = |f: &str| root.join(f).is_file();
-        assert_eq!(pick("ITEM_POTION", &|_| false, &on_disk), Pick::File("items/icons/potion.png".into()));
-        // An item it has no picture for stays drawn; a Let's Go icon added in front wins.
-        assert_eq!(pick("ITEM_ANTIDOTE", &|_| false, &on_disk), Pick::Drawn);
         std::fs::create_dir_all(root.join("letsgo_items")).unwrap();
-        std::fs::write(root.join("letsgo_items/potion.png"), b"png").unwrap();
-        assert_eq!(pick("ITEM_POTION", &|_| false, &on_disk), Pick::File("letsgo_items/potion.png".into()));
+        assert_eq!(Listings::read(&root), Listings { letsgo: Listing::NotMade, firered: Listing::NotMade, view: None });
+        std::fs::write(root.join("items/icons/icons.json"), r#"{"size": 96, "items": {"potion": {"item": "ITEM_POTION"}, "antidote": {"item": "ITEM_ANTIDOTE"}}}"#).unwrap();
+        std::fs::write(root.join("items/icons/potion.png"), b"png").unwrap();
+        std::fs::write(root.join("items/icons/antidote.png"), b"png").unwrap();
+        std::fs::write(root.join("letsgo_items/items.json"), r#"{"size": 128, "items": {"potion": {"file": "letsgo_items/potion.png"}, "poke_ball": {"file": "letsgo_items/poke_ball.png"}}, "ball_view": {"rotation": [0, 0, 0, 1], "fov": 0.5, "fill": 0.5, "balls": {"poke_ball": "ball_poke"}}}"#).unwrap();
+        std::fs::write(root.join("letsgo_items/poke_ball.png"), b"png").unwrap();
+        let l = Listings::read(&root);
+        // Let's Go's potion is listed but not on the disk: it stays Let's Go's file (blank), never FireRed's potion.png that is there.
+        assert_eq!(pick("ITEM_POTION", &l), Pick::File("letsgo_items/potion.png".into()));
+        assert_eq!(l.gaps(&root), ["letsgo_items/potion.png"]);
+        // The ball is drawn from its model even with its Let's Go icon on the disk.
+        assert_eq!(pick("ITEM_POKE_BALL", &l), Pick::Model("poke_ball".into()));
+        assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::File("items/icons/antidote.png".into()));
+        assert_eq!(pick("ITEM_ESCAPE_ROPE", &l), Pick::Drawn);
+        // A listing that cannot be read is named, and every item is blank.
+        std::fs::write(root.join("letsgo_items/items.json"), b"{").unwrap();
+        let l = Listings::read(&root);
+        assert_eq!(l.gaps(&root), [LETSGO_LISTING]);
+        assert_eq!(pick("ITEM_POKE_BALL", &l), Pick::Blank);
+        assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::Blank);
+        // One without Let's Go's view of the balls is one that cannot be read.
+        std::fs::write(root.join("letsgo_items/items.json"), r#"{"size": 128, "items": {}}"#).unwrap();
+        assert_eq!(Listings::read(&root).letsgo, Listing::Unreadable(LETSGO_LISTING.into()));
+        // Gone, with Setup's note saying it made the group: the same.
+        std::fs::remove_file(root.join("letsgo_items/items.json")).unwrap();
+        std::fs::write(root.join("letsgo_items/import.json"), r#"[{"group": "letsgo_items", "recipe": 1, "rows": ["letsgo_items-1"]}]"#).unwrap();
+        assert_eq!(Listings::read(&root).letsgo, Listing::Unreadable(LETSGO_LISTING.into()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

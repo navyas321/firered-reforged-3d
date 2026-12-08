@@ -153,7 +153,7 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
-    (server, balls): (Option<Res<AssetServer>>, Option<Res<super::item_balls::BallPictures>>),
+    (server, balls): (Option<Res<AssetServer>>, Option<Res<super::item_balls::ItemPictures>>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
