@@ -362,7 +362,7 @@ mod tests {
 
     /// The rules of getting on and off, against FireRed's and the design's: the BICYCLE and the card's entry go through one rule; indoors
     /// FireRed's line; a water rider, a fainted Pokemon and a script's lock refuse; the mount is a party Pokemon (a reorder, a faint or a release ends
-    /// the ride); on Route 1 three steps take 3 x (6+1) ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 3 x (16+1); a
+    /// the ride); on Route 1 three steps take 1 + 3 x 6 ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 1 + 3 x 16, and the next three exactly 3 x 6 and 3 x 16; a
     /// turn in place takes no wait on the bike; a ledge is a jump of 32. (The same path through real key events and the update is the
     /// hidden ride smoke, `--ride-smoke`.)
     #[test]
@@ -396,18 +396,18 @@ mod tests {
             let before = game.ticks;
             for _ in 0..200 {
                 game.tick(&world, Input { direction: Some(facing), ..Default::default() });
-                if (game.position.1 - start.1).abs() + (game.position.0 - start.0).abs() >= steps && game.motion.is_none() {
+                if (game.position.1 - start.1).abs() + (game.position.0 - start.0).abs() >= steps {
                     return Some(game.ticks - before);
                 }
             }
             None
         };
-        let start = (0..height - 4).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
+        let start = (0..height - 7).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
             let mut g = Game::new(&world, "route1");
             g.position = *c;
             g.facing = firered_native_prototype::SOUTH;
-            walk(&mut g, 3).is_some() && g.position == Cell(c.0, c.1 + 3)
-        }).expect("Route 1 has a straight walk south");
+            walk(&mut g, 6).is_some() && g.position == Cell(c.0, c.1 + 6)
+        }).expect("Route 1 has a straight walk south of six tiles");
         let fresh = |ask: Option<Ask>| {
             let mut g = Game::new(&world, "route1");
             g.position = start;
@@ -424,7 +424,10 @@ mod tests {
         assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the card's ARCANINE, as that Pokemon");
         assert_eq!(entry(&riding, &world, &data, &land, &party, 1), Entry::GetOff, "while he rides it the entry reads GET OFF");
         let mut on_foot = fresh(None);
-        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * (16 + 1), 3 * (6 + 1)));
+        // The first step is asked on the first tick (1) and takes duration ticks, as FireRed's (16 on foot, PLAYER_SPEED_NORMAL; 6 on the bicycle,
+        // MOVE_SPEED_FAST_2): and each next step begins on the tick the one before ends, so three more cost exactly 3 x 16 and 3 x 6, no gap tick.
+        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (1 + 3 * 16, 1 + 3 * 6));
+        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * 16, 3 * 6), "a tile is 16 ticks on foot and 6 on the bicycle");
 
         // The mount is a party Pokemon: he is on foot when it is gone, fainted or no longer the one in the slot.
         let still = |g: &Game, party: &[Pokemon]| {

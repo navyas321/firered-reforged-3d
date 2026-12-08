@@ -1267,8 +1267,14 @@ impl Game {
                 self.position = m.to;
                 self.update_elevation(world);
                 self.arrive(world);
+                // The step's last tick is also the first tick of the next one (event_object_movement.c: a MOVE_SPEED_FAST_2 step is 6 frames and the
+                // next begins on the 7th; MOVE_SPEED_NORMAL 16): no gap tick between two steps, so a tile takes duration ticks, not one more.
+                if self.motion.is_some() {
+                    return;
+                }
+            } else {
+                return;
             }
-            return;
         }
         if self.turn_ticks > 0 {
             self.turn_ticks -= 1;

@@ -30,29 +30,32 @@ fn held_enough(waited: f32, first: bool) -> bool {
     waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
-/// Whether a measured pace is the bicycle's, in hundredths of a tick a cell: FireRed's bicycle takes 6 ticks a tile (600), and the stretch measured
-/// also holds the turn tick of the first press and the start-up of the run (the runs read 705 and 833), so up to 900; walking is 16 a tile (1600).
-fn bicycle_pace_ok(hundredths: u64) -> bool {
-    (600..=900).contains(&hundredths)
+/// The bicycle's pace, in hundredths of a tick a cell, measured from the tick the first cell was reached to the tick the last was: FireRed's
+/// bicycle is MOVE_SPEED_FAST_2, 6 frames a tile with no gap between two steps (event_object_movement.c 8896-8903), so exactly 600 (walking is 1600).
+/// The turn of the first press lies before the first cell and is no part of it.
+const BICYCLE_PACE: u64 = 600;
+
+/// The cells a held ride goes, counted from the first one it reaches (the pace is read over these).
+const RIDE_CELLS: u32 = 8;
+
+/// Hundredths of a tick a cell over `cells` cells reached, the first at tick `first` and the last at tick `last`.
+fn ride_pace(first: u64, last: u64, cells: u32) -> u64 {
+    (last - first) * 100 / u64::from(cells - 1)
 }
 
 #[cfg(test)]
 mod pace_tests {
-    use super::bicycle_pace_ok;
+    use super::{ride_pace, BICYCLE_PACE, RIDE_CELLS};
 
-    /// The bicycle's check passes the paces the runs have read (705, 833) and 6 ticks a tile exactly, and fails what is faster than the game's
-    /// bicycle, what is slower than a stretch with a turn tick and a start-up, and a walk (1600).
+    /// A cell every 6 ticks reads exactly 600 over the ride's cells; a gap tick a tile (7) or a walk (16) does not.
     #[test]
-    fn the_bicycles_pace_is_six_ticks_a_tile_with_a_turn_and_a_start_up() {
-        for ok in [600, 700, 705, 833, 900] {
-            assert!(bicycle_pace_ok(ok), "{ok}");
-        }
-        for bad in [0, 599, 901, 1000, 1600] {
-            assert!(!bicycle_pace_ok(bad), "{bad}");
-        }
+    fn the_bicycles_pace_is_exactly_six_ticks_a_tile() {
+        let over = |per_tile: u64| ride_pace(50, 50 + per_tile * u64::from(RIDE_CELLS - 1), RIDE_CELLS);
+        assert_eq!(over(6), BICYCLE_PACE);
+        assert_ne!(over(7), BICYCLE_PACE);
+        assert_ne!(over(16), BICYCLE_PACE);
     }
 }
-
 use super::flat_check::flat_pictures;
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
@@ -203,6 +206,9 @@ pub(super) struct RideSmoke {
     /// The last cell a held walk stood still on, and the tick it got there (RideHold: a wall stops a held key, and the time stuck there is no part of the speed).
     cell_last: Option<Cell>,
     ticks_arrived: u64,
+    /// RideHold: the cells reached, and the tick the first was reached.
+    cells_ridden: u32,
+    ticks_first: u64,
     /// The key pressed this step (released next frame), and the sub-step inside a multi-key step.
     sub: u32,
     checks: Vec<serde_json::Value>,
@@ -776,26 +782,32 @@ pub(super) fn drive(
                 sm.cell_from = Some(s.game.position);
                 sm.cell_last = Some(s.game.position);
                 sm.ticks_arrived = s.game.ticks;
+                (sm.cells_ridden, sm.ticks_first, sm.walked) = (0, 0, None);
+                s.game.last_collision = firered_native_prototype::Collision::None;
             }
             if s.game.motion.is_none() && sm.cell_last != Some(s.game.position) {
                 sm.cell_last = Some(s.game.position);
                 sm.ticks_arrived = s.game.ticks;
+                sm.cells_ridden += 1;
+                if sm.cells_ridden == 1 {
+                    sm.ticks_first = s.game.ticks;
+                }
+                if sm.cells_ridden == RIDE_CELLS / 2 {
+                    shot(sm, &mut c, name);
+                }
             }
-            if sm.t == 40 {
-                shot(sm, &mut c, name);
-            }
-            if sm.t >= 90 {
-                // The time to the last cell it reached (a wall or a person ahead stops a held key, and the rest of the hold is no speed).
-                let from = sm.cell_from.unwrap_or(s.game.position);
-                let at = sm.cell_last.unwrap_or(s.game.position);
-                let gone = ((at.0 - from.0).abs() + (at.1 - from.1).abs()) as u64;
-                sm.walked = (gone > 0).then(|| (sm.ticks_arrived - sm.ticks_from) * 100 / gone);
+            if sm.cells_ridden >= RIDE_CELLS {
+                // Exact: the ticks from the first cell to the last over the cells between them.
+                sm.walked = Some(ride_pace(sm.ticks_first, sm.ticks_arrived, RIDE_CELLS));
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("the held ride goes on", false, format!("the game refused the step at {:?} after {} of {RIDE_CELLS} cells: {why:?}", s.game.position, sm.cells_ridden));
+                sm.walked = None;
                 sm.next();
             } else {
                 keys.press(k);
             }
-        }
-        Step::BikeAsk => {
+        }        Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
         }
@@ -1455,11 +1467,15 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.cell_from = Some(s.game.position);
                 sm.hold_map = s.game.map.clone();
+                s.game.last_collision = firered_native_prototype::Collision::None;
             }
             let from = sm.cell_from.unwrap_or(s.game.position);
             let (w, h) = { let m = s.world.map(&sm.hold_map); (m.width() as i32, m.height() as i32) };
             let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
             if s.game.dialogue.is_some() || s.game.map != sm.hold_map {
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("the closed sky answers", false, format!("the game refused the step at {:?} on {} ({why:?}) and said no line, {gone} cells from {from:?}", s.game.position, s.game.map));
                 sm.next();
             } else if gone > w + h {
                 sm.check("the closed sky answers", false, format!("he went {gone} cells from {from:?} on a map {w} by {h} and nothing answered"));
@@ -1469,11 +1485,17 @@ pub(super) fn drive(
             }
         }
         Step::HoldUntilHome(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
             let home = s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
             if home {
                 sm.next();
             } else if s.game.sky.is_none() {
                 sm.check("he lands over the tile he rose from", false, format!("the sky is gone with him at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("he lands over the tile he rose from", false, format!("the game refused the step at {:?} on {} ({why:?}), the home is {:?}", s.game.position, s.game.map, s.game.sky.as_ref().map(|k| (k.home_map.clone(), k.home))));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1770,7 +1792,7 @@ pub(super) fn drive(
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
-                "the bicycle's speed" => (sm.walked.is_some_and(bicycle_pace_ok), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
+                "the bicycle's speed" => (sm.walked == Some(BICYCLE_PACE), format!("{:?} hundredths of a tick a cell, FireRed's bicycle is exactly {BICYCLE_PACE} (6 ticks a tile)", sm.walked)),
                 // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);

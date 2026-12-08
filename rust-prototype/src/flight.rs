@@ -374,7 +374,11 @@ impl Game {
 
     /// One step in the air (FL-7): nothing collides; the only edges are the world's and a closed sky's.
     pub(crate) fn sky_step(&mut self, world: &World, d: Cell) {
-        let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else { return };
+        // The edge of the world: nothing to fly to (COLLISION_OUTSIDE_RANGE), and the refusal the smoke reads.
+        let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else {
+            self.last_collision = Collision::Boundary;
+            return;
+        };
         if target_map != self.map {
             if let Err(closed) = self.sky_door(world, &target_map) {
                 self.sky_refuse(closed, d);
