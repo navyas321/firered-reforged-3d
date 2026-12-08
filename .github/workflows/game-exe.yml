@@ -1,4 +1,4 @@
-name: Game exe for a pull request
+name: Game exe for picture runs (PR label or merge train)
 
 # A pull request's release game exe, built only while the pull request carries the label game-exe (owner 12-08: an
 # everyday pull request's check skips the release build; build.yml tests it in the quick profile). orch-tools\fetch-ci-exe.ps1
