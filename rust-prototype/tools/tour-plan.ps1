@@ -43,21 +43,42 @@ function New-TourPlan([string]$PlanDir, [string[]]$Maps, [int]$BatchSize, [strin
     return $plan
 }
 
+# Every map the game's tour reaches, from the game's world.json (already read): the bedroom, the places FLY and a whiteout reach, and the
+# ferry's ports, then every map a warp or a connection of one of them leads into (nothing is listed by hand). The same rule as the tour
+# smoke's own; sorted in byte order as the game sorts its list (ride_smoke.rs: seen.sort()), which its FR3D_TOUR_FROM cut indexes.
+function Get-TourMapsOf($World) {
+    $byId = @{}
+    foreach ($m in @($World.maps)) { $byId["$($m.id)"] = $m }
+    $seen = New-Object System.Collections.Generic.List[string]
+    $has = @{}
+    $roots = @('bedroom')
+    foreach ($r in @($World.respawns)) { $roots += "$($r.map)"; $roots += "$($r.fly_map)" }
+    $roots += @($byId.Keys | Where-Object { $_ -like '*_harbor' })
+    foreach ($r in $roots) { if ($r -and $byId.ContainsKey($r) -and -not $has.ContainsKey($r)) { $has[$r] = $true; $seen.Add($r) } }
+    for ($i = 0; $i -lt $seen.Count; $i++) {
+        $m = $byId[$seen[$i]]
+        $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
+        foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
+    }
+    $sorted = [string[]]$seen.ToArray()
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
+}
+
 # The plan for a few NAMED maps of the game's whole list ($All, in the game's own order): one batch per map, its `from` the
 # map's index in $All, so the game's cut (ride_smoke.rs Step::TourAll: skip(from).take(count), count 1) is exactly that map.
 # The id is made from each map with its index: a game whose list moved a map is a new plan. A name not in $All stops here.
 function New-TourPlanOf([string]$PlanDir, [string[]]$All, [string[]]$Named, [string]$Build) {
-    $unknown = @($Named | Where-Object { $All -notcontains $_ })
+    $unknown = @($Named | Where-Object { $All -cnotcontains $_ })
     if ($unknown.Count) { throw "-TourMaps names no map of the game under test: $($unknown -join ', ')" }
-    $picked = @($All | Where-Object { $Named -contains $_ })
+    $picked = @($All | Where-Object { $Named -ccontains $_ })
     $at = @($picked | ForEach-Object { "$_@$([Array]::IndexOf([string[]]$All, "$_"))" })
     $planFile = Join-Path $PlanDir 'plan.json'
     $id = Get-TourPlanId $at 1
     if (Test-Path -LiteralPath $planFile) {
-        try {
-            $old = Get-Content -LiteralPath $planFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ("$($old.plan_id)" -eq $id) { return $old }
-        } catch { }
+        try { $old = Get-Content -LiteralPath $planFile -Raw -Encoding UTF8 | ConvertFrom-Json }
+        catch { throw "the tour plan $planFile cannot be read: $($_.Exception.Message)" }
+        if ("$($old.plan_id)" -eq $id) { return $old }
     }
     $batches = @()
     $n = 0
