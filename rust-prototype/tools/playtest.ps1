@@ -52,7 +52,7 @@
 #   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn}
 #   story-fault.json     {kind, text, map, cell, script_label, beat, act, picture, state_at, ...} or {"faults":[...]}
 #       with kind one of panic, script-error, stuck, battle-endless, warp-unwalkable, flag-not-set, beat-timeout, spike.
-#   The game gets FR3D_STORY_FROM, _AFTER, _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
+#   The game gets FR3D_STORY_FROM, _AFTER, _ACT (the act a cut leg plays on at), _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
 #
 # The machine: one heavy hold per round (tools\pc-lock.ps1), at most two games in it, none over 20 minutes
 # (run-smoke -TimeoutSeconds 1140 with the game's own clock at 840 s); every game goes through tools\run-smoke.ps1.
@@ -701,6 +701,7 @@ function Get-JobEnv($Job) {
     if ($Job.start_state) { $e['FR3D_STORY_FROM'] = "$($Job.start_state)" } else { $e['FR3D_STORY_FROM'] = '' }
     if ($Job.start_state -and $Job.after) { $e['FR3D_STORY_AFTER'] = "$($Job.after)" } else { $e['FR3D_STORY_AFTER'] = '' }
     $e['FR3D_STORY_STOP_AFTER'] = "$($Job.end)"
+    if ($Job.start_state -and $Job.PSObject.Properties['start_act'] -and "$($Job.start_act)" -ne '') { $e['FR3D_STORY_ACT'] = "$($Job.start_act)" } else { $e['FR3D_STORY_ACT'] = '' }
     if ($Job.probe_seconds) { $e['FR3D_PLAYTEST_PROBE'] = '1' }
     return $e
 }
@@ -745,7 +746,9 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if (-not $rr.written) { continue }
             $start = ''
             $after = ''
-            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
+            $startAct = ''
+            # A leg the clock cut plays on at the act it was cut in (the `act` of the progress the cut left): a cut mid-Train does not redo the Heal trip.
+            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if ($r.PSObject.Properties['resume_progress'] -and $r.resume_progress) { $startAct = "$($r.resume_progress.act)" }; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
             elseif ($r.start_leg) {
                 if (-not $r.start_state -or -not (Test-Path -LiteralPath $r.start_state)) { continue }
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
@@ -753,7 +756,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 if (-not $after) { Say "$($r.id): its start state names no beat it stands after; not played"; continue }
             }
             $n = [int]$r.runs + 1
-            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; after = $after; end = $rr.end
+            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
                 start_made = [bool]$r.start_made; next_beat = ''; probe_seconds = 0; wait_file = ''; reached_before = @(); pr = '' })
         }
     }

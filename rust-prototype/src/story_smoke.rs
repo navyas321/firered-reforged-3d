@@ -539,7 +539,16 @@ impl StorySmoke {
                 None => bad_after = Some(format!("FR3D_STORY_AFTER names no beat of the chain ({after:?}): the run could not be read")),
             }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, chain_start, stopped_at: bad_after, ..default() }
+        // A leg the clock cut part-way through a beat plays on at the act it was cut in (FR3D_STORY_ACT, the `act` of its story-progress.json): a cut
+        // mid-Train does not walk the Heal trip again. Only a run from a saved state has an act to resume.
+        let mut act = 0;
+        if let (Some(_), Ok(raw)) = (&from, std::env::var("FR3D_STORY_ACT")) {
+            match resume_act(&raw, beats.first().map_or(0, |b| b.acts.len())) {
+                Ok(a) => act = a,
+                Err(e) => bad_after = Some(e),
+            }
+        }
+        Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, stopped_at: bad_after, ..default() }
     }
     /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
     /// The first fault of a run is the only one.
@@ -947,9 +956,9 @@ pub(super) fn drive(
                 sm.fought.push(s.game.map.clone());
             }
             let foe = &battle.battle.mons[1];
-            sm.note(format!("battle on {}: {} Lv{}{}", s.game.map, foe.name, foe.level, if battle.battle.double { " (a DOUBLE battle)" } else { "" }));
+            sm.note(format!("battle on {} (frame {}): {} Lv{}{}", s.game.map, sm.frames, foe.name, foe.level, if battle.battle.double { " (a DOUBLE battle)" } else { "" }));
         } else {
-            sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            sm.note(format!("battle over (frame {}): winner {:?}", sm.frames, battle.battle.winner));
             if battle.battle.winner == Some(1) && !battle.battle.is_wild {
                 sm.lost = true;
             }
@@ -1757,6 +1766,19 @@ fn teach(
     false
 }
 
+/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
+/// ends the run with the words that say so, not a run from the wrong place.
+fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(0);
+    }
+    match raw.parse::<usize>() {
+        Ok(a) if a < acts => Ok(a),
+        _ => Err(format!("FR3D_STORY_ACT names no act of the beat the run starts at ({raw:?}, the beat has {acts}): the run could not be read")),
+    }
+}
+
 /// Whether a screen the player opened is still up: the start menu, the BAG, the party card, or the town map (open, or closed this
 /// frame). A beat is not reached while one is (K02, BUG-c2b79893: "The TOWN MAP opened from the BAG" counted as reached with the map
 /// still open, the walk to Route 22 began, and its Down presses moved the map's cursor instead of the player).
@@ -1864,6 +1886,14 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
+    #[test]
+    fn a_resumed_run_starts_at_its_saved_act() {
+        assert_eq!(resume_act("1", 4), Ok(1));
+        assert_eq!(resume_act("", 4), Ok(0));
+        assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+    }
+
     /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).
     #[test]
     fn a_beat_waits_for_the_town_map_to_close() {
