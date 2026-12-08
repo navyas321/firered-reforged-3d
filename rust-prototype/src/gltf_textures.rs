@@ -121,6 +121,11 @@ mod tests {
             }));
         let server = app.world().resource::<AssetServer>().clone();
         let handles: Vec<Handle<Gltf>> = (0..files).map(|i| server.load(format!("m{i}.counted"))).collect();
+        // Each file's two textures, held as the game holds what it draws (a labeled asset nobody holds is let go once its file has loaded).
+        let textures: Vec<(String, Handle<Image>)> = (0..files)
+            .flat_map(|i| (0..2).map(move |t| format!("m{i}.counted#{}", bevy::gltf::GltfAssetLabel::Texture(t))))
+            .map(|path| (path.clone(), server.load(path)))
+            .collect();
         // The loads end by themselves: each is loaded or has failed, and the test looks only then.
         while handles.iter().any(|h| matches!(server.load_state(h), LoadState::NotLoaded | LoadState::Loading)) {
             app.update();
@@ -132,11 +137,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(failed.is_empty(), "every model loads: {failed:?}");
         let images = app.world().resource::<Assets<Image>>();
-        for i in 0..files {
-            for t in 0..2 {
-                let path = format!("m{i}.counted#{}", bevy::gltf::GltfAssetLabel::Texture(t));
-                assert!(server.get_handle::<Image>(&path).is_some_and(|h| images.get(&h).is_some()), "{path} is loaded");
-            }
+        for (path, handle) in &textures {
+            assert!(images.get(handle).is_some(), "{path} is loaded");
         }
         assert_eq!(DEEPEST.load(Ordering::SeqCst), 1, "a glTF load was polled inside another glTF load on one IO thread");
     }
