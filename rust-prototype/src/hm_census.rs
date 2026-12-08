@@ -170,7 +170,10 @@ fn every_tree_and_every_rock_of_the_game_is_cut_or_smashed_and_the_gates_hold() 
         }
     }
     eprintln!("trees {}, rocks {}", seen[0], seen[1]);
-    assert!(seen[0] >= 40 && seen[1] >= 90, "the census saw too little: trees {}, rocks {}", seen[0], seen[1]);
+    // The count the census must visit, taken another way: the objects whose picture is a tree or a rock, whatever script they carry.
+    let by_picture = |graphics: &str| data.maps.values().flat_map(|m| &m.objects).filter(|o| o.graphics == graphics).count();
+    let (trees, rocks) = (by_picture("OBJ_EVENT_GFX_CUT_TREE"), by_picture("OBJ_EVENT_GFX_ROCK_SMASH_ROCK"));
+    assert_eq!((seen[0], seen[1]), (trees, rocks), "the census visited every tree and every rock of the actors data, no more and no fewer");
     assert!(failures.is_empty(), "{} places fail:\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -253,7 +256,9 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
         }
     }
     eprintln!("boulders {count}");
-    assert!(count > 0, "the census saw no boulder");
+    // The count the census must visit, taken another way: every object of the world with a boulder's picture.
+    let boulders: usize = world.maps.iter().map(|m| m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_PUSHABLE_BOULDER").count()).sum();
+    assert_eq!(count, boulders, "the census visited every boulder of the world, no more and no fewer");
     // Every boulder the actors file shows always (no hiding flag) on a map of the world is a boulder of that world (a pushable one the world lacks cannot be pushed).
     let data = Data::source();
     for (map, objects) in &data.maps {
@@ -275,7 +280,7 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
 #[test]
 fn surf_boards_from_every_shore_and_lands_back_on_it() {
     let world = world();
-    let (mut failures, mut shores) = (Vec::new(), 0);
+    let (mut failures, mut shores, mut pairs) = (Vec::new(), 0, 0);
     for m in &world.maps {
         for y in 0..m.height() {
             for x in 0..m.width() {
@@ -289,11 +294,13 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                     if !m.in_bounds(shore) || m.water(shore) || m.elevation(shore) != crate::surf::LAND || m.npcs.iter().any(|n| n.claims(shore)) || m.warps.iter().any(|w| w.at == shore) {
                         continue;
                     }
+                    pairs += 1;
                     let mut g = Game::new(&world, &m.id);
                     g.position = shore;
                     g.elevation = crate::surf::LAND;
                     g.facing = d;
                     if crate::surf::facing(&world, &g) != Some(crate::surf::Ask::Surf) {
+                        failures.push(format!("{} {:?} onto {:?}: the land does not ask for SURF at water it could land from", m.id, shore, water));
                         continue;
                     }
                     shores += 1;
@@ -327,7 +334,8 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
         }
     }
     eprintln!("shores {shores}");
-    assert!(shores >= 500, "the census saw only {shores} shores");
+    // Every pair of a land cell and the water beside it that the rules above allow was a pair the census took up.
+    assert_eq!(shores + failures.iter().filter(|f| f.contains("does not ask for SURF")).count(), pairs, "every shore pair was visited");
     assert!(failures.is_empty(), "{} shores fail:\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -337,6 +345,11 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
 fn every_waterfall_is_climbed_and_the_current_pushes_back_down() {
     let world = world();
     let (mut failures, mut columns, mut dry) = (Vec::new(), 0, Vec::new());
+    // The count the census must visit, taken another way: the tops and the bottoms of the columns, counted cell by cell before any climb.
+    let cells = |m: &crate::Map| (0..m.height()).flat_map(move |y| (0..m.width()).map(move |x| Cell(x as i32, y as i32))).filter(|c| m.behavior(*c) == MB_WATERFALL).collect::<Vec<_>>();
+    let tops: usize = world.maps.iter().map(|m| cells(m).iter().filter(|c| m.behavior(c.offset(NORTH)) != MB_WATERFALL).count()).sum();
+    let bottoms: usize = world.maps.iter().map(|m| cells(m).iter().filter(|c| m.behavior(c.offset(SOUTH)) != MB_WATERFALL).count()).sum();
+    assert_eq!(tops, bottoms, "every waterfall column has one top and one foot");
     for m in &world.maps {
         for y in 0..m.height() {
             for x in 0..m.width() {
@@ -393,6 +406,6 @@ fn every_waterfall_is_climbed_and_the_current_pushes_back_down() {
         }
     }
     eprintln!("waterfall columns climbed {columns}; with no water at the foot: {dry:?}");
-    assert!(columns >= 5, "the census saw only {columns} waterfalls");
+    assert_eq!(columns + dry.len(), tops, "the census took up every waterfall column of the world");
     assert!(failures.is_empty(), "{} waterfalls fail:\n{}", failures.len(), failures.join("\n"));
 }
