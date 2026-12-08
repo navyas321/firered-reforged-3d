@@ -17,6 +17,7 @@ mod field_move_use;
 mod follow_field;
 mod surf_field;
 mod task_stack;
+mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
