@@ -114,6 +114,43 @@ for gname, number in groups.items():
         assert len(listed) == enabled_count, (gname, len(listed), enabled_count)
     easy_groups[str(number)] = dict(name=group_names[number], words=listed)
 
+# The alphabetical mode (easy_chat_words_by_letter.h, PopulateAlphabeticalGroups): for each of the 27 letters (0 the others, 1 to 26 A to Z) the
+# words it lists in order, each entry the values that stand for one line of the list: one word, or, after `-1, N` (EC_WORD_UNDEFINED, N), the N
+# words that share a line (a species written in both Pokemon groups): the line is listed once, as the first of them the player may use.
+by_letter_h = read('src/data/easy_chat/easy_chat_words_by_letter.h')
+macro_groups = {'EC_POKEMON': 'EC_GROUP_POKEMON', 'EC_POKEMON2': 'EC_GROUP_POKEMON_2', 'EC_MOVE': 'EC_GROUP_MOVE_1', 'EC_MOVE2': 'EC_GROUP_MOVE_2'}
+
+
+def by_letter_value(token):
+    if token in word_values:
+        return word_values[token]
+    m = re.fullmatch(r'(EC_\w+)\((\w+)\)', token)
+    assert m and m.group(1) in macro_groups, token
+    constant = ('SPECIES_' if 'POKEMON' in m.group(1) else 'MOVE_') + m.group(2)
+    return (groups[macro_groups[m.group(1)]] << 9) | (species_values if 'POKEMON' in m.group(1) else move_values)[constant]
+
+
+letter_arrays = {n: body for n, body in re.findall(r'sEasyChatWordsByLetter_(\w+)\[\] = \{(.*?)\};', by_letter_h, re.S)}
+letters = ['Others'] + [chr(ord('A') + i) for i in range(26)]
+counts = [int(n) for n in re.findall(r'\.numWords = (\d+),', by_letter_h[by_letter_h.index('sEasyChatWordsByLetterPointers'):])]
+assert len(counts) == 27 and set(letters) == set(letter_arrays), (len(counts), sorted(letter_arrays))
+by_letter = []
+for letter, count in zip(letters, counts):
+    tokens = [t.strip() for t in re.sub(r'//[^\n]*', '', letter_arrays[letter]).split(',') if t.strip()]
+    lines, i, read_count = [], 0, 0
+    while i < len(tokens):
+        if tokens[i] == '-1':
+            n = int(tokens[i + 1])
+            lines.append([by_letter_value(t) for t in tokens[i + 2:i + 2 + n]])
+            i += 2 + n
+            read_count += 2 + n
+        else:
+            lines.append([by_letter_value(tokens[i])])
+            i += 1
+            read_count += 1
+    assert read_count == count, (letter, read_count, count)
+    by_letter.append(lines)
+
 # The normal font's widths: by the byte the character is stored as (charmap.txt).
 text_c = read('src/text.c')
 body = re.search(r'sFontNormalLatinGlyphWidths\[\] =\s*\{(.*?)\};', text_c, re.S).group(1)
@@ -131,7 +168,7 @@ assert unknown == '???'
 widths.update({c: glyph_widths[charmap[c]] for c in unknown})
 
 (ROOT / 'data/easy_chat.json').write_text(
-    json.dumps(dict(revision=REV, unknown=unknown, words=words, values=word_values, widths=widths, groups=easy_groups), indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    json.dumps(dict(revision=REV, unknown=unknown, words=words, values=word_values, widths=widths, groups=easy_groups, by_letter=by_letter), indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 (ROOT / 'data/easy_chat-provenance.json').write_text(
-    json.dumps(dict(revision=REV, sources=sources, words=len(words), glyphs=len(widths), groups=len(easy_groups)), indent=2) + '\n', encoding='utf-8')
-print(f'Easy Chat: {len(words)} words, {len(widths)} glyph widths')
+    json.dumps(dict(revision=REV, sources=sources, words=len(words), glyphs=len(widths), groups=len(easy_groups), letters=len(by_letter)), indent=2) + '\n', encoding='utf-8')
+print(f'Easy Chat: {len(words)} words, {len(widths)} glyph widths, {sum(len(l) for l in by_letter)} alphabetical lines in {len(by_letter)} letters')

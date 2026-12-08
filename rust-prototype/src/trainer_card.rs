@@ -56,7 +56,7 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
     }
     // trainer_card.c's FRLG stars: the HALL OF FAME, the Kanto dex, the National dex (and 200 berries with 200 jumps, whose minigames
     // are not in the game: those records stay 0). Shown as a row once one is earned.
-    let records = firered_native_prototype::card_stars::Records { hall_of_fame: !st.hall_of_fame.is_empty(), ..Default::default() };
+    let records = firered_native_prototype::card_stars::Records { hall_of_fame: st.hall_of_fame_entries() > 0, ..Default::default() };
     let stars = firered_native_prototype::card_stars::stars(records, |n| st.pokedex.caught_national(n));
     let mut rows = vec![
         ("NAME".into(), st.player_name().into()),

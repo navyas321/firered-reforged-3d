@@ -1429,6 +1429,17 @@ pub(super) fn drive(
         }
         74 => {
             sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
+            // The README's Trainer Card picture (FR3D_README_CARD set): a save with money, a POKeDEX count and an hour's play, so the card shows a life.
+            if std::env::var_os("FR3D_README_CARD").is_some() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.money = 12480;
+                state.play_seconds = 3 * 3600 + 27 * 60;
+                for name in ["SPECIES_BULBASAUR", "SPECIES_CHARMANDER", "SPECIES_SQUIRTLE", "SPECIES_PIDGEY", "SPECIES_RATTATA", "SPECIES_CATERPIE", "SPECIES_WEEDLE", "SPECIES_PIKACHU", "SPECIES_MANKEY", "SPECIES_ABRA", "SPECIES_GEODUDE", "SPECIES_ONIX"] {
+                    if let Some(id) = data.ids.get(name) {
+                        let _ = state.pokedex.set_caught(*id, 0);
+                    }
+                }
+            }
             keys.press(KeyCode::ArrowDown);
             sm.step = 75;
             sm.wait = 6;
@@ -1455,7 +1466,12 @@ pub(super) fn drive(
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
             sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
-            // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+            // The still is taken a few frames after it is asked for: the card stays as it is until it has been taken, then turns over.
+            sm.step = 761;
+            sm.wait = 30;
+        }
+        // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+        761 => {
             keys.press(KeyCode::Space);
             sm.step = 760;
             sm.wait = 20;

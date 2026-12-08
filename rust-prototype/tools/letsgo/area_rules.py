@@ -951,7 +951,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
         return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
 
     def first(candidates, scales, x, z):
-        return next(((n, t, k) for n, t in candidates for k in [(cell_fit(t) if harbour(fm) else 1.0) * f for f in scales]
+        return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
                      if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):

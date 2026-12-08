@@ -4,8 +4,7 @@
 //! moves in turn, the entry of that move when it is a field move, after SUMMARY and before SWITCH. Choosing one
 //! (CursorCB_FieldMove): every field move up to WATERFALL needs the badge of the same number (`FLAG_BADGE01_GET + the
 //! move's number`, "This can't be used until a new BADGE is obtained."), then the move's own check says whether it can be used
-//! here (CUT: a tree in front of the player, else "There's nothing to CUT."), and a move with nothing to answer yet says so
-//! in one line of ours.
+//! here (CUT: a tree in front of the player, else "There's nothing to CUT."), and every field move has its answer.
 //!
 //! The scene (field_effect.c, fldeff_cut.c; the order is Let's Go's): the Pokemon that knows the move comes out beside RED,
 //! plays its attack towards the target, the effect ends (`SE_M_CUT` and the script goes on) and the Pokemon goes back. The
@@ -30,7 +29,11 @@ pub const FIELD_MOVES: [(&str, &str); 12] = [
 pub const FLASH: usize = 0;
 pub const CUT: usize = 1;
 pub const FLY: usize = 2;
+pub const TELEPORT: usize = 7;
 pub const DIG: usize = 8;
+pub const MILK_DRINK: usize = 9;
+pub const SOFT_BOILED: usize = 10;
+pub const SWEET_SCENT: usize = 11;
 /// The last field move that is an HM: those need a badge (`fieldMove <= FIELD_MOVE_WATERFALL`).
 const LAST_HM: usize = 6;
 /// FLAG_BADGE01_GET (include/constants/flags.h); the badge of field move `k` is this plus `k`.
@@ -43,9 +46,6 @@ pub const CANT_USE_HERE: &str = "Can't use that here.";
 /// FireRed's own words for STRENGTH once it is in use (Text_StrengthMadeMovingBouldersPossible): the card's STRENGTH says them under
 /// Modern, where it is always in use.
 pub const STRENGTH_IN_USE: &str = "STRENGTH made it possible to move\nboulders around.";
-/// The one honest line of ours for a field move whose effect is not built yet.
-pub const NOT_BUILT: &str = "That can't be used in this version yet.";
-
 /// The field move a move number is (the index into FIELD_MOVES), if it is one.
 pub fn index_of(data: &Data, move_id: u16) -> Option<usize> {
     FIELD_MOVES.iter().position(|(name, _)| move_id != 0 && data.ids.get(*name) == Some(&move_id))
@@ -308,6 +308,198 @@ pub fn over(frame: u32) -> bool {
     frame >= END
 }
 
+/// palette.c's normal fade, as it is: BeginNormalPaletteFade (151-190, which runs UpdatePaletteFade once itself, 180),
+/// UpdateNormalPaletteFade (393-469) and IsSoftwarePaletteFadeFinishing (757-777). `update` is one frame's UpdatePaletteFade
+/// (OverworldBasic calls it once a frame, after RunTasks). The background palettes are blended at `y` on one pass and the object palettes
+/// on the next, after the delay; y moves by deltaY (2) after the object pass; when y has reached the target, four more frames pass
+/// (softwareFadeFinishing) and the fifth clears `active`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NormalFade {
+    delay: u8,
+    delay_counter: u8,
+    y: u8,
+    target: u8,
+    y_dec: bool,
+    obj_toggle: bool,
+    finishing: bool,
+    finishing_counter: u8,
+    /// gPaletteFade.active.
+    pub active: bool,
+    /// The y last blended into the background palettes: how far the world is faded, in sixteenths.
+    pub bg_y: u8,
+    /// The y last blended into the object (sprite) palettes, on the pass after the background's (objPaletteToggle): the people's.
+    pub obj_y: u8,
+}
+
+impl NormalFade {
+    /// BeginNormalPaletteFade with a delay of 0 or more (deltaY 2).
+    pub fn begin(delay: u8, start: u8, target: u8) -> Self {
+        let mut f = Self { delay, delay_counter: delay, y: start, target, y_dec: start >= target, active: true, bg_y: start, obj_y: start, ..Self::default() };
+        f.update();
+        f
+    }
+    /// One UpdatePaletteFade of a normal fade.
+    pub fn update(&mut self) {
+        if !self.active {
+            return;
+        }
+        if self.finishing {
+            if self.finishing_counter == 4 {
+                self.active = false;
+                self.finishing = false;
+                self.finishing_counter = 0;
+            } else {
+                self.finishing_counter += 1;
+            }
+            return;
+        }
+        if !self.obj_toggle {
+            if self.delay_counter < self.delay {
+                self.delay_counter += 1;
+                return;
+            }
+            self.delay_counter = 0;
+            self.bg_y = self.y;
+        } else {
+            // palette.c 424-437: the second pass blends the object palettes (selectedPalettes >> 16) at the same y.
+            self.obj_y = self.y;
+        }
+        self.obj_toggle = !self.obj_toggle;
+        if !self.obj_toggle {
+            if self.y == self.target {
+                self.finishing = true;
+            } else if !self.y_dec {
+                self.y = (self.y + 2).min(self.target);
+            } else {
+                self.y = self.y.saturating_sub(2).max(self.target);
+            }
+        }
+    }
+}
+
+/// SWEET SCENT's scene after the Pokemon's (fldeff_sweetscent.c 49-100): the screen fades toward red, all but the player's own sprite
+/// (BeginNormalPaletteFade(..., 4, 0, 8, RGB(31, 0, 0)), 57); TrySweetScentEncounter waits until the fade is no longer active, counts
+/// data[0] to 64 and tries on the frame that sees 64 (63-88); where nothing answers, FailSweetScentEncounter fades back (8 to 0, 80) and
+/// runs EventScript_FailSweetScent on the first frame the fade is no longer active (90-100). Frame by frame from the frame it starts on
+/// (frame 0): the red is 2 from frame 5, 4 from 11, 6 from 17, 8 from 23; the fade is no longer active from frame 29 (its four finishing
+/// frames), the count runs on frames 30 to 93 and the encounter is tried on frame 94; the fade back clears on its frame 23 and the script
+/// runs on its frame 30.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scent {
+    /// The palette fade (None before StartSweetScentFieldEffect).
+    pub fade: Option<NormalFade>,
+    /// TrySweetScentEncounter's data[0].
+    pub count: u8,
+    /// FailSweetScentEncounter: nothing answered and the red fades back.
+    pub failing: bool,
+    /// A battle answered: the red stays on into it (the success path restores no palette, fldeff_sweetscent.c 72-75).
+    pub answered: bool,
+}
+
+/// What one frame of the scent asks of the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScentFrame {
+    /// StartSweetScentFieldEffect ran: SE_M_SWEET_SCENT (53).
+    Started,
+    /// Nothing for the field this frame.
+    Holding,
+    /// SweetScentWildEncounter is tried now: on a battle the scene ends; on none the field calls [`Scent::fail`] on this same frame.
+    Try,
+    /// EventScript_FailSweetScent runs now and the scene ends.
+    FailScript,
+}
+
+impl Scent {
+    /// The screen held at the full red (the fade toward red run until it is no longer active), for a still.
+    pub fn tinted() -> Self {
+        let mut fade = NormalFade::begin(4, 0, 8);
+        while fade.active {
+            fade.update();
+        }
+        Self { fade: Some(fade), ..Self::default() }
+    }
+    /// One frame: the task's part first, then UpdatePaletteFade (OverworldBasic runs RunTasks before UpdatePaletteFade). The task created by
+    /// StartSweetScentFieldEffect has priority 0 and is put ahead of the running show-mon task, so it first runs on the next frame.
+    pub fn frame(&mut self) -> ScentFrame {
+        let Some(fade) = self.fade.as_mut() else {
+            let mut fade = NormalFade::begin(4, 0, 8);
+            fade.update();
+            self.fade = Some(fade);
+            return ScentFrame::Started;
+        };
+        if !fade.active {
+            if self.failing {
+                return ScentFrame::FailScript;
+            }
+            if self.count == 64 {
+                self.count = 0;
+                return ScentFrame::Try;
+            }
+            self.count += 1;
+        }
+        fade.update();
+        ScentFrame::Holding
+    }
+    /// Nothing answered the try (80): the fade back begins on the try's frame, and that frame's UpdatePaletteFade follows it.
+    pub fn fail(&mut self) {
+        let mut fade = NormalFade::begin(4, 8, 0);
+        fade.update();
+        self.fade = Some(fade);
+        self.failing = true;
+    }
+    /// How red the world is, in sixteenths (the y last blended into the background palettes).
+    pub fn y(self) -> u32 {
+        self.fade.map_or(0, |f| u32::from(f.bg_y))
+    }
+    /// The blend over the picture, 0 to 0.5, toward RGB(31, 0, 0).
+    pub fn red(self) -> f32 {
+        self.y() as f32 / 16.
+    }
+    /// How red the people and Pokemon on the field are, in sixteenths: the object palettes, blended on the pass after the background's,
+    /// so each step reaches them one frame after the world (palette.c 411-437).
+    pub fn people_y(self) -> u32 {
+        self.fade.map_or(0, |f| u32::from(f.obj_y))
+    }
+    /// The people's blend, 0 to 0.5.
+    pub fn people_red(self) -> f32 {
+        self.people_y() as f32 / 16.
+    }
+}
+
+/// What SweetScentWildEncounter (wild_encounter.c 464-505) makes of the place he stands on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SweetScent {
+    /// The roamer on this map answered first (TryStartRoamerEncounter: it is here and Random() % 4 is 0): StartRoamerBattle.
+    Roamer,
+    /// A kind of the map's land or water table (TryGenerateWildMon, StartWildBattle).
+    Wild { species: String, level: u8, water: bool },
+    /// The map has no header, or he stands on neither land nor water, or the table is missing: EventScript_FailSweetScent.
+    Nothing,
+}
+
+/// SweetScentWildEncounter: the map must have a wild header (and a Tanoby chamber its flag); the tile's encounter type is land or water; then
+/// the roamer is tried first and, if it does not take it, the land table (or water table) draws a kind with no rate test, no cooldown, no
+/// Repel. `locked` says a header is withheld (`encounter::Data::locked`).
+pub fn sweet_scent(world: &crate::World, game: &crate::Game, state: &mut State, data: &crate::encounter::Data, encounter: &mut crate::encounter::EncounterState) -> SweetScent {
+    let key = crate::fishing::table_key(world, &game.map);
+    let kind = world.map(&game.map).encounter_type(game.position);
+    let water = kind == 2;
+    if !data.encounters.contains_key(&key) || data.locked(&key, |flag| state.events.flag_get(flag)) || !(kind == 1 || water) {
+        return SweetScent::Nothing;
+    }
+    // TryStartRoamerEncounter: IsRoamerAt, then Random() % 4 == 0 (the draw is made only where the roamer is, as the && has it).
+    if crate::roamer::on_map(state, &game.map).is_some() && state.rng.next16() % 4 == 0 {
+        return SweetScent::Roamer;
+    }
+    let variant = crate::encounter::altering_variant(state);
+    let both = state.rules().beyond_kanto();
+    let mut draw = || u32::from(state.rng.next16());
+    match data.sweet_scent(&key, water, encounter, variant, both, &mut draw) {
+        Some((species, level)) => SweetScent::Wild { species, level, water },
+        None => SweetScent::Nothing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +735,109 @@ mod tests {
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(1)), "the card's Pokemon does not know it: the knower does");
         state.party[0].moves[0] = move_id(&d, CUT);
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)), "the card's own Pokemon when it knows it");
+    }
+
+    /// The scent frame by frame against palette.c and fldeff_sweetscent.c (worked through by hand from the decomp: the start frame runs
+    /// BeginNormalPaletteFade's own update and the frame's; then 4 delay frames, the background pass, the object pass, per step; four
+    /// finishing frames; the task counts 64 once the fade is no longer active and tries on the frame that sees 64). The red is 0 on frames
+    /// 0-4, 2 on 5-10, 4 on 11-16, 6 on 17-22, 8 from 23 to the try on frame 94; on a fail the red falls back the same way from the try's frame
+    /// and EventScript_FailSweetScent runs on that fade's frame 30. The people's red (the object palettes, blended on the pass after the
+    /// background's) takes each step one frame later: 6, 12, 18 and 24, and 6, 12, 18 and 24 on the way back.
+    #[test]
+    fn the_scent_s_red_rises_in_four_steps_holds_and_falls_back() {
+        let mut s = Scent::default();
+        assert_eq!(s.y(), 0, "nothing before the scent starts");
+        let mut reds = Vec::new();
+        let mut people = Vec::new();
+        let mut frames = Vec::new();
+        loop {
+            let f = s.frame();
+            reds.push(s.y());
+            people.push(s.people_y());
+            frames.push(f);
+            if f == ScentFrame::Try {
+                break;
+            }
+            assert!(frames.len() < 1000, "the scent never tried");
+        }
+        assert_eq!(frames[0], ScentFrame::Started);
+        assert_eq!(frames.len() - 1, 94, "tried on frame 94");
+        assert!(frames[1..94].iter().all(|f| *f == ScentFrame::Holding));
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
+        assert_eq!(reds, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people, want, "the people's step lands one frame after the world's");
+        assert_eq!(s.fade.map(|f| f.active), Some(false), "no longer active from frame 29");
+        // Nothing answered: the fade back on the try's frame, the script on its frame 30.
+        s.fail();
+        let mut back = vec![s.y()];
+        let mut people_back = vec![s.people_y()];
+        loop {
+            let f = s.frame();
+            if f == ScentFrame::FailScript {
+                break;
+            }
+            assert_eq!(f, ScentFrame::Holding);
+            back.push(s.y());
+            people_back.push(s.people_y());
+            assert!(back.len() < 1000, "the fail script never ran");
+        }
+        assert_eq!(back.len(), 30, "the script runs on the fade back's frame 30");
+        let want: Vec<u32> = (0..30u32).map(|t| match t { 0..=4 => 8, 5..=10 => 6, 11..=16 => 4, 17..=22 => 2, _ => 0 }).collect();
+        assert_eq!(back, want);
+        let want: Vec<u32> = (0..30u32).map(|t| match t { 0..=5 => 8, 6..=11 => 6, 12..=17 => 4, 18..=23 => 2, _ => 0 }).collect();
+        assert_eq!(people_back, want);
+        assert_eq!((Scent::tinted().y(), Scent::tinted().people_y()), (8, 8), "8 of 16 toward red");
+    }
+
+    /// SweetScentWildEncounter (wild_encounter.c): the roamer on the map answers first on a one-in-four draw; the table otherwise; a tile that
+    /// is neither land nor water, or a map with no header, gives nothing (and the roamer is not tried there).
+    #[test]
+    fn sweet_scent_tries_the_roamer_first_then_the_table_and_nothing_off_land_and_water() {
+        let world = crate::World::load(&crate::game_data("world.json")).expect("world.json");
+        let data = Data::source();
+        let enc = crate::encounter::Data::source();
+        let mut state = State::new(&data, 7, 3);
+        crate::roamer::init(&data, &mut state).expect("a roamer starts");
+        let mut game = crate::Game::new(&world, "route1");
+        let map = world.map("route1");
+        let cell = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| crate::Cell(x, y))).find(|c| map.encounter_type(*c) == 1).expect("Route 1 has grass");
+        game.position = cell;
+        let mut encounter = crate::encounter::EncounterState::default();
+        // The roamer elsewhere: only the table answers.
+        state.roamers.current.as_mut().expect("a roamer").location = "route22".into();
+        for _ in 0..40 {
+            assert!(matches!(sweet_scent(&world, &game, &mut state, &enc, &mut encounter), SweetScent::Wild { water: false, .. }));
+        }
+        // The roamer here: each try's first Random() decides it (TryStartRoamerEncounter: Random() % 4 == 0 takes the roamer), every other
+        // draw gets the table. Each try is checked against the draw the game's own RNG gives next; both branches are met.
+        state.roamers.current.as_mut().expect("a roamer").location = "route1".into();
+        let (mut roamer, mut wild) = (0, 0);
+        for _ in 0..400 {
+            let takes_roamer = state.rng.clone().next16() % 4 == 0;
+            match sweet_scent(&world, &game, &mut state, &enc, &mut encounter) {
+                SweetScent::Roamer => {
+                    assert!(takes_roamer, "the roamer only on a draw of 0 mod 4");
+                    roamer += 1;
+                }
+                SweetScent::Wild { .. } => {
+                    assert!(!takes_roamer, "the table only on a draw that is not 0 mod 4");
+                    wild += 1;
+                }
+                SweetScent::Nothing => panic!("grass on Route 1 always answers"),
+            }
+        }
+        assert!(roamer > 0 && wild > 0, "both branches met: {roamer} roamer, {wild} wild");
+        // A tile that is not grass: nothing, and no draw spent on the roamer.
+        let plain = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| crate::Cell(x, y))).find(|c| map.encounter_type(*c) == 0).expect("Route 1 has plain ground");
+        game.position = plain;
+        let mut before = state.rng.clone();
+        assert_eq!(sweet_scent(&world, &game, &mut state, &enc, &mut encounter), SweetScent::Nothing);
+        assert_eq!(state.rng.next16(), before.next16(), "no roamer draw off land and water");
+        // A map with no header: nothing, even with the roamer there.
+        let mut house = crate::Game::new(&world, "viridian_center");
+        state.roamers.current.as_mut().expect("a roamer").location = "viridian_center".into();
+        house.position = game.position;
+        assert_eq!(sweet_scent(&world, &house, &mut state, &enc, &mut encounter), SweetScent::Nothing);
     }
 }

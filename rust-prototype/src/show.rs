@@ -89,6 +89,8 @@ pub enum ShowEvent {
     ExpBar { side: u8, from: u32, to: u32, max: u32, level_up: bool, stats: Option<(u16, u16)> },
     /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
     Fanfare { song: String },
+    /// playse: a sound effect by FireRed's name (BattleScript_UseFluffyTail's SE_FLEE).
+    Effect { name: String },
     /// drawlvlupbox (battle_script_commands.c 5665-5750, BattleScript_LevelUp): the level-up window after "grew to LV.": page 1 the gains,
     /// page 2 the new stats, each waiting for a button. Stats are the Pokemon's own order (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def).
     LevelUpStats { side: u8, before: [u16; 6], after: [u16; 6] },
@@ -127,6 +129,7 @@ impl ShowEvent {
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
+            Self::Effect { .. } => "playse",
             Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } | Self::MegaEvolve { .. } => return None,
         })
@@ -183,6 +186,13 @@ pub fn bar_value(max: u16, from: u16, to: u16, frames: u32) -> u16 {
     // A falling bar rounds up (the last pixel stays until it is empty), a rising one down, as CalcNewBarValue does.
     let v = if to < from { q8.div_ceil(256) } else { q8 / 256 };
     v.min(u32::from(max)) as u16
+}
+
+/// The party menu's HP pace (party_menu.c 1675-1693, Task_PartyMenuModifyHP): the HP moves exactly one a frame, whatever the maximum is,
+/// until it is `to`. The value after `frames` frames.
+pub fn party_bar_value(from: u16, to: u16, frames: u32) -> u16 {
+    let moved = u16::try_from(frames).unwrap_or(u16::MAX);
+    if to < from { from.saturating_sub(moved).max(to) } else { from.saturating_add(moved).min(to) }
 }
 
 /// The experience bar's fills for experience going from `before` to `after` (WS-7): one per level, each within its
@@ -243,6 +253,16 @@ mod tests {
 
     /// WS-7: a gain within the level is one fill; one past the next level ends a fill full (a level gained) and starts
     /// the next from empty; level 100 takes none.
+    /// The party menu's bar moves one HP a frame, up or down, whatever the maximum, and stops on the target (party_menu.c 1678).
+    #[test]
+    fn the_party_menus_hp_moves_one_a_frame() {
+        assert_eq!(party_bar_value(10, 30, 0), 10);
+        assert_eq!(party_bar_value(10, 30, 7), 17);
+        assert_eq!(party_bar_value(10, 30, 500), 30);
+        assert_eq!(party_bar_value(30, 10, 7), 23);
+        assert_eq!(party_bar_value(30, 10, 500), 10);
+    }
+
     #[test]
     fn experience_fills_a_level_at_a_time() {
         let table: Vec<u32> = (0..=101).map(|l| l * 100).collect();

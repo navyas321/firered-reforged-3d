@@ -261,6 +261,14 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
         sim.game.dialogue = Some((String::new(), vec![bag_screen::coin_case_line(session.state.coins)], 0));
         return None;
     }
+    // The flutes, the POWDER JAR, the ENIGMA BERRY and the TEACHY TV, as the BAG says them (item_use::use_rest).
+    if let Some((line, flute)) = firered_native_prototype::item_use::use_rest(&session.data, &mut session.state, item) {
+        if flute {
+            super::sound_device::ask("item.flute");
+        }
+        sim.game.dialogue = Some((String::new(), vec![line], 0));
+        return None;
+    }
     let line = match fishing_scene::rod_use(&session.data, &sim.world, &sim.game, item, fishing.busy() || roamers.touched()) {
         Some(fishing_scene::RodUse::Cast(rod)) => {
             fishing.start = Some(rod);
@@ -268,7 +276,7 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
         }
         Some(fishing_scene::RodUse::Refuse) => bag_screen::cant_use_line(&player),
         None => match bag_screen::use_line(&session.data, item, &player) {
-            line if line.is_empty() => bag_screen::NOT_YET.to_string(),
+            line if line.is_empty() => bag_screen::cant_use_line(&player),
             line => line,
         },
     };

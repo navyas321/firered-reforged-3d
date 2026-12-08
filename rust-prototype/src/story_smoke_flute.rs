@@ -79,7 +79,7 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- The Rocket Hideout: the Game Corner's Rocket, the poster's switch, four floors, GIOVANNI, the SILPH SCOPE.
     Beat {
         name: "The Game Corner's Rocket",
-        reached: |w| w.fought.iter().any(|m| m.as_str() == "celadon_game_corner"),
+        reached: |w| super::story_smoke::won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_7"),
         acts: &[Act::Answer(true), Act::Go("celadon_game_corner", None), Act::Spar],
     },
     Beat { name: "The switch behind the poster", reached: |w| said(w, "switch behind the poster"), acts: &[Act::Read("celadon_game_corner", "Poster")] },
@@ -129,7 +129,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "pokemon_tower_1f",
         acts: &[Act::Heal("lavender_center"), Act::Train("route10", Goal::Leader(TOWER_RIVAL), "lavender_center"), Act::Heal("lavender_center"), Act::Go("pokemon_tower_1f", None)],
     },
-    Beat { name: "The rival on the Tower's second floor", reached: |w| w.fought.iter().any(|m| m.as_str() == "pokemon_tower_2f"), acts: &[Act::Go("pokemon_tower_3f", None)] },
+    Beat { name: "The rival on the Tower's second floor", reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"), acts: &[Act::Go("pokemon_tower_3f", None)] },
     into!("The Tower's sixth floor", "pokemon_tower_6f"),
     into!("The Tower's seventh floor, the GHOST fought with the scope", "pokemon_tower_7f"),
     Beat {

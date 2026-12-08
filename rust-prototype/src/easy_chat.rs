@@ -43,6 +43,10 @@ pub struct EasyChat {
     pub groups: BTreeMap<String, Group>,
     /// A character to its width in FireRed's normal font.
     pub widths: BTreeMap<char, u32>,
+    /// The alphabetical mode's lists (easy_chat_words_by_letter.h): index 0 the others, 1 to 26 A to Z; each a list of lines, each line the word values
+    /// that share it (one, or the species written in both Pokemon groups: the line shows the first of them the player may use).
+    #[serde(default)]
+    pub by_letter: Vec<Vec<Vec<u16>>>,
 }
 
 impl EasyChat {
@@ -68,8 +72,21 @@ impl EasyChat {
     /// ConvertEasyChatWordsToString (easy_chat.c 188): `rows` lines of `columns` words, a space between the words of a line, a new line
     /// between lines.
     pub fn phrase(&self, words: &[u16], columns: usize, rows: usize) -> String {
-        (0..rows).map(|r| (0..columns).map(|c| self.text_of(words.get(r * columns + c).copied().unwrap_or(EMPTY))).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("
-")
+        // ConvertEasyChatWordsToString (easy_chat.c 189-209): a space after each word of a row but its last, and none after an empty place
+        // (EC_WORD_UNDEFINED).
+        let mut lines = Vec::new();
+        for r in 0..rows {
+            let mut line = String::new();
+            for c in 0..columns {
+                let w = words.get(r * columns + c).copied().unwrap_or(EMPTY);
+                line.push_str(&self.text_of(w));
+                if c + 1 < columns && w != EMPTY {
+                    line.push(' ');
+                }
+            }
+            lines.push(line);
+        }
+        lines.join("\n")
     }
 
     /// The text of one word: "" for none (`0xFFFF`), the unknown text for a name the table does not have.

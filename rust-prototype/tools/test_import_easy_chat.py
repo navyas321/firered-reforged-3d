@@ -23,6 +23,18 @@ def speech_words():
 
 
 class EasyChat(unittest.TestCase):
+    def test_the_alphabetical_lists_are_read(self):
+        # easy_chat_words_by_letter.h: 27 lists (others, then A to Z), the counts of its pointer table, a line for each word or each doubled species.
+        by_letter = ec['by_letter']
+        self.assertEqual(len(by_letter), 27)
+        table = (REF / 'src/data/easy_chat/easy_chat_words_by_letter.h').read_text(encoding='utf-8')
+        counts = [int(n) for n in re.findall(r'\.numWords = (\d+),', table[table.index('sEasyChatWordsByLetterPointers'):])]
+        for lines, count in zip(by_letter, counts):
+            self.assertEqual(sum(1 if len(line) == 1 else len(line) + 2 for line in lines), count)
+        self.assertEqual(len(by_letter[0]), 10)  # the ten marks
+        self.assertEqual(by_letter[0][0], [ec['values']['EC_WORD_EXCL']])
+        self.assertTrue(all(isinstance(v, int) and 0 <= v < 0x10000 for letter in by_letter for line in letter for v in line))
+
     def test_every_plain_word_is_read(self):
         ids = re.findall(r'#define\s+(EC_WORD_\w+)\s+\(EC_GROUP_\w+ << 9\)', (REF / 'include/constants/easy_chat.h').read_text(encoding='utf-8'))
         plain = [n for n in ids if n in ec['words']]

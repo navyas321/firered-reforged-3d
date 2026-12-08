@@ -153,18 +153,18 @@ def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
             asked.append(1)
             return [('far', things)], []
         return read
-    wide = dict(kind='tree', parts=[tree_part('tree', (5, 5), size=1.4)], centre=(5, 5))       # stands on the path cell beside its own at its own size
     narrow = dict(kind='tree', parts=[tree_part('tree', (9, 9), size=0.4)], centre=(9, 9))     # stands on its own cell only
+    lopsided = dict(kind='tree', parts=[tree_part('tree', (6.0, 5), size=0.4)], centre=(5, 5))     # clears the path only at 0.75
+    hopeless = dict(kind='tree', parts=[tree_part('tree', (6.5, 5), size=0.74)], centre=(5, 5))     # clears the path at no scale
     fm = made_map(['X.'], tree_metatiles=[5])
     fm['cells'] = [5, 0]
     # A thing of the map fits: the further models are never read.
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [narrow])], [], more=more([wide]))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [narrow])], [], more=more([lopsided]))
     assert out[0]['source']['model'] == 'own' and not out[0]['shrunk'] and asked == []
     # No thing of the map fits at its own size: the further models are read, once, and theirs that fits is taken before anything is shrunk
     # (without them the map's own is shrunk, as it always was).
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [], more=more([narrow]))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [], more=more([narrow]))
     assert out[0]['source']['model'] == 'far' and out[0]['scale'] == 1.0 and not out[0]['shrunk'] and asked == [1]
-    lopsided = dict(kind='tree', parts=[tree_part('tree', (6.0, 5), size=0.4)], centre=(5, 5))     # clears the path only at 0.75
     alone = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
     assert alone[0]['source']['model'] == 'own' and alone[0]['shrunk']
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [], more=more([narrow]))
@@ -172,7 +172,7 @@ def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
     # Neither fits at its own size: the map's own is the one shrunk. Nothing fits even shrunk: nothing is drawn (dropped).
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [], more=more([dict(lopsided)]))
     assert out[0]['source']['model'] == 'own' and out[0]['shrunk']
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [], more=more([dict(wide)]))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [hopeless])], [], more=more([dict(hopeless)]))
     assert out[0]['source'] is None and out[0]['dropped']
     # The map has no thing of the kind at all: the further models' is taken.
     del asked[:]
@@ -186,7 +186,7 @@ def test_the_rest_of_the_area_is_read_only_for_a_cell_nothing_nearer_fills():
     two = made_map(['X.XXXXX'], tree_metatiles=[5])
     two['cells'] = [5, 0, 5, 5, 5, 5, 5]
     del asked[:]
-    out = area_rules.fill(two, [[0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0]], [('own', [wide])], [], more=more([narrow]))
+    out = area_rules.fill(two, [[0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0]], [('own', [lopsided])], [], more=more([narrow]))
     assert [(f['cell'], f['source']['model'], f['shrunk']) for f in out] == [([0, 0], 'far', False), ([6, 0], 'own', False)] and asked == [1], out
 
 

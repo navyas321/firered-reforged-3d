@@ -2502,6 +2502,19 @@ mod tests {
         }
     }
 
+    /// The MACH BIKE and the ACRO BIKE do not exist in FireRed's play: no script of the game gives either one (an `additem` or a
+    /// `giveitem`'s item variable set to it), so a player can never hold them.
+    #[test]
+    fn nobody_gives_the_mach_bike_or_the_acro_bike() {
+        let (field, core) = (Data::source(), crate::core::Data::source());
+        for bike in ["ITEM_MACH_BIKE", "ITEM_ACRO_BIKE"] {
+            let id = core.ids[bike].to_le_bytes();
+            let additem = field.bytes.windows(3).any(|w| w[0] == 0x44 && w[1..] == id);
+            let giveitem = field.bytes.windows(5).any(|w| w[0] == 0x16 && w[1] == 0x00 && w[2] == 0x80 && w[3..] == id);
+            assert!(!additem && !giveitem, "{bike} is given by a script");
+        }
+    }
+
     /// BL-3199: FireRed wipes the temporary flags and variables at every map load (ClearTempFieldEventData), so the sign lady's
     /// FLAG_TEMP_2 does not reach OAK in the lab. With the flag left alive OAK thanks the player for a complete POKeDEX; after the
     /// map load he starts the parcel scene. A save that holds the stale flag, loaded, behaves the same.
