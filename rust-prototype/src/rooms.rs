@@ -2901,15 +2901,19 @@ mod tests {
     }
 
     /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
-    /// built room, each drawn stairs goes the way FireRed's own stairs go. FireRed says it in the metatile behaviour of the stairs' warp cell
-    /// (pokefirered include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A, MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C,
-    /// MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F). `plan` decides by the map ids (`level_of`) first and reads the
-    /// landing's behaviour only when the ids say nothing, so the census can disagree with it. A stairs with no such warp on or beside it (a ladder's, a
-    /// stairs drawn with no warp) is counted apart. The count is printed (`--nocapture`).
-    /// The stairs census's one rule, for one room and its plan: (stairs whose warp says up or down, stairs with no such warp, the ones drawn
-    /// the other way as lines).
-    fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, usize, Vec<String>) {
-        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+    /// indoor map, each stairs of the PLAN (`Plan.pieces[].stairs`, the direction the plan gives it) goes the way FireRed's own stairs go.
+    /// It checks the plan, NOT the drawing: the art laid for a stairs piece (presentation.rs) is the kind's own model whatever the direction, so a
+    /// room can have the right plan and still draw a rising flight (the Underground Path's north entrance; find underground-entrance-stairs-draw-up).
+    /// FireRed says which way a stairs goes in the metatile behaviour of its warp cell: pokefirered src/field_fadetransition.c 866-890
+    /// (GetStairsMovementDirection: the player moves up the screen for the UP stair warps 0x6C/0x6D and down for 0x6E/0x6F) and src/field_effect.c
+    /// 1323-1328 (StartEscalatorWarp: up only for MB_UP_ESCALATOR), with include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A,
+    /// MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C, MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F.
+    /// `plan` decides by the map ids (`level_of`) first and reads the landing's behaviour only when the ids say nothing, so the census can
+    /// disagree with it. A stairs with no such warp on or beside it is not judged and is returned as a line naming its cells and the warps beside it.
+    /// The stairs census's one rule, for one room and its plan: (the number of stairs whose warp says up or down, the stairs with no such warp
+    /// as lines, the ones planned the other way as lines).
+    fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, Vec<String>, Vec<String>) {
+        let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
         let way = |b: u16| match b {
             0x6A | 0x6C | 0x6D => Some(true),
             0x6B | 0x6E | 0x6F => Some(false),
@@ -2923,7 +2927,16 @@ mod tests {
                     .find_map(|d| m.warps.iter().filter(|x| x.source_index != LANE).find(|x| x.at == c.offset(*d) && way(m.behavior(x.at)).is_some()))
             };
             let Some(warp) = q.cells.iter().find_map(leads) else {
-                undecided += 1;
+                let beside: Vec<String> = q
+                    .cells
+                    .iter()
+                    .flat_map(|c| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(move |d| c.offset(d)))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .flat_map(|c| m.warps.iter().filter(move |x| x.source_index != LANE && x.at == c))
+                    .map(|x| format!("{:?} behaviour {:#04X} to {}", x.at, m.behavior(x.at), x.map))
+                    .collect();
+                undecided.push(format!("{} {} at {:?}: {}", m.source, q.kind, q.cells, if beside.is_empty() { "no warp on or beside it".to_string() } else { format!("warps beside it: {}", beside.join("; ")) }));
                 continue;
             };
             decided += 1;
@@ -2949,22 +2962,21 @@ mod tests {
     #[test]
     fn a_stairs_goes_the_way_its_warp_leads() {
         let w = world();
-        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
         for m in w.maps.iter().filter(|m| m.indoor) {
             let (d, u, b) = stairs_by_their_warps(m, &plan(m));
-            (decided, undecided) = (decided + d, undecided + u);
+            decided += d;
+            undecided.extend(u);
             bad.extend(b);
         }
-        eprintln!("stairs census: {decided} drawn stairs have a FireRed stairs warp (up or down), {undecided} have none, {} disagree", bad.len());
-        // The exact counts the census finds in the built decomp data (read from CI on 2026-12-08): 143 drawn stairs have a FireRed stairs warp, 18 have none
-        // (ladders and stairs drawn with no warp). A change in the data or the plan that moves one must say so here.
-        assert_eq!((decided, undecided), (143, 18), "the stairs census found a different number of stairs");
+        eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
+        assert_eq!(undecided, Vec::<String>::new(), "STAIRS-LIST probe: the stairs with no FireRed stairs warp ({decided} have one)");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
-    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs lead to another floor (the first of the named ones that draws such
-    /// a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) draws them the way the warps lead, so the
-    /// census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
+    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs carry a FireRed stairs-warp behaviour (the first of the named ones
+    /// with such a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) is planned the way those behaviours go,
+    /// so the census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
     #[test]
     fn the_stairs_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
         let w = world();
@@ -2974,7 +2986,7 @@ mod tests {
             .filter_map(|n| w.maps.iter().find(|m| m.source == *n))
             .map(|m| (m, plan(m)))
             .find(|(m, p)| stairs_by_their_warps(m, p).0 > 0)
-            .expect("one of the named rooms draws a stairs that leads to another floor");
+            .expect("one of the named rooms plans a stairs with a FireRed stairs-warp behaviour");
         let bad = stairs_by_their_warps(m, &good).2;
         assert!(bad.is_empty(), "a room known good ({}): {bad:?}", m.source);
         let mut turned = good.clone();
