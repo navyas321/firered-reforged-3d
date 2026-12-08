@@ -46,7 +46,7 @@ if ($args -contains '--make-state') {
     Set-Content -Encoding ascii ($out + '.made.json') '{"made_by":"state-maker"}'
     exit 0
 }
-("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
+("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
@@ -87,6 +87,11 @@ $env:FR3D_PLAYTEST_DIR = Join-Path $top 'playtest'
 $env:FR3D_PC_LOCK = Join-Path $top 'pc-heavy.lock'
 $env:FR3D_PLAYTEST_STANDIN = $stub
 $env:FR3D_PLAYTEST_MEDIA = Join-Path $top 'playtest-media'
+# The map names the cause key takes out of a signature: the game data folder's world.json (the game under test's own list).
+$gameData = Join-Path $top 'game-data'
+New-Item -ItemType Directory -Force $gameData | Out-Null
+'{ "maps": [ { "id": "alpha_town" }, { "id": "beta_cave" }, { "id": "gamma_road" }, { "id": "test_map" } ] }' | Set-Content -Encoding ascii (Join-Path $gameData 'world.json')
+$env:FR3D_GAME_DATA = $gameData
 # The build is what the exe says: the stand-in carries no stamp, so the test makes a file that does (the stamp is made here, never typed).
 $goodStamp = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
 function New-StampFile([string]$Name, [string]$Stamp) {
@@ -155,7 +160,7 @@ try {
     Check ($stuck.signature -eq 'stuck|m1|OWN_SIG' -and $stuck.beat -eq 'C1' -and $stuck.next_beat -eq 'C2' -and $stuck.leg -eq 'K02') "the stuck record has its signature, beat, next beat and leg ($($stuck.signature))"
     Check ((Test-Path ([string]$stuck.state_before)) -and $stuck.start_made -eq $false -and $stuck.after -eq 'B2') 'the record keeps the leg''s start state beside it'
     $env0 = Get-Content -Raw (Join-Path (Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Directory | Select-Object -First 1).FullName 'K02_1\story-env.txt')
-    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
+    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;act=;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
     Check ($k2.end_made -eq $true -and (Test-Path ([string]$k2.end_state))) 'the skip made the state after K02 (made.json beside it)'
     $mk = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Filter 'make-args.txt' | Select-Object -First 1
     Check ($mk -and (Get-Content -Raw $mk.FullName) -match '--make-state .*playtest-route\.json#K02 --out .* --from .* --skipped-leg K02 --bug BUG-') 'the skip calls the state-maker with route#leg, --out, --from, --skipped-leg and --bug (no recipe file)'
@@ -235,6 +240,32 @@ try {
     $readRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -eq 'stuck|test_map|read-one' })
     Check ($readRec.Count -eq 1 -and $readRec[0].source -eq 'read') '-AddRead with no -File files the worktree read list as source read'
 
+    # One record per cause: three records filed under their own signatures, two of one cause (a ground texture one map lacks, then another's);
+    # -Dedup folds the queue (the test's own copy, in a temporary folder) into two records, the survivor listing both maps with a count of 2, and a fault of that
+    # cause filed afterwards through the runner's own filing folds into it too (count 3) instead of making a record.
+    $openDir0 = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open'
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') (@(
+        '[ {"kind":"missing-asset","signature":"missing-asset|textures/alpha_town_ground.png","leg":"K03","map":"","text":"a"},',
+        '  {"kind":"missing-asset","signature":"missing-asset|textures/beta_cave_ground.png","leg":"K03","map":"","text":"b"},',
+        '  {"kind":"stuck","signature":"stuck|test_map|cause-other","leg":"K03","map":"test_map","text":"c"} ]') -join "`n")
+    [void](Run-Playtest @('-AddRead'))
+    $recA = @(Get-ChildItem $openDir0 -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -like 'missing-asset|textures/*_ground.png' -and $_.signature -ne 'missing-asset|textures/test_ground.png' })
+    Check ($recA.Count -eq 2) "-AddRead filed two records of the ground-texture cause ($($recA.Count))"
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') (@(
+        '[ {"kind":"spike","signature":"spike|alpha_town","leg":"K03","map":"alpha_town","text":"s1"},',
+        '  {"kind":"spike","signature":"spike|beta_cave","leg":"K03","map":"beta_cave","text":"s2"} ]') -join "`n")
+    [void](Run-Playtest @('-AddRead'))
+    $dd = Run-Playtest @('-Dedup')
+    $spikes = @(Get-ChildItem $openDir0 -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'spike' -and $_.signature -match 'alpha_town|beta_cave' })
+    Check ($spikes.Count -eq 2) "-Dedup keeps one spike record per map ($($spikes.Count))"
+    $recB = @(Get-ChildItem $openDir0 -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -like 'missing-asset|textures/*_ground.png' -and $_.signature -ne 'missing-asset|textures/test_ground.png' })
+    Check ($recB.Count -eq 1 -and $recB[0].count -eq 2 -and @($recB[0].seen).Count -eq 2 -and (@($recB[0].seen | ForEach-Object { $_.signature }) -join ' ') -match 'alpha_town' -and (@($recB[0].seen | ForEach-Object { $_.signature }) -join ' ') -match 'beta_cave') "-Dedup folded the two ground-texture records into one with both maps listed and a count of 2 ($dd)"
+    Check (@(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\folded') -Filter 'BUG-*.json').Count -eq 1 -and (@(Get-ChildItem $openDir0 -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -eq 'stuck|test_map|cause-other' }).Count -eq 1)) '-Dedup moved the folded record aside whole and left the other cause alone'
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') '[ {"kind":"missing-asset","path":"textures/gamma_road_ground.png","leg":"K03","map":"","text":"d"} ]'
+    [void](Run-Playtest @('-AddRead'))
+    $recC = @(Get-ChildItem $openDir0 -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -like 'missing-asset|textures/*_ground.png' -and $_.signature -ne 'missing-asset|textures/test_ground.png' })
+    Check ($recC.Count -eq 1 -and $recC[0].count -eq 3 -and @($recC[0].seen).Count -eq 3) "a fault of that cause filed later folds into the open record (count $($recC[0].count))"
+
     # A leg cut by the clock with no beat is a bug only when its game never left the first act; a beat longer than the clock plays on.
     $env:FR3D_TEST_CUT = 'moved'
     $cut1 = Run-Playtest @('-Round', '-Only', 'K05')
@@ -253,6 +284,9 @@ try {
     $t5b = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d2 = @($t5b.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5d2.state -eq 'bug') "a clock-cut leg resumed at act 2 whose game made no step is the chain driver's stuck (row $($k5d2.state))"
+    $k5run = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'K05_*' | Sort-Object LastWriteTime | Select-Object -Last 1
+    $k5env = Get-Content -Raw (Join-Path $k5run.FullName 'story-env.txt')
+    Check ($k5env -match 'act=2;') "a leg that the clock cut in act 2 is played on with FR3D_STORY_ACT=2, not from its first act ($($k5env.Trim()))"
     $env:FR3D_TEST_CUT = $null
     $env:FR3D_TEST_LABEL = $null
 
@@ -312,6 +346,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
 } finally {
+    $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $null
     $env:FR3D_TEST_K02 = $null
