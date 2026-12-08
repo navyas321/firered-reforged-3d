@@ -86,7 +86,7 @@
       {"id": "letsgo_people-7", "was": 7, "areas": "all", "changes": "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride", "gains": "Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions"},
       {"id": "letsgo_people-8", "was": 8, "areas": "all", "changes": "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes", "gains": "RED riding Let's Go's own bicycle"},
       {"id": "letsgo_people-9", "was": 9, "areas": "all", "changes": "People walk with their feet planted only while they are on the ground going back, so they slide less", "gains": "people whose feet slide less as they walk"},
-      {"id": "importer-dead-textures-people", "areas": "all", "changes": "People's models no longer hold a second, unused copy of most of their pictures", "gains": "people whose pictures take about half the memory they did"}
+      {"id": "importer-dead-textures-people", "areas": "all", "changes": "People's models no longer hold a second, unused copy of most of their pictures", "gains": "people whose pictures take less than half the memory they did"}
     ]},
     {"group": "letsgo_rooms", "folder": "assets/letsgo/rooms", "from": "Let's Go", "stages": ["import_letsgo_rooms.py"], "recipe": 21, "rows": [
       {"id": "letsgo_rooms-1", "was": 1, "areas": "all", "changes": "Four rooms built to FireRed's plan with Let's Go's own furniture, floor and walls: your house's two floors, a house in Viridian City and Viridian City's Pokémon Center", "gains": "real rooms with Let's Go's furniture"},
@@ -129,7 +129,7 @@
       {"id": "letsgo_pokemon-14", "was": 14, "areas": "all"},
       {"id": "letsgo_pokemon-15", "was": 15, "areas": "all", "changes": "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)", "gains": "Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole)"},
       {"id": "letsgo_pokemon-16", "was": 16, "areas": "all", "changes": "sleeping Pokémon in battle that look asleep", "gains": "sleeping Pokémon in battle that look asleep"},
-      {"id": "importer-dead-textures", "areas": "all", "changes": "Pokémon models no longer hold a second, unused copy of most of their pictures", "gains": "Pokémon whose pictures take about half the memory they did"}
+      {"id": "importer-dead-textures", "areas": "all", "changes": "Pokémon models no longer hold a second, unused copy of most of their pictures", "gains": "Pokémon whose pictures take less than half the memory they did"}
     ]},
     {"group": "letsgo_effects", "folder": "assets/letsgo_effects", "from": "Let's Go", "stages": ["import_letsgo_effects.py"], "recipe": 2, "rows": [
       {"id": "letsgo_effects-1", "was": 1, "areas": "all", "changes": "The pictures and shapes Let's Go uses for its moves' effects, and when each one shows", "gains": "Let's Go's pictures and shapes for the moves' effects"},
