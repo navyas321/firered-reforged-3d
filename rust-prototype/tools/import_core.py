@@ -313,6 +313,7 @@ item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_Res
     'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
     'gText_PokeSum_HmMovesCantBeForgotten', 'gText_BoxFull',
     'gText_PlayedPokeFlute', 'gText_PlayedPokeFluteCatchy', 'gText_PokeFluteAwakenedMon',
+    'gText_CantBeUsedOnPkmn', 'gText_NotEnoughHp',
     'gText_UsedVar2WildLured', 'gText_UsedVar2WildRepelled', 'gText_PowderQty',
     # Breeding (0.22.0): the Day Care woman's four lines on how well the two get along (daycare.c sCompatibilityMessages), the hatch
     # scene's two lines, the egg's name, the summary's four hatch-time lines and the day-care origin, the battle and trade refusals.
