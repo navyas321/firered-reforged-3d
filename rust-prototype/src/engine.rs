@@ -9954,6 +9954,7 @@ mod tests {
     fn own_battle(user_moves: &[&str], foe: &str) -> (Battle, BattleData) {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
+        set_modern(true); // this thread's data is Modern's, whatever test set the process's DATA first
         let mut b = Battle::new(&d, 21);
         (b.flags, b.split, b.modern_details, b.modern_types) = (3, true, true, true);
         b.mons[0] = mon(&d, "Bulbasaur", 30, user_moves, &all);
@@ -10487,10 +10488,14 @@ mod tests {
     /// PHANTOM FORCE (moves.ts phantomforce): the user vanishes for a turn (nothing reaches it) and strikes on the next.
     #[test]
     fn phantom_force_vanishes_then_strikes() {
-        let (d, all) = data();
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let d = d.with_modern_numbers().unwrap();
         assert!(runs_today(&all, "MOVE_PHANTOM_FORCE"), "{:?}", missing(&all, "MOVE_PHANTOM_FORCE", BUILT));
-        let _ = DATA.set(Some(all.clone()));
+        // The data is the thread's own (set_modern), never the process's first DATA.set: the tests share one process.
+        set_modern(true);
         let (mut b, d2) = engine_battle(&d, &all, 5, &["MOVE_PHANTOM_FORCE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.set_modern_rules(true);
         b.mons[1].types = [3, 3];
         b.mons[1].stats[0] = 999;
         b.mons[1].hp = 999;
