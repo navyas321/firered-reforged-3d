@@ -42,12 +42,20 @@ if ($args -contains '--make-state') {
     if (-not ($args[$i + 1] -match 'playtest-route\.json#K\d+$')) { exit 1 }
     $env0 = if ($env:FR3D_STORY_LEG) { $env:FR3D_STORY_LEG } else { '' }
     Set-Content -Encoding ascii (Join-Path (Get-Location).Path 'make-args.txt') ($args -join ' ')
-    Set-Content -Encoding ascii $out '{"made":true}'
+    Set-Content -Encoding ascii $out '{"made":true,"state":{"map":"m1","position":[1,1]}}'
     Set-Content -Encoding ascii ($out + '.made.json') '{"made_by":"state-maker"}'
     exit 0
 }
-("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
+("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
+if ($env:FR3D_TEST_CUT) {
+    # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
+    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
+    Set-Content -Encoding ascii (Join-Path $dir 'story-state-leg.json') '{"state":{"map":"m1","position":[4,4]}}'
+    $cut = [ordered]@{ passed = $true; picture_run = $false; leg = $true; beats = @('F1'); reached = @(); stopped_at = $null; pictures = @(); frames = 500; error = $null; log = @('cut'); commit = $commit; started = $started }
+    (ConvertTo-Json -InputObject $cut -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
+    exit 0
+}
 $all = @{ K01 = @('B1', 'B2'); K02 = @('C1', 'C2'); K03 = @('D1') }[$leg]
 $beats = @($all)
 if ($env:FR3D_STORY_AFTER) { $at = [array]::IndexOf($beats, $env:FR3D_STORY_AFTER); if ($at -ge 0) { $beats = @($beats | Select-Object -Skip ($at + 1)) } }
@@ -67,7 +75,7 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     for ($n = 0; $n -lt $beats.Count; $n++) {
         $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = 'm1' }
         Set-Content -Encoding ascii (Join-Path $dir ('story-{0:D2}.png' -f ($n + 1))) 'not really a picture'
-        Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":true}'
+        Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":{"map":"m1","position":[1,1]}}'
     }
     if ($leg -eq 'K01') { Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"B1"}]' }
 }
@@ -147,7 +155,7 @@ try {
     Check ($stuck.signature -eq 'stuck|m1|OWN_SIG' -and $stuck.beat -eq 'C1' -and $stuck.next_beat -eq 'C2' -and $stuck.leg -eq 'K02') "the stuck record has its signature, beat, next beat and leg ($($stuck.signature))"
     Check ((Test-Path ([string]$stuck.state_before)) -and $stuck.start_made -eq $false -and $stuck.after -eq 'B2') 'the record keeps the leg''s start state beside it'
     $env0 = Get-Content -Raw (Join-Path (Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Directory | Select-Object -First 1).FullName 'K02_1\story-env.txt')
-    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
+    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;act=;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
     Check ($k2.end_made -eq $true -and (Test-Path ([string]$k2.end_state))) 'the skip made the state after K02 (made.json beside it)'
     $mk = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Filter 'make-args.txt' | Select-Object -First 1
     Check ($mk -and (Get-Content -Raw $mk.FullName) -match '--make-state .*playtest-route\.json#K02 --out .* --from .* --skipped-leg K02 --bug BUG-') 'the skip calls the state-maker with route#leg, --out, --from, --skipped-leg and --bug (no recipe file)'
@@ -226,6 +234,30 @@ try {
     $ar = Run-Playtest @('-AddRead')
     $readRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -eq 'stuck|test_map|read-one' })
     Check ($readRec.Count -eq 1 -and $readRec[0].source -eq 'read') '-AddRead with no -File files the worktree read list as source read'
+
+    # A leg cut by the clock with no beat is a bug only when its game never left the first act; a beat longer than the clock plays on.
+    $env:FR3D_TEST_CUT = 'moved'
+    $cut1 = Run-Playtest @('-Round', '-Only', 'K05')
+    $t5 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5c = @($t5.rows) | Where-Object { $_.id -eq 'K05' }
+    $timeouts = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'beat-timeout' })
+    Check ($k5c.state -eq 'partial' -and $timeouts.Count -eq 0) "a clock-cut leg whose game moved plays on (row $($k5c.state), $($timeouts.Count) beat-timeout records)"
+    $env:FR3D_TEST_CUT = 'label'
+    $env:FR3D_TEST_LABEL = 'L2'
+    $cutL = Run-Playtest @('-Round', '-Only', 'K05')
+    $t5L = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5L = @($t5L.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5L.state -eq 'partial') "a clock-cut leg whose map, cell and act stood still but whose script label advanced plays on (row $($k5L.state))"
+    $env:FR3D_TEST_CUT = 'still'
+    $cut2 = Run-Playtest @('-Round', '-Only', 'K05')
+    $t5b = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5d2 = @($t5b.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5d2.state -eq 'bug') "a clock-cut leg resumed at act 2 whose game made no step is the chain driver's stuck (row $($k5d2.state))"
+    $k5run = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'K05_*' | Sort-Object LastWriteTime | Select-Object -Last 1
+    $k5env = Get-Content -Raw (Join-Path $k5run.FullName 'story-env.txt')
+    Check ($k5env -match 'act=2;') "a leg that the clock cut in act 2 is played on with FR3D_STORY_ACT=2, not from its first act ($($k5env.Trim()))"
+    $env:FR3D_TEST_CUT = $null
+    $env:FR3D_TEST_LABEL = $null
 
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'

@@ -307,19 +307,19 @@ impl RideSmoke {
 /// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
 fn bicycle_script() -> Vec<Step> {
     // The made model and RED's clips load a little after the ride starts: each picture waits for them.
-    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Scenery, Step::Shot(name), Step::Wait(10)];
     // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Scenery, Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
         Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
-    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
-    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed"), Step::Check("the bicycle is drawn")]);
+    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Scenery, Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed"), Step::Check("the bicycle is drawn")]);
     // The owner's photo (0.17.3): the rider on no bicycle in Vermilion City.
-    v.extend([Step::Place("vermilion", 26, 19, Cell(1, 0)), Step::Wait(90), Step::Shot("bike-05b-vermilion-still"), Step::RideHold(KeyCode::ArrowRight, "bike-05c-vermilion-riding")]);
+    v.extend([Step::Place("vermilion", 26, 19, Cell(1, 0)), Step::Scenery, Step::Shot("bike-05b-vermilion-still"), Step::RideHold(KeyCode::ArrowRight, "bike-05c-vermilion-riding")]);
     // The owner's find (0.17.3): Vermilion City, with Let's Go's scenery on, RED rode with no bicycle drawn.
-    v.extend([Step::Place("vermilion", 14, 14, Cell(1, 0)), Step::Scenery, Step::Wait(120), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-08-vermilion")]);
+    v.extend([Step::Place("vermilion", 14, 14, Cell(1, 0)), Step::Scenery, Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-08-vermilion")]);
     v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
     v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
@@ -710,7 +710,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, loaded): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>),
+    (team, bag, menu, loaded, asked): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -722,6 +722,11 @@ pub(super) fn drive(
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // A picture asked for waits for the render side's uploads (flat_check::release_shots): the script holds still till it is taken, so it shows
+    // the place it was asked for in.
+    if !asked.is_empty() {
         return;
     }
     sm.frames += 1;
@@ -1301,7 +1306,7 @@ pub(super) fn drive(
                     sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if loaded.settled(&s.game.map) && sm.t >= 60 && (sm.tour_i != 0 || held_enough(waited, true)) {
+                } else if loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true)) {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
@@ -1371,7 +1376,7 @@ pub(super) fn drive(
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
             let waited = drawn.3.elapsed_secs() - sm.placed_secs;
             // The game's own signal (scenery_loaded): drawn and steady. No time decides it; the run's first place also holds the real seconds the pipelines need.
-            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && sm.t >= 60 && (sm.tour_i != 0 || held_enough(waited, true));
+            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true));
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
@@ -1614,12 +1619,12 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Scenery => {
-            // The game's own signal (scenery_loaded): this place's scenery is drawn and has stayed so. No time decides it: a file that failed
+            // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (and the game has built the place the script just made: not dirty, not mid-way-through, taken in by the field, so a verdict of the place before is never read). No time decides it: a file that failed
             // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
             if !loaded.failed.is_empty() {
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if loaded.settled(&s.game.map) && sm.t >= 60 {
+            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
                 sm.next();
             } else if sm.t % 600 == 0 {
                 eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
