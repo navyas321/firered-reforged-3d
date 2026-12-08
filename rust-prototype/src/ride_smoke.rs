@@ -449,10 +449,12 @@ fn daycare_script() -> Vec<Step> {
 fn easychat_script() -> Vec<Step> {
     use EasyChatIs::*;
     let key = Step::EasyChatKey;
+    // No clock: Setup waits for the field to have taken in the map it starts on, and the screen opens once Pallet Town (where Setup puts the
+    // player) is taken in and its scenery loaded (Step::Scenery, the game's own scenery_loaded signal).
     vec![
-        Step::Wait(40),
+        Step::Scenery,
         Step::SetupFame,
-        Step::Wait(60),
+        Step::Scenery,
         Step::EasyChatOpen,
         Step::EasyChatShot("ride-easychat-1-places", Places),
         key(KeyCode::Space),
