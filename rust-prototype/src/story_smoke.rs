@@ -151,9 +151,11 @@ const BEATS: &[Beat] = &[
     // 0.16.0 (LEFT-OUT row 56): the POKéDEX sets the scene in the rival's house: DAISY gives the TOWN MAP, which opens from the BAG.
     Beat { name: "DAISY's TOWN MAP", reached: |w| has_item(w.session, "ITEM_TOWN_MAP"), acts: &[Act::Talk("rival_home", "Daisy")] },
     Beat { name: "The TOWN MAP opened from the BAG", reached: |w| w.town_map_seen, acts: &[Act::TownMap] },
-    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
-    Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
-        acts: &[Act::Go("route22", Some((33, 5)))] },
+    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end. A player trains first
+    // (the rival's highest Pokemon, as for the other rivals), and the beat is the fight WON: Route22_EventScript_EarlyRival sets the scene
+    // variable to 2 only after the battle (trainerbattle_earlyrival with flags 0 whites out on a loss and the rival comes again).
+    Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(0x4054), Ok(v) if v >= 2),
+        acts: &[Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
     // A player trains before the forest and before Brock, and heals first: so does the smoke, by ONE rule (G-2, Goal).
