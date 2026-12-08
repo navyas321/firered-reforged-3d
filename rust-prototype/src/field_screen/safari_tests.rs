@@ -24,6 +24,29 @@ fn walk(app: &mut App, direction: Cell, ticks: u32, said: &mut Vec<String>) {
     }
 }
 
+/// One step `direction` with the game's own tick and the field's frame between: it ends on the frame after the tick the step ends on
+/// (`Game::step_ended_at`), so the field has seen him stand on the new cell (its step, and the encounter roll of it), or on a battle or a
+/// script begun. A step the game refuses (facing that way, nothing under way, and the tick starts none) fails the test by name.
+fn step_once(app: &mut App, direction: Cell, said: &mut Vec<String>) {
+    let ended = app.world().resource::<Simulation>().game.step_ended_at;
+    loop {
+        frame(app, false);
+        said_now(app, said);
+        if battle_on(app) {
+            return;
+        }
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        if sim.game.pending_script.is_some() || sim.game.script_locked || (sim.game.step_ended_at != ended && sim.game.motion.is_none()) {
+            return;
+        }
+        let ready = sim.game.facing == direction && !sim.game.busy();
+        let at = (sim.game.map.clone(), sim.game.position);
+        sim.game.tick(&sim.world, Input { direction: Some(direction), ..Default::default() });
+        assert!(!(ready && sim.game.motion.is_none() && sim.game.step_ended_at == ended), "the step {direction:?} from {at:?} was refused");
+    }
+}
+
 /// The line on the screen now, once.
 fn said_now(app: &App, said: &mut Vec<String>) {
     if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
@@ -230,7 +253,7 @@ fn a_fainted_team_still_meets_the_safari_zones_pokemon() {
     }
     let mut said = Vec::new();
     for n in 0..400 {
-        walk(&mut app, if n % 2 == 0 { Cell(1, 0) } else { Cell(-1, 0) }, 24, &mut said);
+        step_once(&mut app, if n % 2 == 0 { Cell(1, 0) } else { Cell(-1, 0) }, &mut said);
         if battle_on(&app) {
             break;
         }
