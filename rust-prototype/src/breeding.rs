@@ -1342,7 +1342,7 @@ mod tests {
         // Six in the team: the man gives nothing.
         let mut full = State::new(&data, 82, 2);
         while full.party.len() < 6 {
-            let m: Pokemon = mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            let m: Pokemon = self::mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
             full.party.push(m);
         }
         let (said, _) = play_script(&data, &mut full, "FiveIsland_WaterLabyrinth_EventScript_TryGiveEgg", &[]);
