@@ -44,6 +44,11 @@ const F_PAINTED_DARKS: u32 = 262144;
 const F_GRASS: u32 = 524288;
 /// A building's own pieces (the importer's `building` extra): the camera's fade thins them by the building's rule (cutaway.rs, C41).
 const F_BUILDING: u32 = 1048576;
+/// The player's own materials: SWEET SCENT's red leaves out exactly his sprite's palette (`field_screen::sweet_keep_player`).
+const F_SCENT_KEEP: u32 = 2097152;
+/// A person's or Pokemon's piece worn in a plain material while SWEET SCENT is on: the shader reddens it with the object palettes' value
+/// (`FadeParams::e.y`), as it does every KIND_CHAR material.
+const F_SCENT_OBJECT: u32 = 4194304;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -167,6 +172,9 @@ pub(super) struct FadeParams {
     /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
     c: Vec4,
     d: Vec4,
+    /// SWEET SCENT's red, 0 to 1: x the world's (the background palettes), y the people's and Pokemon's (the object palettes, a frame later);
+    /// written by `field_screen::sweet_tint`, kept by `fade`.
+    pub(super) e: Vec4,
     /// The field's weather shade (field_weather.c ApplyGammaShift 442-475), written by `weather_screen::step`, not by `fade`: x how much the
     /// normal gamma table takes off a colour (the world's palettes: ground, buildings, trees), y how much the alt table does (the object events'
     /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
@@ -174,7 +182,7 @@ pub(super) struct FadeParams {
     pub(super) shade: Vec4,
 }
 
-/// The buffer's bytes (a fixed 80: five vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 96: six vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -228,6 +236,10 @@ fn upload_fade(
 }
 
 impl LgExt {
+    /// Marks this material as the player's own (SWEET SCENT's red does not touch it).
+    pub(super) fn keep_from_scent(&mut self) {
+        self.p.flags |= F_SCENT_KEEP;
+    }
     /// The pictures the material draws with (the ones it has): a material whose picture has not landed draws with the missing-texture fallback or not at all.
     pub(super) fn pictures(&self) -> impl Iterator<Item = &Handle<Image>> {
         [&self.t0, &self.t1, &self.t2, &self.t3, &self.t4, &self.t5, &self.cloud].into_iter().flatten()
@@ -743,8 +755,8 @@ pub(super) fn fade(
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
-    // (The weather's shade is `weather_screen::step`'s: kept as it is.)
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, shade: line.0.shade };
+    // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
@@ -754,11 +766,13 @@ pub(super) fn fade(
 }
 
 /// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
-/// the shared fade buffer as every world material does (the weather's shade, `FadeParams::shade`: `weather_screen::shade_plain`).
-pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer) -> FieldMaterial {
+/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`; the weather's shade, `FadeParams::shade`:
+/// `weather_screen::shade_plain`).
+pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) -> FieldMaterial {
+    let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
         base: base.clone(),
-        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
     }
 }
 
@@ -1291,7 +1305,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(16), f(17), bytes.len()), (0.1875, 0., 80), "the shade the weather wrote stays, in the fifth vector of 80 bytes");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 96), "the shade the weather wrote stays, in the sixth vector of 96 bytes");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
             let line = head - eye;

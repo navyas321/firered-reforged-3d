@@ -163,11 +163,15 @@ pub(super) struct ShadePlain(Handle<StandardMaterial>);
 /// The tile kit's own pieces (the map's palettes drawn with standard materials: `presentation::Art::world_materials`) take the shade in the
 /// field shader's last step, as every other world material does: while the gamma index is above 0 each such piece wears its material in the
 /// field shader (`letsgo_material::plain`, kind 0: the normal table); a change to the standard material (the water's moving texture) is
-/// copied into the one it wears; once the index is back at 0 the standard material is put back.
+/// copied into the one it wears; once the index is back at 0 the standard material is put back, unless SWEET SCENT's red is on: the piece
+/// then stays in the field shader (it reads the red too) and is handed to the scent's own (`field_screen::ScentPlain`), which puts the
+/// standard material back when the scent is over. (A piece the scent wrapped first already reads the shade; when the scent puts it back
+/// while the map is shaded, this system runs after it in the same frame and wraps it again: main.rs.)
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shade_plain(
     mut c: Commands,
     weather: Res<Weather>,
+    field: Res<Field>,
     art: Option<Res<super::presentation::Art>>,
     fade: Option<Res<FadeBuffer>>,
     standard: Res<Assets<StandardMaterial>>,
@@ -193,14 +197,18 @@ pub(super) fn shade_plain(
                 continue;
             }
             let Some(base) = standard.get(&m.0) else { continue };
-            let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(letsgo_material::plain(base, &fade))).clone();
+            let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(letsgo_material::plain(base, &fade, false))).clone();
             c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ShadePlain(m.0.clone())));
         }
     } else {
         changed.clear();
         if !worn.is_empty() {
             for (e, kept) in &worn {
-                c.entity(e).remove::<(MeshMaterial3d<FieldMaterial>, ShadePlain)>().insert(MeshMaterial3d(kept.0.clone()));
+                if field.sweet_use.is_some() {
+                    c.entity(e).remove::<ShadePlain>().insert(super::field_screen::ScentPlain(kept.0.clone()));
+                } else {
+                    c.entity(e).remove::<(MeshMaterial3d<FieldMaterial>, ShadePlain)>().insert(MeshMaterial3d(kept.0.clone()));
+                }
             }
             cache.clear();
         }
