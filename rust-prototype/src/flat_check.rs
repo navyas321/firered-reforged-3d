@@ -150,7 +150,10 @@ pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<Scr
 pub struct PendingShot {
     file: PathBuf,
     take: Option<Box<dyn FnOnce(&mut Commands) + Send + Sync>>,
-    /// Frames it has waited (named when the hang guard takes it anyway).
+    /// The render side's extract count the frame it was asked for (`GpuUploads::extracts`): it is taken only when the report that cannot have
+    /// missed the assets of that frame says they are on the GPU (`GpuUploads::done_since`), not on a prepare that never saw them.
+    asked_at: Option<u64>,
+    /// Frames it has waited (the hang guard fails the run on it).
     waited: u32,
 }
 
@@ -159,7 +162,7 @@ pub struct PendingShot {
 pub const UPLOAD_HANG_GUARD: u32 = 20_000;
 
 fn ask(c: &mut Commands, file: PathBuf, take: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
-    c.spawn(PendingShot { file, take: Some(Box::new(take)), waited: 0 });
+    c.spawn(PendingShot { file, take: Some(Box::new(take)), asked_at: None, waited: 0 });
 }
 
 /// Takes each asked-for picture once the render side has uploaded everything (see `PendingShot`). Runs in `Last`, after the frame's
@@ -170,8 +173,12 @@ pub fn release_shots(
     mip: Option<Res<super::letsgo_material::MipWork>>,
     mut pending: Query<(Entity, &mut PendingShot)>,
 ) {
-    let busy = uploads.is_some_and(|u| u.render_side && u.busy) || mip.is_some_and(|m| m.0 > 0);
+    let now = uploads.as_deref().copied().unwrap_or_default();
+    let mips = mip.is_some_and(|m| m.0 > 0);
     for (id, mut p) in &mut pending {
+        // Asked for in `Update` of this very frame (this system runs in `Last`): the extract count the assets of the frame will be taken at.
+        let since = *p.asked_at.get_or_insert(now.extracts);
+        let busy = mips || !now.done_since(since);
         if busy && p.waited < UPLOAD_HANG_GUARD {
             p.waited += 1;
             continue;
@@ -211,6 +218,30 @@ pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A still asked for in the frame that assets were added is not taken on the report of a prepare that never saw them: it waits for the
+    /// report two extracts after the one it was asked at, with the budget not used up and no material unprepared, and a mip chain waits too.
+    #[test]
+    fn a_still_waits_for_the_report_that_saw_its_frames_assets() {
+        use super::super::gpu_uploads::GpuUploads;
+        let mut app = App::new();
+        app.insert_resource(GpuUploads { render_side: true, extracts: 5, busy: false, unprepared: 0 }).add_systems(Last, release_shots);
+        shoot(&mut app.world_mut().commands(), "a-still-test.png");
+        app.world_mut().flush();
+        let asked = |app: &mut App| app.world_mut().query::<&PendingShot>().iter(app.world()).count();
+        app.update();
+        assert_eq!(asked(&mut app), 1, "the report of the extract it was asked at has not seen the frame's assets");
+        app.world_mut().resource_mut::<GpuUploads>().extracts = 6;
+        app.update();
+        assert_eq!(asked(&mut app), 1, "one extract later is the extract that took them in, not yet the one after their prepare");
+        app.world_mut().resource_mut::<GpuUploads>().extracts = 7;
+        app.world_mut().resource_mut::<GpuUploads>().unprepared = 2;
+        app.update();
+        assert_eq!(asked(&mut app), 1, "a material still waiting for a picture holds it");
+        app.world_mut().resource_mut::<GpuUploads>().unprepared = 0;
+        app.update();
+        assert_eq!(asked(&mut app), 0, "taken once the report that saw the assets says they are on the GPU");
+    }
 
     /// A frame of a drawn world, as a RGBA buffer: a sky band over ground with grass, paths and trees (hundreds of colours).
     fn a_drawn_world(w: usize, h: usize) -> Vec<u8> {

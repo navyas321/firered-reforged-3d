@@ -1391,7 +1391,7 @@ fn main() {
         .add_plugins(gpu_watch::PipelineLog)
         .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
-        .add_plugins(gpu_uploads::GpuUploadsPlugin)
+        .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(gpu_watch::Forced(
