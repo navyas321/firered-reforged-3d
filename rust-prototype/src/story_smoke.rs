@@ -996,7 +996,7 @@ pub(super) fn drive(
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
-    let menus = menu.open || bag.open || team.open;
+    let menus = a_menu_is_up(menu.open, bag.open, team.open, town.blocks_field());
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through).
     if !busy && !menus && fade.alpha() == 0. && (beat.reached)(&seen) {
@@ -1728,6 +1728,13 @@ fn teach(
     false
 }
 
+/// Whether a screen the player opened is still up: the start menu, the BAG, the party card, or the town map (open, or closed this
+/// frame). A beat is not reached while one is (K02, BUG-c2b79893: "The TOWN MAP opened from the BAG" counted as reached with the map
+/// still open, the walk to Route 22 began, and its Down presses moved the map's cursor instead of the player).
+fn a_menu_is_up(menu: bool, bag: bool, team: bool, town_map: bool) -> bool {
+    menu || bag || team || town_map
+}
+
 /// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
 /// has been open and pictured and every menu is shut again.
 fn town_map(
@@ -1828,6 +1835,16 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).
+    #[test]
+    fn a_beat_waits_for_the_town_map_to_close() {
+        assert!(a_menu_is_up(false, false, false, true), "the town map open or just closed is a screen up");
+        assert!(!a_menu_is_up(false, false, false, false), "nothing up: the beat may be reached");
+        for (m, b, t) in [(true, false, false), (false, true, false), (false, false, true)] {
+            assert!(a_menu_is_up(m, b, t, false));
+        }
+    }
+
     /// The rule that answers a named row of a list: from every cursor row of the Rocket Hideout's list (B1F, B2F, B4F, Exit) the keys reach
     /// each row in at most three steps and then A; a name no row has is left to the default.
     #[test]
