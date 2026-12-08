@@ -138,12 +138,18 @@ pub(super) struct Beat {
 }
 
 /// FireRed's order (BL-2872-opening-to-the-pokedex.md; S-3, S-4, S-8).
+/// VAR_MAP_SCENE_ROUTE22 (vars.h 136): 1 once the POKeDEX is given (the early rival waits), 2 after his battle is won
+/// (Route22_EventScript_EarlyRival sets it only after the fight), 3 after GIOVANNI (the second fight).
+const VAR_MAP_SCENE_ROUTE22: u16 = 0x4054;
 const BEATS: &[Beat] = &[
     Beat { name: "Oak's welcome names you and your rival", reached: |w| w.session.state.player_name.is_some(), acts: &[] },
     Beat { name: "Downstairs at home", reached: |w| w.s.game.map == "home", acts: &[Act::Go("home", None)] },
     Beat { name: "Out into Pallet Town", reached: |w| w.s.game.map == "pallet", acts: &[Act::Go("pallet", None)] },
     Beat { name: "Oak stops you at the grass and walks you to his lab", reached: |w| w.s.game.map == "lab", acts: &[Act::Go("route1", None)] },
     Beat { name: "You choose your first Pokémon", reached: |w| !w.session.state.party.is_empty(), acts: &[Act::Talk("lab", "BulbasaurBall")] },
+    // The one battle beat that IS reached when the battle starts: the lab fight is trainerbattle_earlyrival with RIVAL_BATTLE_TUTORIAL (3, which holds
+    // RIVAL_BATTLE_HEAL_AFTER, battle.h 72-73; PalletTown_ProfessorOaksLab scripts.inc 333, 386, 442), so a loss heals the party and FireRed's story
+    // goes on with no whiteout and no rematch.
     Beat { name: "Your rival's first battle", reached: |w| w.battles_in_lab > 0, acts: &[Act::Go("pallet", None)] },
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
@@ -151,9 +157,11 @@ const BEATS: &[Beat] = &[
     // 0.16.0 (LEFT-OUT row 56): the POKéDEX sets the scene in the rival's house: DAISY gives the TOWN MAP, which opens from the BAG.
     Beat { name: "DAISY's TOWN MAP", reached: |w| has_item(w.session, "ITEM_TOWN_MAP"), acts: &[Act::Talk("rival_home", "Daisy")] },
     Beat { name: "The TOWN MAP opened from the BAG", reached: |w| w.town_map_seen, acts: &[Act::TownMap] },
-    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
-    Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
-        acts: &[Act::Go("route22", Some((33, 5)))] },
+    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end. A player trains first
+    // (the rival's highest Pokemon, as for the other rivals), and the beat is the fight WON: Route22_EventScript_EarlyRival sets the scene
+    // variable to 2 only after the battle (trainerbattle_earlyrival with flags 0 whites out on a loss and the rival comes again).
+    Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ROUTE22), Ok(v) if v >= 2),
+        acts: &[Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
     // A player trains before the forest and before Brock, and heals first: so does the smoke, by ONE rule (G-2, Goal).
@@ -303,6 +311,19 @@ pub(super) fn leader_level(session: &persistence::Session, key: &str) -> Option<
 /// Whether the trainer's mark (FireRed's 0x500 + its number, set when it is beaten) is set.
 fn beaten(session: &persistence::Session, trainer: u16) -> bool {
     session.state.events.flag_get(0x500 + trainer)
+}
+
+/// Whether the trainer of this key has been BEATEN (FireRed sets 0x500 + its number only when the player wins its battle). A battle beat is
+/// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
+pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
+    session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
+}
+
+/// Every trainer of a map has been beaten (their 0x500 + number marks, set only by a win): a beat of "its trainers fought" is reached by this,
+/// never by a battle having started there and never by a count.
+pub(super) fn all_beaten_on(w: &Seen, map: &str) -> bool {
+    let trainers = w.field.stands_on(map, &w.session.state);
+    !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
 }
 
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
