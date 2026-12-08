@@ -1738,6 +1738,7 @@ function Invoke-Publish {
             if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
             $o['commit'] = $commit
             $o['date'] = Get-PublicDate $r.at
+            if ($null -eq $o['date']) { throw "-Publish: row $($r.id) is $state and names no day it was run" }
             if ($r.kind -eq 'leg') {
                 # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
                 # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
@@ -1761,7 +1762,7 @@ function Invoke-Publish {
         rows = $rows.ToArray()
     }
     $dest = if ($Out) { $Out } else { Join-Path $Wt 'rust-prototype\playtest-results.json' }
-    Save-Json $dest ([pscustomobject]$doc) 6
+    Save-Json $dest ([pscustomobject]$doc)
     $n = @($rows | Where-Object { $_.state -eq 'reached' }).Count
     Say "published: $n of $($rows.Count) rows reached -> $dest"
 }

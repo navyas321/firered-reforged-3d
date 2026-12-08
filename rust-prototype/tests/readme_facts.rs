@@ -364,9 +364,15 @@ fn the_readme_calls_no_story_played_that_the_play_test_has_not_reached() {
     let end = start + readme[start..].find("\n\n").expect("a blank line after the table");
     for line in readme[start..end].lines().skip(2) {
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        assert!(cells.len() >= 4, "a row of the README's table has no story column: {line}");
         claims.push(("README.md", cells[1].to_string(), cells[3].to_string()));
     }
-    assert!(claims.len() >= 2 * AREAS.len(), "every area is in both files");
+    // Each file names every area exactly once, in AREAS' order.
+    let names: Vec<&str> = AREAS.iter().map(|(name, _)| *name).collect();
+    for file in ["docs/how-far-you-can-go.json", "README.md"] {
+        let listed: Vec<&str> = claims.iter().filter(|(f, _, _)| *f == file).map(|(_, area, _)| area.as_str()).collect();
+        assert_eq!(listed, names, "{file} does not list the areas of AREAS, each once and in order");
+    }
     for (file, area, story) in claims {
         if story == "Not yet" || story == NOT_PLAYED {
             continue;
