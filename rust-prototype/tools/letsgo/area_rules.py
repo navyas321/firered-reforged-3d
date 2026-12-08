@@ -449,12 +449,16 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     off = [t for t in kept if t['kind'] == 'prop' and prop_off_ground(t, ground, lift)]
     gone += off
     kept = [t for t in kept if t not in off]
-    on_blocked = [t for t in gone if not walkable(fm, *cell_of(*t['centre']))]
+    # The census (the run stops if it fails): a fence or tree is taken only where FireRed's cell is walkable, so none of those taken has its middle on a
+    # cell FireRed blocks. The line says how many of each kind went, all of them on walkable cells.
+    cell_rule = [t for t in gone if t['kind'] in ('fence', 'tree')]
+    on_blocked = [t for t in cell_rule if not walkable(fm, *cell_of(*t['centre']))]
+    kinds = {}
+    for t in cell_rule:
+        kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
+    log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks")
     if on_blocked:
-        kinds = {}
-        for t in on_blocked:
-            kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
-        log(f"{fm['id']}: cull took {len(on_blocked)} of {len(gone)} thing(s) whose middle stands on a cell FireRed blocks {kinds}")
+        raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 
