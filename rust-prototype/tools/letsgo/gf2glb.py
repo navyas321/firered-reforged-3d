@@ -5,6 +5,7 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import array
 import hashlib
 import itertools
 import sys, os, json, struct, math, io
@@ -102,8 +103,11 @@ class GLB:
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
         ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
-        a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
+        # one compact array of the numbers, written straight (never a list of Python numbers and a tuple of them for struct.pack: three copies a model's size)
+        flat = array.array(ch, itertools.chain.from_iterable(vals) if width > 1 else vals)
+        if sys.byteorder == 'big':
+            flat.byteswap()
+        a = dict(bufferView=self.view(flat.tobytes(), target),
                  componentType=comp, count=len(vals), type=kind)
         if minmax:
             rows = vals if width > 1 else [(v,) for v in vals]

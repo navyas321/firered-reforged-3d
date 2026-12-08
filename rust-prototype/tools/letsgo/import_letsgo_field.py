@@ -1005,13 +1005,27 @@ def mislabelled(buildings):
     return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
 
 
+class ModelRecord(dict):
+    """A model read by `Models`: its doors, name and files stay; its heavy parts (the model `m`, `wparts`, `aparts`) are read again from its file when
+    asked for and let go again, so a run holds only the few models it is working on, never every building model of the table (Saffron held 5 GB)."""
+    models = None
+
+    def __missing__(self, key):
+        if key in ('m', 'wparts', 'aparts') and self.models is not None:
+            return self.models.reload(self, key)
+        raise KeyError(key)
+
+
 class Models:
-    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
+    """Every model read in a run: the model, its file in the work folder, its parts and doors. A model that is not pinned (the map's own models)
+    keeps its heavy parts only while it is one of the `LIVE` last used."""
+    LIVE = int(os.environ.get('FR3D_LETSGO_LIVE_MODELS') or 4)
 
     def __init__(self, romfs, work):
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.live = []
 
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
@@ -1020,6 +1034,18 @@ class Models:
                 if data[:4] == b'BNTX':
                     bntx.export(data, d)
         return d
+
+    def pin(self, rec):
+        """The map's own models are never let go while it is made."""
+        rec['pinned'] = True
+
+    def touch(self, rec):
+        """`rec` was just used: it is the newest of the live ones; the oldest unpinned ones beyond LIVE let their heavy parts go."""
+        self.live = [r for r in self.live if r is not rec] + [rec]
+        for old in [r for r in self.live if not r.get('pinned')][:-self.LIVE]:
+            self.live = [r for r in self.live if r is not old]
+            for k in ('m', 'wparts', 'aparts'):
+                old.pop(k, None)
 
     def get(self, area, name, root):
         key = (area, name, root)
@@ -1030,17 +1056,32 @@ class Models:
             open(tmp, 'wb').write(mdl)
             m = gfbmdl.load(mdl)
             wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
-                                   doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec = ModelRecord(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
+                              doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec.models = self
+            self.cache[key] = rec
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in self.cache[key]['doors']:
-                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
+            for d in rec['doors']:
+                d['kind'] = wall_kind(d, self.aparts(rec))
+            self.touch(rec)
         return self.cache[key]
+
+    def reload(self, rec, key):
+        """A heavy part of an unpinned model that was let go: read again from the model's file, the same way it was made."""
+        if 'm' not in rec:
+            dict.__setitem__(rec, 'm', gfbmdl.load(open(rec['tmp'], 'rb').read()))
+        if key == 'wparts':
+            dict.__setitem__(rec, 'wparts', world_fit.parts(rec['m'], rec['root'], gf2glb.decode_vertices))
+        elif key == 'aparts':
+            dict.__setitem__(rec, 'aparts', area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices))
+        self.touch(rec)
+        return rec[key]
 
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
             rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices)
+            self.touch(rec)
         return rec['aparts']
 
 
@@ -1419,6 +1460,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
         rec = models.get(r['area'], r['model'], root)
+        models.pin(rec)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
@@ -1431,9 +1473,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         if shift:
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
+            models.pin(md['bridge_rec'])
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            models.pin(md['bridge_rec'])
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
