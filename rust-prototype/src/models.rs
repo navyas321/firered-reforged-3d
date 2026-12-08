@@ -763,67 +763,165 @@ impl Heights {
     pub fn sample_point(&self, i: usize, j: usize) -> (f32, f32) {
         ((i as f32 + 0.5) / self.res - 0.5, (j as f32 + 0.5) / self.res - 0.5)
     }
-    /// The Coons patch of the edge corrections (`Scenery::fit_edges`; S. A. Coons, 1967, the bilinearly blended patch). `targets` gives, by edge
-    /// (up: row 0, down: the last row, left: column 0, right: the last column) and sample along it, the ground that sample is to be, or None.
-    /// A sample given a target becomes it exactly (a corner both of its edges give takes the up or down edge's). Each edge's correction runs
-    /// along it through the given samples' corrections and the corners' (a corner given none keeps its own ground: 0), the line between them
-    /// where none is given; a sample inside moves by the patch of the four edge corrections:
-    /// (1-v) up(u) + v down(u) + (1-u) left(v) + u right(v), less the bilinear blend of the four corners, u and v running 0 to 1 across the grid.
-    pub fn coons(&mut self, targets: &[Vec<Option<f32>>; 4]) {
+    /// D-741: the harmonic correction of the edges (`Scenery::fit_edges`). `targets` gives, by edge (up: row 0, down: the last row, left:
+    /// column 0, right: the last column) and sample along it, the ground that sample is to be, or None. The correction c (how far each sample
+    /// moves) solves Laplace's equation over the grid's samples (each free sample's c is the mean of its four neighbours', a sample on an edge
+    /// or a corner averaging the neighbours it has: an edge given no target is free, its slope across it nothing), with c = target - sample on
+    /// every given sample. A wave of the correction along an edge fades within about its own length from it; the mean spreads over the map;
+    /// nothing is chosen (no width, no weight). `ties`: pairs of samples FireRed holds one step apart (a ledge's lip and its foot,
+    /// `step_ties`); a tied pair moves by the same c, so the step keeps its height. A tie that would join a given sample is left out (the
+    /// border's own ground first). Solved by conjugate gradients on the tied samples (one unknown per tied group), to the fixed point: the
+    /// solve stops when a step changes no sample's correction as an f32. A given sample is its target itself, bit for bit.
+    pub fn harmonic(&mut self, targets: &[Vec<Option<f32>>; 4], ties: &[(usize, usize)]) {
         let (nx, nz) = (self.columns(), self.rows());
+        let n = nx * nz;
         if nx < 2 || nz < 2 {
             return;
         }
         let place = |e: usize, k: usize| match e { 0 => (k, 0), 1 => (k, nz - 1), 2 => (0, k), _ => (nx - 1, k) };
-        let old = |(i, j): (usize, usize)| self.grid[j * nx + i];
-        // The target of each corner: the up or down edge's, else the left or right edge's.
-        let corner = |a: usize, ka: usize, b: usize, kb: usize| targets[a][ka].or(targets[b][kb]);
-        let corners = [corner(0, 0, 2, 0), corner(0, nx - 1, 3, 0), corner(1, 0, 2, nz - 1), corner(1, nx - 1, 3, nz - 1)];
-        let at_corner = [(0, 0), (nx - 1, 0), (0, nz - 1), (nx - 1, nz - 1)];
-        let fix: Vec<f32> = (0..4).map(|n| corners[n].map_or(0., |t| t - old(at_corner[n]))).collect();
-        let (c00, c10, c01, c11) = (fix[0], fix[1], fix[2], fix[3]);
-        // One edge's correction along it: through its ends' and its given samples', the line between them.
-        let line = |e: usize, start: f32, end: f32| -> Vec<f32> {
-            let n = targets[e].len();
-            let mut known: Vec<(usize, f32)> = vec![(0, start)];
-            known.extend((1..n - 1).filter_map(|k| targets[e][k].map(|t| (k, t - old(place(e, k))))));
-            known.push((n - 1, end));
-            let mut out = vec![0f32; n];
-            for w in known.windows(2) {
-                let ((k0, a), (k1, b)) = (w[0], w[1]);
-                for (k, v) in out.iter_mut().enumerate().take(k1 + 1).skip(k0) {
-                    *v = if k == k0 { a } else if k == k1 { b } else { a + (b - a) * ((k - k0) as f32 / (k1 - k0) as f32) };
-                }
-            }
-            out
-        };
-        let (up, down, left, right) = (line(0, c00, c10), line(1, c01, c11), line(2, c00, c01), line(3, c10, c11));
-        let mut grid = self.grid.clone();
-        for j in 0..nz {
-            for i in 0..nx {
-                let v = j as f32 / (nz - 1) as f32;
-                let u = i as f32 / (nx - 1) as f32;
-                let fixed = (1. - v) * up[i] + v * down[i] + (1. - u) * left[j] + u * right[j]
-                    - ((1. - u) * (1. - v) * c00 + u * (1. - v) * c10 + (1. - u) * v * c01 + u * v * c11);
-                grid[j * nx + i] += fixed;
-            }
-        }
-        // The given samples are their targets themselves, not the sample plus (target - sample), which can differ in the last bit.
+        // The given samples (a corner both of its edges give takes the up or down edge's: they come first).
+        let mut given: Vec<Option<f32>> = vec![None; n];
         for (e, along) in targets.iter().enumerate() {
             for (k, t) in along.iter().enumerate() {
-                if let Some(t) = t {
-                    let (i, j) = place(e, k);
-                    grid[j * nx + i] = *t;
+                let (i, j) = place(e, k);
+                if let (Some(t), None) = (t, given[j * nx + i]) {
+                    given[j * nx + i] = Some(*t);
                 }
             }
         }
-        for (n, t) in corners.iter().enumerate() {
-            if let Some(t) = t {
-                let (i, j) = at_corner[n];
-                grid[j * nx + i] = *t;
+        if given.iter().all(Option::is_none) {
+            return;
+        }
+        // The groups the ties make (union by the lower index), given samples never joined.
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn root(p: &mut [usize], mut a: usize) -> usize {
+            while p[a] != a {
+                p[a] = p[p[a]];
+                a = p[a];
+            }
+            a
+        }
+        for &(a, b) in ties {
+            if a >= n || b >= n || given[a].is_some() || given[b].is_some() {
+                continue;
+            }
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+            if ra != rb {
+                parent[ra.max(rb)] = ra.min(rb);
             }
         }
-        self.grid = grid;
+        // One unknown per group of free samples.
+        let mut unknown = vec![usize::MAX; n];
+        let mut m = 0;
+        for s in 0..n {
+            if given[s].is_none() {
+                let r = root(&mut parent, s);
+                if unknown[r] == usize::MAX {
+                    unknown[r] = m;
+                    m += 1;
+                }
+                unknown[s] = unknown[r];
+            }
+        }
+        // The graph Laplacian over the unknowns: each link between two side-by-side samples of different groups adds 1 to both diagonals and
+        // -1 between them; a link to a given sample adds 1 to the diagonal and its correction to the right-hand side.
+        let fixed = |s: usize| given[s].map(|t| t as f64 - self.grid[s] as f64);
+        let mut diag = vec![0f64; m];
+        let mut rhs = vec![0f64; m];
+        let mut links: Vec<(usize, usize)> = Vec::new();
+        for j in 0..nz {
+            for i in 0..nx {
+                let a = j * nx + i;
+                for b in [if i + 1 < nx { Some(a + 1) } else { None }, if j + 1 < nz { Some(a + nx) } else { None }].into_iter().flatten() {
+                    match (fixed(a), fixed(b)) {
+                        (Some(_), Some(_)) => {}
+                        (Some(ca), None) => {
+                            diag[unknown[b]] += 1.;
+                            rhs[unknown[b]] += ca;
+                        }
+                        (None, Some(cb)) => {
+                            diag[unknown[a]] += 1.;
+                            rhs[unknown[a]] += cb;
+                        }
+                        (None, None) if unknown[a] != unknown[b] => {
+                            diag[unknown[a]] += 1.;
+                            diag[unknown[b]] += 1.;
+                            links.push((unknown[a], unknown[b]));
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+        }
+        let apply = |x: &[f64], y: &mut [f64]| {
+            for (k, v) in y.iter_mut().enumerate() {
+                *v = diag[k] * x[k];
+            }
+            for &(a, b) in &links {
+                y[a] -= x[b];
+                y[b] -= x[a];
+            }
+        };
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(p, q)| p * q).sum::<f64>();
+        // Conjugate gradients, the diagonal as the preconditioner. Every group reaches a given sample through the grid's links (the grid is
+        // one piece and some sample is given), so the matrix is positive definite.
+        let mut x = vec![0f64; m];
+        let mut r = rhs.clone();
+        let mut z: Vec<f64> = r.iter().zip(&diag).map(|(a, d)| a / d).collect();
+        let mut p = z.clone();
+        let mut rz = dot(&r, &z);
+        let mut ap = vec![0f64; m];
+        while rz > 0. {
+            apply(&p, &mut ap);
+            let pap = dot(&p, &ap);
+            if pap <= 0. {
+                break;
+            }
+            let alpha = rz / pap;
+            let mut moved = false;
+            for k in 0..m {
+                let before = x[k] as f32;
+                x[k] += alpha * p[k];
+                moved |= x[k] as f32 != before;
+                r[k] -= alpha * ap[k];
+            }
+            if !moved {
+                break;
+            }
+            for k in 0..m {
+                z[k] = r[k] / diag[k];
+            }
+            let rz_next = dot(&r, &z);
+            let beta = rz_next / rz;
+            rz = rz_next;
+            for k in 0..m {
+                p[k] = z[k] + beta * p[k];
+            }
+        }
+        for s in 0..n {
+            self.grid[s] = match given[s] {
+                Some(t) => t,
+                None => self.grid[s] + x[unknown[s]] as f32,
+            };
+        }
+    }
+    /// D-741: the sample pairs FireRed holds one step apart on map `m` (`harmonic`'s ties): in each ledge cell (`world_fill::ledge_drop`, the
+    /// cell's behaviour), every sample with the next one toward the drop, so a column of the cell, from its upper side over the lip to the first
+    /// sample of the foot beyond the jump edge, moves as one.
+    pub fn step_ties(&self, m: &firered_native_prototype::Map) -> Vec<(usize, usize)> {
+        let (nx, nz) = (self.columns(), self.rows());
+        let mut out = Vec::new();
+        for j in 0..nz {
+            for i in 0..nx {
+                let (x, z) = self.sample_point(i, j);
+                let Some(d) = super::world_fill::ledge_drop(m, x.round() as i32, z.round() as i32) else { continue };
+                let (bi, bj) = (i as i64 + d.0 as i64, j as i64 + d.1 as i64);
+                if bi >= 0 && bj >= 0 && (bi as usize) < nx && (bj as usize) < nz {
+                    out.push((j * nx + i, bj as usize * nx + bi as usize));
+                }
+            }
+        }
+        out
     }
     /// The map-local point the height map's ramp turns about: the middle of the map.
     pub fn centre(&self) -> (f32, f32) {
@@ -896,11 +994,11 @@ impl Scenery {
     }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
-    /// grid (`Heights::lift`) and is corrected by the Coons patch of its edge corrections (`Heights::coons`): an edge sample a neighbour borders
-    /// becomes the neighbour's ground at that point of the shared edge, exactly; the rest of the edge moves by the line between the corrections
-    /// at the ends of its stretch (a corner no neighbour borders keeps its own ground); the inside moves by the four edges' corrections, blended
-    /// across the map. No width and no iteration. A map drawn by its Let's Go model gives its ground (the route side takes the town's edge); of
-    /// two drawn maps the one whose id sorts first gives, and the maps are done in id order, so a giver is final before its neighbour reads it.
+    /// grid (`Heights::lift`) and is corrected by the harmonic correction of its edges (D-741, `Heights::harmonic`): an edge sample a neighbour
+    /// gives becomes the neighbour's ground at that point of the shared edge, exactly (`edge_targets`); the rest of the map moves by the solution
+    /// of Laplace's equation with those corrections, its ledges tied across their lips (`Heights::step_ties`). A map drawn by its Let's Go model
+    /// gives its ground (the route side takes the town's edge); of two drawn maps the one whose id sorts first gives, and the maps are done in id
+    /// order, so a giver is final before its neighbour reads it.
     pub fn fit_edges(&mut self, world: &firered_native_prototype::World) {
         let mut ids: Vec<String> = self.own_ground.iter().filter(|id| self.heights.contains_key(*id)).cloned().collect();
         ids.sort();
@@ -914,7 +1012,8 @@ impl Scenery {
         }
         for id in &ids {
             let targets = self.edge_targets(world, id);
-            self.heights.get_mut(id).expect("listed above").coons(&targets);
+            let ties = self.heights[id].step_ties(world.map(id));
+            self.heights.get_mut(id).expect("listed above").harmonic(&targets, &ties);
         }
     }
     /// Whether `nb` gives its ground to `id` at their border (`fit_edges`): a map drawn by its model always does; of two drawn maps, the one whose id
@@ -924,6 +1023,9 @@ impl Scenery {
     }
     /// The ground each edge sample of the drawn map `id` is to take: by edge (up, down, left, right) and sample along it, the giving neighbour's
     /// ground at that point of the shared edge (the sample's own place along it, on the neighbour's edge line), or None where none borders it.
+    /// D-741: a neighbour drawn by its Let's Go model gives its ground only where FireRed lets one walk across (both cells walkable): where it
+    /// does not, that model's edge can be a cliff's top over this map's foot, a step FireRed keeps, so the sample is left to the solve. Between
+    /// two maps whose ground is FireRed's own there is no cliff, and every bordered sample is given.
     pub fn edge_targets(&self, world: &firered_native_prototype::World, id: &str) -> [Vec<Option<f32>>; 4] {
         let h = &self.heights[id];
         let (nx, nz) = (h.columns(), h.rows());
@@ -935,6 +1037,8 @@ impl Scenery {
             }
             let (wb, hb, o) = (b.width() as f32, b.height() as f32, c.offset as f32);
             let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, _ => 3 };
+            let drawn = self.own_ground.contains(&b.id) && self.heights.contains_key(&b.id);
+            let (a, w0, h0) = (world.map(id), world.map(id).width() as i32, world.map(id).height() as i32);
             for (k, slot) in out[edge].iter_mut().enumerate() {
                 let (x, z) = if edge < 2 { h.sample_point(k, 0) } else { h.sample_point(0, k) };
                 let along = (if edge < 2 { x } else { z }) - o;
@@ -943,6 +1047,19 @@ impl Scenery {
                     continue;
                 }
                 let (bx, bz) = match edge { 0 => (along, hb - 0.5), 1 => (along, -0.5), 2 => (wb - 0.5, along), _ => (-0.5, along) };
+                if !drawn {
+                    let (own, k) = (if edge < 2 { x } else { z }.round() as i32, along.round() as i32);
+                    use firered_native_prototype::Cell;
+                    let (mine, theirs) = match edge {
+                        0 => (Cell(own, 0), Cell(k, hb as i32 - 1)),
+                        1 => (Cell(own, h0 - 1), Cell(k, 0)),
+                        2 => (Cell(0, own), Cell(wb as i32 - 1, k)),
+                        _ => (Cell(w0 - 1, own), Cell(0, k)),
+                    };
+                    if !(a.shipped_walkable(mine) && b.shipped_walkable(theirs)) {
+                        continue;
+                    }
+                }
                 *slot = Some(self.ground(true, &b.id, bx, bz));
             }
         }
@@ -4040,30 +4157,70 @@ mod tests {
         Heights::new(res, w, h, grid)
     }
 
-    /// C32 (map-seam-lines), the patch alone: a 3 by 3 grid whose up edge is given 1 everywhere moves as the blend says, the down corners (no
-    /// neighbour) keep their own ground, the side edges run straight between their corners, and the inside follows: rows 1, 0.5, 0. A stretch
-    /// of an edge between two given samples is the line between them.
+    /// D-741, the solve alone, against what Laplace's equation itself gives: an up edge given 1 everywhere, the rest free, moves the whole grid
+    /// by 1 (the only harmonic field with no slope across its free edges); up given 1 and down given 0 with free sides is the straight line
+    /// between them, row by row; a given sample is its target to the last bit.
     #[test]
-    fn the_coons_patch_moves_the_grid_by_the_blend_of_its_edges() {
+    fn the_harmonic_correction_is_laplace_s_solution_of_the_edges() {
         let mut h = Heights::new(1, 3, 3, vec![0.; 9]);
-        h.coons(&[vec![Some(1.); 3], vec![None; 3], vec![None; 3], vec![None; 3]]);
-        assert_eq!(h.grid, vec![1., 1., 1., 0.5, 0.5, 0.5, 0., 0., 0.]);
-        // An up edge given only in its middle: the corners keep their ground, the line runs up to the given sample and down again.
-        let mut h = Heights::new(1, 5, 2, vec![2.; 10]);
-        h.coons(&[vec![None, None, Some(4.), None, None], vec![None; 5], vec![None; 2], vec![None; 2]]);
-        assert_eq!(&h.grid[..5], &[2., 3., 4., 3., 2.]);
-        assert_eq!(&h.grid[5..], &[2.; 5]);
-        // A given sample is its target to the last bit, whatever the sample was.
+        h.harmonic(&[vec![Some(1.); 3], vec![None; 3], vec![None; 3], vec![None; 3]], &[]);
+        assert_eq!(h.grid, vec![1.; 9]);
+        let mut h = Heights::new(1, 3, 5, vec![2.; 15]);
+        h.harmonic(&[vec![Some(3.); 3], vec![Some(2.); 3], vec![None; 5], vec![None; 5]], &[]);
+        for (j, want) in [3., 2.75, 2.5, 2.25, 2.].iter().enumerate() {
+            assert_eq!(&h.grid[j * 3..j * 3 + 3], &[*want; 3], "row {j}");
+        }
         let mut h = Heights::new(1, 2, 2, vec![0.1, 0.7, 0.3, 0.9]);
         let t = [Some(1.0e-3f32 + 0.2), Some(5.123_456_7)];
-        h.coons(&[t.to_vec(), vec![None; 2], vec![None; 2], vec![None; 2]]);
+        h.harmonic(&[t.to_vec(), vec![None; 2], vec![None; 2], vec![None; 2]], &[]);
         assert_eq!((h.grid[0].to_bits(), h.grid[1].to_bits()), (t[0].unwrap().to_bits(), t[1].unwrap().to_bits()));
     }
 
+    /// D-741, why it replaced the Coons patch (the stills of 12-08: Route 2's ledge row wavy by Viridian): a correction that changes sign
+    /// sample by sample along the up edge (the bumps of a neighbour's ground) fades row by row into the map, where the Coons patch carried it
+    /// whole to the far edge; with the down edge held at 0 every row's largest move is smaller than the row before it, and the middle row's
+    /// is smaller than a hundredth of the edge's.
+    #[test]
+    fn a_bump_of_the_border_fades_into_the_map() {
+        let (nx, nz) = (16usize, 17usize);
+        let mut h = Heights::new(1, nx, nz, vec![0.; nx * nz]);
+        let up: Vec<Option<f32>> = (0..nx).map(|i| Some(if i % 2 == 0 { 1. } else { -1. })).collect();
+        h.harmonic(&[up, vec![Some(0.); nx], vec![None; nz], vec![None; nz]], &[]);
+        let most = |j: usize| h.grid[j * nx..(j + 1) * nx].iter().fold(0f32, |m, v| m.max(v.abs()));
+        for j in 1..nz {
+            assert!(most(j) < most(j - 1), "row {j}: {} after {}", most(j), most(j - 1));
+        }
+        assert!(most(nz / 2) * 100. < most(0), "the middle row moves {}", most(nz / 2));
+    }
+
+    /// D-741: a ledge's lip and its foot move as one. Route 1 (FireRed's ledges, MB_JUMP_SOUTH, read from world.json), its up edge given 1
+    /// above its ground and its down edge its own: across every ledge cell, every sample of a column of the cell and the first sample of the foot
+    /// beyond the jump edge move by the same amount, bit for bit, so each step keeps its height; the ground beside a ledge is not held.
+    #[test]
+    fn a_ledge_s_lip_and_its_foot_move_as_one() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let mut h = made_heights(&world, "route1", &|x, z| 0.02 * z + 0.01 * x);
+        let (nx, nz) = (h.columns(), h.rows());
+        let old = h.grid.clone();
+        let ties = h.step_ties(m);
+        let cells = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| (x, z))).filter(|&(x, z)| super::super::world_fill::ledge_drop(m, x, z).is_some()).count();
+        assert!(cells > 0 && !ties.is_empty(), "Route 1 has ledges");
+        let up: Vec<Option<f32>> = (0..nx).map(|i| Some(old[i] + 1.)).collect();
+        let down: Vec<Option<f32>> = (0..nx).map(|i| Some(old[(nz - 1) * nx + i])).collect();
+        h.harmonic(&[up, down, vec![None; nz], vec![None; nz]], &ties);
+        let moved = |s: usize| h.grid[s] - old[s];
+        for &(a, b) in &ties {
+            assert_eq!(moved(a).to_bits(), moved(b).to_bits(), "tied samples {a} and {b}");
+        }
+        let (a, _) = ties[0];
+        assert_ne!(moved(a - 2 * nx).to_bits(), moved(a + 2 * nx).to_bits(), "the ground up and down from a ledge is not held to one");
+    }
+
     /// C32 (map-seam-lines): Route 1, a map whose ground the game draws, between Pallet Town and Viridian City (drawn by their models), with made-up
-    /// heights and levels that disagree. After `fit_edges` every sample of Route 1's two bordered edges, the four corners included, is its
-    /// neighbour's ground at that point bit for bit, read through `ground` and through the drawn lattice (`drawn_height` over the map's level); the
-    /// towns keep their own ground.
+    /// heights and levels that disagree. After `fit_edges` every sample of Route 1's two bordered edges that its neighbour gives (`edge_targets`:
+    /// FireRed lets one walk across there) is the neighbour's ground at that point bit for bit, read through `ground` and through the drawn
+    /// lattice (`drawn_height` over the map's level); the towns keep their own ground.
     #[test]
     fn a_drawn_map_takes_its_neighbours_ground_at_every_border_sample_bit_for_bit() {
         use super::super::presentation::drawn_height;
@@ -4080,6 +4237,7 @@ mod tests {
         sc.fit_edges(&world);
         assert_eq!((town(&sc, "pallet"), town(&sc, "viridian")), before, "a map drawn by its model gives; it is never moved");
         let r1 = world.map("route1");
+        let given = sc.edge_targets(&world, "route1");
         let g = &sc.heights["route1"];
         let (nx, nz) = (g.columns(), g.rows());
         let mut looked = 0;
@@ -4088,6 +4246,9 @@ mod tests {
             let (wb, hb, o) = (nb.width() as f32, nb.height() as f32, c.offset as f32);
             let row = if c.direction == "up" { 0 } else { nz - 1 };
             for i in 0..nx {
+                if given[if c.direction == "up" { 0 } else { 1 }][i].is_none() {
+                    continue;
+                }
                 let (x, z) = g.sample_point(i, row);
                 let edge = if c.direction == "up" { -0.5 } else { r1.height() as f32 - 0.5 };
                 let theirs = sc.ground(true, &nb.id, x - o, if c.direction == "up" { hb - 0.5 } else { -0.5 });
@@ -4098,7 +4259,7 @@ mod tests {
                 looked += 1;
             }
         }
-        assert_eq!(looked, 2 * nx, "both edges, every sample, the four corners among them");
+        assert!(looked > nx, "both edges give where one walks across ({looked} samples)");
         // The level is in the grid: the map's origin stands at 0, its scenes at the fitted level.
         assert_eq!((sc.level("route1"), sc.scene_level("route1"), sc.heights["route1"].lift), (0., 0.7, 0.7));
     }
@@ -4325,7 +4486,7 @@ mod tests {
     /// the drawn lattice, corners included; where two drawn maps meet, every lattice corner inside the shared stretch is drawn at one height by
     /// both. Every border of two outdoor maps wears one tint (equal, no limit). Read from the import's own files: `FR3D_ASSETS` names the folder
     /// that holds letsgo/scenery.json (the checks of GitHub have none, so it passes there). The failing places are printed whole. It also
-    /// prints how far the patch moved the ground at the doors of the drawn maps, and the step left where two maps drawn by their models meet.
+    /// prints how far the correction moved the ground at the doors of the drawn maps, and the step left where two maps drawn by their models meet.
     #[test]
     fn every_outdoor_border_meets_without_a_step_or_a_change_of_shade() {
         use super::super::presentation::{drawn_height, lattice};
@@ -4352,9 +4513,11 @@ mod tests {
         let drawn = |id: &str| sc.own_ground.contains(id) && sc.heights.contains_key(id);
         let mut bad: Vec<String> = Vec::new();
         let (mut samples, mut corners, mut borders) = (0, 0, 0);
+        let mut kept = 0;
         for t in world.maps.iter().filter(|m| !m.indoor && drawn(&m.id)) {
             let g = &sc.heights[&t.id];
             let (nx, nz) = (g.columns(), g.rows());
+            let given = sc.edge_targets(&world, &t.id);
             for c in &t.connections {
                 let nb = world.map(&c.map);
                 if nb.indoor || !sc.gives_to(&nb.id, &t.id) {
@@ -4369,6 +4532,10 @@ mod tests {
                     let (sx, sz) = g.sample_point(i, j);
                     let along = (if edge < 2 { sx } else { sz }) - o;
                     if along <= -0.5 || along >= (if edge < 2 { wb } else { hb }) - 0.5 {
+                        continue;
+                    }
+                    if given[edge][k].is_none() {
+                        kept += 1;
                         continue;
                     }
                     // The sample's place on the shared edge line, in both maps' frames.
@@ -4447,7 +4614,8 @@ mod tests {
         moved.sort_by(|a, b| b.0.total_cmp(&a.0));
         model_steps.sort_by(|a, b| b.0.total_cmp(&a.0));
         eprintln!("seam census: {borders} drawn borders, {samples} border samples ({corners} corners), {tinted} borders tinted, {} not exact", bad.len());
-        eprintln!("seam census: the patch moved the doors of the drawn maps by at most: {:?}", &moved[..moved.len().min(8)]);
+        eprintln!("seam census: {kept} border samples left to the solve (a model's edge where FireRed does not let one walk across: a step it keeps)");
+        eprintln!("seam census: the correction moved the doors of the drawn maps by at most: {:?}", &moved[..moved.len().min(8)]);
         eprintln!("seam census: two maps drawn by their models (left as they are): largest steps {:?}", &model_steps[..model_steps.len().min(8)]);
         assert!(samples > 0 && tinted > 0, "no border was looked at");
         assert!(bad.is_empty(), "{} places: {bad:#?}", bad.len());
