@@ -31,10 +31,69 @@ pub fn shade_channel(c: u8) -> u8 {
     (v4 >> 8) as u8
 }
 
-/// What the shade does to a displayed colour at gamma index `index` (0 to 3): ApplyGammaShift uses table entry `index - 1`, which keeps
-/// `(256 - 16 * index) / 256` of every channel (index 3: 208/256). A picture is multiplied by it channel by channel.
+/// BuildGammaShiftTables (field_weather.c 262-330): one entry of one gamma table, for a channel `c` (0 to 31). `alt` is the second table
+/// (`altGammaShifts`, v0 == 1: v5 = 0, 285-289); the first (`gammaShifts`) takes a sixteenth of the channel per step. Entries 0 to 2 are the three
+/// subtractions (291-295: for the alt table v5 is 0, so they are the channel itself); entries 3 to 18 climb toward 0x1f00 by a sixteenth of the
+/// way each (296-326: below channel 12 each step gives back half of what it climbed past the third entry's value).
+pub fn gamma_shift(alt: bool, entry: usize, c: u8) -> u8 {
+    assert!(entry < 19 && c < 32, "gamma table entry {entry} channel {c}");
+    let mut v4: u16 = u16::from(c) << 8;
+    let v5: u16 = if alt { 0 } else { v4 / 16 };
+    for e in 0..=2 {
+        v4 = v4.wrapping_sub(v5);
+        if e == entry {
+            return (v4 >> 8) as u8;
+        }
+    }
+    let v9 = v4;
+    let v11 = ((0x1f00u32 - u32::from(v4)) >> 4) as u16;
+    let mut value = 0;
+    for _ in 3..=entry {
+        v4 = v4.wrapping_add(v11);
+        if c < 12 {
+            let dunno = v4.wrapping_sub(v9) as i16;
+            if dunno > 0 {
+                v4 = v4.wrapping_sub((dunno as u16) >> 1);
+            }
+        }
+        value = ((v4 >> 8) as u8).min(0x1f);
+    }
+    value
+}
+
+/// What a gamma table does to a displayed colour at gamma index `index`: ApplyGammaShift (field_weather.c 442-475) uses table entry
+/// `index - 1`, and this game's weathers reach only 0 to 3 (SHADE's target; `Gamma` never passes it), the three subtraction entries. Entry
+/// `e` of the normal table is `c * (256 - 16 * (e + 1)) / 256` of the channel `c` (291-295: v5 = v4 / 16 taken off e + 1 times), so index 3
+/// keeps 208/256; the `>> 8` that follows only truncates to the GBA's 5-bit channel, which the game's colours do not have. The alt table,
+/// which the object palettes use (sBasePaletteGammaTypes 93-125: GAMMA_ALT), takes off v5 = 0 (285-289): the channel itself, 1.
+pub fn shade_factor_of(alt: bool, index: u32) -> f32 {
+    assert!(index <= SHADE_GAMMA_INDEX, "gamma index {index}: this game's weathers reach 0 to {SHADE_GAMMA_INDEX}");
+    if alt {
+        return 1.;
+    }
+    (256 - 16 * index) as f32 / 256.
+}
+
+/// The normal table's factor (`shade_factor_of(false, index)`).
 pub fn shade_factor(index: u32) -> f32 {
-    (256 - 16 * index.min(SHADE_GAMMA_INDEX)) as f32 / 256.
+    shade_factor_of(false, index)
+}
+
+/// Which table a palette takes (sBasePaletteGammaTypes, field_weather.c 93-125, and the object palette slots of event_object_movement.h
+/// 10-21). The map's own palettes (BG 0 to 12) are NORMAL; every object event's palette (the player, the four NPC slots and the special NPC)
+/// is GAMMA_ALT. (The reflection palettes are NORMAL; this game draws no reflections.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Palette {
+    /// A map's tiles (the ground, buildings, trees, water, door mats): the normal table.
+    World,
+    /// An object event's own palette (the player, an NPC, the special NPC, a following Pokemon): the alt table.
+    Actor,
+}
+
+impl Palette {
+    pub fn table_is_alt(self) -> bool {
+        matches!(self, Palette::Actor)
+    }
 }
 
 /// UpdateWeatherGammaShift (field_weather.c 330-350): the palettes' gamma index steps one toward its target every `step_delay` frames: the
@@ -82,9 +141,13 @@ impl Gamma {
             }
         }
     }
-    /// What the picture is multiplied by now.
+    /// What a world palette's colours are multiplied by now (the normal table).
     pub fn factor(&self) -> f32 {
         shade_factor(self.index)
+    }
+    /// The same for a palette of the given kind: an actor's is the alt table's (1 at every index this game reaches).
+    pub fn factor_of(&self, palette: Palette) -> f32 {
+        shade_factor_of(palette.table_is_alt(), self.index)
     }
 }
 
@@ -265,6 +328,33 @@ mod tests {
         }
         assert_eq!((seen[18], seen[19], seen[38], seen[39], seen[58], seen[59], seen[69]), (0, 1, 1, 2, 2, 3, 3));
         assert_eq!(Gamma::entered(false).factor(), 1.);
+    }
+
+    /// The alt table (field_weather.c 285-296) is the channel itself for its first three entries, so an object event's palette is not shaded
+    /// at gamma index 3; the normal table is not. The ported tables agree with the factors before the 5-bit truncation, and entry 3 on climbs
+    /// toward full (0x1f).
+    #[test]
+    fn the_alt_table_leaves_the_actors_unshaded_and_the_world_takes_the_normal_one() {
+        for c in 0..32u8 {
+            for e in 0..3 {
+                assert_eq!(gamma_shift(true, e, c), c, "alt entry {e} channel {c}");
+                assert_eq!(u32::from(gamma_shift(false, e, c)), u32::from(c) * (256 - 16 * (e as u32 + 1)) / 256, "normal entry {e} channel {c}");
+            }
+            assert_eq!(gamma_shift(false, 2, c), shade_channel(c));
+            for e in 3..19 {
+                assert!(gamma_shift(true, e, c) >= gamma_shift(true, e - 1, c) && gamma_shift(true, e, c) <= 0x1f, "alt entry {e} channel {c}");
+            }
+        }
+        assert_eq!(gamma_shift(true, 18, 20), 0x1f, "a channel of 20 climbs to full at the last entry");
+        let g = Gamma::entered(true);
+        assert_eq!((g.factor_of(Palette::World), g.factor_of(Palette::Actor)), (208. / 256., 1.));
+        // The factors are the tables' own entries before the truncation to 5 bits: floor(31 * factor) is the entry, for each of the 3 indexes.
+        for index in 1..=SHADE_GAMMA_INDEX {
+            for c in 0..32u8 {
+                assert_eq!((f32::from(c) * shade_factor_of(false, index)).floor() as u8, gamma_shift(false, index as usize - 1, c));
+                assert_eq!((f32::from(c) * shade_factor_of(true, index)).floor() as u8, gamma_shift(true, index as usize - 1, c));
+            }
+        }
     }
 
     /// The fog's own fade: from (0, 16) to (12, 8) one coefficient per 4 frames, eva on the odd updates and evb on the even ones; back the same way;
