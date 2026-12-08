@@ -2895,6 +2895,18 @@ pub struct Battle {
     pub terrain: u8,
     #[serde(default)]
     pub terrain_turns: u8,
+    /// Modern's field conditions of the added moves (added-moves-rooms-gravity-tailwind; moves.ts trickroom, gravity, magicroom, wonderroom,
+    /// tailwind): the turns each has left (0 none), TAILWIND for each side.
+    #[serde(default)]
+    pub trick_room_turns: u8,
+    #[serde(default)]
+    pub gravity_turns: u8,
+    #[serde(default)]
+    pub magic_room_turns: u8,
+    #[serde(default)]
+    pub wonder_room_turns: u8,
+    #[serde(default)]
+    pub tailwind_turns: [u8; 2],
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
@@ -3232,6 +3244,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3400,6 +3417,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3556,6 +3578,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -4534,7 +4561,7 @@ impl Battle {
     /// Whether DISABLE, TORMENT, TAUNT, ENCORE or a CHOICE BAND rules out slot `i` of `side` (CheckMoveLimitations
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
-        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
+        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i) || self.is_gravity_out(side, i)
             || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
@@ -4574,6 +4601,11 @@ impl Battle {
     fn is_tormented_out(&self, side: usize, i: usize) -> bool {
         self.mons[side].status2 & (1 << 31) != 0
             && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.last_resulting_move[side].as_ref() == Some(m))
+    }
+    /// Whether GRAVITY keeps slot `i` of `side` from use: a move Showdown flags `gravity` (moves.ts: BOUNCE, FLY, FLYING PRESS, HIGH JUMP KICK,
+    /// JUMP KICK, MAGNET RISE, SKY DROP, SPLASH, TELEKINESIS) while its turns run.
+    fn is_gravity_out(&self, side: usize, i: usize) -> bool {
+        self.gravity_turns != 0 && self.mons[side].moves.get(i).is_some_and(|m| crate::engine::GRAVITY_BANNED.contains(&m.as_str()))
     }
     /// Whether TAUNT keeps slot `i` of `side` from use: a move without power while its turns run (only the
     /// engine sets them, so the power is the engine's data).
