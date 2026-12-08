@@ -1998,7 +1998,6 @@ pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::
     let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
 }
-/// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
 /// The speed GetWhoStrikesFirst compares for the AI (`end` 0 the user, 1 the target), as the real order reads it (Battle::action_speed).
 fn ai_order_speed(m: &Mon, view: &AiView, end: usize) -> u32 {
     let held = if view.magic_room { None } else { engine_held(m) };
@@ -2013,6 +2012,7 @@ pub(crate) fn order_speed(s: u32, tailwind: bool, trick_room: bool) -> u32 {
     let s = if tailwind { s * 2 } else { s };
     if trick_room { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
 }
+/// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
 fn engine_held(mon: &Mon) -> Option<crate::engine_items::Held> {
     crate::engine::active().and_then(|all| crate::engine::mon_held(all, mon)).filter(|h| crate::engine_items::built(Some(h)))
 }
