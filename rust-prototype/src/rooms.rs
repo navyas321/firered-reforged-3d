@@ -394,6 +394,69 @@ pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     }
 }
 
+/// One rectangle's row of a repeated piece as the game lays it (presentation.rs, RC-19 (i)): the plan piece it is, the floor outline the
+/// row's pieces stand in together, and the world axis (0 x, 1 z) the piece's own long side lies along (the axis its straight bar is cut along,
+/// room_cover.straight_run: the longer of the piece's width and depth).
+#[derive(Clone, Debug)]
+pub struct LaidRow {
+    pub piece: usize,
+    pub outline: Rect,
+    pub long: usize,
+}
+
+/// The floor outline of a row of `nw` x `nd` pieces laid round `at` (presentation.rs, RC-19 (i)): each piece `piece_w` wide in a slot
+/// `want_w / nw` wide (centred in it) and `cd` deep, the rows together `nd * cd` deep, in the frame of the side the pieces face.
+pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f32, nd: usize, cd: f32) -> Rect {
+    let cw = want_w / nw.max(1) as f32;
+    let (along, deep) = (want_w / 2. - (cw - piece_w) / 2., nd as f32 * cd / 2.);
+    let (hx, hz) = if matches!(side, Side::South | Side::North) { (along, deep) } else { (deep, along) };
+    Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
+}
+
+/// 0.19.0 (the Cerulean Mart, owner 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): a counter FireRed draws round
+/// a corner (every Mart's L round the clerk) is planned as one piece per rectangle (`rectangles`) and laid as a row of whole pieces in each,
+/// so where one rectangle's row ends at the next, the row stops short of it by what its pieces' length and the next row's width leave (the
+/// Mart: 0.26 of a cell, open floor between the clerk and the shop). The corner is closed as FireRed's tiles close it: the row that ends at
+/// another rectangle of its own group goes on, as the counter's straight bar, up to that row's side. For each row (index into `rows`), the
+/// bar's floor rectangle: along the row's long axis from its end to the other row's near side, across it as wide as the row.
+/// A row's end meets another row when their cells touch, the other row lies beyond that end along the row's long axis, and the two overlap
+/// across it. Rows of different kinds or groups never meet.
+pub fn corner_bars(plan: &Plan, rows: &[LaidRow]) -> Vec<(usize, Rect)> {
+    let mut out = Vec::new();
+    for (i, a) in rows.iter().enumerate() {
+        let pa = &plan.pieces[a.piece];
+        let Some((ga, _)) = pa.group else { continue };
+        let (ax, cx) = (a.long, 1 - a.long);
+        for b in rows.iter() {
+            let pb = &plan.pieces[b.piece];
+            if std::ptr::eq(pa, pb) || pb.kind != pa.kind || pb.group.map(|(g, _)| g) != Some(ga) {
+                continue;
+            }
+            let touch = pa.cells.iter().any(|c| pb.cells.iter().any(|d| (c.0 - d.0).abs() + (c.1 - d.1).abs() == 1));
+            let across = a.outline.lo[cx] < b.outline.hi[cx] && b.outline.lo[cx] < a.outline.hi[cx];
+            if !touch || !across {
+                continue;
+            }
+            // The other row beyond this row's high end, or beyond its low end; a gap only where one is left.
+            let (from, to) = if b.outline.lo[ax] >= a.outline.hi[ax] {
+                (a.outline.hi[ax], b.outline.lo[ax])
+            } else if b.outline.hi[ax] <= a.outline.lo[ax] {
+                (b.outline.hi[ax], a.outline.lo[ax])
+            } else {
+                continue;
+            };
+            if to <= from {
+                continue;
+            }
+            let mut r = a.outline;
+            r.lo[ax] = from;
+            r.hi[ax] = to;
+            out.push((i, r));
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub kind: String,
@@ -2005,6 +2068,44 @@ mod tests {
         for c in inner {
             assert!(drawn.iter().any(|b| b.rect.covers(c) > 0.9), "{c:?}: the block's cell has no top");
         }
+    }
+
+    /// receipts-12-06-19 (the owner, 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): FireRed's Mart counter
+    /// (LAYOUT_MART, every Mart's) is an L round the clerk at (2,3): cells (3,2)..(3,4) and (0,4)..(2,4). The plan cuts it into those two
+    /// rectangles; laid with the Cerulean Mart's counter (0.801 wide, 2.8 long, as shipped) each row stops short of the other, and
+    /// corner_bars closes the corner with one bar: from the end of the row along x to the side of the row along z, as deep as the row. Rows
+    /// stand round their rectangles' centres here (the game also sets a row against its wall: that moves it, not the rule).
+    #[test]
+    fn the_mart_counter_s_corner_is_closed_by_one_bar_from_the_short_row_to_the_long_one() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CeruleanCity_Mart").unwrap();
+        let p = plan(m);
+        let counters: Vec<usize> = (0..p.pieces.len()).filter(|&i| p.pieces[i].kind == "counter").collect();
+        let cells = |i: usize| { let mut c = p.pieces[i].cells.clone(); c.sort_by_key(|c| (c.0, c.1)); c };
+        assert_eq!(counters.iter().map(|&i| cells(i)).collect::<Vec<_>>(), vec![vec![Cell(3, 2), Cell(3, 3), Cell(3, 4)], vec![Cell(0, 4), Cell(1, 4), Cell(2, 4)]], "FireRed's L, in two rectangles");
+        assert!(counters.iter().all(|&i| p.pieces[i].group.is_some()), "both are of one cut group");
+        let (size_x, size_z) = (0.801_f32, 2.8_f32);
+        let rows: Vec<LaidRow> = counters
+            .iter()
+            .map(|&i| {
+                let q = &p.pieces[i];
+                let [w, d] = q.rect.size();
+                let (want_w, want_d) = if matches!(q.front, Side::South | Side::North) { (w, d) } else { (d, w) };
+                let (nw, nd) = (((want_w / size_x).round() as usize).max(1), ((want_d / size_z).round() as usize).max(1));
+                let (sx, sz) = ((want_w / nw as f32 / size_x).min(1.), (want_d / nd as f32 / size_z).min(1.));
+                let long = if matches!(q.front, Side::South | Side::North) { 1 } else { 0 };
+                LaidRow { piece: i, outline: row_outline(q.rect.centre(), q.front, want_w, nw, size_x * sx, nd, size_z * sz), long }
+            })
+            .collect();
+        let bars = corner_bars(&p, &rows);
+        assert_eq!(bars.len(), 1, "one corner, one bar: {bars:?}");
+        let (i, bar) = bars[0];
+        let (short, long) = (&rows[i], rows.iter().find(|r| r.piece != rows[i].piece).unwrap());
+        assert_eq!(cells(short.piece), vec![Cell(0, 4), Cell(1, 4), Cell(2, 4)], "the row along x is the one lengthened");
+        assert_eq!(bar.lo[0], short.outline.hi[0], "the bar starts at the row's end");
+        assert_eq!(bar.hi[0], long.outline.lo[0], "and ends at the other row's side: nothing open between the clerk and the shop");
+        assert!(bar.hi[0] - bar.lo[0] > 0.1, "the gap it closes is real: {bar:?}");
+        assert_eq!((bar.lo[1], bar.hi[1]), (short.outline.lo[1], short.outline.hi[1]), "as deep as the row");
     }
 
     /// receipts-12-06-10 (the Vermilion Center's striped wall): wall boxes of one height that share a whole edge are one run, along x and

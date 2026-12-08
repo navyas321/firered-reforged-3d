@@ -2737,7 +2737,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster));
         }
     }
-    for p in &plan.pieces {
+    let mut corner_rows = Vec::new();
+    for (pi, p) in plan.pieces.iter().enumerate() {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
             continue;
@@ -2869,6 +2870,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                 }
             }
+            // A row of a counter cut into rectangles (an L round the Mart's clerk) is kept for `corner_bars` below.
+            if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
+                let outline = firered_native_prototype::rooms::row_outline([at.x, at.z], side, want_w, nw, art.size.x * scale.x, nd, cd);
+                // The piece's long side is its own depth or width; facing south or north its depth lies along z, else along x.
+                let deep = art.size.z > art.size.x;
+                let long = if matches!(side, Side::South | Side::North) == deep { 1 } else { 0 };
+                // The bar's own x is the piece's long side (room_cover.straight_run turned a deep piece's bar a quarter to lay it along x):
+                // turned back with the piece, and as wide across as the piece stands.
+                let (turn, across) = if deep { (Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), art.size.x * scale.x) } else { (Quat::IDENTITY, art.size.z * scale.z) };
+                corner_rows.push((firered_native_prototype::rooms::LaidRow { piece: pi, outline, long }, rotation * turn, across, run.clone(), *run_size));
+            }
             continue;
         }
         let id = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))).id();
@@ -2893,6 +2905,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 ));
             }
         }
+    }
+    // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar (made lying along x, room_cover.straight_run;
+    // a piece whose long side is its depth was turned a quarter to make it) from a row's end to the side of the row it meets, as deep as the row's
+    // pieces, turned as they are. Its length is the gap's; its height is the piece's own.
+    let rows: Vec<_> = corner_rows.iter().map(|(r, ..)| r.clone()).collect();
+    for (i, bar) in firered_native_prototype::rooms::corner_bars(plan, &rows) {
+        let (row, rotation, across, run, size) = &corner_rows[i];
+        let [bx, bz] = bar.centre();
+        let s = Vec3::new(bar.size()[row.long] / size.x, 1., across / size.z);
+        c.spawn((geo(), SceneRoot(run.clone()), Transform::from_translation(Vec3::new(bx, 0., bz) + origin()).with_rotation(*rotation).with_scale(s)));
     }
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
