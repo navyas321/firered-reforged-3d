@@ -141,6 +141,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     `workers` caps how many run at once (default: every core but one, `par.workers`). With `peaks` ({part: bytes}, `peaks_for`) and a
     `budget` (bytes), a part also starts only while the peaks of the parts running and its own fit in the budget; a part bigger than the
     budget runs alone. The parts start in their own order: one that does not fit yet is waited for, never passed by a later one."""
+    if peaks is not None and not budget:
+        raise ValueError('run_parts: measured peaks need a budget to fit them in')
     deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
@@ -155,7 +157,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
 
     def fits(j):
         """Part j's measured peak fits beside the parts running (always, when none is running or nothing is measured)."""
-        if peaks is None or not budget or not running:
+        if peaks is None or not running:
             return True
         return sum(peaks[part_key(parts[i])] for i in running) + peaks[part_key(parts[j])] <= budget
 

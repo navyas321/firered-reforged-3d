@@ -2500,6 +2500,8 @@ def main(romfs, out, work, only=None, log=print):
             count = 1
         elif forced is None:
             peaks, budget = field_parts.peaks_for(parts), par.memory_budget()
+            if not budget:
+                raise SystemExit('the memory free cannot be read, so the scenery parts cannot be fitted in it (FR3D_IMPORT_WORKERS=<n> gives a count by hand)')
         if count <= 1:
             done = 0
             for part in parts:
