@@ -1560,6 +1560,8 @@ pub(super) fn drive(
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            // The camera of the place before is not this place's: its steadiness is read afresh from here.
+            sm.cam_last = None;
             sm.next();
         }
         Step::FlashOn => {
@@ -1718,10 +1720,18 @@ pub(super) fn drive(
             if !loaded.failed.is_empty() {
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
-                sm.next();
-            } else if sm.t % 600 == 0 {
-                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
+            } else {
+                // The third-person camera eases toward the player the script put in this place and then stops (CamSteady): a picture taken while it is
+                // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
+                let now = camera.single().ok().map(|t| t.translation);
+                let camera_arrived = now.is_some() && now == sm.cam_last;
+                sm.cam_last = now;
+                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived {
+                    sm.cam_last = None;
+                    sm.next();
+                } else if sm.t % 600 == 0 {
+                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}", s.game.map, loaded.waiting);
+                }
             }
         }
         Step::ScriptsOn => {
