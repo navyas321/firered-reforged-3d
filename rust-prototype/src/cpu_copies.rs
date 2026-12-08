@@ -46,19 +46,30 @@ fn in_scenery(entity: Entity, parents: &Query<&ChildOf>, scenes: &Query<(), With
     }
 }
 
-/// Lets go of the main world's bytes of each scenery mesh whose entity just got its box, remembering the box.
+/// Lets go of the main world's bytes of each scenery mesh whose entity just got its box, remembering the box. Per mesh, not per entity: a mesh
+/// that any entity outside the scenery also uses (a person's model reads its bytes, `models::set_eyes`) keeps them.
 pub(super) fn release(
     new: Query<(Entity, &Mesh3d, &Aabb), Added<Aabb>>,
+    every: Query<(Entity, &Mesh3d)>,
     parents: Query<&ChildOf>,
     scenes: Query<(), With<presentation::LetsGoScene>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut kept: ResMut<MeshBounds>,
 ) {
     // The meshes due from the frame before: the extract between the two frames has taken the render world's copy.
-    for id in std::mem::take(&mut kept.due) {
-        if let Some(gone) = meshes.remove_untracked(id) {
-            kept.released += 1;
-            kept.released_bytes += gone.get_vertex_buffer_size() + gone.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+    if !kept.due.is_empty() {
+        let outside: std::collections::HashSet<AssetId<Mesh>> =
+            every.iter().filter(|(e, _)| !in_scenery(*e, &parents, &scenes)).map(|(_, m)| m.0.id()).collect();
+        for id in std::mem::take(&mut kept.due) {
+            if outside.contains(&id) {
+                // Shared with something that reads it: its bytes stay and nothing is restored for it.
+                kept.by_mesh.remove(&id);
+                continue;
+            }
+            if let Some(gone) = meshes.remove_untracked(id) {
+                kept.released += 1;
+                kept.released_bytes += gone.get_vertex_buffer_size() + gone.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+            }
         }
     }
     for (entity, mesh, aabb) in &new {
@@ -71,7 +82,6 @@ pub(super) fn release(
         kept.due.push(id);
     }
 }
-
 /// An entity of a mesh whose bytes were let go gets the mesh's box (`calculate_bounds` has nothing to read for it).
 pub(super) fn restore(mut c: Commands, kept: Res<MeshBounds>, boxless: Query<(Entity, &Mesh3d), Without<Aabb>>) {
     if kept.by_mesh.is_empty() {
@@ -113,9 +123,63 @@ mod tests {
         let boxed = *app.world().get::<Aabb>(part).expect("the part has its box");
         assert!(app.world().get::<Aabb>(body).is_some());
         assert!(app.world().resource::<MeshBounds>().released(scenery.id()) && app.world().resource::<MeshBounds>().released == 1);
+        // A mesh a scenery part and a person share keeps its bytes (the person's eyes read them), though the part got its box first.
+        let shared = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
+        app.world_mut().spawn((Mesh3d(shared.clone()), ChildOf(root)));
+        app.world_mut().spawn(Mesh3d(shared.clone()));
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Assets<Mesh>>().get(&shared).is_some(), "a mesh shared with an entity outside the scenery keeps its bytes");
+        assert!(!app.world().resource::<MeshBounds>().released(shared.id()));
         // A scene spawned again: its part has no bytes to make a box from, and gets the one kept.
         let again = app.world_mut().spawn((Mesh3d(scenery.clone()), ChildOf(root))).id();
         app.update();
         assert_eq!(*app.world().get::<Aabb>(again).expect("the box is restored"), boxed);
     }
-}
+
+    /// The render world takes its copy of a scenery mesh at the extract that ends the frame the mesh arrived in; the main world lets go of the
+    /// bytes a frame after that, so the GPU's copy is whole (Bevy's own `RenderAssetPlugin` extract, run on a real sub app and main world).
+    #[test]
+    fn a_released_meshs_copy_reaches_the_render_world_first() {
+        use bevy::app::SubApp;
+        use bevy::render::{
+            mesh::RenderMesh,
+            render_asset::{ExtractedAssets, RenderAssetPlugin},
+            ExtractSchedule, MainWorld, RenderApp,
+        };
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default()).init_asset::<Mesh>().init_resource::<MeshBounds>();
+        app.add_systems(PostUpdate, (bevy::camera::visibility::calculate_bounds, release, restore).chain());
+        let mut render = SubApp::new();
+        render.add_schedule(Schedule::new(ExtractSchedule));
+        app.insert_sub_app(RenderApp, render);
+        app.add_plugins(RenderAssetPlugin::<RenderMesh>::default());
+        // What `RenderPlugin`'s extract does: the main world goes into the render world as `MainWorld` and the extract schedule runs.
+        let extract = |app: &mut App| {
+            let main = std::mem::take(app.world_mut());
+            let render = app.sub_app_mut(RenderApp);
+            render.world_mut().insert_resource(MainWorld(main));
+            render.world_mut().run_schedule(ExtractSchedule);
+            let MainWorld(main) = render.world_mut().remove_resource::<MainWorld>().unwrap();
+            *app.world_mut() = main;
+        };
+        let taken = |app: &mut App| -> Vec<(AssetId<Mesh>, usize)> {
+            app.sub_app(RenderApp).world().resource::<ExtractedAssets<RenderMesh>>().extracted.iter().map(|(id, m)| (*id, m.get_vertex_buffer_size())).collect()
+        };
+        let scenery = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
+        let bytes = app.world().resource::<Assets<Mesh>>().get(&scenery).unwrap().get_vertex_buffer_size();
+        assert!(bytes > 0);
+        let root = app.world_mut().spawn(presentation::LetsGoScene("pallet".into(), 0)).id();
+        app.world_mut().spawn((Mesh3d(scenery.clone()), ChildOf(root)));
+        // The frame the mesh arrived in: its box is made, and the extract that ends the frame takes the whole copy.
+        app.update();
+        extract(&mut app);
+        assert_eq!(taken(&mut app), vec![(scenery.id(), bytes)], "the render world took the mesh whole at the extract of its first frame");
+        assert!(app.world().resource::<Assets<Mesh>>().get(&scenery).is_some(), "the main world still held it then");
+        // The next frame lets the main world's bytes go; nothing is extracted for that (Removed is not Unused) and the render world keeps its copy.
+        app.update();
+        extract(&mut app);
+        assert!(app.world().resource::<Assets<Mesh>>().get(&scenery).is_none(), "the main world let the bytes go");
+        let second = app.sub_app(RenderApp).world().resource::<ExtractedAssets<RenderMesh>>();
+        assert!(second.extracted.is_empty() && second.removed.is_empty(), "the release is no removal for the render world: {:?}", second.removed);
+    }}
