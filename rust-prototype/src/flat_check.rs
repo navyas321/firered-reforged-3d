@@ -154,8 +154,8 @@ pub struct PendingShot {
     waited: u32,
 }
 
-/// A still held this many frames for the render side's uploads is taken as it stands and named on stderr: the picture then shows what it
-/// shows and `flat_check` judges it (a hang guard, not a wait: 4 MiB a frame uploads 8 GB in about 2000).
+/// A still held this many frames for the render side's uploads is a hang: the run fails and names the still (a hang guard, not a wait: 4 MiB a
+/// frame uploads 8 GB in about 2000, so 20 000 is ten times what the biggest place needs).
 pub const UPLOAD_HANG_GUARD: u32 = 20_000;
 
 fn ask(c: &mut Commands, file: PathBuf, take: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
@@ -176,9 +176,7 @@ pub fn release_shots(
             p.waited += 1;
             continue;
         }
-        if busy {
-            eprintln!("[stills] {} taken with the render side still uploading after {UPLOAD_HANG_GUARD} frames", p.file.display());
-        }
+        assert!(!busy, "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is still uploading (or a mip chain is still being built): the run fails here", p.file.display());
         if let Some(take) = p.take.take() {
             take(&mut c);
         }
