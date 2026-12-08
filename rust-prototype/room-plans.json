@@ -5167,7 +5167,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -7211,7 +7211,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -8238,7 +8238,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -9051,10 +9051,10 @@
         ],
         "group": null,
         "kind": "lab machine",
-        "side": "south",
+        "side": "west",
         "size": [
-          1.9199999570846558,
-          0.9200000166893005
+          0.9200000166893005,
+          1.9199999570846558
         ]
       },
       {
@@ -10147,7 +10147,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -12701,7 +12701,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -14007,7 +14007,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -16322,7 +16322,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -20732,7 +20732,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -30218,7 +30218,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -30914,7 +30914,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -35288,7 +35288,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -42020,7 +42020,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -43239,7 +43239,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -51282,7 +51282,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -53068,7 +53068,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -54137,7 +54137,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -56435,7 +56435,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -57591,7 +57591,7 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
