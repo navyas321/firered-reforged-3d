@@ -2153,9 +2153,9 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
-    // The person a script is speaking for, while the page they say is printing (talk.rs).
-    let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
+    // The person a script is speaking for, while the field's box prints the page they say (talk.rs: FireRed's printer, run by the hud; this
+    // reads the box as the last frame drew it).
+    let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), firered_native_prototype::talk::field_printing());
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
@@ -3017,8 +3017,6 @@ pub(super) fn hands(
 #[derive(Default)]
 pub(super) struct BattleCue {
     serial: u32,
-    /// Whose line is printing (talk.rs).
-    talk: firered_native_prototype::talk::Talk,
 }
 /// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
 /// will hold the others by name (ML-16) and they are found here without a change anywhere else.
