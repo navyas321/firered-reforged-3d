@@ -1,0 +1,457 @@
+{
+    "about":  "The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.",
+    "published":  "2026-12-08",
+    "rows":  [
+                 {
+                     "id":  "K01",
+                     "kind":  "leg",
+                     "state":  "reached",
+                     "made_start":  false,
+                     "commit":  "eb4d5ff8ee3ff70ac99d37cc897acd5d71f00474",
+                     "date":  "2026-12-05",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_POKEDEX_GET",
+                                        "number":  "0x829"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB",
+                                        "number":  "0x4055",
+                                        "value":  6
+                                    }
+                                ]
+                 },
+                 {
+                     "id":  "K02",
+                     "kind":  "leg",
+                     "state":  "reached",
+                     "made_start":  false,
+                     "commit":  "022d020bf9017f50aedf2ab6674fc364c162bc90",
+                     "date":  "2026-12-08",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE01_GET",
+                                        "number":  "0x820"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_DEFEATED_BROCK",
+                                        "number":  "0x4B0"
+                                    }
+                                ]
+                 },
+                 {
+                     "id":  "K03",
+                     "kind":  "leg",
+                     "state":  "reached",
+                     "made_start":  false,
+                     "commit":  "022d020bf9017f50aedf2ab6674fc364c162bc90",
+                     "date":  "2026-12-08",
+                     "proofs":  [
+                                    {
+                                        "kind":  "any",
+                                        "flags":  [
+                                                      {
+                                                          "name":  "FLAG_GOT_DOME_FOSSIL",
+                                                          "number":  "0x272"
+                                                      },
+                                                      {
+                                                          "name":  "FLAG_GOT_HELIX_FOSSIL",
+                                                          "number":  "0x273"
+                                                      }
+                                                  ]
+                                    }
+                                ]
+                 },
+                 {
+                     "id":  "K04",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K05",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K06",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K07",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K08",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K09",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K10",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K11",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K12",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K13",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K14",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K15",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K16",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K17",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "S01",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "S02",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "S03",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K18",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K19",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "K20",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P01",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P02",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P03",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P04",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P05",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P06",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P07",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P08",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P09",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P10",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P11",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P12",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P13",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P14",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "P15",
+                     "kind":  "leg",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C01",
+                     "kind":  "check",
+                     "state":  "owes",
+                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
+                     "date":  "2026-12-07",
+                     "owes":  "ran what exists; still owes: the team screen chip (FOLLOW / WALK ALONE on the card) and the field-move cases"
+                 },
+                 {
+                     "id":  "C02",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C03",
+                     "kind":  "check",
+                     "state":  "owes",
+                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
+                     "date":  "2026-12-07",
+                     "owes":  "ran what exists; still owes: the PC CLOCK and ALWAYS DAY settings, and a night in the bed"
+                 },
+                 {
+                     "id":  "C04",
+                     "kind":  "check",
+                     "state":  "owes",
+                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
+                     "date":  "2026-12-07",
+                     "owes":  "ran what exists; still owes: the egg taken and hatched, friendship from breeding (from P03's end state)"
+                 },
+                 {
+                     "id":  "C05",
+                     "kind":  "check",
+                     "state":  "owes",
+                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
+                     "date":  "2026-12-07",
+                     "owes":  "ran what exists; still owes: a fixed seed that gives a shiny and a large wild Pokemon, in battle and in the summary"
+                 },
+                 {
+                     "id":  "C06",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-479523d4",
+                     "cause":  "C06 (The JUDGE, the EV chart, POKeRUS; the world's random stream): failed B leaves REMEMBER A MOVE for the small menu (Actions(0)); B again goes back to the ..."
+                 },
+                 {
+                     "id":  "C07",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C08",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C09",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-2636598a",
+                     "cause":  "C09 (Move animations and battle looks, whole): battle-looks-smoke failed: the result says it did not pass"
+                 },
+                 {
+                     "id":  "C10",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C11",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C12",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-ded4cd16",
+                     "cause":  "C12 (One tour run that pictures each named place from C11's import): failed the scenery of celadon is loaded (0 scene(s) of this map, 0 fitted, after 1801 fr..."
+                 },
+                 {
+                     "id":  "C13",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-5f634f36",
+                     "cause":  "C13 (The stutter from Pallet Town onto Route 1; the ring maps loaded before the crossing): stutter-smoke failed: exit code -1073741571; no result file from t..."
+                 },
+                 {
+                     "id":  "C14",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 },
+                 {
+                     "id":  "C15",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "b5bd295e6192c1253c8126c792109fe5fb84a078",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-166059b4",
+                     "cause":  "C15 (Y on the team screen opens the BOXES on a controller): pad-smoke: no end after 1140 s (stopped)"
+                 },
+                 {
+                     "id":  "C16",
+                     "kind":  "check",
+                     "state":  "reached",
+                     "commit":  "e381c2a831399f89fc1f779ba83e264b744fe03b",
+                     "date":  "2026-12-07"
+                 },
+                 {
+                     "id":  "C17",
+                     "kind":  "check",
+                     "state":  "bug",
+                     "commit":  "e381c2a831399f89fc1f779ba83e264b744fe03b",
+                     "date":  "2026-12-07",
+                     "bug":  "BUG-cf6e4da3",
+                     "cause":  "C17 (A trainer's walk-up and battle: no shoes of another character model): failed the scenery of route3 is loaded (0 scene(s) of this map, 0 fitted, after 18..."
+                 },
+                 {
+                     "id":  "C18",
+                     "kind":  "check",
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
+                 }
+             ]
+}
