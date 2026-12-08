@@ -185,7 +185,7 @@ fn walking_in_from_the_lobby_and_east_along_the_row_starts_every_floors_battle()
             let field = a.world().resource::<Field>();
             field.active() || field.sighting() || battle_on(a)
         });
-        let mut said = Vec::new();
+        let mut said: Vec<String> = Vec::new();
         // The frames of the script, A on every fourth; a script that ended early is named, with what stopped it (Field::ended_because).
         for n in 0..6000u32 {
             frame(&mut app, n % 4 == 0);
@@ -193,6 +193,13 @@ fn walking_in_from_the_lobby_and_east_along_the_row_starts_every_floors_battle()
             if !field.ended_because.is_empty() {
                 failures.push(format!("{what} type {kind}: the script {} ended early: {}", field.script_label, field.ended_because));
                 break;
+            }
+            if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+                if let Some(line) = pages.get(*at) {
+                    if said.last() != Some(line) {
+                        said.push(line.clone());
+                    }
+                }
             }
             if battle_on(&app) || (n > 4 && idle(&app)) {
                 break;
