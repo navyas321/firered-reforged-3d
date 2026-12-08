@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 # added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM'}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
@@ -262,6 +262,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The punch flag, for IRON FIST (an added ability) under Modern.
     if flags.get('punch'):
         fire.append('FLAG_PUNCH')
+    # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
+    if flags.get('failcopycat'):
+        fire.append('FLAG_FAILS_COPYCAT')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -379,6 +382,10 @@ SPECIALS = [
     (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
     (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
     (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"volatileStatus: 'powertrick'", 'EFFECT_MODERN_OWN', (('own', 'power_trick'), ('line', 'STRINGID_MODERN_POWER_TRICK'))),
+    (r"this\.queue\.prioritizeAction\(action\);\s*this\.add\('-activate', target, 'move: After You'\)", 'EFFECT_MODERN_OWN', (('own', 'after_you'), ('line', 'STRINGID_MODERN_AFTER_YOU'))),
+    (r"action\.order = 201", 'EFFECT_MODERN_OWN', (('own', 'quash'), ('line', 'STRINGID_MODERN_QUASH'))),
+    (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
