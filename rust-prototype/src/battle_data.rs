@@ -272,12 +272,12 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_TAILWIND",
-        "A tailwind blew from behind\n{B_ATK_PREFIX2} team!",
+        "The Tailwind blew from\nbehind {B_ATK_PREFIX2} team!",
         "TAILWIND set (Modern's added moves, added-moves-rooms-gravity-tailwind): the side named by the user's",
     ),
     (
         "STRINGID_MODERN_TAILWIND_ENDS",
-        "{B_ATK_PREFIX2} team's tailwind\npetered out!",
+        "{B_ATK_PREFIX2} team's Tailwind\npetered out!",
         "TAILWIND ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (

@@ -883,7 +883,7 @@ pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
     }
     // SHADOW TAG (battle_main.c 3018-3030); today's form (AB-1) does not hold a GHOST or another SHADOW TAG holder.
     if shadow_tag_holds(b.modern_abilities, foe, me)
-        || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
+        || (foe.ability == 71 && grounded_in_force(b, side))
         || (foe.ability == 42 && me.types.contains(&8))
     {
         return (2, Some(battle::opposite(side)));
@@ -3211,6 +3211,11 @@ fn is_grounded(b: &Battle, i: usize) -> bool {
     }
     !m.types.contains(&2) && m.ability != 26
 }
+/// isGrounded() as the rules in force ask it: INGRAIN grounds a FLYING type from the fourth generation on (sim/pokemon.ts 2172, `gen >= 4`), so under
+/// FireRed's third-generation rules only GRAVITY does (and the types and LEVITATE decide otherwise).
+fn grounded_in_force(b: &Battle, i: usize) -> bool {
+    b.gravity_turns != 0 || if b.modern_formula { is_grounded(b, i) } else { !b.mons[i].types.contains(&2) && b.mons[i].ability != 26 }
+}
 /// Showdown's isSemiInvulnerable(): in the air (FLY, BOUNCE), under the ground (DIG) or under the water (DIVE). PHANTOM FORCE, SHADOW FORCE
 /// and SKY DROP are not built.
 fn is_semi_invulnerable(b: &Battle, i: usize) -> bool {
@@ -3340,6 +3345,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // only, D-275). The formula then reads copies with those stats.
     let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
     let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
+    // WONDER ROOM (sim/pokemon.ts 590-596 calculateStat: the stored DEFENSE is read as SP. DEF and the reverse; the stages stay with their own stat): the
+    // values swapped first, so PSYSHOCK's own override below then reads the (swapped) DEFENSE value with the DEFENSE stage.
+    if b.wonder_room_turns != 0 {
+        def.stats.swap(2, 5);
+    }
     // MA-3 part 1: the row's other stats (Modern's added moves). FOUL PLAY: the target's ATTACK and its
     // stage, the user's own items and abilities still applied to it; PSYSHOCK: a special move against
     // DEFENSE and its stage. Raw stats, before the items, as the simulator's stat reads.
@@ -3352,10 +3362,6 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
             def.stats[5] = def.stats[2];
             def.stages[4] = def.stages[1];
         }
-    }
-    // WONDER ROOM (sim/battle-actions.ts getDamage: the defensive stat is the other one): DEFENSE and SP. DEF, with their stages, swapped.
-    if b.wonder_room_turns != 0 {
-        def.stats.swap(2, 5); // the stat values only: Showdown's wonderroom swaps the stat, the boosts stay with their own stat
     }
     // HUGE POWER and PURE POWER (pokemon.c 2437-2438): the ATTACK doubled, before the badges and the items.
     if physical && !b.modern_abilities && matches!(atk.ability, 37 | 74) {
@@ -4278,7 +4284,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // CheckWonderGuardAndLevitate (battle_script_commands.c 1102, 1345-1362): a damaging GROUND move
                     // (not STRUGGLE) that misses a LEVITATE target says the ground miss, the ability recorded. The type
                     // is GET_MOVE_TYPE's: r.mv carries the computed one (hiddenpowercalc writes it before this command).
-                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 && !is_grounded(b, r.foe) {
+                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 && !grounded_in_force(b, r.foe) {
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                         record_ability(b, r.foe, 26);
                     }
@@ -4356,10 +4362,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     r.modern_stab = stab;
                     let mut t = b.mons[r.foe].clone();
-                    if move_type == 4 && is_grounded(b, r.foe) {
+                    if move_type == 4 && grounded_in_force(b, r.foe) {
                         t.types = t.types.map(|ty| if ty == 2 { 255 } else { ty }); // GRAVITY, INGRAIN: the FLYING type's GROUND immunity is ignored (isGrounded)
                     }
-                    if t.ability == 26 && move_type == 4 && !is_grounded(b, r.foe) {
+                    if t.ability == 26 && move_type == 4 && !grounded_in_force(b, r.foe) {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                     } else {
@@ -4630,10 +4636,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
                 let mv = move_of(data, &r.move_id)?;
                 let move_type = mv.move_type;
-                if move_type == 4 && is_grounded(b, r.foe) {
+                if move_type == 4 && grounded_in_force(b, r.foe) {
                     t.types = t.types.map(|ty| if ty == 2 { 255 } else { ty }); // GRAVITY, INGRAIN: the FLYING type's GROUND immunity is ignored (isGrounded)
                 }
-                if t.ability == 26 && move_type == 4 && !is_grounded(b, r.foe) {
+                if t.ability == 26 && move_type == 4 && !grounded_in_force(b, r.foe) {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
@@ -7176,7 +7182,7 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
             }
         }
     }
-    for number in 0..4u8 {
+    for number in [0u8, 1, 3, 2] { // moves.ts: Wonder Room's residual order is 5, Magic Room's 6
         let turns = match number {
             0 => &mut b.trick_room_turns,
             1 => &mut b.gravity_turns,
@@ -7633,7 +7639,7 @@ pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), St
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
     // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
     // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
-    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && is_grounded(b, side) {
+    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && grounded_in_force(b, side) {
         let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
         b.mons[side].hp -= damage;
         let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
@@ -7883,13 +7889,7 @@ fn strikes_first(b: &mut Battle, data: &BattleData, b1: usize, b2: usize) -> boo
     let speed = |side: usize| {
         let held = built_held(b, data, side);
         let s = battle::strike_speed(&b.mons[side], weather, held.as_ref(), b.random_turn, b.modern_status);
-        if s == u32::MAX {
-            return s; // QUICK CLAW
-        }
-        // TAILWIND (moves.ts tailwind onModifySpe, chainModify(2)), then TRICK ROOM's getActionSpeed (sim/pokemon.ts 662-670): 10000 less the speed,
-        // truncated to 13 bits.
-        let s = if b.tailwind_turns[battle::side_of(side)] != 0 { s * 2 } else { s };
-        if b.trick_room_turns != 0 { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
+        b.action_speed(side, s) // TAILWIND, then TRICK ROOM (a QUICK CLAW stays first)
     };
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p1, p2) = (priority(b1), priority(b2));
@@ -9779,6 +9779,18 @@ mod tests {
         assert!(b.trick_room_turns == 0 && b.log.iter().any(|l| l.contains("The twisted dimensions")), "{:?}", b.log);
     }
 
+    /// The singles turn order (Battle::play_with) reads the same TAILWIND and TRICK ROOM speeds as the doubles one (sim/pokemon.ts 662-670).
+    #[test]
+    fn the_action_speed_of_tailwind_and_trick_room_is_one_rule_for_singles_and_doubles() {
+        let (mut b, _) = own_battle(&["MOVE_SPLASH"], "Rattata");
+        assert_eq!(b.action_speed(0, 100), 100);
+        b.tailwind_turns[0] = 3;
+        assert_eq!((b.action_speed(0, 100), b.action_speed(1, 100)), (200, 100));
+        b.trick_room_turns = 3;
+        assert_eq!((b.action_speed(0, 100), b.action_speed(1, 100)), (1608, 1708));
+        assert_eq!(b.action_speed(0, u32::MAX), u32::MAX, "a QUICK CLAW stays first");
+    }
+
     /// TAILWIND (moves.ts tailwind): four turns of double speed for the user's side; it fails while up; its own end line.
     #[test]
     fn tailwind_doubles_the_speed_of_its_side_for_four_turns() {
@@ -9787,14 +9799,14 @@ mod tests {
         assert_eq!(first_to_move(&mut b, &all), 1);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.tailwind_turns, [4, 0], "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("tailwind blew from behind")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("Tailwind blew from") && l.contains("behind")), "{:?}", b.log);
         assert_eq!(first_to_move(&mut b, &all), 0, "BULBASAUR at double speed passes RATTATA");
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.tailwind_turns[0] == 4 && b.log.iter().any(|l| l == "But it failed!"), "up already: {:?}", b.log);
         b.tailwind_turns[0] = 1;
         end_of_turn_effects(&mut b, &all).unwrap();
-        assert!(b.tailwind_turns[0] == 0 && b.log.iter().any(|l| l.contains("tailwind") && l.contains("petered out")), "{:?}", b.log);
+        assert!(b.tailwind_turns[0] == 0 && b.log.iter().any(|l| l.contains("Tailwind") && l.contains("petered out")), "{:?}", b.log);
         // Both under TRICK ROOM and TAILWIND: the double speed is then the slower order.
         let (mut b, all) = own_battle(&["MOVE_TAILWIND"], "Rattata");
         (b.tailwind_turns[0], b.trick_room_turns) = (3, 3);

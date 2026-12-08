@@ -4573,6 +4573,15 @@ impl Battle {
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
+    /// A battler's speed for the order of the actions with TAILWIND (moves.ts tailwind onModifySpe, chainModify(2)) and then TRICK ROOM (sim/pokemon.ts 662-670
+    /// getActionSpeed: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
+    pub(crate) fn action_speed(&self, side: usize, s: u32) -> u32 {
+        if s == u32::MAX {
+            return s;
+        }
+        let s = if self.tailwind_turns[side_of(side)] != 0 { s * 2 } else { s };
+        if self.trick_room_turns != 0 { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
+    }
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
         self.magic_room_turns == 0 // MAGIC ROOM: held items have no effect
             && self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
@@ -5722,8 +5731,8 @@ impl Battle {
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
         let held = |side: usize| engine_on.filter(|_| self.magic_room_turns == 0).and_then(|_| engine_held(&self.mons[side]));
-        let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
-        let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
+        let p_speed = self.action_speed(0, strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status));
+        let e_speed = self.action_speed(1, strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status));
         let first = if acted {
             0
         } else if p_prio != e_prio {
