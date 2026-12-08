@@ -43,6 +43,9 @@ pub(super) struct Shown {
     /// RM-8: where the player's roamer is now, when the kind highlighted is the roamer and it has been seen: FireRed's area page marks the
     /// map section of its current place (wild_pokemon_area.c, GetRoamerLocationMapSectionId). The line, "AREA  ROUTE 5".
     pub area: Option<String>,
+    /// The AREA tab: the highlighted kind's name and its page (every Town Map cell it is wild in, the Sevii sections, the roamer's place);
+    /// `None` on the other tabs.
+    pub area_page: Option<(String, firered_native_prototype::pokedex_area::AreaPage)>,
 }
 
 /// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
@@ -51,8 +54,8 @@ pub(super) fn area_line(map_name: &str) -> String {
     format!("AREA  {}", name.trim_end_matches(" NORTH").trim_end_matches(" SOUTH"))
 }
 
-/// The tabs, in order.
-pub(super) const TABS: [&str; 2] = ["LIST", "FOUND HERE"];
+/// The tabs, in order. AREA is FireRed's own page of the kind highlighted: where on the Town Map it lives.
+pub(super) const TABS: [&str; 3] = ["LIST", "FOUND HERE", "AREA"];
 
 #[derive(Resource, Default)]
 pub(super) struct PokedexScreen {
@@ -187,7 +190,16 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
         dex.tab = (dex.tab + 1) % TABS.len();
         return;
     }
-    if dex.tab != 0 {
+    // FOUND HERE is the place the player stands in; the list and AREA move over the kinds.
+    if dex.tab == 1 {
+        return;
+    }
+    if dex.tab == 2 {
+        let next = dex.cursor as i32 + steps;
+        if steps != 0 {
+            dex.cursor = if fresh && steps.abs() == 1 { next.rem_euclid(len as i32) as usize } else { next.clamp(0, len as i32 - 1) as usize };
+            dex.form = 0;
+        }
         return;
     }
     // FV-8: X (Y on a controller) shows the kind's next form it has seen; the Kanto form comes round again.
@@ -294,7 +306,7 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     if dex.tab == 0 && known.len() > 1 {
         prompts.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "FORM"));
     }
-    prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
+    prompts.push(p(&tab_keys, TABS[(dex.tab + 1) % TABS.len()]));
     prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
         seen: st.pokedex.count(false, national),
@@ -309,7 +321,50 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         place: place.to_string(),
         here: found_here_with(data, st, map, land, visitors),
         area: None,
+        area_page: None,
     }
+}
+
+/// The AREA tab: the kind's name, FireRed's Town Map (its own picture when the player's file has it, plain blocks without) with a red square on every
+/// cell of a section the kind is wild in, the player's roamer in gold where it is now, and the Sevii sections by name; "AREA UNKNOWN" for none.
+fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, server: &AssetServer, world: &firered_native_prototype::World, title: &str, page: &firered_native_prototype::pokedex_area::AreaPage) {
+    const SCALE: f32 = 2.;
+    root.spawn(Node {
+        flex_grow: 1.,
+        padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(t::GAP_DEX_ROWS),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|col| {
+        col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
+        if page.unknown() {
+            col.spawn(kit.text(t::BODY, "AREA UNKNOWN", t::INK));
+            return;
+        }
+        let picture = super::models::asset_root().join("battle/town_map.png").is_file();
+        let roamer_cell = page.roamer.as_deref().and_then(|s| world.town_map.as_ref().and_then(|m| m.cell_of(s)));
+        let mark = |p: &mut ChildSpawnerCommands, (x, y): (i32, i32), colour: Color| {
+            let (left, top) = if picture { ((8. * x as f32 + 32.) * SCALE, (8. * y as f32 + 32.) * SCALE) } else { (x as f32 * 8. * SCALE + 4., y as f32 * 8. * SCALE + 4.) };
+            p.spawn((Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(8. * SCALE), height: px(8. * SCALE), ..default() }, BackgroundColor(colour)));
+        };
+        let size = Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() };
+        let mut map = if picture { col.spawn((ImageNode::new(server.load("battle/town_map.png")), size)) } else { col.spawn((size, BackgroundColor(Color::srgb_u8(0x2A, 0x33, 0x3A)))) };
+        map.with_children(|p| {
+            for cell in &page.kanto {
+                if Some(*cell) != roamer_cell {
+                    mark(p, *cell, Color::srgba(0.9, 0.15, 0.15, 0.8));
+                }
+            }
+            if let Some(cell) = roamer_cell {
+                mark(p, cell, Color::srgb(0.95, 0.75, 0.1));
+            }
+        });
+        if !page.sevii.is_empty() {
+            col.spawn(kit.text(t::BODY, format!("SEVII ISLANDS  {}", page.sevii.join(", ")), t::INK));
+        }
+    });
 }
 
 /// Draws the screen while it is open.
@@ -350,6 +405,17 @@ pub(super) fn draw(
             session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name))
         })
         .map(|at| area_line(&s.world.maps.iter().find(|m| m.id == at).map_or_else(|| at.to_string(), |m| m.name.clone())));
+    // The AREA tab: where the highlighted kind lives (FireRed shows it for a kind seen or caught; the others read AREA UNKNOWN).
+    if shown.tab == 2 {
+        let known = highlighted.filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
+        let page = known.map_or_else(Default::default, |id| {
+            let name = session.data.species_id_name(id);
+            let roamer = session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name));
+            firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &name, session.state.rules().beyond_kanto(), roamer.as_deref())
+        });
+        let title = highlighted.map_or_else(String::new, |id| format!("No. {:03}  {}", shown.cursor_number, if known.is_some() { super::team_screen::species_name(&session.data, id) } else { "-----".into() }));
+        shown.area_page = Some((title, page));
+    }
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
@@ -378,6 +444,13 @@ pub(super) fn draw(
                 parts::tabs(r, &kit, accent, &TABS, shown.tab, l, rr);
                 r.spawn(kit.text(t::CHIP, format!("SEEN {}   OWN {}", shown.seen, shown.owned), accent.text()));
             });
+            if let (2, Some((title, page))) = (shown.tab, &shown.area_page) {
+                area_tab(root, &kit, &server, &s.world, title, page);
+                parts::help_line(root, &kit, "Where the POKéMON lives. A red square is a place it is wild in.");
+                let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+                parts::prompt_bar(root, &kit, &pr);
+                return;
+            }
             if shown.tab == 1 {
                 root.spawn(Node {
                     flex_grow: 1.,
