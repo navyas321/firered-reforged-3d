@@ -156,7 +156,35 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
             (sim.game.map.clone(), sim.game.position)
         };
         if from == target && app.world().resource::<Simulation>().game.motion.is_none() {
-            return Ok(false);
+            let warp = app.world().resource::<Simulation>().world.map(&map).warps.iter().any(|w| w.at == target);
+            if !(free && warp) {
+                return Ok(false);
+            }
+            // In free movement a warp fires when his body is near the tile's centre (free.rs, the warp check of `tick`), not
+            // when his tile is the warp's: he walks on toward the centre until the warp takes him to another map.
+            loop {
+                if app.world().resource::<Simulation>().game.map != start_map {
+                    return Ok(false);
+                }
+                if taken(app) {
+                    return Ok(true);
+                }
+                {
+                    let mut sim = app.world_mut().resource_mut::<Simulation>();
+                    let Simulation { game, world, free, .. } = &mut *sim;
+                    // A full tilt of the stick toward the centre.
+                    let (dx, dz) = (target.0 as f32 - free.position[0], target.1 as f32 - free.position[1]);
+                    let length = dx.hypot(dz);
+                    let toward = [dx / length, dz / length];
+                    let held = !game.script_locked && game.dialogue.is_none() && game.motion.is_none();
+                    let before = game.map.clone();
+                    free.tick(game, world, toward, false, false);
+                    if held && !free.moving && game.map == before {
+                        return Err(format!("{map}: free movement onto the warp {target:?}: his body did not move"));
+                    }
+                }
+                key(app, None);
+            }
         }
         let blocked: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present).map(|a| a.at).collect();
         let next = {
