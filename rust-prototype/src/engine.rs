@@ -2842,6 +2842,7 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     b.current_move = r.move_id.clone();
     // The simulator's moveThisTurnResult: false when the move was stopped, missed or failed (STOMPING TANTRUM reads last turn's).
     b.move_this_result[actor] = Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor]);
+    b.round_boosted[actor] = false;
     if b.modern_details {
         modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
@@ -3276,10 +3277,12 @@ fn weight_hg_of(b: &Battle, data: &BattleData, i: usize) -> u64 {
     w
 }
 
-/// The simulator's getStat('spe') for a battler (its stages and status applied; no item), ELECTRO BALL's and GYRO BALL's reading.
-fn speed_stat(b: &Battle, i: usize) -> u32 {
+/// The simulator's getStat('spe') for a battler (ModifySpe: stages, paralysis, weather abilities and the held item, as the engine's turn order reads
+/// it), ELECTRO BALL's and GYRO BALL's reading.
+fn speed_stat(b: &Battle, data: &BattleData, i: usize) -> u32 {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
-    battle::strike_speed(&b.mons[i], weather, None, 0, b.modern_status)
+    // The turn order's own speed (strikes_first: stages, status, weather abilities, the held item); a random_turn that no QUICK CLAW passes.
+    battle::strike_speed(&b.mons[i], weather, built_held(b, data, i).as_ref(), u16::MAX, b.modern_status)
 }
 
 /// added-moves-formula: the base power the move's row formula gives (moves.ts basePowerCallback, or onBasePower's chainModify(2) for BRINE and
@@ -3292,13 +3295,13 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
         "acrobatics" => doubled(user.held_item.is_none()),
         // ELECTRO BALL: the user's speed over the target's, in whole numbers (a target at 0 speed: 0).
         "electro_ball" => {
-            let (u, t) = (speed_stat(b, actor), speed_stat(b, r.foe));
+            let (u, t) = (speed_stat(b, data, actor), speed_stat(b, data, r.foe));
             let ratio = if t == 0 { 0 } else { (u / t) as usize };
             [40, 60, 80, 120, 150][ratio.min(4)]
         }
         // GYRO BALL: 25 x the target's speed / the user's, plus 1, at most 150.
         "gyro_ball" => {
-            let (u, t) = (speed_stat(b, actor), speed_stat(b, r.foe));
+            let (u, t) = (speed_stat(b, data, actor), speed_stat(b, data, r.foe));
             if u == 0 { 1 } else { (25 * u64::from(t) / u64::from(u) + 1).min(150) as u16 }
         }
         // HEAVY SLAM: the user's weight against the target's, 5 times 120, 4 times 100, 3 times 80, twice 60, else 40.
@@ -3313,8 +3316,8 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
         // VENOSHOCK: doubled against a poisoned (or badly poisoned) target; BRINE: against one at half its HP or less.
         "venoshock" => doubled(target.status & (STATUS1_POISON_BITS) != 0),
         "brine" => doubled(u32::from(target.hp) * 2 <= u32::from(target.stats[0])),
-        // ASSURANCE: doubled when the target has been hurt this turn (a hit's damage; the simulator's hurtThisTurn also counts any other).
-        "assurance" => doubled(b.physical_dmg[r.foe] != 0 || b.special_dmg[r.foe] != 0),
+        // ASSURANCE: doubled when the target has been hurt this turn (hurtThisTurn: any damage that took HP, set where HP is taken).
+        "assurance" => doubled(b.hurt_this_turn[r.foe]),
         // AVALANCHE: doubled when the target hit the user this turn.
         "avalanche" => doubled((b.physical_dmg[actor] != 0 && b.physical_by[actor] == r.foe) || (b.special_dmg[actor] != 0 && b.special_by[actor] == r.foe)),
         // PAYBACK: doubled when the target does not move after it (it has moved, or it switched in this turn).
@@ -3322,6 +3325,8 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
         // STOMPING TANTRUM: doubled after the user's move failed the turn before.
         "stomping_tantrum" => doubled(b.move_last_result[actor] == Some(false)),
         // ECHOED VOICE: the multiplier the field condition holds (run_move_at moves it as the move starts).
+        // ROUND: doubled when it was brought forward behind another ROUND (sourceEffect 'round').
+        "round" => doubled(b.round_boosted[actor]),
         "echoed_voice" => power.saturating_mul(u16::from(b.echoed_multiplier.max(1))),
         _ => power,
     }
@@ -4638,6 +4643,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                         b.mons[side].hp = before.saturating_sub(damage);
                         r.hp_dealt = before - b.mons[side].hp;
+                        b.hurt_this_turn[side] |= r.hp_dealt != 0;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
                         // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
                         if r.hit_marker & passive == 0 && r.move_id != "MOVE_PAIN_SPLIT" {
@@ -7674,6 +7680,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
     if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && !b.mons[side].types.contains(&2) && b.mons[side].ability != 26 {
         let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
         b.mons[side].hp -= damage;
+        b.hurt_this_turn[side] = true;
         let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
         r.scr = side;
         say(b, data, "STRINGID_PKMNHURTBYSPIKES", &r)?;
@@ -7697,6 +7704,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
         }
         let damage = ((num / den).max(1) as u16).min(b.mons[side].hp);
         b.mons[side].hp -= damage;
+        b.hurt_this_turn[side] = true;
         let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
         r.scr = side;
         say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
@@ -9664,8 +9672,14 @@ mod tests {
     /// ASSURANCE: doubled when the target has been hurt this turn; AVALANCHE: when it hit the user; STOMPING TANTRUM: after the user's move failed.
     #[test]
     fn assurance_avalanche_and_stomping_tantrum_double_on_what_happened() {
-        let assurance = |hurt: u16| formula_damage("MOVE_ASSURANCE", "Rattata", move |b| b.physical_dmg[1] = hurt);
-        assert!(about(assurance(10), assurance(0), 2.0), "ASSURANCE");
+        let assurance = |hurt: bool| formula_damage("MOVE_ASSURANCE", "Rattata", move |b| b.hurt_this_turn[1] = hurt);
+        assert!(about(assurance(true), assurance(false), 2.0), "ASSURANCE");
+        // The flag is set by the damage itself: a hit with the foe's own move, or any other loss of HP through a script.
+        let (mut b, all) = own_battle(&["MOVE_ASSURANCE"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        assert!(!b.hurt_this_turn[0]);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.hurt_this_turn[0] && !b.hurt_this_turn[1], "{:?}", b.log);
         let avalanche = |hurt: u16, by: usize| formula_damage("MOVE_AVALANCHE", "Rattata", move |b| (b.physical_dmg[0], b.physical_by[0]) = (hurt, by));
         assert!(about(avalanche(10, 1), avalanche(0, 1), 2.0) && about(avalanche(10, 0), avalanche(0, 1), 1.0), "AVALANCHE");
         let tantrum = |last: Option<bool>| formula_damage("MOVE_STOMPING_TANTRUM", "Rattata", move |b| b.move_last_result[0] = last);
@@ -9721,12 +9735,35 @@ mod tests {
         assert_eq!((b.echoed_multiplier, b.echoed_duration), (0, 0), "gone after a turn unused");
     }
 
-    /// ROUND (a single battle's plain hit, sound through a SUBSTITUTE).
+    /// ROUND (moves.ts round): sound through a SUBSTITUTE; one brought forward behind another ROUND (sourceEffect 'round') does double the power.
     #[test]
-    fn round_hits_through_a_substitute() {
+    fn round_hits_through_a_substitute_and_doubles_behind_another_round() {
         assert!(formula_damage("MOVE_ROUND", "Rattata", |_| {}) > 0);
         let (_, all) = own_battle(&["MOVE_ROUND"], "Rattata");
         assert!(all.moves["MOVE_ROUND"].bypass_substitute);
+        let boosted = |on: bool| formula_damage("MOVE_ROUND", "Rattata", move |b| b.round_boosted[0] = on);
+        assert!(about(boosted(true), boosted(false), 2.0), "ROUND");
+    }
+
+    /// ROUND in a double battle (moves.ts round onTry, prioritizeAction): the first other ROUND still waiting follows the one that is played, whatever
+    /// its speed, and does double the power.
+    #[test]
+    fn round_comes_forward_behind_another_round_in_a_double_battle() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let names = ["Pikachu", "Rattata", "Pidgey", "Spearow"];
+        let moves = ["MOVE_ROUND", "MOVE_POUND", "MOVE_POUND", "MOVE_ROUND"];
+        assert!(runs_today(&all, "MOVE_ROUND"), "{:?}", missing(&all, "MOVE_ROUND", BUILT));
+        let party = |a: usize, b: usize| vec![mon(&d, names[a], 30, &[moves[a]], &all), mon(&d, names[b], 30, &[moves[b]], &all)];
+        let mut b = Battle::from_double(&d, party(0, 2), party(1, 3), 11).unwrap();
+        for (i, speed) in [90u16, 80, 70, 60].into_iter().enumerate() {
+            (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, speed);
+        }
+        let targets = [1usize, 0, 3, 2];
+        b.play_double(&d, std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some(targets[i]) })).unwrap();
+        let used: Vec<usize> = b.used.iter().map(|(_, who)| *who).collect();
+        assert_eq!(used, vec![0, 3, 1, 2], "SPEAROW's ROUND comes forward behind PIKACHU's: {:?}", b.log);
+        assert_eq!(b.round_boosted, [false; 4], "the doubling is spent with the move");
     }
 
     /// FREEZE-DRY (moves.ts freezedry onEffectiveness): super effective on a WATER target, which ICE moves resist.

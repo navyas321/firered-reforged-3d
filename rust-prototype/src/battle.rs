@@ -2908,6 +2908,12 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
+    /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
+    /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
+    #[serde(default)]
+    pub hurt_this_turn: Each<bool>,
+    #[serde(default)]
+    pub round_boosted: Each<bool>,
     #[serde(default)]
     pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
@@ -3270,6 +3276,8 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3444,6 +3452,8 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3606,6 +3616,8 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -4123,6 +4135,7 @@ impl Battle {
         // The simulator's residual: moveLastTurnResult = moveThisTurnResult, then the latter cleared.
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
+        (self.hurt_this_turn, self.round_boosted) = ([false; 4], [false; 4]);
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4345,6 +4358,7 @@ impl Battle {
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
     /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
@@ -5462,6 +5476,20 @@ impl Battle {
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
             self.action_number = turn.pos - 1;
+            // ROUND (moves.ts round onTry): the first other ROUND still waiting in the turn's order is brought forward to follow this one, with its
+            // power doubled (prioritizeAction: sourceEffect 'round').
+            if id == "MOVE_ROUND" {
+                let next = (turn.pos..turn.order.len()).find(|&k| {
+                    let who = turn.order[k];
+                    turn.slots[who].is_some_and(|sl| self.mons[who].moves.get(sl).map(String::as_str) == Some("MOVE_ROUND"))
+                });
+                if let Some(k) = next {
+                    let who = turn.order.remove(k);
+                    turn.order.insert(turn.pos, who);
+                    self.round_boosted[who] = true;
+                    self.turn_order = turn.order.clone();
+                }
+            }
             let later = target != actor && turn.order[turn.pos..].contains(&target);
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
