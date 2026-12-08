@@ -1466,23 +1466,31 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
-LANE_RAILS_FENCED = 0.90      # design/LOOK-route17-sparse.md section 8 step 3: the share of rail cells a lane map's fence must stand on
-LANE_GROUND_MODEL = 0.85      # ... and the share of its lane cells whose ground is the model's own (not the game's fill)
-
-
 def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
-    """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3): the rail cells with a kept fence piece on them, and the
-    lane cells (walkable, between the two rails of their row, `lane_fit.rail_table`) whose every height sample is the model's ground (no
-    hole). The import stops with a RuntimeError naming both counts when either share is under the design's."""
+    """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
+    lane (lane_fit.rail_cells: a blocked cell beside a walkable one, not a tree or a sign) has a kept fence piece on it, and every lane cell
+    (walkable, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
+    The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
+    {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
+    row = MAPS.get(mid, {})
+    let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
-    lane_cells = [(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if area_rules.walkable(fm, x, z)]
-    grounded = [(x, z) for x, z in lane_cells
-                if not any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))]
-    line = (f"{mid}: lane fit: rail cells with a fence {len(rail_fenced)} of {len(rails)} (at least {LANE_RAILS_FENCED:.0%}); "
-            f"lane cells with model ground {len(grounded)} of {len(lane_cells)} (at least {LANE_GROUND_MODEL:.0%})")
-    log(line)
-    if len(rail_fenced) < LANE_RAILS_FENCED * len(rails) or len(grounded) < LANE_GROUND_MODEL * len(lane_cells):
-        raise RuntimeError(line + ': the lane census failed')
+    lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if area_rules.walkable(fm, x, z)}
+    bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
+    no_fence = sorted(set(rails) - set(rail_fenced) - set(let_fence))
+    no_ground = sorted(bare - set(let_ground))
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & set(rail_fenced)) | (set(let_ground) - bare))
+    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & set(rail_fenced))}, let off by name {len(let_fence)}; "
+        f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
+    faults = []
+    if no_fence:
+        faults.append(f"rail cells with no fence {[list(c) for c in no_fence]}")
+    if no_ground:
+        faults.append(f"lane cells with no Let's Go ground {[list(c) for c in no_ground]}")
+    if stale:
+        faults.append(f"cells let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
+    if faults:
+        raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(faults))
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=()):
