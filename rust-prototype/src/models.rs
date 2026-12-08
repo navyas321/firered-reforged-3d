@@ -2814,6 +2814,7 @@ pub(super) fn mount_report(
     children: Query<&Children>,
     parts: Query<(&Mesh3d, &InheritedVisibility, &ViewVisibility, Option<&bevy::camera::primitives::Aabb>, Option<&MeshMaterial3d<super::letsgo_material::FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>, &GlobalTransform)>,
     (meshes, field, standard, images): (Res<Assets<Mesh>>, Res<Assets<super::letsgo_material::FieldMaterial>>, Res<Assets<StandardMaterial>>, Res<Assets<Image>>),
+    cameras: Query<(Entity, &Camera, &bevy::camera::visibility::VisibleEntities, Option<&RenderLayers>)>,
     time: Res<Time<Real>>,
     mut next: Local<f32>,
 ) {
@@ -2838,6 +2839,62 @@ pub(super) fn mount_report(
             (None, None) => "no material".to_string(),
         };
         eprintln!("[mount]   mesh {} visible {} viewed {} box {:?} at {:?} | {}", if meshes.get(&mesh.0).is_some() { "loaded" } else { "not loaded" }, inherited.get(), view.get(), aabb.map(|a| (a.center, a.half_extents)), g.translation(), material);
+    }
+    // Which camera saw them (`ViewVisibility` is set by ANY view: the 12-08 train run said "viewed 6" while its stills showed no bicycle):
+    // each camera's own list of what it will draw (`VisibleEntities`, every class), with its order, whether it is on and what it draws into.
+    let parts_of: Vec<Entity> = children.iter_descendants(entity).filter(|e| parts.get(*e).is_ok()).collect();
+    for (camera_entity, camera, visible, layers) in &cameras {
+        let seen = visible.entities.values().flatten().filter(|e| parts_of.contains(e)).count();
+        let target = match &camera.target {
+            RenderTarget::Window(_) => "window",
+            RenderTarget::Image(_) => "image",
+            _ => "other",
+        };
+        eprintln!("[mount]   camera {camera_entity} order {} active {} into {target} layers {:?}: {seen} of {} mount meshes in its list", camera.order, camera.is_active, layers.map(|l| l.iter().collect::<Vec<_>>()), parts_of.len());
+    }
+}
+
+/// The ride smoke's report of the mount from the render world, once in 2 seconds (FR3D_RIDE_SMOKE runs only): for each of the mount's meshes,
+/// whether the render world holds its instance (`RenderMeshInstances`), its vertex buffer (`MeshAllocator`), its material instance and the
+/// prepared material, and how many views' draw lists (`RenderVisibleEntities`) hold it. The main world's report says what a camera saw; this
+/// says where between that and the draw the bicycle of the 12-08 train run was lost (no colour and no shadow while "viewed").
+pub(super) fn mount_render_report(
+    mut main: ResMut<bevy::render::MainWorld>,
+    instances: Res<bevy::pbr::RenderMeshInstances>,
+    allocator: Res<bevy::render::mesh::allocator::MeshAllocator>,
+    material_instances: Res<bevy::pbr::RenderMaterialInstances>,
+    prepared: Res<bevy::render::erased_render_asset::ErasedRenderAssets<bevy::pbr::PreparedMaterial>>,
+    views: Query<&bevy::render::view::RenderVisibleEntities>,
+    mut next: Local<f32>,
+) {
+    let now = main.resource::<Time<Real>>().elapsed_secs();
+    if now < *next {
+        return;
+    }
+    let mut roots = main.query::<(Entity, &Character)>();
+    let Some(root) = roots.iter(&main).find(|(_, r)| matches!(r.role, Role::Mount)).map(|(e, _)| e) else { return };
+    *next = now + 2.;
+    let mut children = main.query::<&Children>();
+    let mut meshes = main.query::<&Mesh3d>();
+    let world: &World = &main;
+    let parts: Vec<(Entity, AssetId<Mesh>)> = {
+        let (children, meshes) = (children.query(world), meshes.query(world));
+        children.iter_descendants(root).filter_map(|e| meshes.get(e).ok().map(|m| (e, m.0.id()))).collect()
+    };
+    let lists: Vec<Vec<Entity>> = views.iter().map(|v| v.entities.values().flatten().map(|(_, m)| m.id()).collect()).collect();
+    for (e, mesh) in parts {
+        let main_entity = bevy::render::sync_world::MainEntity::from(e);
+        let material = material_instances.instances.get(&main_entity).map(|m| m.asset_id);
+        eprintln!(
+            "[mount-render] t {now:.1} {e}: instance {} (its mesh {}), vertices {}, material instance {}, prepared {}, in {} of {} views' lists",
+            instances.mesh_asset_id(main_entity).is_some(),
+            instances.mesh_asset_id(main_entity).map_or("none", |m| if m == mesh { "the same" } else { "another" }),
+            allocator.mesh_vertex_slice(&mesh).is_some(),
+            material.is_some(),
+            material.is_some_and(|m| prepared.get(m).is_some()),
+            lists.iter().filter(|l| l.contains(&e)).count(),
+            lists.len(),
+        );
     }
 }
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
