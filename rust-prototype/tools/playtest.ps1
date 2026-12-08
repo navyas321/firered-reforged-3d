@@ -573,7 +573,7 @@ if ($RunOne) {
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
     # What an earlier run of this folder left is never read as this run's.
-    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.(json|pid)|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
     foreach ($p in $s.env.PSObject.Properties) {
         if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
