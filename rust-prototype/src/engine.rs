@@ -7171,6 +7171,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // and MIST wear off and its SAFEGUARD ends with FireRed's own lines (their onSideEnd, sim/side.ts removeSideCondition: BattleScript_
             // SideStatusWoreOff, BattleScript_SafeguardEnds), each hazard on the target's side and then on the user's says it is gone ('-sideend',
             // BattleScript_ModernHazardGone), and the terrain ends with its line (field.clearTerrain, its onFieldEnd: BattleScript_ModernTerrainEnds).
+            // DEFOG goes through a SUBSTITUTE (bypasssub), but its onHit looks at the target's own (moves.ts 3450-3484 defog:
+            // `if (!target.volatiles['substitute'] || move.infiltrates) success = !!this.boost({ evasion: -1 })`): behind one there is no drop,
+            // and the clearing still comes. jumpifstatus2 cannot say so (D-374 takes a bypassing move's SUBSTITUTE out of its test).
+            "moderndefogsubstitute" => {
+                if b.mons[r.foe].status2 & (1 << 24) != 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             "moderndefog" => {
                 let (foe, theirs, mine) = (r.foe, battle::side_of(r.foe), battle::side_of(actor));
                 let mut success = arg(0) == "TRUE";
@@ -7247,7 +7255,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "modernflowershield", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -10836,7 +10844,16 @@ mod tests {
             b.mons[1].moves[0] = "MOVE_TACKLE".into();
             b.mons[1].stats[1] = 200;
             b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
-            assert!(!run_move(&mut b, &all, 1, 0).unwrap().critical);
+            // The rolls told (it hits, no critical hit, the highest damage roll): the veil is the one difference.
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let ran = run_move(&mut b, &all, 1, 0);
+            let told = battle::untell();
+            assert!(!ran.unwrap().critical);
+            assert_eq!(told.unnamed, None, "{:?}", b.log);
             u32::from(999 - b.mons[0].hp)
         };
         let open = single(false);
@@ -10852,7 +10869,15 @@ mod tests {
             b.set_modern_rules(true);
             (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (999, 999, 200);
             b.aurora_veil_turns[0] = if veil { 5 } else { 0 };
-            assert!(!run_move_at(&mut b, &all, 1, 0, false, Some(0)).unwrap().critical);
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let ran = run_move_at(&mut b, &all, 1, 0, false, Some(0));
+            let told = battle::untell();
+            assert!(!ran.unwrap().critical);
+            assert_eq!(told.unnamed, None, "{:?}", b.log);
             u32::from(999 - b.mons[0].hp)
         };
         let open = double(false);

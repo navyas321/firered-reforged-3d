@@ -544,10 +544,15 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("end2", &[]),
         ]);
+        // SPIKY SHIELD's damage to a move that it stopped: BattleScript_RoughSkinActivates's layout (battle_scripts_1.s 4147-4154). The stopped
+        // move carries MOVE_RESULT_MISSED, and healthbarupdate and datahpupdate do nothing while it is set (battle_script_commands.c 1713, 1758),
+        // so it is cleared around them and set again, as BattleScript_MoveMissedDoDamage does for a missed JUMP KICK (865-870).
         script(&mut out, "BattleScript_ModernSpikyShieldHurt", &[
             ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
             ("healthbarupdate", &["BS_ATTACKER"]),
             ("datahpupdate", &["BS_ATTACKER"]),
+            ("orbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
             ("printstring", &["STRINGID_MODERN_SPIKY_SHIELD_HURT"]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("tryfaintmon", &["BS_ATTACKER"]),
@@ -585,7 +590,7 @@ impl BattleData {
             ("ppreduce", &[]),
             ("attackanimation", &[]),
             ("waitanimation", &[]),
-            ("jumpifstatus2", &["BS_TARGET", "STATUS2_SUBSTITUTE", "BattleScript_ModernDefogKept"]),
+            ("moderndefogsubstitute", &["BattleScript_ModernDefogKept"]),
             ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernDefogKept"]),
             ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernDefogDropped"]),
             ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernDefogKept"]),
