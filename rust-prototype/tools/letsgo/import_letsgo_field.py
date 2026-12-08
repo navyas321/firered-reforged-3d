@@ -1882,6 +1882,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 lvl = _sea_level(dst, mid)
                 if lvl is not None:
                     sea_levels.append(lvl)
+    if stand and W_cells:
+        # SV-8 measured: the sea's own level against FireRed's ground at the map's water cells and on the cells one walks on beside them
+        under = [terrain.sample(res, grid, x, z) for x, z in W_cells]
+        shore = [terrain.sample(res, grid, x2, z2) for x, z in W_cells for x2, z2 in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+                 if 0 <= x2 < w and 0 <= z2 < h and area_rules.walkable(fm, x2, z2)]
+        log(f"{mid}: the sea at {sea_levels}; FireRed's ground under the water cells {min(under):.2f}..{max(under):.2f}, "
+            f"on the shore {min(shore) if shore else 0:.2f}..{max(shore) if shore else 0:.2f} (SV-8)")
     # Holes (BL-3103) and the water's bed, over every model.
     holes = None
     if not firered:
