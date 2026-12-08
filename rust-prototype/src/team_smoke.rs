@@ -669,11 +669,17 @@ pub(super) fn drive(
         2000 => {
             let session = &mut *session;
             let (data, st) = (&session.data, &mut session.state);
-            let _ = firered_native_prototype::roamer::init(data, st);
+            // A roamer runs only after the National POKeDEX (Oak's script gives it, then `special InitRoamer`), and its kind is listed
+            // only then: the same order here.
+            let national = st.enable_national_pokedex();
+            let roamer = firered_native_prototype::roamer::init(data, st);
+            sm.check("the National POKeDEX, then the roamer set loose (InitRoamer)", national.is_ok() && roamer.is_ok(), format!("{national:?} {roamer:?}"));
             for flag in &firered_native_prototype::pokedex_area::ISLAND_FLAGS[..3] {
                 st.events.flag_set(*flag);
             }
-            let paired = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON).map_or("", firered_native_prototype::roamer::species_for_starter);
+            let starter = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON);
+            sm.check("VAR_STARTER_MON is read", starter.is_ok(), format!("{starter:?}"));
+            let paired = starter.map(firered_native_prototype::roamer::species_for_starter).unwrap_or_default();
             let id_of = |name: &str| data.ids.get(&format!("SPECIES_{name}")).copied().unwrap_or(0);
             let know = |unlocked: u8| firered_native_prototype::pokedex_area::Know { unlocked, ..Default::default() };
             let list = pokedex_screen::dex_list(data, st.national_pokedex_enabled());
