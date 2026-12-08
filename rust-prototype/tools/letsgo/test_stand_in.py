@@ -141,7 +141,9 @@ def test_a_cell_one_walks_on_shows_its_firered_class_in_the_donors_picture_of_th
     pics = {'grass01_com_soil01_com': ['grass01_com', 'soil01_com'], 'grass02_com': ['grass02_com'],
             'cliff01_com_sand01_com': ['cliff01_com', 'sand01_com'], 'wall': ['cliff09_com']}
     faces = [('grass01_com_soil01_com', up), ('grass02_com', big), ('cliff01_com_sand01_com', up), ('wall', side), ('wall', side)]
-    assert stand_in.class_pictures(faces, pics.get, 'm') == dict(grass='grass02_com', path='soil01_com', sand='sand01_com', rock='cliff01_com')
+    assert stand_in.class_pictures(faces, pics.get, 'm') == dict(grass=('grass02_com', 'grass02_com'), path=('soil01_com', 'grass01_com_soil01_com'),
+                                                                 sand=('sand01_com', 'cliff01_com_sand01_com'), rock=('cliff01_com', 'cliff01_com_sand01_com'))
+    assert stand_in.pictures_in('grass01_com_soil01_com', ['soil01_com', 'grass01_com', 'grass01', 'sand01_com']) == ['grass01_com', 'soil01_com']
     try:
         stand_in.class_pictures(faces[:2], pics.get, 'one_island')
     except stand_in.SeviiError as e:

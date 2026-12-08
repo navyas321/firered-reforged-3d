@@ -188,17 +188,29 @@ def cell_class(fm, x, z):
     return 'grass'
 
 
+def pictures_in(material, names):
+    """The donor's pictures (`names`, the stems of its picture files) a material's name is made of: Let's Go names a blended
+    material by its pictures one after the other (grass01_com_soil01_com). Longest first, none inside another found."""
+    out = []
+    for n in sorted(names, key=len, reverse=True):
+        if n in material and not any(n in o for o in out):
+            out.append(n)
+    return out
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
-    """SV-3: {class: picture name} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES pattern takes,
-    the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures). A class
-    the donor has no picture for stops the import (SeviiError, naming the map and the class)."""
-    area = {}
+    """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
+    pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
+    with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
+    (SeviiError, naming the map and the class)."""
+    area, by_material = {}, {}
     for m, t in faces:
         if _normal_y(t) < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
+            by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
@@ -206,7 +218,8 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]
         if not got:
             raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        out[cls] = max(got)[1]
+        pic = max(got)[1]
+        out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
     return out
 
 
@@ -403,7 +416,7 @@ def write_faces(path, faces, pictures, rates):
             if kind == 'wall' and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
-            elif kind == 'floor':
+            elif kind.startswith('floor'):
                 ny_up = -1.0 if ny / ln < 0 else 1.0          # a floor faces up
                 n = (nx / ln * ny_up, ny / ln * ny_up, nz / ln * ny_up)
                 tex = [(p[0] * r, p[2] * r) for p in q]
@@ -414,7 +427,7 @@ def write_faces(path, faces, pictures, rates):
             pos += q
             nrm += [n] * 4
             uv += tex
-            idx += [k, k + 2, k + 1, k, k + 3, k + 2] if kind == 'floor' else [k, k + 1, k + 2, k, k + 2, k + 3]
+            idx += [k, k + 2, k + 1, k, k + 3, k + 2] if kind.startswith('floor') else [k, k + 1, k + 2, k, k + 2, k + 3]
         mid = g.material('sevii_' + kind, pictures[kind], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
