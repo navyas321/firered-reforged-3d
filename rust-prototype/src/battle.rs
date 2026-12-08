@@ -2898,6 +2898,8 @@ pub struct Battle {
     /// ECHOED VOICE's field condition (moves.ts echoedvoice): its multiplier (1 to 5) and the turns it has left (2 when used; at 0 it is gone).
     #[serde(default)]
     pub echoed_multiplier: u8,
+    /// The move being played got past BeforeMove's checks (sleep, paralysis...: the attack canceller); ROUND's onTry asks it.
+    pub try_move_passed: bool,
     #[serde(default)]
     pub echoed_duration: u8,
     /// The simulator's moveThisTurnResult and moveLastTurnResult for each battler (None: no move), STOMPING TANTRUM's test.
@@ -3272,6 +3274,7 @@ impl Battle {
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
             echoed_multiplier: 0,
+            try_move_passed: false,
             echoed_duration: 0,
             move_this_result: [None; 4],
             move_last_result: [None; 4],
@@ -3448,6 +3451,7 @@ impl Battle {
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
             echoed_multiplier: 0,
+            try_move_passed: false,
             echoed_duration: 0,
             move_this_result: [None; 4],
             move_last_result: [None; 4],
@@ -3612,6 +3616,7 @@ impl Battle {
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
             echoed_multiplier: 0,
+            try_move_passed: false,
             echoed_duration: 0,
             move_this_result: [None; 4],
             move_last_result: [None; 4],
@@ -5476,9 +5481,14 @@ impl Battle {
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
             self.action_number = turn.pos - 1;
-            // ROUND (moves.ts round onTry): the first other ROUND still waiting in the turn's order is brought forward to follow this one, with its
-            // power doubled (prioritizeAction: sourceEffect 'round').
-            if id == "MOVE_ROUND" {
+            let later = target != actor && turn.order[turn.pos..].contains(&target);
+            // A move at its user keeps a single battle's run (the script sets its own target).
+            let at = if target == actor { None } else { Some(target) };
+            self.try_move_passed = false;
+            crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
+            // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
+            if id == "MOVE_ROUND" && self.try_move_passed {
                 let next = (turn.pos..turn.order.len()).find(|&k| {
                     let who = turn.order[k];
                     turn.slots[who].is_some_and(|sl| self.mons[who].moves.get(sl).map(String::as_str) == Some("MOVE_ROUND"))
@@ -5490,10 +5500,6 @@ impl Battle {
                     self.turn_order = turn.order.clone();
                 }
             }
-            let later = target != actor && turn.order[turn.pos..].contains(&target);
-            // A move at its user keeps a single battle's run (the script sets its own target).
-            let at = if target == actor { None } else { Some(target) };
-            crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {
