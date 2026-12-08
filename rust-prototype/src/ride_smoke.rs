@@ -1553,12 +1553,12 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Scenery => {
-            // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (the verdict of a frame after the place was made, so not the one before). No time decides it: a file that failed
+            // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (and the game has built the place the script just made: not dirty, not mid-way-through, taken in by the field, so a verdict of the place before is never read). No time decides it: a file that failed
             // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
             if !loaded.failed.is_empty() {
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if loaded.settled(&s.game.map) && sm.t >= 2 {
+            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
                 sm.next();
             } else if sm.t % 600 == 0 {
                 eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
