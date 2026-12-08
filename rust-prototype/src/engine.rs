@@ -10941,7 +10941,8 @@ mod tests {
         let (mut b, all) = own_battle(&["MOVE_HEALING_WISH"], "Rattata");
         assert!(runs_today(&all, "MOVE_HEALING_WISH"), "{:?}", missing(&all, "MOVE_HEALING_WISH", BUILT));
         let alone = run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(alone.result & FAILED != 0 || !b.reserve(0).is_empty() || b.mons[0].hp == 999, "nobody to send in: {:?}", b.log);
+        // Nobody to send in (moves.ts healingwish onTryHit 8363-8368: !canSwitch fails it, and the user does not faint).
+        assert!(b.reserve(0).is_empty() && alone.result & FAILED != 0 && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
         b.healing_wish[0] = true;
         (b.mons[0].stats[0], b.mons[0].hp, b.mons[0].status) = (300, 10, 1 << 3);
         switch_in_effects(&mut b, &all, 0).unwrap();
