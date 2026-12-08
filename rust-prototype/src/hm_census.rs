@@ -294,6 +294,15 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                     if !m.in_bounds(shore) || m.water(shore) || m.elevation(shore) != crate::surf::LAND || m.npcs.iter().any(|n| n.claims(shore)) || m.warps.iter().any(|w| w.at == shore) {
                         continue;
                     }
+                    // A shore is a cell a walking player can stand on: some neighbour on the land steps onto it with no collision (a wall, a roof or
+                    // a dock's edge at the land's height is none).
+                    let standable = DIRECTIONS.iter().any(|d2| {
+                        let from = Cell(shore.0 - d2.0, shore.1 - d2.1);
+                        m.in_bounds(from) && from != water && !m.water(from) && m.elevation(from) == crate::surf::LAND && crate::collision(&world, &m.id, from, crate::surf::LAND, *d2) == crate::Collision::None
+                    });
+                    if !standable {
+                        continue;
+                    }
                     pairs += 1;
                     let mut g = Game::new(&world, &m.id);
                     g.position = shore;
