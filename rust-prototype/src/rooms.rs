@@ -1428,15 +1428,15 @@ mod tests {
         World::load(&crate::game_data("world.json")).unwrap()
     }
 
-    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and checked exactly. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 5;
-    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet (with the
-    /// five rooms above and the rest of 0.10.0's map import in).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 30_942;
+    const RELEASED_NOT_BUILT: usize = 0;
+    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
+    /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
+    const FIXTURE_CELLS_NOT_BUILT: usize = 9_730;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1782,8 +1782,111 @@ mod tests {
             println!("rooms: {} not built: {}", r.map, r.status);
         }
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
-        assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
-        assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
+        assert_eq!(not_built, RELEASED_NOT_BUILT, "released rooms not built");
+        assert_eq!(cells, FIXTURE_CELLS_NOT_BUILT, "fixture cells in rooms not built");
+    }
+
+    /// The census behind FIXTURE_CELLS_NOT_BUILT (room-pieces-built-census): every fixture cell of every indoor map not built, by what stands on
+    /// it (the kind its metatile has in room-kinds.json, or "<tileset>:<metatile>" when the table has no row) and by why its room is not built:
+    ///   unlisted  rooms.json has no entry for the map (no Let's Go room is chosen for it)
+    ///   status    rooms.json lists it with a status (why it is not built is said there)
+    ///   unclear   listed with no status, but its plan is not complete (a metatile with no row, or a row still unclear)
+    /// Printed sorted by cells, most first, so the kinds worth a piece rule come first (`cargo test ... -- --nocapture`).
+    /// Each cell is answered by one rule, and the cells of each are counted exactly (a room built, a kind named or a piece rule added
+    /// changes them, and this test with them). The kind table decides first; behavior only where the table has no row:
+    ///   structure      its kind is built from the grid (walls, floor, ways through, sea, void: `Class::Structure`)
+    ///   piece rule     its kind is a piece, a thing on a wall, a cover or a cushion that names the Let's Go parts the importer looks for
+    ///   needs nothing  no row in room-kinds.json, and FireRed's metatile behavior gives nothing to stand there (room_needs)
+    ///   no rule        none of these yet: a metatile with no row whose behavior needs something (counted by tileset), a row still
+    ///                  unclear, or a kind that names no Let's Go part (counted by kind)
+    #[test]
+    fn the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing() {
+        use crate::room_needs::{cell_needs, Needs};
+        let w = world();
+        let mut rules: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut no_rule: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut by: std::collections::BTreeMap<(String, &str), (usize, std::collections::BTreeSet<&str>)> = Default::default();
+        for m in w.maps.iter().filter(|m| m.indoor && !built(m)) {
+            let why = match rooms().rooms.iter().find(|r| r.map == m.source) {
+                None => "unlisted",
+                Some(r) if !r.status.is_empty() => "status",
+                Some(_) => "unclear",
+            };
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !is_fixture(m, c) {
+                        continue;
+                    }
+                    let needs = cell_needs(m, c);
+                    let kind = cell_kind(m, c);
+                    let info = match &kind {
+                        CellKind::Kind(k) => kinds().kinds.get(k),
+                        _ => None,
+                    };
+                    // The kind table first: a row that names the cell's kind decides it. FireRed's behavior decides only a cell the
+                    // table has no row for (its behavior may say which side blocks a step or that the cell warps, which does not say
+                    // that nothing stands there: a sofa on MB_IMPASSABLE_SOUTH, a teleporter on MB_WARP_DOOR).
+                    let rule = match info {
+                        Some(i) if i.class == Class::Structure => "structure",
+                        Some(i) if matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion) && !i.letsgo.is_empty() => "piece rule",
+                        Some(_) => "no rule",
+                        None if matches!(needs, Needs::Nothing(_)) => "needs nothing",
+                        None => "no rule",
+                    };
+                    *rules.entry(rule).or_default() += 1;
+                    if rule == "no rule" {
+                        let key = match &kind {
+                            CellKind::Missing(_) => format!("{} (no row)", metatile(m, c).0),
+                            CellKind::Kind(k) => match info {
+                                Some(i) if i.class == Class::Unclear => "unclear".to_string(),
+                                Some(_) => k.clone(),
+                                None => format!("{k} (no kind)"),
+                            },
+                            CellKind::Plain => "plain".to_string(),
+                        };
+                        *no_rule.entry(key).or_default() += 1;
+                    }
+                    let need = match needs {
+                        crate::room_needs::Needs::Nothing(_) => "nothing",
+                        crate::room_needs::Needs::Piece => "piece",
+                        crate::room_needs::Needs::Hung => "hung",
+                        crate::room_needs::Needs::ByTable => "by-table",
+                    };
+                    let name = match cell_kind(m, c) {
+                        CellKind::Kind(k) => format!("{need}/{k} [{}]", kinds().kinds.get(&k).map_or("no kind", |i| match i.class {
+                            Class::Structure => "structure",
+                            Class::Wall => "wall",
+                            Class::Piece => "piece",
+                            Class::Unclear => "unclear",
+                            Class::Cover => "cover",
+                            Class::Cushion => "cushion",
+                        })),
+                        CellKind::Missing(id) => format!("{need}/{}:{id} [no row]", metatile(m, c).0),
+                        CellKind::Plain => format!("{need}/plain"),
+                    };
+                    let e = by.entry((name, why)).or_default();
+                    e.0 += 1;
+                    e.1.insert(m.source.as_str());
+                }
+            }
+        }
+        let mut rows: Vec<_> = by.into_iter().collect();
+        rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+        let total: usize = rows.iter().map(|r| r.1 .0).sum();
+        for ((name, why), (cells, maps)) in &rows {
+            println!("census: {cells:6} cells  {why:8}  {name}  in {} maps", maps.len());
+        }
+        println!("census: {total} fixture cells in {} kind/why rows", rows.len());
+        println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
+        assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
+        let rules: Vec<(&str, usize)> = rules.into_iter().collect();
+        assert_eq!(rules, [("needs nothing", 999), ("no rule", 2_700), ("piece rule", 385), ("structure", 5_646)]);
+        let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        assert_eq!(
+            no_rule,
+            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/power_plant (no row)", 991), ("secondary/trainer_tower (no row)", 862), ("unclear", 25)]
+        );
     }
 
     /// Every map RED can stand on is drawn on something: outdoors by the scenery, indoors as a built room, as one whole scene (the deck, and
