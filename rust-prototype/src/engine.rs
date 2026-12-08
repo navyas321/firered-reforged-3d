@@ -9749,7 +9749,8 @@ mod tests {
     /// its speed, and does double the power.
     #[test]
     fn round_comes_forward_behind_another_round_in_a_double_battle() {
-        let (d, all) = data();
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
         let _ = DATA.set(Some(all.clone()));
         let names = ["Pikachu", "Rattata", "Pidgey", "Spearow"];
         let moves = ["MOVE_ROUND", "MOVE_POUND", "MOVE_POUND", "MOVE_ROUND"];
