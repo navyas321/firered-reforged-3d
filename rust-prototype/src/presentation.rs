@@ -1914,6 +1914,14 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                     (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
                 }
             }
+            // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
+            Filler::RoundBush => {
+                let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
+                match &a.kit_bush {
+                    Some(bush) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE, 0.01),
+                    None => piece(c, &a.kit_tree, at, seed, 0.3, 0.01),
+                }
+            }
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {
                     let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };

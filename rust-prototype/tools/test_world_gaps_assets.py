@@ -77,7 +77,7 @@ def check(rep, known, scenery, assets):
     for i, m in rep['maps'].items():
         for f in m['filled']:
             x, z = f.get('at', f['tile'])
-            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0   # a round_bush stands on its own cell
             for b in m['buildings']:
                 if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
                     bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")

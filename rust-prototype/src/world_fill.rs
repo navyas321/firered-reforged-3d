@@ -29,9 +29,12 @@ pub const SHOWN: f32 = 0.5;
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filler {
-    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, a round bush's or a hedge's, and
-    /// for a cave's blocked cell (its released look, CAVE_BUSH_SCALE).
+    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, and for a cave's
+    /// blocked cell (its released look, CAVE_BUSH_SCALE).
     Bush,
+    /// FireRed's round bush or hedge (`Map::bush_metatiles`): the kit's bush standing on its own cell, at full size, as FireRed's bush fills
+    /// its cell (D-716; lead 12-08: never shoved off it or made smaller, M1's shove is for the undergrowth of tree cells).
+    RoundBush,
     /// A section of the place's own fence, along the row or the column the fence runs in.
     Fence { along_x: bool },
     /// The place's signpost.
@@ -178,7 +181,9 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
                 Filler::Bush
             } else if m.stone_metatiles.contains(&mid) {
                 Filler::Stone
-            } else if m.bush_metatiles.contains(&mid) || is_tree(m, mid) {
+            } else if m.bush_metatiles.contains(&mid) {
+                Filler::RoundBush
+            } else if is_tree(m, mid) {
                 Filler::Bush
             } else {
                 // No kind: nothing is drawn (never a stand-in), and the census (tools/world_gaps_report.py `unclassified`) lists the cell by
@@ -1080,16 +1085,12 @@ mod tests {
         m.behaviors[2] = firered_native_prototype::MB_SIGNPOST;
         let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
         let at = |x| f.iter().find(|c| c.0 == Cell(x, 0)).map(|c| c.1);
-        assert_eq!(at(0), Some(Filler::Bush), "a round bush is undergrowth");
+        assert_eq!(at(0), Some(Filler::RoundBush), "a round bush is the kit's bush on its own cell");
         assert_eq!(at(1), None, "a cell of no kind draws nothing, never a stand-in");
         assert_eq!(at(2), Some(Filler::Sign));
         assert_eq!(at(3), Some(Filler::Stone), "a wall panel is the block, at any size");
         assert_eq!(at(4), None);
         assert_eq!(at(5), Some(Filler::Fence { along_x: true }), "a post is the fence");
-        // A round bush beside a building keeps clear of it as every bush does (M1): shoved and smaller, never inside it.
-        let house = [[-0.4_f32, 0.4, 0.3, 3.0]];
-        let (_, z, size) = bush_spot(Cell(0, 0), &house, false);
-        assert!(z + BUSH_REACH * size <= 0.3 + 1e-4 && size < 1.0, "{z} {size}");
         // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
         m.map_type = "MAP_TYPE_UNDERGROUND".into();
         let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);

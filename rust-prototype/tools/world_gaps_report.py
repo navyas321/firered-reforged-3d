@@ -417,7 +417,9 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None)
                 kind = 'bush'
             elif mid_ in set(m.get('stone_metatiles') or []):
                 kind = 'stone'
-            elif mid_ in set(m.get('bush_metatiles') or []) or is_tree(m, mid_):
+            elif mid_ in set(m.get('bush_metatiles') or []):
+                kind = 'round_bush'
+            elif is_tree(m, mid_):
                 kind = 'bush'
             else:
                 if kindless is not None:
@@ -847,9 +849,10 @@ def main(argv=None):
         walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
         kindless = []
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred, kindless=kindless):
-            if kind == 'bush':
+            if kind in ('bush', 'round_bush'):
                 cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
-                bx, bz, size = bush_spot((x, z), bxs, cave)
+                # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved (lead 12-08).
+                bx, bz, size = bush_spot((x, z), bxs, cave) if kind == 'bush' else (x, z, 1.0)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
                 low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
