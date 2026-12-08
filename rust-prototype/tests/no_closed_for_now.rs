@@ -1,14 +1,17 @@
 //! The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): no player ever sees "Sorry, this is closed for now."
 //! Every place that line stood in for is built or answered as FireRed answers when the thing is absent, and the list
-//! (`own_words::CLOSED_FOR_NOW`) and its line are deleted. This test keeps them deleted: no line of the game's code, outside a comment,
+//! (`own_words::CLOSED_FOR_NOW`) and its line are deleted. This test keeps them deleted: no line of the game's code, outside a `//` comment line,
 //! holds the words, and none of the names of the list is back.
 
 use std::path::Path;
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    // Every entry is read or the test stops naming it: a folder skipped would hide its files.
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display())) {
+        let entry = entry.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", dir.display()));
         let path = entry.path();
-        if path.is_dir() {
+        let kind = entry.file_type().unwrap_or_else(|e| panic!("cannot tell what {} is: {e}", path.display()));
+        if kind.is_dir() {
             rust_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
@@ -27,7 +30,7 @@ fn no_line_of_the_game_says_closed_for_now() {
     }
     let mut found = Vec::new();
     for file in files {
-        for (n, line) in std::fs::read_to_string(&file).unwrap().lines().enumerate() {
+        for (n, line) in std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display())).lines().enumerate() {
             let code = line.trim_start();
             if code.starts_with("//") {
                 continue;
