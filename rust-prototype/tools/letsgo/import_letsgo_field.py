@@ -1863,7 +1863,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
     if stand:
-        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, log))
+        built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
+            os.path.join(out, os.path.basename(e['path'])), materials=True)]))
+        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
@@ -2238,27 +2240,50 @@ def sevii_sea_root(mid, fm, models, area):
     return (float(-off[0]), float(-off[1]), SCALE)
 
 
-def sevii_ground(mid, fm, models, rec, ground, out, log=print):
-    """SV-3 outdoors: the ground of a Sevii island map: every cell one walks on, on FireRed's ground (`ground`), in the donor's picture
-    of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it; one glb, a mesh per class.
-    Only the donor's parts that wear a class's picture are made into the glb it is measured from. Returns the scene."""
+def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
+    """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
+    in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
+    per class; a blocked cell that is no rock (a tree's, a sign's, a fence's) is ground of the class most of its open neighbours have
+    (grass when none is open). Each run of blocked cells area_rules.fill_kind calls rock is a wall (stand_in.made_faces' walls) in the
+    donor's cliff picture (the material of its most steep area) as high as the donor's cliffs stand over its ground
+    (stand_in.donor_looks); a cell a placed building shows (`built`, world_fit.building_cells) is no wall: the building stands on it. Only the donor's parts that wear a class's or a cliff's picture are made into the glb it is measured
+    from. Returns the scene."""
     names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
     picture_of = lambda m_: stand_in.pictures_in(m_, names)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    rock = lambda x, z: fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
     quads = stand_in.class_quads(fm, ground)
+    for z in range(h):
+        for x in range(w):
+            if fm['tiles'][z][x] != 'X' or rock(x, z):
+                continue
+            near = [stand_in.cell_class(fm, x2, z2) for x2, z2 in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= x2 < w and 0 <= z2 < h]
+            near = [c for c in near if c in stand_in.GROUND_CLASSES]
+            cls = max(sorted(set(near)), key=near.count) if near else 'grass'
+            quads.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     wanted = [c for c in stand_in.GROUND_CLASSES if c in quads]
-    pats = [re.compile(pat) for c, pat in stand_in.CLASS_PICTURES if c in wanted]
+    pats = [re.compile(pat) for _, pat in stand_in.CLASS_PICTURES]
     keep = {(p['group'], p['first']) for p in rec['wparts'] if any(pat.match(n) for m_ in p['mats'] for n in picture_of(m_) for pat in pats)}
     work = os.path.join(models.work, 'sevii')
     os.makedirs(work, exist_ok=True)
-    measured = os.path.join(work, '%s_%s_ground.glb' % (rec['area'], rec['name']))
+    measured = os.path.join(work, '%s_%s_ground_and_cliffs.glb' % (rec['area'], rec['name']))
     if not os.path.exists(measured):
         gf2glb.convert(rec['tmp'], rec['texdir'], measured, root=(0.0, 0.0, SCALE), skip_parts={(p['group'], p['first']) for p in rec['wparts']} - keep)
     faces = stand_in.glb_faces(measured)
     pics = stand_in.class_pictures([(m_, t) for m_, t, _ in faces], picture_of, mid, wanted)
+    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces])
+    walls = stand_in.made_faces(fm, ground, looks, rock)['wall']
+    faces_out = {'floor_' + c: q for c, q in quads.items()}
+    pictures = {'floor_' + c: os.path.join(rec['texdir'], pic + '.png') for c, (pic, _) in pics.items()}
+    rates = {'floor_' + c: stand_in.picture_rate(faces, m_) for c, (_, m_) in pics.items()}
+    if walls:
+        faces_out['wall'] = walls
+        pictures['wall'] = stand_in.material_picture(measured, looks['wall'], os.path.join(work, '%s_%s_cliff.png' % (rec['area'], rec['name'])))
+        rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
     dst = os.path.join(out, '%s_ground.glb' % mid)
-    stand_in.write_faces(dst, {'floor_' + c: q for c, q in quads.items()}, {'floor_' + c: os.path.join(rec['texdir'], pic + '.png') for c, (pic, _) in pics.items()},
-                         {'floor_' + c: stand_in.picture_rate(faces, m_) for c, (_, m_) in pics.items()})
-    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items())))
+    stand_in.write_faces(dst, faces_out, pictures, rates)
+    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
+        + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
