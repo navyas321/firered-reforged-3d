@@ -1540,10 +1540,17 @@ function Get-ReachableMaps {
     # The map list of the GAME UNDER TEST: the data folder the build was made with (FR3D_GAME_DATA), not the checked-in data\world.json, which holds the maps
     # of an older import (396 of the 412 the game reaches on 12-08: the tour cut its batches from one list and the game from the other, so every batch
     # after the first that differed was 'another list of maps than the plan' and made no result).
-    $world = $null
-    if ($env:FR3D_GAME_DATA -and (Test-Path -LiteralPath (Join-Path $env:FR3D_GAME_DATA 'world.json'))) { $world = Read-Json (Join-Path $env:FR3D_GAME_DATA 'world.json') }
-    if (-not $world) { $world = Read-Json (Join-Path $Wt 'rust-prototype\data\world.json') }
-    if (-not $world) { throw 'the map data (FR3D_GAME_DATA\world.json or data\world.json) is not there' }
+    # With a game data folder named, its world.json is the list and nothing else: missing or unreadable stops here and names the file (no quiet
+    # read of the checked-in one). Without one (a dev checkout that runs on its own data folder) the checked-in data\world.json is the game's list.
+    if ($env:FR3D_GAME_DATA) {
+        $file = Join-Path $env:FR3D_GAME_DATA 'world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map list of the game under test is missing or unreadable: $file" }
+    } else {
+        $file = Join-Path $Wt 'rust-prototype\data\world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map data is missing or unreadable: $file" }
+    }
     $byId = @{}
     foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
     $seen = New-Object System.Collections.Generic.List[string]
