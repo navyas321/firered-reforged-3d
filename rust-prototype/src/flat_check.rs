@@ -142,22 +142,72 @@ pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<Scr
     }
 }
 
+/// A picture asked for and not yet taken: every smoke's still goes through `shoot*`, and none is taken while the render side still has
+/// meshes or textures to upload (`gpu_uploads`: it shows the sky and blank labels, finds c18-bike-world-not-drawn-1207, c06-screens-blank-
+/// text-flat-blue, c13-start-hint-after-starter-c15-pad-blu) or a texture's mip chain is still being built. The game's own state decides,
+/// never a count of frames; `release_shots` takes the picture the frame the render side has everything.
+#[derive(Component)]
+pub struct PendingShot {
+    file: PathBuf,
+    take: Option<Box<dyn FnOnce(&mut Commands) + Send + Sync>>,
+    /// Frames it has waited (named when the hang guard takes it anyway).
+    waited: u32,
+}
+
+/// A still held this many frames for the render side's uploads is taken as it stands and named on stderr: the picture then shows what it
+/// shows and `flat_check` judges it (a hang guard, not a wait: 4 MiB a frame uploads 8 GB in about 2000).
+pub const UPLOAD_HANG_GUARD: u32 = 20_000;
+
+fn ask(c: &mut Commands, file: PathBuf, take: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
+    c.spawn(PendingShot { file, take: Some(Box::new(take)), waited: 0 });
+}
+
+/// Takes each asked-for picture once the render side has uploaded everything (see `PendingShot`). Runs in `Last`, after the frame's
+/// commands, so a picture asked for in `Update` is taken on that same frame when nothing waits.
+pub fn release_shots(
+    mut c: Commands,
+    uploads: Option<Res<super::gpu_uploads::GpuUploads>>,
+    mip: Option<Res<super::letsgo_material::MipWork>>,
+    mut pending: Query<(Entity, &mut PendingShot)>,
+) {
+    let busy = uploads.is_some_and(|u| u.render_side && u.busy) || mip.is_some_and(|m| m.0 > 0);
+    for (id, mut p) in &mut pending {
+        if busy && p.waited < UPLOAD_HANG_GUARD {
+            p.waited += 1;
+            continue;
+        }
+        if busy {
+            eprintln!("[stills] {} taken with the render side still uploading after {UPLOAD_HANG_GUARD} frames", p.file.display());
+        }
+        if let Some(take) = p.take.take() {
+            take(&mut c);
+        }
+        c.entity(id).despawn();
+    }
+}
+
 /// Saves the window's picture to `file` and counts its colours.
 pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
-    c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+    ask(c, file.clone(), move |c| {
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+    });
 }
 
 /// Saves the window's picture of a menu or screen (a shop, the PC, the team, the launcher) to `file`: judged on the whole frame for blank only.
 pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
-    c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
+    ask(c, file.clone(), move |c| {
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
+    });
 }
 
 /// Saves a render target's picture to `file` and counts its colours.
 pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathBuf>) {
     let file = file.into();
-    c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+    ask(c, file.clone(), move |c| {
+        c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+    });
 }
 
 #[cfg(test)]
