@@ -1374,9 +1374,7 @@
       "script": "rust-prototype/tools/run-named-tests.ps1",
       "script_args": [
         "-Tests",
-        "roamer::tests::a_roamer_is_met_fled_from_and_met_again_with_its_hp_and_status_and_its_area",
-        "roamer::tests::init_roamer_by_the_script_then_one_after_the_other",
-        "pokedex_screen::tests::the_roamers_area_is_the_map_sections_name"
+        "roamer::tests::a_roamer_is_met_fled_from_and_met_again_with_its_hp_and_status_and_its_area,roamer::tests::init_roamer_by_the_script_then_one_after_the_other,pokedex_screen::tests::the_roamers_area_is_the_map_sections_name"
       ],
       "makes": "named-tests.ok",
       "covers": "headless, from InitRoamer's own script: the roamer is met, hurt and poisoned, fled from, keeps its HP and status, is met again as the same Pokemon, and its area shows on the Pokedex (the roamer's rule tests, no window)",

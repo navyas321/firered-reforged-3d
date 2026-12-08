@@ -769,9 +769,10 @@ pub(super) fn drive(
                 }
                 sm.dstage_warm = 0;
             }
-            // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON); every other case under FireRed's.
+            // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON), and so does C07's Mega case (MEGA EVOLUTION is
+            // on only with MODERN BATTLES' numbers, field_screen::set_mega); every other case under FireRed's.
             {
-                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
+                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega) {
                     firered_native_prototype::core::Rules::modern()
                 } else {
                     firered_native_prototype::core::Rules::firered()
@@ -1104,7 +1105,11 @@ pub(super) fn drive(
                         beedrill.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
                         beedrill.pp = [35, 0, 0, 0];
                         state.party = vec![beedrill];
-                        let _ = state.bag.add(data, &mut state.events, firered_native_prototype::mega::KEY_STONE_ITEM, 1);
+                        if !state.bag.add(data, &mut state.events, firered_native_prototype::mega::KEY_STONE_ITEM, 1) {
+                            sm.failures.push(format!("{tag}: the KEY STONE did not go into the bag"));
+                            sm.case += 1;
+                            return;
+                        }
                     }
                     _ => sm.failures.push(format!("{tag}: no BEEDRILL or no BEEDRILLITE in the data")),
                 }
@@ -1120,12 +1125,8 @@ pub(super) fn drive(
             let b = &mut battle.battle;
             match case {
                 Case::Win | Case::TeamShare | Case::Intimidate => b.mons[1].hp = 1,
-                // C07: the rule is on whatever the preset (the field sets it only under MODERN BATTLES' numbers); the foe falls to the Mega move.
-                Case::Mega => {
-                    b.set_mega_rule(true);
-                    b.set_key_stone(0, true);
-                    b.mons[1].hp = 1;
-                }
+                // C07: the battle as the field made it (MODERN BATTLES, the KEY STONE read from the bag by set_mega); the foe falls to the Mega move.
+                Case::Mega => b.mons[1].hp = 1,
                 // A foe that lasts the touches (until the lead is poisoned) and hardly hurts.
                 Case::Contact => {
                     b.mons[1].ability = 38;
