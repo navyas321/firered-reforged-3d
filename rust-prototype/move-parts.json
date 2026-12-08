@@ -1623,7 +1623,37 @@
    "white": 0.5,
    "count": 2
   },
-  "gFastFlyingMusicNotesSpriteTemplate": {
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds1": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.42,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.42,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -2375,7 +2405,52 @@
    "life": 24,
    "white": 0.4
   },
-  "gIngrainRootSpriteTemplate": {
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds1": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds2": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds3": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds4": {
    "form": "leaves",
    "kind": "emitter",
    "picture": "leaf",
@@ -3772,7 +3847,52 @@
    "life": 10,
    "white": 0.3
   },
-  "gSlowFlyingMusicNotesSpriteTemplate": {
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds1": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds4": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -3908,7 +4028,67 @@
    "life": 22,
    "white": 0.3
   },
-  "gSolarBeamBigOrbSpriteTemplate": {
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds1": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds2": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds3": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds4": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds5": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds6": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds7": {
    "form": "beam",
    "kind": "mesh",
    "shape": "streak",
@@ -4060,7 +4240,22 @@
    "life": 24,
    "white": 0.4
   },
-  "gSporeParticleSpriteTemplate": {
+  "gSporeParticleSpriteTemplate/sSporeParticleAnimCmds1": {
+   "form": "spores",
+   "kind": "emitter",
+   "picture": "soft",
+   "path": "at_target",
+   "size": [
+    0.06,
+    0.05
+   ],
+   "life": 0.7,
+   "speed": 0.3,
+   "spread": 180,
+   "gravity": 0.3,
+   "count": 4
+  },
+  "gSporeParticleSpriteTemplate/sSporeParticleAnimCmds2": {
    "form": "spores",
    "kind": "emitter",
    "picture": "soft",
@@ -4645,7 +4840,82 @@
     1.7
    ]
   },
-  "gWavyMusicNotesSpriteTemplate": {
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds4": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds6": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds7": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds8": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",

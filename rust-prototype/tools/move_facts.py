@@ -8,10 +8,13 @@ copied: only names, counts and frames are kept, in move-facts.json (checked in, 
 
 The walk follows `call` (a subroutine, expanded each time it is called, so FIRE BLAST's three rings are three), `goto`, and
 `return`, and runs on from a label into the next one as the game does (a label is only a place in the script: MACH PUNCH's
-`fadetobg` runs on into MachPunchContinue). A conditional jump takes the way the battle we draw takes: the player's Pokemon
-attacks the foe in a single battle, not in a contest, so the jumps after the side and contest questions (QUERY_RETURNS) go
-the way the game goes (FOCUS PUNCH's jumpretfalse to FocusPunchOnOpponent); after any other question (the first turn of a Triple
-Kick, the strongest arm of a power switch) the first, plain arm is taken. A sprite whose callback picks its picture from one of
+`fadetobg` runs on into MachPunchContinue). A conditional jump (`jumpargeq`, `jumpreteq`, `jumprettrue`, `jumpretfalse`) goes
+the way the game goes for the answer the question task gave (it runs at once, battle_anim.c:428-429): the answers are
+tools/move_sounds.py's QUERIES, the one table of them, in its default scenario (the player's Pokemon attacks the foe in a single
+battle outside a contest, the first value of a power level, a weather, a terrain: FOCUS PUNCH's jumpretfalse to
+FocusPunchOnOpponent, RETURN's weakest arm), and AnimTask_GetRolloutCounter's first roll (0). A jump on an argument no question
+or `setarg` gave stops with a named error. `jumpifcontest` is not taken (a battle), `jumpifmoveturn` takes the first turn (Triple
+Kick's counted hits). A sprite whose callback picks its picture from one of
 its arguments (`StartSpriteAnim(sprite, gBattleAnimArgs[N])`, read from the decomp's C) is named by that picture,
 `template/anim` (gFistFootSpriteTemplate with argument 4 = 0 draws sAnim_Fist: gFistFootSpriteTemplate/sAnim_Fist). A `choosetwoturnanim` move's look is its second
 (attacking) turn: the first is the charge turn the game already has. `delay N` advances the move's own clock in frames (60 a
@@ -23,6 +26,9 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import move_sounds as ms
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,51 +67,51 @@ def next_labels(labels):
     return dict(zip(keys, keys[1:]))
 
 
-# What the side and contest questions answer in the battle we draw (the player's Pokemon, B_SIDE_PLAYER 0, attacks the foe,
-# B_SIDE_OPPONENT 1, in a single battle, not in a contest): battle_anim_utility_funcs.c 700-716 (GetAttackerSide, GetTargetSide,
-# GetTargetIsAttackerPartner), 910-931 (IsContest, IsTargetSameSide), battle_anim_effects_3.c 1504-1510 (IsTargetPlayerSide).
-QUERY_RETURNS = {
-    'AnimTask_IsContest': 0, 'AnimTask_GetAttackerSide': 0, 'AnimTask_GetTargetSide': 1, 'AnimTask_IsTargetPlayerSide': 0,
-    'AnimTask_IsTargetSameSide': 0, 'AnimTask_GetTargetIsAttackerPartner': 0,
-}
-
 
 def sprite_anims(decomp):
     """template -> (N, [anim names]) for every sprite template whose callback starts its picture from argument N
     (`StartSpriteAnim(sprite, gBattleAnimArgs[N])` in its body, the anim table its `.anims` names): the sprite draws anim N of the
-    table. Four callbacks do it inside a branch, and the picture is still anim N: AnimFurySwipes (battle_anim_effects_2.c:3634-3638),
-    AnimPerishSongMusicNote (:3761-3766) and AnimWillOWispOrb (battle_anim_fire.c:1059-1063) on their first frame, which every
-    sprite runs; AnimGuillotinePincer (battle_anim_effects_2.c:1937-1943) only when the argument is not 0, and a sprite starts on
-    anim 0 without it. AnimFistOrFootRandomPos draws a random anim when the argument is below 0 (battle_anim_fight.c:467-469):
-    sprite_name() stops on such an argument."""
+    table (from anim k when `.anims = &table[k]`). Five callbacks do it inside a branch, and the picture is still anim N:
+    AnimFurySwipes (battle_anim_effects_2.c:3634-3638), AnimPerishSongMusicNote (:3761-3766), AnimWillOWispOrb
+    (battle_anim_fire.c:1059-1063) and AnimIngrainRoot (battle_anim_effects_1.c:2930-2937) on their first frame, which every sprite
+    runs; AnimGuillotinePincer (battle_anim_effects_2.c:1937-1943) only when the argument is not 0, and a sprite starts on anim 0
+    without it. AnimFistOrFootRandomPos draws a random anim when the argument is below 0 (battle_anim_fight.c:467-469):
+    sprite_name() stops on such an argument. A function that starts a picture from an argument and is not read here stops the build."""
     text = '\n'.join(f.read_text(encoding='utf-8', errors='replace') for f in sorted((Path(decomp) / 'src').glob('*.c')))
+    call = r'StartSpriteAnim\(sprite, gBattleAnimArgs\[(\d)\]\)'
     tables = {m.group(1): [x.strip().lstrip('&') for x in m.group(2).split(',') if x.strip()]
               for m in re.finditer(r'const union AnimCmd \*\s*const (\w+)\[\]\s*=\s*\{(.*?)\};', text, re.S)}
-    funcs = {m.group(1): m.group(2) for m in re.finditer(r'\n(?:static )?void (\w+)\(struct Sprite \*sprite\)\n\{(.*?)\n\}', text, re.S)}
+    funcs = {m.group(1): m.group(2)
+             for m in re.finditer(r'\n(?:static )?void (\w+)\(struct Sprite\s*\*\s*sprite\)\n\{(.*?)\n\}', text, re.S)}
+    read = sum(len(re.findall(call, body)) for body in funcs.values())
+    if read != len(re.findall(call, text)):
+        raise SystemExit(f'{len(re.findall(call, text)) - read} StartSpriteAnim(sprite, gBattleAnimArgs[..]) calls are outside the sprite callbacks read here')
     out = {}
     for m in re.finditer(r'const struct SpriteTemplate (\w+)\s*=\s*\{(.*?)\};', text, re.S):
-        anims = re.search(r'\.anims\s*=\s*(\w+)', m.group(2))
+        anims = re.search(r'\.anims\s*=\s*(&?)(\w+)(?:\[(\d+)\])?', m.group(2))
         callback = re.search(r'\.callback\s*=\s*(\w+)', m.group(2))
         if not anims or not callback or callback.group(1) not in funcs:
             continue
-        for line in funcs[callback.group(1)].splitlines():
-            arg = re.search(r'StartSpriteAnim\(sprite, gBattleAnimArgs\[(\d)\]\)', line)
-            if arg:
-                if len(tables[anims.group(1)]) > 1:       # a table of one picture names nothing more than its template
-                    out[m.group(1)] = (int(arg.group(1)), tables[anims.group(1)])
-                break
+        arg = re.search(call, funcs[callback.group(1)])
+        if not arg:
+            continue
+        if anims.group(1) != bool(anims.group(3)) * '&':
+            raise SystemExit(f'{m.group(1)}: .anims {anims.group(0)} is not a table or &table[k]')
+        table = tables[anims.group(2)][int(anims.group(3) or 0):]
+        if len(table) > 1:       # a table of one picture names nothing more than its template
+            out[m.group(1)] = (int(arg.group(1)), table)
     return out
 
 
-def sprite_name(template, args, anims):
+def sprite_name(template, args, anims, env):
     """The name a drawn sprite goes by: its template, or `template/anim` when its callback picks the picture from an argument."""
     if template not in anims:
         return template
     n, table = anims[template]
-    value = args[3 + n] if len(args) > 3 + n else None
-    if value is None or not value.lstrip('-').isdigit() or not 0 <= int(value) < len(table):
-        raise SystemExit(f'{template}: argument {n} is {value!r}, not a picture of {table}')
-    return f'{template}/{table[int(value)]}'
+    value = env.value(args[3 + n]) if len(args) > 3 + n else None
+    if value is None or not 0 <= value < len(table):
+        raise SystemExit(f'{template}: argument {n} is {args[3 + n:4 + n]}, not a picture of {table}')
+    return f'{template}/{table[value]}'
 
 
 def move_table(path):
@@ -124,10 +130,22 @@ def move_table(path):
     return out
 
 
-def walk(labels, start, anims, turn=None):
+def walk(labels, start, anims, env, turn=None):
     """One move's facts. `turn` picks a two-turn move's turn (0 charge, 1 attack); None takes the second when there are two."""
-    sprites, tasks, state = [], [], {'frame': 0, 'backdrop': 0, 'steps': 0, 'ret': None}
+    sprites, tasks, state = [], [], {'frame': 0, 'backdrop': 0, 'steps': 0}
+    answers = {}            # gBattleAnimArgs[i] as the question tasks and `setarg` wrote them
     following = next_labels(labels)
+
+    def number(token):
+        v = env.value(token)
+        if v is None:
+            raise SystemExit(f'{start}: cannot read {token!r}')
+        return v
+
+    def jump_if(arg, want, label, depth):
+        if arg not in answers:
+            raise SystemExit(f'{start}: a jump on argument {arg} that no question task or setarg gave')
+        return run(label, depth + 1) if answers[arg] == want else None
 
     def run(label, depth=0):
         if depth > 12 or label not in labels:
@@ -141,12 +159,16 @@ def walk(labels, start, anims, turn=None):
             cmd, a = body[i]
             i += 1
             if cmd == 'createsprite':
-                sprites.append({'template': sprite_name(a[0], a, anims), 'frame': state['frame'], 'args': a[2:]})
+                sprites.append({'template': sprite_name(a[0], a, anims, env), 'frame': state['frame'], 'args': a[2:]})
             elif cmd == 'createvisualtask':
                 tasks.append({'task': a[0], 'frame': state['frame'], 'args': a[2:]})
-                state['ret'] = QUERY_RETURNS.get(a[0])      # the answer the next jump reads; None: a question not answered here
-            elif cmd == 'setarg' and a and a[0] == '7':
-                state['ret'] = None
+                if a[0] in ms.QUERIES:
+                    arg, domain = ms.QUERIES[a[0]]
+                    answers[arg] = domain[0]
+                elif a[0] == 'AnimTask_GetRolloutCounter':
+                    answers[number(a[2])] = 0        # the first roll
+            elif cmd == 'setarg':
+                answers[number(a[0])] = number(a[1]) & 0xFFFF
             elif cmd == 'delay':
                 state['frame'] += int(a[0]) if a and a[0].lstrip('-').isdigit() else 0
             elif cmd in BACKDROP:
@@ -167,13 +189,16 @@ def walk(labels, start, anims, turn=None):
                 # the first turn of a move that has two (Triple Kick's counted hits): the leftmost arm
                 if turn == 0 or turn is None:
                     return run(a[1], depth + 1)
-            elif cmd in ('jumprettrue', 'jumpretfalse', 'jumpreteq') and state['ret'] is not None:
-                ret = state['ret']
-                take = ret != 0 if cmd == 'jumprettrue' else ret == 0 if cmd == 'jumpretfalse' else ret == int(a[0], 0)
-                if take:
-                    return run(a[-1], depth + 1)
-            elif cmd in JUMPS:
-                continue  # not in a contest; else the plain arm (fall through): a power switch's first, weakest case is the next line
+            elif cmd in ('jumpargeq', 'jumpreteq', 'jumprettrue', 'jumpretfalse'):
+                arg, want, to = {'jumpargeq': lambda: (number(a[0]), number(a[1]), a[2]),
+                                 'jumpreteq': lambda: (ms.ARG_RET, number(a[0]), a[1]),
+                                 'jumprettrue': lambda: (ms.ARG_RET, 1, a[0]),
+                                 'jumpretfalse': lambda: (ms.ARG_RET, 0, a[0])}[cmd]()
+                went = jump_if(arg, want, to, depth)
+                if went is not None:
+                    return went
+            elif cmd == 'jumpifcontest':
+                continue  # a battle, not a contest
         if label in following:
             return run(following[label], depth)       # no `end`, `goto` or `return`: the script runs on into the next label
         return 'return'
@@ -182,7 +207,7 @@ def walk(labels, start, anims, turn=None):
     return sprites, tasks, state
 
 
-def reach(labels, start, anims):
+def reach(labels, start, anims, env):
     """Everything a move's script can show on ANY of its arms (both turns, every conditional case), by distinct names: what
     section 1b of the design counts."""
     seen, todo, sprites, tasks, tags, backdrop, count = set(), [start], [], [], [], False, 0
@@ -192,11 +217,11 @@ def reach(labels, start, anims):
         if label in seen or label not in labels:
             continue
         seen.add(label)
-        if not labels[label] or labels[label][-1][0] not in ('end', 'goto', 'return') and label in following:
+        if label in following and (not labels[label] or labels[label][-1][0] not in ('end', 'goto', 'return', 'choosetwoturnanim')):
             todo.append(following[label])
         for cmd, a in labels[label]:
             if cmd == 'createsprite':
-                sprites.append(sprite_name(a[0], a, anims))
+                sprites.append(sprite_name(a[0], a, anims, env))
             elif cmd == 'createvisualtask':
                 tasks.append(a[0])
             elif cmd == 'loadspritegfx':
@@ -216,12 +241,13 @@ def facts(decomp):
     script = Path(decomp) / 'data' / 'battle_anim_scripts.s'
     labels = read_script(script)
     anims = sprite_anims(decomp)
+    env = ms.Env(ms.load_defines(Path(decomp)))
     moves = {}
     for mid, label in move_table(script):
         if mid in ('MOVE_NONE', 'MOVE_COUNT'):
             continue
-        sprites, tasks, state = walk(labels, label, anims)
-        every = reach(labels, label, anims)
+        sprites, tasks, state = walk(labels, label, anims, env)
+        every = reach(labels, label, anims, env)
         moves[mid] = {
             'all_templates': every['templates'],
             'all_tasks': every['tasks'],

@@ -515,8 +515,9 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         order = [('glow', '')]
         seen[('glow', '')] = ['', 0, 1, [0]]
     STEPS[mid] = steps_of(mid, fact)
-    first_fr = min([fr for _, fr in fact['templates']] or [0])
-    splats = [fr for t, fr in fact['templates'] if form_row.get(t, {}).get('form') == 'splat']
+    # a script that draws no picture: the forms of its graphics go out when the move starts (its frame 0)
+    first_fr = min(fr for _, fr in fact['templates']) if fact['templates'] else 0
+    splats = [fr for t, fr in fact['templates'] if form_row[t]['form'] == 'splat']
     hit_fr = max(splats) if splats else last
     plain = all(key[0] == 'splat' for key in order) or order == [('glow', '')]
     if mid in ADDED:
