@@ -11357,7 +11357,7 @@ mod tests {
     }
 
     /// STRENGTH SAP (moves.ts 18181-18200): the target's ATTACK with its stage as HP for the user, after its ATTACK is lowered a stage; CLEAR BODY
-    /// keeps the ATTACK and the heal still comes; a LIQUID OOZE target turns the heal into damage (abilities.ts 2403-2411); at -6 it fails.
+    /// keeps the ATTACK and the heal still comes; a LIQUID OOZE target turns the heal into damage (abilities.ts 2403-2411), said in FireRed's words (battle_message.c 290); at -6 it fails.
     #[test]
     fn strength_sap_heals_by_the_targets_attack() {
         let sap = |setup: &dyn Fn(&mut Battle)| {
@@ -11377,7 +11377,7 @@ mod tests {
         );
         assert_eq!(
             sap(&|b| b.mons[1].ability = 64),
-            (50, 5, false, vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "It sucked up the liquid ooze!".into()])
+            (50, 5, false, vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "It sucked up the LIQUID OOZE!".into()])
         );
         assert_eq!(sap(&|b| b.mons[1].stages[0] = 0), (100, 0, true, vec![used, "But it failed!".into()]));
     }
