@@ -443,6 +443,45 @@ mod tests {
         assert_eq!(route.seeds.iter().find(|s| s.id == "P01").and_then(|s| s.dex_owned), Some(60));
     }
 
+    /// A made state wakes from a whiteout where the real run would (the K04.1 stop, 12-08: K03.made.json kept the new game's home, the real K03
+    /// run had healed under Mt. Moon, and K04 woke at home after one lost battle on Route 4). FireRed sets the place in its scripts: entering a
+    /// Pokemon Center (Route4_PokemonCenter_1F/scripts.inc 10, `setrespawn` in every Center's on-transition script; this game sets it at the
+    /// nurse's heal, field_screen.rs `HealPlayerParty`), MISTY's and BLAINE's defeat (CeruleanCity_Gym/scripts.inc 16, CinnabarIsland_Gym/
+    /// scripts.inc 60: their town) and the Hall of Fame (PokemonLeague_HallOfFame/scripts.inc 38: Pallet Town). Every leg's `makes` names the
+    /// place the beats up to its end beat leave; a `Train`'s heal is left out, as it heals only when the lead needs it.
+    #[test]
+    fn every_leg_s_made_state_wakes_where_its_beats_leave_the_whiteout_place() {
+        use super::super::story_smoke::{chain, Act};
+        let route = route();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let heals = |m: &str| world.respawns.iter().any(|r| r.map.as_deref() == Some(m));
+        let chain = chain();
+        let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
+        let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
+        let mut place: Option<&str> = None;
+        let mut left = Vec::new();
+        for beat in &chain {
+            for act in beat.acts {
+                match act {
+                    Act::Heal(c) if heals(*c) => place = Some(*c),
+                    Act::Talk("cerulean_gym", "Misty") => place = Some("cerulean_center"),
+                    Act::Talk("cinnabar_gym", "Blaine") => place = Some("cinnabar_center"),
+                    _ => {}
+                }
+            }
+            if beat.name.starts_with("The Hall of Fame") {
+                place = Some("home");
+            }
+            left.push(place);
+        }
+        assert!(heals("home") && heals("cerulean_center") && heals("cinnabar_center"));
+        for s in &spans {
+            let leg = &route.legs[s.leg];
+            assert_eq!(leg.makes.healed_at.as_deref(), left[s.last], "{}: the whiteout place its made state wakes at", leg.id);
+        }
+        assert_eq!(route.leg("K03").unwrap().makes.healed_at.as_deref(), Some("route4_center"), "the stop: K03 ends having healed under Mt. Moon");
+    }
+
     /// The proofs read a state as FireRed's scripts leave it: a flag set or clear, one of two flags, a variable's value or floor, the map.
     #[test]
     fn a_proof_holds_when_the_state_says_so_and_says_what_it_found_when_not() {
