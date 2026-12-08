@@ -179,6 +179,10 @@ def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
     made_ = field.sevii_maps(maps)
     assert made_ and not set(made_) & set(field.plan())
     assert all(maps[m]['region_section'] in stand_in.SEVII_MAPSECS and not stand_in.has_sky(maps[m]) for m in made_)
+    # SV-B: the 28 islands under the open sky, none with a row either, and a whole run makes both (sevii_made)
+    isles = field.sevii_islands(maps)
+    assert len(isles) == 28 and not set(isles) & set(field.plan()) and all(stand_in.has_sky(maps[m]) for m in isles)
+    assert field.sevii_made(maps) == made_ + isles
 
 
 def test_the_map_lies_where_the_donors_sea_covers_every_water_cell_of_it():

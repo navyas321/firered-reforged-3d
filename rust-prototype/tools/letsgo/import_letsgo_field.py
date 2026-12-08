@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import time
@@ -1376,10 +1377,14 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
-def import_map(mid, rows, maps, models, out, made, log=print, later=()):
+def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
     """Import one map. SF-6 fills a blocking cell in RC-3's order from what the map's own models keep standing, then from what
     its neighbours' files say they kept (`fill_sources`, `read_kept`), then from the other models of its own Let's Go area
-    (`area_things`); what this map keeps is written for the maps after it (`write_kept`)."""
+    (`area_things`); what this map keeps is written for the maps after it (`write_kept`).
+    SV-B: `donor` (area, model) makes a Sevii island map, which has no row and no model of its own (`rows` empty): its ground is
+    FireRed's (SV-3), worn in the donor's picture of each cell's class (`sevii_ground`), and the donor stands in for a model of its
+    own where one is asked for: its doors are the first buildings of the map's entries (SV-6), its area's things fill the blocked
+    cells (SV-5) and its area's sea covers the water cells (SV-8, laid where it covers them all: `sevii_sea_root`)."""
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -1410,6 +1415,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         for (j, i), y in deck_surface(models.aparts(md['bridge_rec']), maps[mid], md['res'], md['bridge_skip']).items():
             md['grid'][j][i] = y
             md['holes'][j][i] = False
+    # SV-B: the donor, standing in for a model of the map's own: never drawn as one (md_list stays empty), asked where a model's
+    # buildings, things and sea are.
+    stand = []
+    if donor is not None:
+        if rows:
+            raise stand_in.SeviiError(f'{mid}: a map with a row of the table is never made by the Sevii rules (SV-9)')
+        sea_root = sevii_sea_root(mid, fm, models, donor[0])
+        rec = models.get(donor[0], donor[1], sea_root)
+        stand = [dict(area=donor[0], rec=rec, root=sea_root, cave=False, fit=dict(unmatched_door_list=[]),
+                      row=dict(map=mid, model=donor[1], area=donor[0], root=[sea_root[0], sea_root[1]], band=[0, w, 0, h], cave=False))]
+        log(f'{mid}: Sevii island, no model of its own: {donor[0]}/{donor[1]} stands in, its sea laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-B)')
     cave = any(md['cave'] for md in md_list)
     closed = set()
     if cave:
@@ -1418,10 +1434,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
     cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
     cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
-    res = md_list[0]['res']
-    own_grid = join_heights(md_list, res, w, h)
-    flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+    if md_list:
+        res = md_list[0]['res']
+        own_grid = join_heights(md_list, res, w, h)
+        flat, n_ledges = ledges_unstepped(fm, res, own_grid)
+        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+    else:
+        # SV-3: a map with no model of its own stands on FireRed's ground
+        flat, n_ledges = 0, len(area_rules.cells_of(fm, 'L'))
+        firered = True
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
@@ -1511,7 +1532,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     bridge_cells = set()
     for md in md_list:
         bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
-    dry = set(W_cells) if not firered else set()
+    dry = set(W_cells) if not firered or stand else set()
     model_wet = set()
     for md in md_list:
         mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, md['res'])
@@ -1596,7 +1617,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
                 report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue
-        cands = candidates(models, md_list, e, own, fm, owned_doors)
+        cands = candidates(models, md_list or stand, e, own, fm, owned_doors)
         pl = place_building(models, cands, e, fm, ground_final, log, pinned=north) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
@@ -1841,11 +1862,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+    if stand:
+        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, log))
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
-        for md in md_list:
+        for md in md_list or stand:
             for name in water_files(models.field, md['area']):
                 rec = models.get(md['area'], name, md['root'])
                 tx, tz = md['root'][0], md['root'][1]
@@ -1892,7 +1915,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             holes = area_rules.cave_holes(holes, res, lambda x, z: area_rules.walkable(fm, x, z))
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
     # beside it; the ground under it goes down to a bed under the level, so its banks are faces. The game draws one surface.
-    ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered
+    ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered and not stand
              else area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z), pond_cells) if pond_cells
              else [])        # (a model-ground map keeps its model's water; CE-5: the cells it leaves dry are ponds)
     # R1b (0.18.0): where the area has a water file the one sea shows over those cells and no pond is written (a second water at another level
@@ -2025,7 +2048,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             heights['cover'][z][x] = 0.49
     log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
-    areas = {md['area'] for md in md_list}
+    areas = {md['area'] for md in md_list or stand}
     mine = {md['row']['model'] for md in md_list}
     # R1: the pool is this map's own models (above), then what the files of its neighbours before it in the table say they
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
@@ -2144,7 +2167,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
-    entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid, kept='letsgo/%s_kept.json' % mid,
+    if stand:
+        # SV-8: past an edge that meets no map lies the sea, to the horizon (as ssanne_exterior's)
+        sea_edges = [d for d in ('up', 'down', 'left', 'right') if d not in {c['direction'] for c in fm['connections']}]
+    entry = dict(scenes=entries_out, overlay=firered and not stand, heights='letsgo/%s_height.json' % mid, kept='letsgo/%s_kept.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
                           standins=report['standins'], buildings=report['buildings'],
@@ -2155,6 +2181,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         entry['sea_edges'] = sea_edges      # V-1: past these edges lies the sea (the game lays no grass there)
     if firered:
         entry['ground'] = 'firered'
+    if stand:
+        entry['sevii'] = dict(donor='%s/%s' % donor, sea_root=[stand[0]['root'][0], stand[0]['root'][1]])
     if cave:
         entry['cave'] = True
         # MC-2, MC-3: what a cave's rules did, listed for the proof (a cave only: no other map's file changes, MC-8).
@@ -2180,6 +2208,52 @@ S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rou
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
 S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
 K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by maps batch 1 (recipe 35)
+
+
+def sevii_sea_root(mid, fm, models, area):
+    """SV-8: the root that lays a Sevii island map on its donor area's sea: every water cell of the map on a tile the sea's own water
+    faces cover (stand_in.sea_offset over the tiles its water covers at root 0). A map no place of the sea covers stops the import."""
+    wet = area_rules.cells_of(fm, 'W')
+    if not wet:
+        return (0.0, 0.0, SCALE)
+    seas = water_files(models.field, area)
+    if not seas:
+        raise stand_in.SeviiError(f'{mid}: {len(wet)} water cells and no sea file in its donor area {area}')
+    rec = models.get(area, seas[0], (0.0, 0.0, SCALE))
+    vs = [v for p in rec['wparts'] for v in p['verts']]
+    x0, x1 = math.floor(min(v[0] for v in vs)), math.ceil(max(v[0] for v in vs)) + 1
+    z0, z1 = math.floor(min(v[2] for v in vs)), math.ceil(max(v[2] for v in vs)) + 1
+    mask = terrain.water_mask([rec['m']], (-x0, -z0, SCALE), x1 - x0, z1 - z0, 1)
+    covered = {(i + x0, j + z0) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
+    off = stand_in.sea_offset(set(wet), covered)
+    if off is None:
+        raise stand_in.SeviiError(f'{mid}: no place of {area}/{seas[0]} covers its {len(wet)} water cells (SV-8)')
+    return (float(-off[0]), float(-off[1]), SCALE)
+
+
+def sevii_ground(mid, fm, models, rec, ground, out, log=print):
+    """SV-3 outdoors: the ground of a Sevii island map: every cell one walks on, on FireRed's ground (`ground`), in the donor's picture
+    of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it; one glb, a mesh per class.
+    Only the donor's parts that wear a class's picture are made into the glb it is measured from. Returns the scene."""
+    names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
+    picture_of = lambda m_: stand_in.pictures_in(m_, names)
+    quads = stand_in.class_quads(fm, ground)
+    wanted = [c for c in stand_in.GROUND_CLASSES if c in quads]
+    pats = [re.compile(pat) for c, pat in stand_in.CLASS_PICTURES if c in wanted]
+    keep = {(p['group'], p['first']) for p in rec['wparts'] if any(pat.match(n) for m_ in p['mats'] for n in picture_of(m_) for pat in pats)}
+    work = os.path.join(models.work, 'sevii')
+    os.makedirs(work, exist_ok=True)
+    measured = os.path.join(work, '%s_%s_ground.glb' % (rec['area'], rec['name']))
+    if not os.path.exists(measured):
+        gf2glb.convert(rec['tmp'], rec['texdir'], measured, root=(0.0, 0.0, SCALE), skip_parts={(p['group'], p['first']) for p in rec['wparts']} - keep)
+    faces = stand_in.glb_faces(measured)
+    pics = stand_in.class_pictures([(m_, t) for m_, t, _ in faces], picture_of, mid, wanted)
+    dst = os.path.join(out, '%s_ground.glb' % mid)
+    stand_in.write_faces(dst, {'floor_' + c: q for c, q in quads.items()}, {'floor_' + c: os.path.join(rec['texdir'], pic + '.png') for c, (pic, _) in pics.items()},
+                         {'floor_' + c: stand_in.picture_rate(faces, m_) for c, (_, m_) in pics.items()})
+    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items())))
+    return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
 def map_generation(mid):
@@ -2435,7 +2509,7 @@ def make_exterior(mid, models, out):
 
 def sevii_made(maps):
     """The Sevii maps the rules make (SV-A's caves, then SV-B's islands), in the order a run makes them."""
-    return sevii_maps(maps)
+    return sevii_maps(maps) + sevii_islands(maps)
 
 
 def made_here(order, want):
@@ -2646,6 +2720,12 @@ def main(romfs, out, work, only=None, log=print):
     for mid in sevii_maps(maps):
         if want is None or mid in want:
             manifest[mid] = make_sevii(mid, maps[mid], models, out, log)
+            json.dump(manifest, open(path, 'w'), indent=1)
+    # SV-B: the Sevii islands under the open sky, through the same import with their donor standing in for a model of their own.
+    isles = sevii_islands(maps)
+    for k, mid in enumerate(isles):
+        if want is None or mid in want:
+            manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
             json.dump(manifest, open(path, 'w'), indent=1)
     for mid in HARBOURS:
         if want is None or mid in want:
