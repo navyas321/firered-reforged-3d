@@ -172,7 +172,7 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 **What doesn't work yet?**
 
-- The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed.
+- Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
 - Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
 - FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
