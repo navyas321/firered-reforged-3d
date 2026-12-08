@@ -292,7 +292,7 @@ impl Battle {
         self.mega.choice = [false; 2];
         if order.len() == 2 {
             let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
-            let speed = |b: &Battle, s: usize| battle::strike_speed(&b.mons[s], weather, None, b.random_turn, b.modern_status);
+            let speed = |b: &Battle, s: usize| battle::strike_speed(&b.mons[s], weather, None, b.random_turn, b.modern_status, b.tailwind_on(s));
             let (s0, s1) = (speed(self, 0), speed(self, 1));
             let second_first = if s0 == s1 { self.rng.next() & 1 != 0 } else { s1 > s0 };
             if second_first {

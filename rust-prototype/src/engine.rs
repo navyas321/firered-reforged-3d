@@ -3561,9 +3561,8 @@ fn weight_hg_of(b: &Battle, data: &BattleData, i: usize) -> Result<u64, String> 
 fn speed_stat(b: &Battle, data: &BattleData, i: usize) -> u32 {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
     // The turn order's own speed (strikes_first: stages, status, weather abilities, the held item); a random_turn that no QUICK CLAW passes.
-    let s = battle::strike_speed(&b.mons[i], weather, built_held(b, data, i).as_ref(), u16::MAX, b.modern_status);
-    // TAILWIND's onModifySpe, chainModify(2) (moves.ts 18908-18910), part of getStat('spe').
-    if b.tailwind_turns[battle::side_of(i)] != 0 { s * 2 } else { s }
+    // TAILWIND's onModifySpe, chainModify(2) (moves.ts 18908-18910), is part of getStat('spe'), chained in strike_speed before paralysis.
+    battle::strike_speed(&b.mons[i], weather, built_held(b, data, i).as_ref(), u16::MAX, b.modern_status, b.tailwind_on(i))
 }
 
 /// added-moves-formula: the base power the move's row formula gives (moves.ts basePowerCallback, or onBasePower's chainModify(2) for BRINE and
@@ -8383,8 +8382,8 @@ fn strikes_first(b: &mut Battle, data: &BattleData, b1: usize, b2: usize) -> boo
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
     let speed = |side: usize| {
         let held = built_held(b, data, side);
-        let s = battle::strike_speed(&b.mons[side], weather, held.as_ref(), b.random_turn, b.modern_status);
-        b.action_speed(side, s) // TAILWIND, then TRICK ROOM (a QUICK CLAW stays first)
+        let s = battle::strike_speed(&b.mons[side], weather, held.as_ref(), b.random_turn, b.modern_status, b.tailwind_on(side));
+        b.action_speed(s) // TAILWIND in the speed, then TRICK ROOM (a QUICK CLAW stays first)
     };
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p1, p2) = (priority(b1), priority(b2));
@@ -11036,16 +11035,27 @@ mod tests {
         assert!(b.trick_room_turns == 0 && b.log.iter().any(|l| l.contains("The twisted dimensions")), "{:?}", b.log);
     }
 
-    /// The singles turn order (Battle::play_with) reads the same TAILWIND and TRICK ROOM speeds as the doubles one (`order_speed`).
+    /// The singles turn order (Battle::play_with) reads the same TAILWIND and TRICK ROOM speeds as the doubles one (strike_speed, `order_speed`).
+    /// TAILWIND's x2 is chained with MACHO BRACE's x0.5 and applied before paralysis (moves.ts 18908-18910, items.ts machobrace, conditions.ts
+    /// 30-37): a SPEED of 101 under TAILWIND is 202, paralysed 101 (not 50 doubled to 100), with a MACHO BRACE 101; so a paralysed 101 under
+    /// TAILWIND moves before a foe of 100.
     #[test]
     fn the_action_speed_of_tailwind_and_trick_room_is_one_rule_for_singles_and_doubles() {
-        let (mut b, _) = own_battle(&["MOVE_SPLASH"], "Rattata");
-        assert_eq!(b.action_speed(0, 100), 100);
+        let (mut b, all) = own_battle(&["MOVE_SPLASH"], "Rattata");
+        (b.mons[0].stats[3], b.mons[0].stages[2], b.mons[0].badges, b.modern_status) = (101, 6, 0, true);
+        (b.mons[1].stats[3], b.mons[1].stages[2]) = (100, 6);
+        let brace = crate::engine_items::Held { effect: "HOLD_EFFECT_MACHO_BRACE".into(), param: 0 };
+        let speed = |b: &Battle, held: Option<&crate::engine_items::Held>| battle::strike_speed(&b.mons[0], 0, held, u16::MAX, true, b.tailwind_on(0));
+        assert_eq!((speed(&b, None), speed(&b, Some(&brace))), (101, 50));
         b.tailwind_turns[0] = 3;
-        assert_eq!((b.action_speed(0, 100), b.action_speed(1, 100)), (200, 100));
+        assert_eq!((speed(&b, None), speed(&b, Some(&brace))), (202, 101));
+        b.mons[0].status = 1 << 6;
+        assert_eq!((speed(&b, None), speed(&b, Some(&brace))), (101, 50));
+        assert_eq!(first_to_move(&mut b, &all), 0, "the paralysed 101 under TAILWIND before the foe's 100");
+        assert_eq!((b.action_speed(101), b.action_speed(u32::MAX)), (101, u32::MAX));
         b.trick_room_turns = 3;
-        assert_eq!((b.action_speed(0, 100), b.action_speed(1, 100)), (1608, 1708));
-        assert_eq!(b.action_speed(0, u32::MAX), u32::MAX, "a QUICK CLAW stays first");
+        assert_eq!((b.action_speed(101), b.action_speed(100)), (1707, 1708));
+        assert_eq!(b.action_speed(u32::MAX), u32::MAX, "a QUICK CLAW stays first");
     }
 
     /// TAILWIND (moves.ts 18882-18921): four turns of double speed for the user's side; it fails while up; its own end line.

@@ -1976,40 +1976,58 @@ fn stat_index(arg: &str) -> Result<usize, String> {
 /// paralysis quarters it (halves it with `modern_status`, MB-6: Showdown conditions.ts par, floor(spe * 50 / 100)).
 /// No held items or badge boost yet.
 pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
+    paralysed_speed(mon, speed_before_status(mon, weather), modern_status)
+}
+/// weather_speed before paralysis: SWIFT SWIM or CHLOROPHYLL, the stage, THUNDERBADGE.
+fn speed_before_status(mon: &Mon, weather: u16) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
-    let mut speed = stage(base, mon.stages[2]);
+    let speed = stage(base, mon.stages[2]);
     // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
     // after its stage and before MACHO BRACE and paralysis; the badges the field gives (BADGE STAT BOOSTS: none in
     // today's games, S-8).
-    if mon.badges & (1 << 2) != 0 {
-        speed = speed * 110 / 100;
-    }
-    if mon.status & (1 << 6) != 0 {
-        speed /= if modern_status { 2 } else { 4 };
-    }
-    speed
+    if mon.badges & (1 << 2) != 0 { speed * 110 / 100 } else { speed }
+}
+/// Paralysis last (battle_main.c 3449-3450: a quarter; with `modern_status` data/conditions.ts 30-37, onModifySpePriority -101: Math.floor(spe *
+/// 50 / 100), "after all other Speed modifiers").
+fn paralysed_speed(mon: &Mon, speed: u32, modern_status: bool) -> u32 {
+    if mon.status & (1 << 6) != 0 { speed / if modern_status { 2 } else { 4 } } else { speed }
 }
 
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
 /// built held item on the engine's path (none on today's rules). THUNDERBADGE's boost is in weather_speed (S-8).
-pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
-    let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
-    if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
+///
+/// `tailwind`: the battler's side has TAILWIND (an added move: moves.ts 18908-18910, onModifySpe chainModify(2)). It is one of the ModifySpe
+/// modifiers the simulator chains with MACHO BRACE's chainModify(0.5) (items.ts machobrace) and applies at once (finalModify, the 4096-based
+/// rounding of sim/battle.ts modify), before paralysis, which comes after all of them (conditions.ts 30-37): a paralysed SPEED of 101 under
+/// TAILWIND is 202 halved, 101.
+pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool, tailwind: bool) -> u32 {
+    if crate::engine_items::quick_claw(held, random_turn) {
+        return u32::MAX;
+    }
+    if !tailwind {
+        return crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
+    }
+    // chainModify: (previous * next + 2048) >> 12, from 4096; TAILWIND's 2 is 8192, MACHO BRACE's 0.5 is 2048.
+    let mut modifier: u64 = (4096 * 8192 + 2048) >> 12;
+    if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") {
+        modifier = (modifier * 2048 + 2048) >> 12;
+    }
+    let chained = (u64::from(speed_before_status(mon, weather)) * modifier + 2047) / 4096;
+    paralysed_speed(mon, u32::try_from(chained).unwrap_or(u32::MAX), modern_status)
 }
 /// The speed GetWhoStrikesFirst compares for the AI (`end` 0 the user, 1 the target), as the real order reads it (Battle::action_speed).
 fn ai_order_speed(m: &Mon, view: &AiView, end: usize) -> u32 {
     let held = if view.magic_room { None } else { engine_held(m) };
-    order_speed(strike_speed(m, view.speed_weather, held.as_ref(), view.random_turn, view.modern_status), view.tailwind[end], view.trick_room)
+    order_speed(strike_speed(m, view.speed_weather, held.as_ref(), view.random_turn, view.modern_status, view.tailwind[end]), view.trick_room)
 }
-/// A battler's speed for the order of the actions with TAILWIND (moves.ts 18908-18910 onModifySpe, chainModify(2)) and then TRICK ROOM
-/// (the simulator's getActionSpeed, outside the in-tree pin, which holds data/ only: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
-pub(crate) fn order_speed(s: u32, tailwind: bool, trick_room: bool) -> u32 {
+/// A battler's speed (strike_speed, TAILWIND in it) for the order of the actions with TRICK ROOM (the simulator's getActionSpeed, outside the
+/// in-tree pin, which holds data/ only: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
+pub(crate) fn order_speed(s: u32, trick_room: bool) -> u32 {
     if s == u32::MAX {
         return s;
     }
-    let s = if tailwind { s * 2 } else { s };
     if trick_room { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
 }
 /// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
@@ -4723,9 +4741,13 @@ impl Battle {
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
-    /// A battler's speed for the order of the actions: `order_speed` with its side's TAILWIND and the field's TRICK ROOM.
-    pub(crate) fn action_speed(&self, side: usize, s: u32) -> u32 {
-        order_speed(s, self.tailwind_turns[side_of(side)] != 0, self.trick_room_turns != 0)
+    /// A battler's speed for the order of the actions: `order_speed` with the field's TRICK ROOM (`s` is strike_speed's, its side's TAILWIND in it).
+    pub(crate) fn action_speed(&self, s: u32) -> u32 {
+        order_speed(s, self.trick_room_turns != 0)
+    }
+    /// The battler's side has TAILWIND (strike_speed's `tailwind`).
+    pub(crate) fn tailwind_on(&self, side: usize) -> bool {
+        self.tailwind_turns[side_of(side)] != 0
     }
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
         self.magic_room_turns == 0 // MAGIC ROOM: held items have no effect
@@ -5903,8 +5925,8 @@ impl Battle {
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
         let held = |side: usize| engine_on.filter(|_| self.magic_room_turns == 0).and_then(|_| engine_held(&self.mons[side]));
-        let p_speed = self.action_speed(0, strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status));
-        let e_speed = self.action_speed(1, strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status));
+        let p_speed = self.action_speed(strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status, self.tailwind_on(0)));
+        let e_speed = self.action_speed(strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status, self.tailwind_on(1)));
         let first = if acted {
             0
         } else if p_prio != e_prio {
