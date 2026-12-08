@@ -11808,7 +11808,8 @@ mod tests {
             b.gravity_turns = gravity;
             battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(roll))]));
             run_move(&mut b, &all, 0, 0).unwrap();
-            let _ = battle::untell();
+            // The accuracy roll is the told one (the other rolls are the seed's).
+            assert_eq!(battle::untell().used, ["hit"], "gravity {gravity}, roll {roll}");
             assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
         }
@@ -11828,7 +11829,8 @@ mod tests {
             b.gravity_turns = gravity;
             battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(roll))]));
             run_move(&mut b, &all, 0, 0).unwrap();
-            let _ = battle::untell();
+            // The accuracy roll is the told one (the other rolls are the seed's).
+            assert_eq!(battle::untell().used, ["hit"], "gravity {gravity}, roll {roll}");
             assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
         }
