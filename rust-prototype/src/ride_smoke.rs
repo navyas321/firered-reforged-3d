@@ -157,10 +157,18 @@ enum Step {
     MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
+    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter).
+    /// Past `HOLD_CAP` frames with no answer the step ends anyway and the check after it fails.
+    HoldUntilAnswer(KeyCode),
 }
+
+/// The most frames `HoldUntilAnswer` holds a key.
+const HOLD_CAP: u32 = 1800;
 
 #[derive(Resource, Default)]
 pub(super) struct RideSmoke {
+    /// The map `HoldUntilAnswer` started on.
+    hold_map: String,
     result: Option<PathBuf>,
     script: Vec<Step>,
     at: usize,
@@ -604,7 +612,7 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::Hold(KeyCode::ArrowUp, 140), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
     v
 }
 
@@ -1405,6 +1413,17 @@ pub(super) fn drive(
                 sm.cell_from = Some(s.game.position);
             }
             if sm.t > frames {
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilAnswer(k) => {
+            if sm.t == 1 {
+                sm.cell_from = Some(s.game.position);
+                sm.hold_map = s.game.map.clone();
+            }
+            if s.game.dialogue.is_some() || s.game.map != sm.hold_map || sm.t > HOLD_CAP {
                 sm.next();
             } else {
                 keys.press(k);
