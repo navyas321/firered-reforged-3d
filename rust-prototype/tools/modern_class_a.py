@@ -28,7 +28,7 @@ STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTAC
 # Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
 # added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
 # EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -268,6 +268,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The punch flag, for IRON FIST (an added ability) under Modern.
     if flags.get('punch'):
         fire.append('FLAG_PUNCH')
+    # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
+    if flags.get('failcopycat'):
+        fire.append('FLAG_FAILS_COPYCAT')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -385,6 +388,10 @@ SPECIALS = [
     (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
     (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
     (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"volatileStatus: 'powertrick'", 'EFFECT_MODERN_OWN', (('own', 'power_trick'), ('line', 'STRINGID_MODERN_POWER_TRICK'))),
+    (r"this\.queue\.prioritizeAction\(action\);\s*this\.add\('-activate', target, 'move: After You'\)", 'EFFECT_MODERN_OWN', (('own', 'after_you'), ('line', 'STRINGID_MODERN_AFTER_YOU'))),
+    (r"action\.order = 201", 'EFFECT_MODERN_OWN', (('own', 'quash'), ('line', 'STRINGID_MODERN_QUASH'))),
+    (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
