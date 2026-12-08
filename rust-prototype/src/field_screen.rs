@@ -10710,11 +10710,12 @@ mod pc_back_out_tests {
         const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
         let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
         assert!(app.world().resource::<Session>().state.hall_of_fame.is_empty());
-        // SOMEONE'S PC, the player's PC, HALL OF FAME (the game is cleared), LOG OFF (pc_menu::rows).
-        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 4);
+        // SOMEONE'S PC, the player's PC, PROF. OAK's PC, HALL OF FAME, LOG OFF: the game cleared, five rows (pc_menu::rows,
+        // CreatePCMenuWindow); row 3 answers 3, EventScript_AccessHallOfFame.
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 5);
         until(&mut app, "the PC's list", menu_up);
-        assert_eq!(app.world().resource::<Field>().choice().unwrap().rows[2].left, "HALL OF FAME");
-        for _ in 0..2 {
+        assert_eq!(app.world().resource::<Field>().choice().unwrap().rows[3].left, "HALL OF FAME");
+        for _ in 0..3 {
             frame(&mut app, &[KeyCode::ArrowDown]);
             frame(&mut app, &[]);
         }
