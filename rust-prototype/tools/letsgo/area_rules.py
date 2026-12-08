@@ -410,7 +410,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             x0, x1, z0, z1 = t['bbox']
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
-            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
+            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
@@ -433,6 +433,9 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
+                by = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                if not by:
+                    continue
                 k = max(by, key=by.get)
                 if worst is None or by[k] > worst[1]:
                     worst = (k, by[k])
@@ -446,6 +449,12 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     off = [t for t in kept if t['kind'] == 'prop' and prop_off_ground(t, ground, lift)]
     gone += off
     kept = [t for t in kept if t not in off]
+    on_blocked = [t for t in gone if not walkable(fm, *cell_of(*t['centre']))]
+    if on_blocked:
+        kinds = {}
+        for t in on_blocked:
+            kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
+        log(f"{fm['id']}: cull took {len(on_blocked)} of {len(gone)} thing(s) whose middle stands on a cell FireRed blocks {kinds}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 
