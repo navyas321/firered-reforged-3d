@@ -359,11 +359,10 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
 
 /// The drawn walls as runs (receipts-12-06-10, the Vermilion Center's striped wall): boxes of one height that share a whole edge are
 /// one box, along x (the same z span, one's end the other's start) and along z (the same x span), until no two do. What is laid at a wall's ends
-/// (the wall's second picture, presentation.rs `Quads::trim`) goes at the ends of a run, as Let's Go's room model has it (t006pc01_00,
-/// the Pokemon Center: on its back wall, 0.96 to 15.04 cells along, the trim picture bubble01 and the pillar01 posts stand only at the two
-/// ends, 0.66 to 2.02 and 13.98 to 15.34), never at every cell's edge: laid on every one-cell box, the strips stood at each cell's edge
-/// and striped the wall. Edges meet exactly: a box's sides are the same
-/// sums of its cell's number (`drawn_walls`), so equal floats are equal edges.
+/// (the wall's second picture, presentation.rs `Quads::trim`) goes at the two ends of a run only, as in Let's Go's Pokemon Center room
+/// model t006pc01_00, whose trim picture (bubble01) and posts (pillar01) stand at its back wall's two ends; laid on every one-cell box, the
+/// strips stood at each cell's edge and striped the wall. Edges meet exactly: the sides of a partition and of a whole cell are the same sums
+/// of its cell's number (`drawn_walls`), so equal floats are equal edges.
 pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     // One pass: boxes with the same span across (`across`: 1 for runs along x, which share z; 0 for runs along z) and height, in order
     // along the run's own axis, each joined to the run before it when the run's end is its start.
@@ -1919,8 +1918,8 @@ mod tests {
     }
 
     /// Over every built room: every drawn wall box lies in exactly one run of its height, and no two runs of one height share a whole edge
-    /// (each run is as long as its wall); the Vermilion Center's back wall is a run longer than a cell (the trim's end strips stood on
-    /// every cell's edge there).
+    /// (each run is as long as its wall); on the Vermilion Center's back wall each unbroken chain of boxes is exactly one run (the trim's
+    /// end strips stood on every cell's edge there).
     #[test]
     fn every_built_rooms_walls_are_whole_runs() {
         let w = world();
@@ -1949,9 +1948,30 @@ mod tests {
         }
         let center = w.maps.iter().find(|m| m.source == "VermilionCity_PokemonCenter_1F").unwrap();
         assert!(built(center), "the Vermilion Center is built");
-        let runs = wall_runs(&drawn_walls(center, &plan(center)));
-        let longest = runs.iter().filter(|r| r.height == WALL_HIGH).map(|r| r.rect.size()[0]).fold(0., f32::max);
-        assert!(longest > 1., "the Vermilion Center's back wall is one run, not one-cell boxes: longest {longest}");
+        // Its high wall boxes of the z span most of them share (the back wall's): each unbroken chain of them, one box's end the next's
+        // start, is exactly one run from the chain's first start to its last end, and one chain is longer than a box.
+        let drawn = drawn_walls(center, &plan(center));
+        let span = |b: &WallBox| (b.rect.lo[1].to_bits(), b.rect.hi[1].to_bits());
+        let mut spans: std::collections::BTreeMap<(u32, u32), Vec<&WallBox>> = Default::default();
+        for b in drawn.iter().filter(|b| b.height == WALL_HIGH) {
+            spans.entry(span(b)).or_default().push(b);
+        }
+        let (back, mut boxes) = spans.into_iter().max_by_key(|(_, v)| v.len()).unwrap();
+        boxes.sort_by(|a, b| a.rect.lo[0].total_cmp(&b.rect.lo[0]));
+        let mut chains: Vec<([f32; 2], usize)> = Vec::new();
+        for b in boxes {
+            match chains.last_mut() {
+                Some((c, n)) if c[1] == b.rect.lo[0] => {
+                    c[1] = b.rect.hi[0];
+                    *n += 1;
+                }
+                _ => chains.push(([b.rect.lo[0], b.rect.hi[0]], 1)),
+            }
+        }
+        let mut runs: Vec<[f32; 2]> = wall_runs(&drawn).iter().filter(|r| r.height == WALL_HIGH && span(*r) == back).map(|r| [r.rect.lo[0], r.rect.hi[0]]).collect();
+        runs.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(runs, chains.iter().map(|c| c.0).collect::<Vec<_>>(), "the Vermilion Center's back wall: one run per unbroken chain of boxes");
+        assert!(chains.iter().any(|c| c.1 > 1), "the Vermilion Center's back wall has a chain of more than one box: {chains:?}");
     }
 
     /// A wall one cell thick with room on both opposite sides draws ONE partition centred on its cell (no slot between two); where
