@@ -4045,8 +4045,8 @@ mod tests {
         assert_eq!(lru.first().map(String::as_str), Some("e"));
     }
 
-    /// C32 (map-seam-lines): across every border of two connected outdoor maps, the ground meets without a step over 0.02 and the grass wears one
-    /// tint. Read from the import's own files: `FR3D_ASSETS` names the folder that holds letsgo/scenery.json (the checks of GitHub have none, so
+    /// C32 (map-seam-lines): across every border of two connected outdoor maps, the ground meets at one height (equal, no limit) and the grass wears one
+    /// tint (equal, no limit). Read from the import's own files: `FR3D_ASSETS` names the folder that holds letsgo/scenery.json (the checks of GitHub have none, so
     /// it passes there). The list of failing places is printed whole; the list of borders known and left is empty (seam-height-steps).
     #[test]
     fn every_outdoor_border_meets_without_a_step_or_a_change_of_shade() {
@@ -4094,14 +4094,13 @@ mod tests {
                     let (ca, cb) = (ta(pa[0], pa[1]), tb(pb[0], pb[1]));
                     worst_tint = worst_tint.max((0..3).map(|i| (ca[i] - cb[i]).abs()).fold(0., f32::max));
                 }
-                // Under 0.05 is the half-tile corner sample (rounding), not a seam. No border is known and left: a step over it is a bug.
-                let name = format!("{} {} {}", a.id, c.direction, b.id);
-                if worst_step > 0.05 || worst_tint > 0.05 {
+                // The seam is exact: both maps' border cells get their ground and tint from one source, so the two sides are the same number.
+                if worst_step > 0. || worst_tint > 0. {
                     bad.push(format!("{} {} {}: step {worst_step:.3} at {at} along the edge, tint differs by {worst_tint:.3}", a.id, c.direction, b.id));
                 }
             }
         }
-        eprintln!("seam census: {looked} borders looked at, {} over the limit", bad.len());
+        eprintln!("seam census: {looked} borders looked at, {} not exact", bad.len());
         assert!(looked > 0, "no border was looked at");
         assert!(bad.is_empty(), "{} of {looked} borders: {bad:#?}", bad.len());
     }

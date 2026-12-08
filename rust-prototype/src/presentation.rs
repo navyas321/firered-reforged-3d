@@ -1351,35 +1351,53 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
     // D-505: the cave model's own floor colour when the import measured it, else the fixed tint.
     let cave_tint = scenery.heights.get(id).and_then(|g| g.floor_tint).unwrap_or(CAVE_FLOOR_TINT);
     let (w, h) = (m.width() as f32, m.height() as f32);
-    // (direction of this map's edge, tint, fade over ROWS or not)
-    let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
-    if let Some(own) = scenery.heights.get(id) {
-        for (dir, t) in &own.edge_tints {
-            edges.push((dir.clone(), *t, false));
+    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
+    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
+    let own = scenery.heights.get(id).map(|g| &g.edge_tints);
+    // (direction of this map's edge, its tint AT the edge, its tint away from it): the two maps of a border take the edge's tint from ONE source
+    // (`border_tint`), so the two sides of the seam are the same colour, not two measurements that nearly agree.
+    let mut edges: Vec<(String, [f32; 3], [f32; 3])> = Vec::new();
+    for c in &m.connections {
+        if world.map(&c.map).indoor {
+            continue;
+        }
+        let opposite = match c.direction.as_str() { "up" => "down", "down" => "up", "left" => "right", _ => "left" };
+        let mine = own.and_then(|e| e.get(c.direction.as_str()).copied());
+        let theirs = scenery.heights.get(&c.map).and_then(|n| n.edge_tints.get(opposite).copied());
+        let shared = border_tint(id, mine, &c.map, theirs);
+        match (own.is_some_and(|e| !e.is_empty()), mine, shared) {
+            // A map drawn by its own model wears its own edge tints, and the border's tint at the seam itself.
+            (true, Some(t), Some(sh)) => edges.push((c.direction.clone(), sh, t)),
+            // A map on FireRed's ground takes each such neighbour's look at the shared edge and blends it out.
+            (false, _, Some(sh)) => edges.push((c.direction.clone(), sh, base)),
+            _ => {}
         }
     }
-    if edges.is_empty() {
-        for c in &m.connections {
-            let opposite = match c.direction.as_str() { "up" => "down", "down" => "up", "left" => "right", _ => "left" };
-            if let Some(t) = scenery.heights.get(&c.map).and_then(|n| n.edge_tints.get(opposite)) {
-                edges.push((c.direction.clone(), *t, true));
+    if let Some(own) = own {
+        for (dir, t) in own {
+            if !edges.iter().any(|e| &e.0 == dir) {
+                edges.push((dir.clone(), *t, *t));
             }
         }
     }
-    // 0.17.1: a map on FireRed's own ground wears its area's measured ground colour away from any seam.
-    let base = ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), cave);
     move |x: f32, z: f32| {
         let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
         let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
         match nearest {
             None => if cave { cave_tint } else { base },
-            Some((_, t, false)) => *t,
-            Some((dir, t, true)) => {
-                let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
-                [base[0] + (t[0] - base[0]) * k, base[1] + (t[1] - base[1]) * k, base[2] + (t[2] - base[2]) * k]
-            }
+            Some((dir, at_edge, away)) => edge_blend(*away, *at_edge, (1. - depth(dir) / ROWS).clamp(0., 1.)),
         }
     }
+}
+/// The tint of a border's two sides, from one source: the map whose id sorts first gives it (its own edge tint when it has one), else the other's.
+/// `mine` is this map's own tint at the edge, `theirs` the neighbour's; either map asked gets the same answer.
+pub(crate) fn border_tint(id: &str, mine: Option<[f32; 3]>, other: &str, theirs: Option<[f32; 3]>) -> Option<[f32; 3]> {
+    if id < other { mine.or(theirs) } else { theirs.or(mine) }
+}
+/// From `away` (k 0) to `at_edge` (k 1). At the edge the shared tint itself, never `away + (at_edge - away) * 1`, which can differ in the last bit.
+pub(crate) fn edge_blend(away: [f32; 3], at_edge: [f32; 3], k: f32) -> [f32; 3] {
+    if k >= 1. { return at_edge }
+    [away[0] + (at_edge[0] - away[0]) * k, away[1] + (at_edge[1] - away[1]) * k, away[2] + (at_edge[2] - away[2]) * k]
 }
 /// The tint of a map's grass away from every seam: its area's measured ground colour when the import made one, else none (white). A cave has its own.
 pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
@@ -5254,4 +5272,24 @@ mod tests {
         assert!(shore_distance(wet, 0, 0, 0.0, 0.0) > SHORE_WIDTH);
     }
 
+}
+
+#[cfg(test)]
+mod seam_tint_tests {
+    /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
+    /// edge the blend gives that tint itself (equal, not nearly equal).
+    #[test]
+    fn the_two_sides_of_a_border_wear_one_tint() {
+        let (a, b) = ([0.9f32, 1.1, 0.7], [0.8f32, 1.3, 0.6]);
+        // Both measured: the map whose id sorts first gives it, whichever side asks.
+        assert_eq!(super::border_tint("route1", Some(a), "viridian_city", Some(b)), super::border_tint("viridian_city", Some(b), "route1", Some(a)));
+        assert_eq!(super::border_tint("route1", Some(a), "viridian_city", Some(b)), Some(a));
+        // Only the neighbour measured one (a map on FireRed's ground against a model's): that one, from either side.
+        assert_eq!(super::border_tint("route1", None, "viridian_city", Some(b)), Some(b));
+        assert_eq!(super::border_tint("viridian_city", Some(b), "route1", None), Some(b));
+        // At the edge the tint itself, for any far colour; away from it the far colour.
+        let far = [1.0f32 / 3.0, 0.1, 2.0 / 3.0];
+        assert_eq!(super::edge_blend(far, a, 1.), a);
+        assert_eq!(super::edge_blend(far, a, 0.), far);
+    }
 }
