@@ -424,8 +424,8 @@ SPECIALS = [
     (r"hasLastResort", 'EFFECT_HIT', ('test', 'last_resort')),
     (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
     (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
-    (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', ('own', 'final_gambit')),
-    (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'))),
+    (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', (('own', 'final_gambit'), ('power', 1))),
+    (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
     # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
     (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
     # PHANTOM FORCE: a two-turn move that vanishes (nothing hits it) and breaks through PROTECT.

@@ -257,13 +257,12 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_STEAL_EAT",
-        "{B_ATK_NAME_WITH_PREFIX} stole and ate its\ntarget's {B_LAST_ITEM}!",
+        "{B_ATK_NAME_WITH_PREFIX} stole and ate its\\ntarget's {B_LAST_ITEM}!",
         "BUG BITE and PLUCK taking and eating the target's berry (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_FLING",
-        "{B_ATK_NAME_WITH_PREFIX} flung its
-{B_LAST_ITEM}!",
+        "{B_ATK_NAME_WITH_PREFIX} flung its\\n{B_LAST_ITEM}!",
         "FLING throwing its held item (Modern's added moves, added-moves-formula-rest)",
     ),
     (
@@ -346,23 +345,22 @@ were blown away!",
     ),
     (
         "STRINGID_MODERN_BURN_ITEM",
-        "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
+        "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_PHANTOM_FORCE_CHARGE",
-        "{B_ATK_NAME_WITH_PREFIX} vanished
-instantly!",
+        "{B_ATK_NAME_WITH_PREFIX} vanished\\ninstantly!",
         "PHANTOM FORCE's first turn (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_BURN_UP",
-        "{B_ATK_NAME_WITH_PREFIX} burned\nitself out!",
+        "{B_ATK_NAME_WITH_PREFIX} burned\\nitself out!",
         "BURN UP taking its user's FIRE type (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_THROAT_CHOP",
-        "The effects of THROAT CHOP prevent\n{B_ATK_NAME_WITH_PREFIX} from using certain moves!",
+        "The effects of THROAT CHOP prevent\\n{B_ATK_NAME_WITH_PREFIX} from using certain moves!",
         "THROAT CHOP stopping a sound move (Modern's added moves, added-moves-formula-rest)",
     ),
     (
