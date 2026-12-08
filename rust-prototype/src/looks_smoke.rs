@@ -57,11 +57,12 @@ fn read_cost() -> Option<Cost> {
 fn read_cost() -> Option<Cost> {
     None
 }
-/// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy, 0 to 100).
-fn cost_between(before: Cost, now: Cost) -> (f32, f32) {
-    let total = now.total.saturating_sub(before.total);
-    let busy = if total == 0 { 0. } else { now.busy.saturating_sub(before.busy) as f32 / total as f32 * 100. };
-    (now.process.saturating_sub(before.process) as f32 / 10_000., busy)
+/// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy, 0 to 100). The share is None
+/// when Windows' system clock did not move between the readings (GetSystemTimes counts in its own ticks): a frame that short has no share to say.
+fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
+    let total = now.total - before.total;
+    let busy = (total > 0).then(|| (now.busy - before.busy) as f32 / total as f32 * 100.);
+    ((now.process - before.process) as f32 / 10_000., busy)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -136,8 +137,8 @@ pub(super) struct LooksSmoke {
     /// while a look played, by whether it was the look's first: (wall ms, process CPU ms, PC busy %).
     last_drive: Option<std::time::Instant>,
     last_cost: Option<Cost>,
-    first_frames: Vec<(f32, f32, f32)>,
-    other_frames: Vec<(f32, f32, f32)>,
+    first_frames: Vec<(f32, f32, Option<f32>)>,
+    other_frames: Vec<(f32, f32, Option<f32>)>,
     made_start: u32,
     made_seen: u32,
     made_now: u32,
@@ -305,15 +306,20 @@ fn looks_ids() -> Vec<String> {
     v
 }
 
-/// A group of frames' (wall ms, process CPU ms, PC busy %) as the result file says them: the count, then the median and the worst of each.
-fn cost_stats(frames: &[(f32, f32, f32)]) -> serde_json::Value {
-    let of = |pick: fn(&(f32, f32, f32)) -> f32| {
-        let mut v: Vec<f32> = frames.iter().map(pick).collect();
+/// A group of frames' (wall ms, process CPU ms, PC busy %) as the result file says them: the count, then the median and the worst of each over
+/// the frames that have it (null when none has: an empty group is said as empty, never as 0).
+fn cost_stats(frames: &[(f32, f32, Option<f32>)]) -> serde_json::Value {
+    let of = |v: Vec<f32>| {
+        let mut v = v;
         v.sort_by(f32::total_cmp);
-        (v.get(v.len() / 2).copied().unwrap_or(0.), v.last().copied().unwrap_or(0.))
+        serde_json::json!({"frames": v.len(), "median": v.get(v.len() / 2), "worst": v.last()})
     };
-    let (wall, cpu, busy) = (of(|f| f.0), of(|f| f.1), of(|f| f.2));
-    serde_json::json!({"frames": frames.len(), "wall_ms": {"median": wall.0, "worst": wall.1}, "process_cpu_ms": {"median": cpu.0, "worst": cpu.1}, "pc_busy_percent": {"median": busy.0, "worst": busy.1}})
+    serde_json::json!({
+        "frames": frames.len(),
+        "wall_ms": of(frames.iter().map(|f| f.0).collect()),
+        "process_cpu_ms": of(frames.iter().map(|f| f.1).collect()),
+        "pc_busy_percent": of(frames.iter().filter_map(|f| f.2).collect()),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -877,7 +883,12 @@ pub(super) fn drive(
                     // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
                     // built: the stall is outside the kit, reported and not failed.
                     let built = made > 0 || sm.look_frame == 1;
-                    let spent = cost.map_or_else(String::new, |(cpu_ms, pc_busy)| format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy"));
+                    // `cost` is None only on the run's first frame (no reading before it), which never has a look, or after the named failure above.
+                    let spent = match cost {
+                        Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy"),
+                        Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it"),
+                        None => String::new(),
+                    };
                     let line = format!(
                         "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {}{spent})",
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
