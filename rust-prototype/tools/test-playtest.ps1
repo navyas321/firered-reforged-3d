@@ -239,7 +239,9 @@ try {
     $k3g = @($tg.rows) | Where-Object { $_.id -eq 'K03' }
     $newRecs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { $openBefore.Name -notcontains $_.Name } | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json })
     $lostRec = @($newRecs | Where-Object { $_.kind -eq 'device-lost' })
-    Check ($g1 -notmatch 'NOT A RESULT' -and $k3g.state -eq 'bug' -and -not $k3g.end_made -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and (@($lostRec[0].log_tail) -join ' ') -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and (@($lostRec[0].log_tail) -join ' ') -match 'game instances running 6') "a run whose graphics device was lost stops on one record of the loss with the game's memory lines ($($k3g.state), $(@($newRecs | ForEach-Object { $_.kind }) -join ','))"
+    # Like every bug, the leg's end is made (skip) so the legs after it play on.
+    $lostTail = if ($lostRec.Count) { @($lostRec[0].log_tail) -join ' | ' } else { '' }
+    Check ($g1 -notmatch 'NOT A RESULT' -and $k3g.state -eq 'bug' -and $k3g.end_made -eq $true -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and $lostTail -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and $lostTail -match 'game instances running 6') "a run whose graphics device was lost stops on one record of the loss with the game's memory lines ($($k3g.state), made end $($k3g.end_made), $(@($newRecs | ForEach-Object { $_.kind }) -join ','); text: $(if ($lostRec.Count) { $lostRec[0].text }); tail: $lostTail)"
     # (K03 plays on in the blocks below: the record stays open, the row goes back.)
     $tg2 = Get-Content -Raw $tp | ConvertFrom-Json
     (@($tg2.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
