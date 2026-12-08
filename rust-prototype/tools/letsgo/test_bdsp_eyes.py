@@ -37,8 +37,8 @@ def test_a_texel_index_goes_through_each_of_unitys_four_wrap_modes():
 
 def test_a_picture_is_read_as_the_gpu_reads_it_by_its_own_filter():
     p = ey.Pic('p', 2, 1, [(0, 0, 0, 255), (100, 0, 0, 255)], (1, 1), 1)
-    assert ey.read(p, 0.5, 0.5)[0] == pytest.approx(50.0), 'bilinear: halfway between the two texel centres'
-    assert ey.read(p, 0.25, 0.5)[0] == pytest.approx(0.0) and ey.read(p, 0.75, 0.5)[0] == pytest.approx(100.0), 'a texel centre is the texel'
+    assert ey.read(p, 0.5, 0.5)[0] == 50.0, 'bilinear: halfway between the two texel centres'
+    assert ey.read(p, 0.25, 0.5)[0] == 0.0 and ey.read(p, 0.75, 0.5)[0] == 100.0, 'a texel centre is the texel'
     q = ey.Pic('q', 2, 1, [(0, 0, 0, 255), (100, 0, 0, 255)], (1, 1), 0)
     assert ey.read(q, 0.49, 0.5)[0] == 0.0 and ey.read(q, 0.51, 0.5)[0] == 100.0, 'point: the texel the coordinate falls in'
     r = ey.Pic('r', 1, 2, [(7, 0, 0, 255), (9, 0, 0, 255)], (0, 0), 0)
@@ -47,11 +47,11 @@ def test_a_picture_is_read_as_the_gpu_reads_it_by_its_own_filter():
 
 def test_a_nodes_resting_value_is_its_position_in_hundredths_with_x_negated():
     # kind 218's BodyInc: its ConstantAlpha node rests at x -0.005 and the material holds 0.5
-    assert ey.rest_scalar((-0.005, 0.0, 0.0)) == pytest.approx(0.5)
+    assert ey.rest_scalar((-0.005, 0.0, 0.0)) == 0.5
     assert ey.rest_scalar((0.0, 0.0, 0.0)) == 0.0
     # an eye's ColorUVTranslate: the base (the material's _ColorBase) plus (-100 x, 100 y)
     assert ey.rest_uv((0.0, 0.0, 0.0), (-0.5, 0.0)) == (-0.5, 0.0)
-    assert ey.rest_uv((0.0025, 0.005, 0.0), (-0.5, 0.0)) == pytest.approx((-0.75, 0.5))
+    assert ey.rest_uv((0.0025, 0.005, 0.0), (-0.5, 0.0)) == (-0.75, 0.5)
 
 
 UVS = [[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]]
@@ -84,8 +84,9 @@ def test_the_bake_is_the_colour_pictures_own_texels_over_the_area_its_triangles_
     for col, row in ((0, 0), (53, 53), (20, 31)):
         j = 155 - 1 - row                                # the row counted from the bottom
         assert baked.at(col, row) == (101 + col, 255 - j, 0, 255), 'texel for texel, never resampled'
-    assert ey.baked_uv((0.4, 0.4), cover) == pytest.approx((1.4 / 54, 52.6 / 54))
-    assert ey.baked_uv((0.6, 0.6), cover) == pytest.approx((52.6 / 54, 1.4 / 54))
+    # u 0 is texel 0, 101 texels left of the bake's first; v runs down in glTF: v 0 is 155 texels below the bake's top (54 texels a unit)
+    assert cover == (256 / 54, -101 / 54, -256 / 54, 155 / 54)
+    assert ey.baked_uv((0.0, 0.0), cover) == (-101 / 54, 155 / 54)
 
 
 def test_the_bake_takes_the_pictures_scale_and_offset():
@@ -95,8 +96,7 @@ def test_the_bake_takes_the_pictures_scale_and_offset():
     baked, cover = ey.bake_layer(eye, layer, (2, 1), (0.5, 0), (1, 1), (0, 0), [[(0.1, 0.25), (0.2, 0.25), (0.1, 0.5)]], False, 1.0, (1, 1, 1))
     xs = sorted({p[0] for p in baked.px})
     assert xs == [5, 6, 7], 'texels 5.6 to 7.2 of 8 are read: 5, 6 and 7'
-    u, _ = ey.baked_uv((0.1, 0.25), cover)
-    assert u == pytest.approx((5.6 - 5) / 3)
+    assert cover[:2] == (2 * 8 / 3, (0.5 * 8 - 5) / 3), 'u: two frames across a picture 8 texels wide, the bake 3 texels from texel 5'
 
 
 def test_a_layer_on_the_second_uv_set_is_read_through_the_triangle_each_texel_lies_in():

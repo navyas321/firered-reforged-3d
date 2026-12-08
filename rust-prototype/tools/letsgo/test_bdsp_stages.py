@@ -314,7 +314,7 @@ def test_an_animated_material_property_rests_at_its_nodes_value_at_the_idles_fir
             'Layer1OverLerpValue': (h['L'], (0.0, 0.0), (0.0, 0.0, 0.0), 0)}
     idle0 = {h['C']: dict(pos=(0.0, 0.005, 0.0)), h['A']: dict(pos=(-0.005, 0.0, 0.0)), h['L']: dict(pos=(-0.003, 0.0, 0.0))}
     got = bu.material_animation('Body', anim, idle0)
-    assert got == pytest.approx({'ColorUVTranslate': (-0.5, 0.5), 'ConstantAlpha': 0.5, 'ColorUVScale': 1.0, 'Layer1OverLerpValue': 0.3}), \
+    assert got == {'ColorUVTranslate': (-0.5, 0.5), 'ConstantAlpha': 0.5, 'ColorUVScale': 1.0, 'Layer1OverLerpValue': 0.3}, \
         'the emission strength is not carried; the scale node the idle does not key rests at its own Transform'
     for bad in ({'Trans': (h['C'], (0, 0), (0, 0, 0), 1)}, {'ColorUVScale': (h['S'], (0, 0), (0.01, 0.01, 0.0), 1)},
                 {'ColorUVScale': (h['S'], (0, 0), (0.0, 0.01, 0.0), 2)}):
