@@ -45,6 +45,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Field moves: TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT say they cannot be used in this version yet.
 - Options: There is no TEXT SPEED option.
 - Pokédex: The Pokédex has no AREA page.
+- Field: There is no weather in the field.
 - Pokémon: A Pokémon in a Box cannot be given or relieved of a held item.
 - Pokémon: ESPEON and UMBREON cannot be obtained under the Modern rules yet: they evolve from EEVEE by friendship at day or night, which waits for the game clock.
 - Pokémon: Pokémon from number 152 on have no 3D model and show a picture instead.
