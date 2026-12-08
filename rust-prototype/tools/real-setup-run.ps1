@@ -22,7 +22,7 @@ if (-not $Rom -or -not (Test-Path -LiteralPath $Rom)) { Write-Host 'no FireRed R
 $tmp = Join-Path $Out 'tmp'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $env:TEMP = $tmp; $env:TMP = $tmp
-$test = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'installer	est-setup.ps1'
+$test = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'installer\test-setup.ps1'
 $log = Join-Path $Out 'setup-run.log'
 $args2 = @('-NoProfile', '-File', $test, '-Setup', $Setup, '-Rom', $Rom)
 if ($LetsGo -and (Test-Path -LiteralPath $LetsGo)) { $args2 += @('-LetsGo', $LetsGo) }
