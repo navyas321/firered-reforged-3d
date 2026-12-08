@@ -115,8 +115,13 @@ fn video_memory(vendor: u32, device: u32) -> Result<[(u64, u64); 2], String> {
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
         let mut i = 0;
-        // EnumAdapters1 fails (DXGI_ERROR_NOT_FOUND) after the last adapter.
-        while let Ok(adapter) = factory.EnumAdapters1(i) {
+        loop {
+            // DXGI_ERROR_NOT_FOUND after the last adapter; any other error is said.
+            let adapter = match factory.EnumAdapters1(i) {
+                Ok(a) => a,
+                Err(e) if e.code() == windows::Win32::Graphics::Dxgi::DXGI_ERROR_NOT_FOUND => break,
+                Err(e) => return Err(format!("EnumAdapters1({i}): {e}")),
+            };
             i += 1;
             let desc = adapter.GetDesc1().map_err(|e| format!("GetDesc1: {e}"))?;
             if desc.VendorId != vendor || desc.DeviceId != device {
@@ -188,11 +193,11 @@ fn instances() -> Result<usize, String> {
         while more {
             if let Ok(h) = OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
                 n += 1;
-                let _ = CloseHandle(h);
+                CloseHandle(h).map_err(|e| format!("CloseHandle: {e}"))?;
             }
             more = Process32NextW(snap, &mut entry).is_ok();
         }
-        let _ = CloseHandle(snap);
+        CloseHandle(snap).map_err(|e| format!("CloseHandle: {e}"))?;
         Ok(n)
     }
 }
