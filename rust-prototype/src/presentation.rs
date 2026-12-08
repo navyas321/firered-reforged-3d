@@ -1337,15 +1337,15 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let _slow = Slow::new("own_ground");
     spawn_ground(c, a, meshes, m, g, None, false, 0., tint, &|_, _| None);
 }
+/// The kit's soil (orange) against Let's Go's cave floor (a dusty tan), as linear colour factors: the ground the game fills in a cave
+/// is soil (ground_kind) wearing this, so it meets the model's own floor (measured on Diglett's Cave's floor against the soil picture).
+const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
 /// drawn by its own model tints the ground drawn for its holes with its own ground's look along the nearest edge
 /// that has one (`Heights::edge_tints`); a map whose ground FireRed's cells make takes the look of each such
 /// neighbour at their shared edge and blends it out over the three rows nearest it (WR-7's three rows).
 pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> impl Fn(f32, f32) -> [f32; 3] + use<> {
     const ROWS: f32 = 3.;
-    /// The kit's soil (orange) against Let's Go's cave floor (a dusty tan), as linear colour factors: the ground the game fills in a cave
-    /// is soil (ground_kind) wearing this, so it meets the model's own floor (measured on Diglett's Cave's floor against the soil picture).
-    const CAVE_FLOOR_TINT: [f32; 3] = [0.65, 0.65, 1.5];
     let m = world.map(id);
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     // D-505: the cave model's own floor colour when the import measured it, else the fixed tint.
@@ -1364,13 +1364,18 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
         let opposite = match c.direction.as_str() { "up" => "down", "down" => "up", "left" => "right", _ => "left" };
         let mine = own.and_then(|e| e.get(c.direction.as_str()).copied());
         let theirs = scenery.heights.get(&c.map).and_then(|n| n.edge_tints.get(opposite).copied());
-        let shared = border_tint(id, mine, &c.map, theirs);
-        match (own.is_some_and(|e| !e.is_empty()), mine, shared) {
-            // A map drawn by its own model wears its own edge tints, and the border's tint at the seam itself.
-            (true, Some(t), Some(sh)) => edges.push((c.direction.clone(), sh, t)),
-            // A map on FireRed's ground takes each such neighbour's look at the shared edge and blends it out.
-            (false, _, Some(sh)) => edges.push((c.direction.clone(), sh, base)),
-            _ => {}
+        // Neither map measured this edge: the ground away from any seam (`away_tint`) of the map whose id sorts first, as `border_tint` picks.
+        let shared = match border_tint(id, mine, &c.map, theirs) {
+            Some(t) => t,
+            None => away_tint(world, scenery, if id < c.map.as_str() { id } else { c.map.as_str() }),
+        };
+        match (own.is_some_and(|e| !e.is_empty()), mine) {
+            // A map drawn by its own model wears its own edge tint, and the border's tint at the seam itself.
+            (true, Some(t)) => edges.push((c.direction.clone(), shared, t)),
+            // A map drawn by its own model with no tint of its own on this edge: the border's tint there, and inward too.
+            (true, None) => edges.push((c.direction.clone(), shared, shared)),
+            // A map on FireRed's ground takes the border's tint at the shared edge and blends it out into its own.
+            (false, _) => edges.push((c.direction.clone(), shared, if cave { cave_tint } else { base })),
         }
     }
     if let Some(own) = own {
@@ -1388,6 +1393,14 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
             Some((dir, at_edge, away)) => edge_blend(*away, *at_edge, (1. - depth(dir) / ROWS).clamp(0., 1.)),
         }
     }
+}
+/// A map's ground tint away from every seam, as `ground_tint` gives it there: a cave's floor tint, else its area's measured ground colour.
+pub(crate) fn away_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> [f32; 3] {
+    let cave = world.map(id).map_type == "MAP_TYPE_UNDERGROUND";
+    if cave {
+        return scenery.heights.get(id).and_then(|g| g.floor_tint).unwrap_or(CAVE_FLOOR_TINT);
+    }
+    ground_base(scenery.heights.get(id).and_then(|g| g.ground_tint), false)
 }
 /// The tint of a border's two sides, from one source: the map whose id sorts first gives it (its own edge tint when it has one), else the other's.
 /// `mine` is this map's own tint at the edge, `theirs` the neighbour's; either map asked gets the same answer.

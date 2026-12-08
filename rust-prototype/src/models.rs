@@ -4023,6 +4023,43 @@ mod tests {
         assert_eq!(scenery.ground(true, "route1", 5., b.height() as f32 - 3.), own);
     }
 
+    /// C32 (map-seam-lines), the tint: Pallet Town's north edge and Route 1's south edge wear the same colour at every point of the border,
+    /// corners included, in the two cases that used to differ: a map drawn by its own model with edge tints but none on this edge (Pallet:
+    /// only a west tint) against a neighbour that has one, and two maps with no edge tint whose areas measured different ground colours.
+    #[test]
+    fn the_two_sides_of_every_kind_of_border_wear_one_tint() {
+        use super::Scenery;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (a, b) = (world.map("pallet"), world.map("route1"));
+        let c = a.connections.iter().find(|c| c.map == "route1").unwrap();
+        let o = c.offset as f32;
+        let same_at_the_border = |sc: &Scenery, case: &str| {
+            let (ta, tb) = (super::super::presentation::ground_tint(&world, sc, "pallet"), super::super::presentation::ground_tint(&world, sc, "route1"));
+            let mut looked = 0;
+            for k in 0..=(a.width() as i32 * 8) {
+                let x = k as f32 / 8. - 0.5;
+                if x < o - 0.5 || x > o + b.width() as f32 - 0.5 {
+                    continue;
+                }
+                assert_eq!(ta(x, -0.5), tb(x - o, b.height() as f32 - 0.5), "{case}: at {x} along the border");
+                looked += 1;
+            }
+            assert!(looked > 1, "{case}: no point of the border was looked at");
+        };
+        let mut sc = Scenery::default();
+        sc.heights.insert("pallet".into(), made_heights(&world, "pallet", &|_, _| 0.));
+        sc.heights.insert("route1".into(), made_heights(&world, "route1", &|_, _| 0.));
+        sc.heights.get_mut("pallet").unwrap().edge_tints.insert("left".into(), [0.9, 1.1, 0.7]);
+        sc.heights.get_mut("route1").unwrap().edge_tints.insert("down".into(), [0.8, 1.3, 0.6]);
+        same_at_the_border(&sc, "a model's map with no tint on this edge");
+        for h in sc.heights.values_mut() {
+            h.edge_tints.clear();
+        }
+        sc.heights.get_mut("pallet").unwrap().ground_tint = Some([0.7, 0.9, 0.6]);
+        sc.heights.get_mut("route1").unwrap().ground_tint = Some([1.2, 1.0, 0.8]);
+        same_at_the_border(&sc, "two maps with no edge tint and two ground colours");
+    }
+
     /// The maps Setup's Let's Go import makes a height map for (tools/letsgo/import_letsgo_field.py's MAPS, 0.17.0), each as a bare
     /// shape: a map's own height, 0 where a person can walk across the world without a climb, with Pallet Town rising 6 towards the
     /// sea. Every other outdoor map (Saffron City, the sea routes 19 to 21, Cinnabar Island and the islands) is the kit's, flat.
