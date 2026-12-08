@@ -696,7 +696,7 @@ pub(super) fn drive(
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
-    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1859,14 +1859,20 @@ pub(super) fn drive(
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
-                // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
+                // The mount's own scene is ready, did not fail, holds meshes, and the camera DID see every one of them last frame (ViewVisibility,
+                // after culling and with its material drawable): owner 0.17.3, Vermilion, and the 12-08 v0.18.6 install copy: RED rode with no
+                // bicycle drawn while every mesh was "visible".
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
                     // Read from the world, not from a picture: its meshes are all seen, and they stand at RED (the bicycle under him, within two metres).
                     let at_red = state.is_some_and(|d| d.player.is_some_and(|p| d.root.distance(p) < 2.) && d.far < 3.);
-                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes) && at_red, format!("{state:?}"))
+                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes && d.viewed == d.meshes) && at_red, format!("{state:?}"))
                 }
-                "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                // Off it, and RED's model plays no riding motion any more (the bicycle row, 12-08: on foot he stayed crouched in it).
+                "off the bicycle" => {
+                    let riding = super::models::player_ride_clips(&drawn.0, &drawn.4);
+                    (s.game.mount.is_none() && riding.is_empty(), format!("{:?}, riding motions playing {riding:?}", s.game.mount))
+                }
                 // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
                 "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
