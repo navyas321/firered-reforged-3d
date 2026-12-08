@@ -997,8 +997,9 @@ class Models:
             tmp = os.path.join(self.work, name + '.gfbmdl')
             open(tmp, 'wb').write(mdl)
             m = gfbmdl.load(mdl)
-            wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
+            placed = world_fit.Placed(m, root, gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
+            wparts = world_fit.parts(m, root, gf2glb.decode_vertices, placed)
+            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts, placed=placed,
                                    doors=world_fit.doors(wparts), texdir=self.texdir(area))
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
             for d in self.cache[key]['doors']:
@@ -1008,7 +1009,7 @@ class Models:
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
-            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices)
+            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'])
         return rec['aparts']
 
 
@@ -1672,7 +1673,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     # kinds in one patch.
     grass_have = set()
     for md in md_list:
-        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices)
+        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
+                                              md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None)
         for p in md['aparts']:
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):
@@ -2541,6 +2543,7 @@ def main(romfs, out, work, only=None, log=print):
             del models.cache[key]
         for key in [k for k in _AREA_THINGS if k[0] not in later_areas]:
             del _AREA_THINGS[key]
+        _THING_TRIS.clear()      # the triangles of this map's fill things (fill_<map>_<n>.glb): no other map reads them
         for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
             cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models

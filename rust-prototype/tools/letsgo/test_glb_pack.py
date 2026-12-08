@@ -86,6 +86,33 @@ def test_a_view_given_a_bytearray_keeps_what_it_was_given():
     assert open(path, 'rb').read().endswith(b'abcd')
 
 
+def made_up_model():
+    """Two groups on one mesh and one on another; vertices of a normal (half floats), a position (floats) and a colour (bytes)."""
+    import random
+    rnd = random.Random(7)
+
+    def mesh(n):
+        data = b''.join(struct.pack('<3e3f4B', *[rnd.uniform(-1, 1) for _ in range(3)], *[rnd.uniform(-500, 500) for _ in range(3)],
+                                    *[rnd.randrange(256) for _ in range(4)]) for _ in range(n))
+        faces = [k for t in range(n - 2) for k in (t, t + 1, t + 2)]
+        return dict(attrs=[dict(type=1, fmt=1, count=3), dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4)], data=data,
+                    polys=[dict(material=0, faces=faces[: len(faces) // 2]), dict(material=1, faces=faces[len(faces) // 2:])])
+    return dict(meshes=[mesh(40), mesh(9)], groups=[dict(bone=0, mesh=0), dict(bone=1, mesh=0), dict(bone=1, mesh=1)],
+                materials=[dict(name='ground'), dict(name='house_wall')],
+                bones=[dict(name='root', parent=-1), dict(name='town', parent=0)])
+
+
+def test_positions_read_alone_are_the_whole_decode_s_and_shared_parts_are_the_same():
+    import area_rules, world_fit
+    m = made_up_model()
+    for mesh in m['meshes']:
+        assert gf2glb.decode_positions(mesh) == (gf2glb.decode_vertices(mesh)[0], gf2glb.decode_vertices(mesh)[1][0])
+    root = (-8.86, 0.09, 0.01)
+    placed = world_fit.Placed(m, root, gf2glb.decode_positions)
+    assert world_fit.parts(m, root, gf2glb.decode_vertices, placed) == world_fit.parts(m, root, gf2glb.decode_vertices)
+    assert area_rules.model_parts(m, root, False, gf2glb.decode_vertices, placed) == area_rules.model_parts(m, root, False, gf2glb.decode_vertices)
+
+
 def test_bntx_export_skips_only_a_format_it_does_not_read(monkeypatch):
     unread = dict(name='odd', fmt=0x7701, w=1, h=1, block_h=1, data=b'')
     monkeypatch.setattr(bntx, 'textures', lambda d: iter([unread]))

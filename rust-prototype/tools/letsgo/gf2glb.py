@@ -80,6 +80,26 @@ def decode_vertices(mesh):
         at = end
     return n, cols
 
+def decode_positions(mesh):
+    """(n, cols[0] of decode_vertices(mesh)): the same position tuples, read alone. The other attributes of each vertex are skipped in
+    the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every vertex at once."""
+    attrs = mesh['attrs']
+    stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
+    data = mesh['data']
+    n = len(data) // stride
+    fmt, found = '<', False
+    for a in attrs:
+        ch, size = FS[a['fmt']]
+        if a['type'] == 0 and not found:
+            fmt += ch * a['count']
+            found = True
+        else:
+            fmt += 'x' * (size * a['count'])
+    if not found:
+        raise KeyError(0)
+    return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
+
+
 def tex_name(m, mat, sampler):
     for s, i in mat['maps']:
         if s == sampler and 0 <= i < len(m['textures']):
