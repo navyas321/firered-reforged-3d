@@ -207,6 +207,16 @@ impl Mon {
         };
         Some(if shiny { format!("{key}{SHINY}") } else { key })
     }
+    /// The key of FireRed's picture this battler stands as when its look has no model (battle_stage::battle_boards, billboard::battle_file;
+    /// the shiny colours are the picture's own pair): FireRed's own forms by their keys (CASTFORM's look, an UNOWN's letter, DEOXYS's ATTACK
+    /// Forme), as tools/import_battle_art.py's forms_art names their pictures; else its kind's. A Mega Evolution is its kind's: FireRed has no
+    /// picture of one.
+    pub fn picture_key(&self) -> String {
+        match (&self.mega, self.form_key()) {
+            (None, Some(key)) => key.strip_suffix(SHINY).map_or(key.clone(), str::to_string),
+            _ => self.kind_key(),
+        }
+    }
     /// MG-6 (Showdown formeChange, sim/pokemon.ts 1449): the stats other than HP from the form's base stats with the Pokemon's
     /// own IVs, EVs, level and nature; the types; the ability (by its number in the game's table); HP, its current value,
     /// level, moves, PP, status and stat stages stay. Returns the Record the battle keeps.
@@ -568,5 +578,32 @@ mod tests {
         b.play(&d, 0).unwrap();
         assert_eq!((b.mons[0].stages[0], weight_hg(&b.mons[0])), (8, Some(1011)));
         assert_ne!(b.mons[0].status & (1 << 4), 0);
+    }
+
+    /// battle-152-plus-pictures-census: the picture a battler with no model stands as is its look's: an UNOWN's letter (GetUnownLetterByPersonality),
+    /// CASTFORM's weather look, DEOXYS's ATTACK Forme; a shiny one keeps the key (the picture's shiny pair is chosen by `billboard`); a Mega
+    /// Evolution and any other kind are their kind's.
+    #[test]
+    fn a_battlers_picture_is_its_looks() {
+        let (d, all) = data();
+        let mut unown = mon(&d, all, "Unown", 20, None, &["MOVE_HIDDEN_POWER"]);
+        (unown.ot_id, unown.personality) = (0xFFFF_0000, 1); // letter B (the low two bits); not shiny (0xFFFF ^ 1 is 8 or more)
+        assert_eq!(unown.picture_key(), "unown_b");
+        unown.personality = 0x0001_0203; // the joined bits 01 10 11 = 27: "?"
+        assert_eq!(unown.picture_key(), "unown_question");
+        let mut castform = mon(&d, all, "Castform", 20, None, &["MOVE_TACKLE"]);
+        castform.ot_id = 0xFFFF_0000;
+        assert_eq!(castform.picture_key(), "castform");
+        castform.castform = 2;
+        assert_eq!(castform.picture_key(), "castform_rainy");
+        (castform.ot_id, castform.personality) = (0, 0); // shiny
+        assert!(castform.is_shiny());
+        assert_eq!(castform.picture_key(), "castform_rainy");
+        let deoxys = mon(&d, all, "Deoxys", 20, None, &["MOVE_TACKLE"]);
+        assert_eq!(deoxys.picture_key(), "deoxys_attack");
+        let mut zard = mon(&d, all, "Charizard", 50, Some("ITEM_CHARIZARDITE_X"), &["MOVE_SCRATCH"]);
+        assert_eq!(zard.picture_key(), "charizard");
+        zard.mega = Some("charizard_mega_x".into());
+        assert_eq!(zard.picture_key(), "charizard");
     }
 }

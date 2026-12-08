@@ -80,6 +80,65 @@ pub(super) fn field_file(has_model: bool, has: impl FnMut(&str) -> bool, key: &s
     picture_if_there(has, key, Side::Front, false)
 }
 
+/// The picture the player's following Pokemon is drawn as when its look has no model (design 2.4, "Following Pokemon"): the front one, in its
+/// shiny colours when it is shiny (the player's own Pokemon, whose personality is known; a wild one on the field is drawn plain).
+pub(super) fn follower_file(has_model: bool, has: impl FnMut(&str) -> bool, key: &str, shiny: bool) -> Option<String> {
+    if has_model {
+        return None;
+    }
+    picture_if_there(has, key, Side::Front, shiny)
+}
+
+/// Whether a field board is mirrored: FireRed draws a front picture looking to the left of the screen (toward the player's side), so a
+/// Pokemon walking toward the camera's right shows the picture turned the other way (design 2.4: it mirrors to face the way it goes).
+/// `face` is its heading on the ground (x, z), `right` the camera's right.
+pub(super) fn mirrored(face: [f32; 2], right: Vec3) -> bool {
+    face[0] * right.x + face[1] * right.z > 0.
+}
+
+/// The follower's board (`follower_board`).
+#[derive(Component)]
+pub(super) struct FollowerBoard(String);
+
+/// The player's following Pokemon drawn as its picture when its look has no model (follow_field.rs `Follow::card`): where the trail has it,
+/// on the ground, in its height class, as big as its ball's coming out has it, turned to the camera and mirrored to the way it walks; gone
+/// while it is put away or when another Pokemon follows.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn follower_board(
+    mut c: Commands,
+    follow: Res<super::follow_field::Follow>,
+    s: Res<super::Simulation>,
+    p: Res<super::Preferences>,
+    scenery: Res<models::Scenery>,
+    server: Res<AssetServer>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    camera: Single<&Transform, (With<super::SceneCamera>, Without<FollowerBoard>)>,
+    mut boards: Query<(Entity, &FollowerBoard, &mut Transform, &mut Visibility)>,
+) {
+    let want = follow.card.as_ref().zip(follow.drawn);
+    let right = camera.right().as_vec3();
+    for (e, board, mut at, mut visible) in &mut boards {
+        let Some(((file, size), d)) = want.filter(|((file, _), _)| *file == board.0) else {
+            c.entity(e).despawn();
+            continue;
+        };
+        let flip = if mirrored(d.face, right) { -1. } else { 1. };
+        let size = size * d.pop;
+        at.translation = Vec3::new(d.at[0], d.lift + size * 0.5 + scenery.ground(p.letsgo_scenery, &s.game.map, d.at[0], d.at[1]), d.at[1]);
+        at.scale = Vec3::new(flip * size.max(0.001), size.max(0.001), 1.);
+        let shown = if d.pop > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
+        if *visible != shown {
+            *visible = shown;
+        }
+    }
+    let Some(((file, _), _)) = want else { return };
+    if boards.iter().any(|(_, board, _, _)| board.0 == *file) {
+        return;
+    }
+    let (mesh, material) = parts(&server, &mut meshes, &mut materials, file);
+    c.spawn((FollowerBoard(file.clone()), Billboard, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+}
+
 /// The height classes of the field: a board's frame height in metres by the kind's height (the POKEDEX's decimetres). The kind's art fills
 /// most of its 64 px frame, so the frame is a little taller than the kind; a kind with no height known is a middle one.
 pub(super) fn field_frame_m(height_dm: Option<u16>) -> f32 {
@@ -203,5 +262,88 @@ mod tests {
             assert!(facing.y.abs() < 1e-6, "never leans");
         }
         assert_eq!(yaw_toward(at, Vec3::new(2., 20., 3.)), Quat::IDENTITY, "straight above: it keeps its turn");
+    }
+
+    #[test]
+    fn the_follower_gets_its_front_picture_in_its_colours_and_turns_the_way_it_walks() {
+        let files = there(&["battle/chikorita_front.png", "battle/chikorita_front_shiny.png"]);
+        assert_eq!(follower_file(false, &files, "chikorita", false).as_deref(), Some("battle/chikorita_front.png"));
+        assert_eq!(follower_file(false, &files, "chikorita", true).as_deref(), Some("battle/chikorita_front_shiny.png"));
+        assert_eq!(follower_file(true, &files, "chikorita", true), None, "a look with its model is drawn as the model");
+        // The camera looks along -Z with +X to its right: walking right is mirrored, walking left, toward or away from it is not.
+        assert!(mirrored([1., 0.], Vec3::X) && !mirrored([-1., 0.], Vec3::X) && !mirrored([0., 1.], Vec3::X) && !mirrored([0., -1.], Vec3::X));
+    }
+
+    /// battle-152-plus-pictures-census (design/BRILLIANT-DIAMOND-assets-and-fallback.md 2.3-2.4): with no Brilliant Diamond file, every look
+    /// FireRed gives (its 386 kinds, numbers 1 to 251 and 277 to 411, and its own forms by `fr_forms`: UNOWN's 28 letters, CASTFORM's four
+    /// looks, DEOXYS's ATTACK Forme) finds its picture among the files Setup makes from the player's FireRed file (tools/battle-art-files.txt:
+    /// exactly what tools/import_battle_art.py makes, test_species_art.py), in every place, plain and shiny, through the places' own functions:
+    /// - the battle: the foe's front and the player's back picture of each battler number (`battle_file`);
+    /// - the field: a wild one's front picture (`field_file`), and the follower's in its own colours (`follower_file`);
+    /// - the menus (the summary, the team, the boxes, the POKEDEX, the HALL OF FAME: `portraits::fallback`): the front picture
+    ///   (`portraits::pick`), never the icon or the letter; and each kind's icon, the POKEDEX list's (`portraits::icon_path`);
+    /// - its cry: one of the 388 samples tools/import_sound.py unpacks (CRY_COUNT; `sound::cry_id`, SpeciesToCryId; a form sounds as its kind).
+    /// The 18 Alolan forms and the 15 Mega Evolutions are Let's Go's models (FireRed has no picture of them): each is a form of a Kanto kind
+    /// (1 to 151), whose Let's Go model is drawn until the form's own is there (`models::drawn_key`, `models::Catalog::entry`).
+    /// Each miss is printed; the known list is empty.
+    #[test]
+    fn every_kind_and_form_has_a_look_in_every_place() {
+        use firered_native_prototype::fr_forms;
+        let data = firered_native_prototype::core::Data::source();
+        let files: std::collections::HashSet<String> = include_str!("../tools/battle-art-files.txt").lines().map(|f| format!("battle/{f}")).collect();
+        let has = |f: &str| files.contains(f);
+        let mut looks: Vec<(String, u16, bool)> = (1..=251).chain(277..=411).map(|n| (crate::models::species_key(&data, n), n, true)).collect();
+        assert_eq!(looks.iter().filter(|(k, ..)| !k.starts_with('#')).count(), 386, "every number is a kind");
+        let id = |k: &str| *data.ids.get(k).unwrap_or_else(|| panic!("{k}"));
+        let (unown, castform, deoxys) = (id(fr_forms::unown::SPECIES), id("SPECIES_CASTFORM"), id(fr_forms::deoxys::SPECIES));
+        looks.extend((1..fr_forms::unown::FORMS).map(|letter| (fr_forms::unown::key(letter), unown, false)));
+        looks.extend((1..4).map(|look| (fr_forms::castform::Look::from_number(look).key().to_string(), castform, false)));
+        looks.push((fr_forms::deoxys::KEY.to_string(), deoxys, false));
+        assert_eq!(looks.len(), 386 + 27 + 3 + 1);
+        let mut misses = Vec::new();
+        for (key, species, kind) in &looks {
+            for shiny in [false, true] {
+                for battler in 0..4 {
+                    let want = picture_file(key, side_of(battler), shiny);
+                    if battle_file(false, has, key, battler, shiny).as_ref() != Some(&want) {
+                        misses.push(format!("{key}: battle, battler {battler}, shiny {shiny}: {want}"));
+                    }
+                }
+                let want = picture_file(key, Side::Front, shiny);
+                if follower_file(false, has, key, shiny).as_ref() != Some(&want) {
+                    misses.push(format!("{key}: follower, shiny {shiny}: {want}"));
+                }
+            }
+            let front = picture_file(key, Side::Front, false);
+            if field_file(false, has, key).as_ref() != Some(&front) {
+                misses.push(format!("{key}: field: {front}"));
+            }
+            if crate::portraits::pick(has, key) != crate::portraits::Pick::Front(front.clone()) {
+                misses.push(format!("{key}: menus: {:?}", crate::portraits::pick(has, key)));
+            }
+            if *kind && !has(&crate::portraits::icon_path(key)) {
+                misses.push(format!("{key}: POKEDEX icon {}", crate::portraits::icon_path(key)));
+            }
+            // tools/import_sound.py CRY_COUNT: the samples cry-0 to cry-387.
+            if !firered_native_prototype::sound::cry_id(*species).is_some_and(|c| c < 388) {
+                misses.push(format!("{key}: cry of species {species}: {:?}", firered_native_prototype::sound::cry_id(*species)));
+            }
+        }
+        // Let's Go's forms: each a form of a Kanto kind.
+        for row in data.forms.all() {
+            if !(1..=151).contains(&row.kind) {
+                misses.push(format!("{}: an Alolan form of species {}", row.key, row.kind));
+            }
+        }
+        for form in firered_native_prototype::mega::forms() {
+            if !(1..=151).any(|n| crate::models::species_key(&data, n) == form.kind_key) {
+                misses.push(format!("{}: a Mega Evolution of {}", form.key, form.kind_key));
+            }
+        }
+        assert_eq!((data.forms.all().len(), firered_native_prototype::mega::forms().len()), (18, 15));
+        for miss in &misses {
+            println!("look census miss: {miss}");
+        }
+        assert!(misses.is_empty(), "{} looks miss a place (printed above)", misses.len());
     }
 }
