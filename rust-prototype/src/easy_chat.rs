@@ -72,8 +72,21 @@ impl EasyChat {
     /// ConvertEasyChatWordsToString (easy_chat.c 188): `rows` lines of `columns` words, a space between the words of a line, a new line
     /// between lines.
     pub fn phrase(&self, words: &[u16], columns: usize, rows: usize) -> String {
-        (0..rows).map(|r| (0..columns).map(|c| self.text_of(words.get(r * columns + c).copied().unwrap_or(EMPTY))).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("
-")
+        // ConvertEasyChatWordsToString (easy_chat.c 189-209): a space after each word of a row but its last, and none after an empty place
+        // (EC_WORD_UNDEFINED).
+        let mut lines = Vec::new();
+        for r in 0..rows {
+            let mut line = String::new();
+            for c in 0..columns {
+                let w = words.get(r * columns + c).copied().unwrap_or(EMPTY);
+                line.push_str(&self.text_of(w));
+                if c + 1 < columns && w != EMPTY {
+                    line.push(' ');
+                }
+            }
+            lines.push(line);
+        }
+        lines.join("\n")
     }
 
     /// The text of one word: "" for none (`0xFFFF`), the unknown text for a name the table does not have.

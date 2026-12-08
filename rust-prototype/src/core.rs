@@ -1763,6 +1763,11 @@ pub struct State {
     /// (`group << 9 | index`). Empty while none was made: FireRed's default words then (I AM A POKéMON FRIEND). Absent in an older save: empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub easy_chat_profile: Vec<u16>,
+    /// gSaveBlock1Ptr->mysteryGift.questionnaireWords (mystery_gift.c 82-85): the four words of the Viridian Mart's questionnaire, written by
+    /// OK (CommitECWords) and shown again on the next visit. Empty while none was given: four empty places (InitQuestionnaireWords). Absent
+    /// in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_questionnaire: Vec<u16>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -2701,6 +2706,7 @@ impl State {
             coins: 0,
             berry_powder: 0,
             easy_chat_profile: Vec::new(),
+            easy_chat_questionnaire: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),

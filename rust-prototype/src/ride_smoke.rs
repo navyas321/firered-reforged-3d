@@ -126,7 +126,6 @@ enum Step {
     SetupFame,
     /// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the profile's Easy Chat screen opens with no script behind it, and keys are pressed on it.
     EasyChatOpen,
-    EasyChatKey(firered_native_prototype::easy_chat_flow::Key),
     /// A key at the sign: the player faces it and presses A.
     SignA,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
@@ -390,13 +389,15 @@ fn daycare_script() -> Vec<Step> {
 
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
 /// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
-/// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen as it is drawn: the places and the footer, the group grid, the ABC grid and a
-/// letter's words. Pictures ride-easychat-*.png.
+/// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen through FireRed's own script (EventScript_GiveProfile) and the player's keys:
+/// the places and the footer, the group grid, the ABC grid, a letter's words and their second page (SELECT), the word put in its place,
+/// the OK question in the instruction window with its YES/NO menu, and what the script says after the screen. Pictures ride-easychat-*.png.
 fn easychat_script() -> Vec<Step> {
-    use firered_native_prototype::easy_chat_flow::Key;
-    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::EasyChatOpen, Step::Wait(60), Step::Shot("ride-easychat-1-places")];
-    v.extend([Step::EasyChatKey(Key::A), Step::Wait(60), Step::Shot("ride-easychat-2-groups"), Step::EasyChatKey(Key::Select), Step::Wait(60), Step::Shot("ride-easychat-3-abc")]);
-    v.extend([Step::EasyChatKey(Key::A), Step::Wait(60), Step::Shot("ride-easychat-4-letter-a"), Step::Wait(10)]);
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::EasyChatOpen, Step::Wait(120), Step::Shot("ride-easychat-1-places")];
+    v.extend([Step::Press(KeyCode::Space), Step::Wait(60), Step::Shot("ride-easychat-2-groups"), Step::Press(KeyCode::KeyO), Step::Wait(60), Step::Shot("ride-easychat-3-abc")]);
+    v.extend([Step::Press(KeyCode::Space), Step::Wait(60), Step::Shot("ride-easychat-4-letter-a"), Step::Press(KeyCode::KeyO), Step::Wait(30), Step::Shot("ride-easychat-5-letter-a-page-2")]);
+    v.extend([Step::Press(KeyCode::Space), Step::Wait(40), Step::Press(KeyCode::Tab), Step::Wait(20), Step::Shot("ride-easychat-6-ok-question"), Step::Press(KeyCode::Space), Step::Wait(150),
+        Step::Shot("ride-easychat-7-after"), Step::Wait(10)]);
     v
 }
 
@@ -911,11 +912,10 @@ pub(super) fn drive(
             }
         }
         Step::EasyChatOpen => {
-            field.easy_chat_open_for_still(&session);
-            sm.next();
-        }
-        Step::EasyChatKey(key) => {
-            field.easy_chat_press_for_still(key, &session);
+            if let Err(e) = field.easy_chat_script_for_still() {
+                sm.check("EventScript_GiveProfile starts", false, e);
+            }
+            s.game.script_locked = true;
             sm.next();
         }
         Step::SetupFame => {
