@@ -33,6 +33,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
+  <br><img src="docs/screenshots/trainer-card.jpg" width="60%" alt="The Trainer Card: name, trainer number, money, Pokédex count and play time, with the eight badge discs">
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
 
