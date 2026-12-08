@@ -11276,8 +11276,9 @@ mod tests {
             let (mut b, all) = own_battle(&["MOVE_TOXIC_THREAD"], "Rattata");
             assert!(runs_today(&all, "MOVE_TOXIC_THREAD"), "{:?}", missing(&all, "MOVE_TOXIC_THREAD", BUILT));
             setup(&mut b);
+            let from = b.log.len();
             run_move(&mut b, &all, 0, 0).unwrap();
-            (b.mons[1].stages[2], b.mons[1].status, said_since(&b, 0))
+            (b.mons[1].stages[2], b.mons[1].status, said_since(&b, from))
         };
         let used = "BULBASAUR used TOXIC THREAD!".to_string();
         let fell = "Foe RATTATA's SPEED fell!".to_string();
@@ -11358,8 +11359,9 @@ mod tests {
             assert!(runs_today(&all, "MOVE_STRENGTH_SAP"), "{:?}", missing(&all, "MOVE_STRENGTH_SAP", BUILT));
             (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (800, 100, 50);
             setup(&mut b);
+            let from = b.log.len();
             let failed = run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0;
-            (b.mons[0].hp, b.mons[1].stages[0], failed, said_since(&b, 0))
+            (b.mons[0].hp, b.mons[1].stages[0], failed, said_since(&b, from))
         };
         let used = "BULBASAUR used STRENGTH SAP!".to_string();
         assert_eq!(sap(&|_| {}), (150, 5, false, vec![used.clone(), "Foe RATTATA's ATTACK fell!".into(), "BULBASAUR had its HP restored.".into()]));
@@ -11383,8 +11385,9 @@ mod tests {
             assert!(runs_today(&all, "MOVE_VENOM_DRENCH"), "{:?}", missing(&all, "MOVE_VENOM_DRENCH", BUILT));
             b.mons[1].status = 1 << 3;
             setup(&mut b);
+            let from = b.log.len();
             let failed = run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0;
-            ((b.mons[1].stages[0], b.mons[1].stages[3], b.mons[1].stages[2]), failed, said_since(&b, 0))
+            ((b.mons[1].stages[0], b.mons[1].stages[3], b.mons[1].stages[2]), failed, said_since(&b, from))
         };
         let used = "BULBASAUR used VENOM DRENCH!".to_string();
         assert_eq!(
