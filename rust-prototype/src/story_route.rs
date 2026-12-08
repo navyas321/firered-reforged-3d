@@ -480,6 +480,84 @@ mod tests {
         assert!(chain.iter().any(|b| b.name == "Route 22's rival, the second fight"));
     }
 
+    /// A made state wakes from a whiteout where the real run would (the K04.1 stop, 12-08: K03.made.json kept the new game's home, the real K03
+    /// run had healed under Mt. Moon, and K04 woke at home after one lost battle on Route 4). FireRed sets the place in its scripts, and the
+    /// story runs them: walking into a Pokemon Center (every Center's on-transition script calls `setrespawn`, Route4_PokemonCenter_1F/
+    /// scripts.inc 10, OneIsland_PokemonCenter_1F/scripts.inc 28; this game runs a map's on-transition script in story mode, field_screen.rs
+    /// MAP_SCRIPT_ON_TRANSITION, and `setrespawn` in field.rs), MISTY's and BLAINE's defeat (CeruleanCity_Gym/scripts.inc 16, CinnabarIsland_Gym/
+    /// scripts.inc 60: their town) and the Hall of Fame (PokemonLeague_HallOfFame/scripts.inc 38: Pallet Town). The maps whose entry sets it are
+    /// read from the decomp: each map's on-transition script (its `source` folder's scripts.inc, the block of `<source>_OnTransition::`) that
+    /// itself calls `setrespawn HEAL_LOCATION_X`, X's respawn map being world.json's respawn of the same index (heal_locations.json's order,
+    /// import_world.py). Every act that puts the player on a map (Go, Talk, Meet, Read, Heal, Sprint, Sail, Unlock, Push) enters it; a `Train`'s
+    /// heal is left out, as it heals only when the lead needs it. Every leg's `makes` names the place the beats up to its end beat leave; all
+    /// the legs that differ are named at once.
+    #[test]
+    fn every_leg_s_made_state_wakes_where_its_beats_leave_the_whiteout_place() {
+        use super::super::story_smoke::{chain, Act};
+        let route = route();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        // HEAL_LOCATION_X -> its respawn map in this game.
+        let heal: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("reference/pokefirered/src/data/heal_locations.json").expect("the decomp's heal_locations.json")).unwrap();
+        let heal_ids: Vec<&str> = heal["heal_locations"].as_array().expect("heal_locations").iter().map(|h| h["id"].as_str().unwrap()).collect();
+        assert_eq!(heal_ids.len(), world.respawns.len(), "world.json's respawns are heal_locations.json's, in order");
+        let respawn_of = |id: &str| -> String { world.respawns[heal_ids.iter().position(|h| *h == id).unwrap_or_else(|| panic!("{id}"))].map.clone().unwrap() };
+        // The maps whose on-transition script itself sets the place.
+        let mut sets: HashMap<String, String> = HashMap::new();
+        for m in &world.maps {
+            let Ok(text) = std::fs::read_to_string(format!("reference/pokefirered/data/maps/{}/scripts.inc", m.source)) else { continue };
+            let label = format!("{}_OnTransition::", m.source);
+            let Some(at) = text.find(&label) else { continue };
+            for line in text[at + label.len()..].lines().map(str::trim) {
+                if line == "end" || line.ends_with("::") {
+                    break;
+                }
+                if let Some(h) = line.strip_prefix("setrespawn ") {
+                    sets.insert(m.id.clone(), respawn_of(h.trim()));
+                }
+            }
+        }
+        assert_eq!(sets.get("route4_center").map(String::as_str), Some("route4_center"), "Route4_PokemonCenter_1F/scripts.inc 10");
+        assert_eq!(sets.get("one_island_center").map(String::as_str), Some("one_island_center"), "OneIsland_PokemonCenter_1F/scripts.inc 28");
+        // FireRed's 19 Centers: the 9 towns from Viridian to Cinnabar, Route 4, Route 10, Indigo Plateau and One to Seven Island.
+        assert_eq!(sets.values().filter(|m| m.ends_with("_center")).count(), 19, "the decomp's 19 Centers");
+        let chain = chain();
+        let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
+        let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
+        let mut place: Option<String> = None;
+        let mut left = Vec::new();
+        for beat in &chain {
+            for act in beat.acts {
+                let entered = match act {
+                    Act::Go(m, _) | Act::Talk(m, _) | Act::Meet(m, _) | Act::Read(m, _) | Act::Heal(m) | Act::Sprint(m, _) | Act::Sail(m, _) | Act::Push(m) => Some(*m),
+                    Act::Unlock(_, _, m, _) => Some(*m),
+                    _ => None,
+                };
+                if let Some(p) = entered.and_then(|m| sets.get(m)) {
+                    place = Some(p.clone());
+                }
+                match act {
+                    Act::Talk("cerulean_gym", "Misty") => place = Some(respawn_of("HEAL_LOCATION_CERULEAN_CITY")),
+                    Act::Talk("cinnabar_gym", "Blaine") => place = Some(respawn_of("HEAL_LOCATION_CINNABAR_ISLAND")),
+                    _ => {}
+                }
+            }
+            if beat.name.starts_with("The Hall of Fame") {
+                place = Some(respawn_of("HEAL_LOCATION_PALLET_TOWN"));
+            }
+            left.push(place.clone());
+        }
+        let wrong: Vec<String> = spans
+            .iter()
+            .map(|s| &route.legs[s.leg])
+            .zip(spans.iter().map(|s| left[s.last].as_deref()))
+            .filter(|(leg, want)| leg.makes.healed_at.as_deref() != *want)
+            .map(|(leg, want)| format!("{}: healed_at {:?}, the beats leave {want:?}", leg.id, leg.makes.healed_at))
+            .collect();
+        assert!(wrong.is_empty(), "the whiteout place each made state wakes at:\n{}", wrong.join("\n"));
+        assert_eq!(route.leg("K03").unwrap().makes.healed_at.as_deref(), Some("route4_center"), "the stop: K03 ends having healed under Mt. Moon");
+        assert_eq!(route.leg("P02").unwrap().makes.healed_at.as_deref(), Some("one_island_center"), "the review: P02 talks to CELIO in One Island's Center");
+    }
+
     /// The proofs read a state as FireRed's scripts leave it: a flag set or clear, one of two flags, a variable's value or floor, the map.
     #[test]
     fn a_proof_holds_when_the_state_says_so_and_says_what_it_found_when_not() {
