@@ -79,7 +79,7 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
 /// failed write ends the run).
 /// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
 pub fn captured(file: &std::path::Path) -> bool {
-    pictures(&format!("world shots, waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
+    pictures(&format!("a smoke waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
 }
 
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
@@ -239,10 +239,10 @@ pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathB
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn a_picture() -> Image {
+    pub(crate) fn a_picture() -> Image {
         // Many colours (each sampled pixel its own), so the picture is never flat and never fails another test's verdict.
         let (w, h) = (64u32, 64u32);
         Image::new(

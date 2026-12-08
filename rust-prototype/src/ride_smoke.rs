@@ -1922,15 +1922,8 @@ mod tests {
         let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).expect("one screenshot taken");
         assert!(holds(&mut sm, asked(&mut app)), "taken and not yet written: the next step (or the run's end) waits");
         assert!(!file.exists());
-        // A drawn picture (many colours: never flat, so it fails no other test's verdict), as the render side hands it over.
-        let (w, h) = (64u32, 64u32);
-        let image = Image::new(
-            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            bevy::render::render_resource::TextureDimension::D2,
-            (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, (((i % w) ^ (i / w)) * 4) as u8, 0xFF]).collect(),
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            bevy::asset::RenderAssetUsages::default(),
-        );
+        // A drawn picture (never flat), as the render side hands it over.
+        let image = super::super::flat_check::tests::a_picture();
         app.world_mut().trigger(ScreenshotCaptured { entity: still, image });
         assert!(file.exists(), "the capture observer wrote the picture");
         assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
