@@ -687,9 +687,9 @@ mod tests {
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
         // RULES (rows 3 to 31, EGG CYCLES the last: BL-3218, NICKNAME AFTER A CATCH CT-3, REGIONAL FORMS FV-2, MEGA EVOLUTION MG-1, DAY AND NIGHT TD-1, MASTER TRAINERS MT-1, BADGE STAT BOOSTS, BATTLE SCENES (MO-26), the BAG rows (TMS NOT USED UP, NO BAG LIMIT, REPEL: USE ANOTHER), the six egg rows BR-6, AUTOSAVE row 16): up from its first row wraps
         // to its last; PRESET shows the preset's name.
-        assert_eq!(step(3, -1), 33);
-        assert_eq!(step(33, 1), 3);
-        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EGG CYCLES"));
+        assert_eq!(step(3, -1), 34);
+        assert_eq!(step(34, 1), 3);
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("TEXT SPEED"));
         assert_eq!(at(26).label, "AUTOSAVE");
         let find = |s: &Shown, l: &str| s.rows.iter().find(|r| r.0 == l).cloned().unwrap_or_default();
         // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
