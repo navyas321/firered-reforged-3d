@@ -16,7 +16,7 @@ import re
 import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
-RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
+RELEASED = ("PowerPlant", "PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
             "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_", "PokemonTower_", "RocketHideout_",
             "IndigoPlateau_", "PokemonLeague_",
             "SaffronCity_", "LavenderTown_", "CeladonCity_", "FuchsiaCity_", "CinnabarIsland_", "Route7_", "Route8_", "Route10_", "Route12_",
