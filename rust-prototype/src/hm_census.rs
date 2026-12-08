@@ -100,7 +100,9 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
             Step::End => break,
             Step::Budget => return Err("the script never ended".into()),
             Step::Host(Host::Message(address)) => out.lines.push(scripts.text(address).unwrap().to_string()),
-            Step::Host(Host::Choice(_)) => state.events.var_set(0x800d, 1).map_err(|e| e.to_string())?,
+            Step::Host(Host::Choice(_)) => {
+                state.events.var_set(0x800d, 1).map_err(|e| e.to_string())?;
+            }
             Step::Host(Host::DoFieldEffect(n)) if n == effect_number => out.effect_slot = Some(vm.field_effect_arguments[0]),
             Step::Host(Host::ApplyMovement { id, address, .. }) => actors.apply(id, address, &game),
             Step::Host(Host::WaitMovement { .. }) => {
