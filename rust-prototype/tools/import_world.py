@@ -550,16 +550,6 @@ def decode_layout(layout):
     # CanFish and the surfing check read (item_use.c, field_player_avatar.c MetatileAtCoordsIsWaterTile).
     terrains=[((attrs[0][v&1023] >> 9) & 31) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 9) & 31) for v in words]
     encounter_types=[((attrs[0][v&1023] >> 24) & 7) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 24) & 7) for v in words]
-    # The metatile's layer type (bits 29 and 30 of its attribute word: src/fieldmap.c 70 and 81, sMetatileAttrMasks/Shifts
-    # [METATILE_ATTRIBUTE_LAYER_TYPE]; include/global.fieldmap.h METATILE_LAYER_TYPE_NORMAL 0, COVERED 1, SPLIT 2) and
-    # whether it draws nothing (every one of its 8 tile references, both layers, is tile 0: the blank tile). layer_marks keeps both per cell:
-    # the layer type in the low four bits, 16 added when the metatile is blank (room-pieces-built-census: a solid cell that draws nothing has
-    # nothing standing on it to build).
-    refs=[metatile_layers(TILESETS[symbol]) for symbol in [layout['primary_tileset'],layout['secondary_tileset']]]
-    def layer_mark(v):
-        i=v&1023;t=0 if i<640 else 1;j=i if i<640 else i-640
-        return ((attrs[t][j]>>29)&3)|(16 if all((r&0x3ff)==0 for r in refs[t][j]) else 0)
-    layer_marks=[layer_mark(v) for v in words]
     rows=[]
     for y in range(height):
         row=''
@@ -568,7 +558,7 @@ def decode_layout(layout):
             row+=('W' if b in [0x10,0x11,0x12,0x15] else 'g' if b==2 else 'L' if b in [0x38,0x39,0x3a,0x3b] else
                   'X' if (word>>10)&3 else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
         rows.append(row)
-    return dict(cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,layer_marks=layer_marks,tiles=rows)
+    return dict(cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,tiles=rows)
 def second_layouts(name,original):
     """The layouts a map's own scripts switch to (setmaplayoutindex: the Seafoam Islands' stopped currents), by the name FireRed's
     layout id has after the map's own (CURRENT_STOPPED). Same size and tilesets as the first: the switch is in place."""
@@ -603,7 +593,7 @@ for name,id in NAMES.items():
     originals[id]=original
     layout=layouts[original['layout']]; width=layout['width'];height=layout['height']
     decoded=decode_layout(layout)
-    words=decoded['cells'];behaviors=decoded['behaviors'];terrains=decoded['terrains'];encounter_types=decoded['encounter_types'];layer_marks=decoded['layer_marks'];rows=decoded['tiles']
+    words=decoded['cells'];behaviors=decoded['behaviors'];terrains=decoded['terrains'];encounter_types=decoded['encounter_types'];rows=decoded['tiles']
     npcs=[]
     for local_id,n in enumerate(original['object_events'],1):
         if n.get('type') == 'clone': continue
@@ -1335,7 +1325,7 @@ for name,id in NAMES.items():
         'birth_island_exterior': "Birth Island Exterior",
         'birth_island_harbor': "Birth Island Harbor",
     }
-    maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,layer_marks=layer_marks,
+    maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),

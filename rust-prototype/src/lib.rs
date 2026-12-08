@@ -440,8 +440,6 @@ pub struct AltLayout {
     #[serde(default)]
     pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
-    #[serde(default)]
-    pub layer_marks: Vec<u8>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
@@ -456,10 +454,6 @@ pub struct Map {
     #[serde(default)]
     pub terrains: Vec<u8>,
     pub encounter_types: Vec<u8>,
-    /// Each cell's metatile layer type (FireRed's METATILE_LAYER_TYPE_NORMAL 0, COVERED 1, SPLIT 2) in the low four bits, with 16 added when the
-    /// metatile draws nothing (all 8 of its tile references are tile 0); empty in an import from before it was kept.
-    #[serde(default)]
-    pub layer_marks: Vec<u8>,
     pub indoor: bool,
     /// FireRed's map type (MAP_TYPE_TOWN, ROUTE, UNDERGROUND, INDOOR...): the battle's rule ground reads it
     /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
@@ -734,14 +728,6 @@ impl Map {
             0xffff
         }
     }
-    /// The layer type of the metatile on `p` (0 normal, 1 covered, 2 split) and whether that metatile draws nothing (see `layer_marks`); None
-    /// outside the map or in an import from before it was kept.
-    pub fn layer_mark(&self, p: Cell) -> Option<(u8, bool)> {
-        if !self.in_bounds(p) {
-            return None;
-        }
-        self.layer_marks.get(self.index(p)).map(|&m| (m & 15, m & 16 != 0))
-    }
     pub fn behavior(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
             self.behaviors[self.index(p)]
@@ -840,7 +826,6 @@ impl Map {
         self.behaviors = alt.behaviors;
         self.terrains = alt.terrains;
         self.encounter_types = alt.encounter_types;
-        self.layer_marks = alt.layer_marks;
         self.tiles = alt.tiles;
         true
     }
@@ -863,7 +848,6 @@ impl Map {
             self.behaviors = first.behaviors;
             self.terrains = first.terrains;
             self.encounter_types = first.encounter_types;
-            self.layer_marks = first.layer_marks;
             self.tiles = first.tiles;
             self.on_layout = None;
         }
@@ -877,7 +861,6 @@ impl Map {
             behaviors: std::mem::replace(&mut self.behaviors, alt.behaviors),
             terrains: std::mem::replace(&mut self.terrains, alt.terrains),
             encounter_types: std::mem::replace(&mut self.encounter_types, alt.encounter_types),
-            layer_marks: std::mem::replace(&mut self.layer_marks, alt.layer_marks),
         }));
         self.on_layout = Some(name.to_string());
         true
@@ -910,7 +893,6 @@ impl Map {
             cells: vec![0; width * height],
             shipped: Default::default(),
             behaviors: vec![0; width * height],
-            layer_marks: vec![0; width * height],
             terrains: vec![],
             encounter_types,
             indoor: false,

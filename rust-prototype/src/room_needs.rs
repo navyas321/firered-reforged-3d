@@ -75,15 +75,12 @@ pub fn needs(behavior: u16, collision: bool) -> Needs {
     }
 }
 
-/// What the cell `c` of `map` needs: `needs` by its behavior and collision bits, and for a solid cell with no behavior (`ByTable`) one step
-/// more from FireRed's own drawing: a metatile that draws nothing (all 8 of its tile references are tile 0; `Map::layer_mark`) is an invisible
-/// barrier with nothing standing on it. Every other solid cell is a wall, a table, a plant or a bed that the kind table names.
+/// What the cell `c` of `map` needs: `needs` by its behavior and the collision bits it ships with (a gate a script opens is still the
+/// room's fixture, as `rooms::is_fixture` reads it). A solid cell with no behavior (`ByTable`) is a wall, a table, a plant or a bed that
+/// the kind table names. (A metatile that draws nothing, all 8 tile references tile 0, would need a rule of its own: an import that marked
+/// them, at 6bc00fc0, found none on any cell of the imported maps, so none is kept.)
 pub fn cell_needs(map: &crate::Map, c: crate::Cell) -> Needs {
-    let n = needs(map.behavior(c), (map.shipped_cell(c) >> 10) & 3 != 0);
-    if n == Needs::ByTable && matches!(map.layer_mark(c), Some((_, true))) {
-        return Needs::Nothing("a solid cell whose metatile draws nothing (all 8 tile references are tile 0): nothing stands there");
-    }
-    n
+    needs(map.behavior(c), (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
 #[cfg(test)]
