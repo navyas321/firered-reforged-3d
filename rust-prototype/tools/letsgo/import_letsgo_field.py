@@ -901,6 +901,13 @@ def building_area(models, rec, door):
             (max(p['bbox'][3] for p in parts) - min(p['bbox'][2] for p in parts)))
 
 
+def building_node(part):
+    """The node a part's building hangs under in the model: the first two names of its path when a third names the part itself
+    ('town011_00_obj/bldg_kakutou/kakutou_roof' -> 'town011_00_obj/bldg_kakutou'); None for a part directly under the model's object node."""
+    names = (part.get('path') or '').split('/')
+    return '/'.join(names[:2]) if len(names) >= 3 else None
+
+
 def building_of(models, rec, door):
     """The parts that make a drawn door's building: its door's parts, then every building or door part whose box
     touches the ones gathered (a gap of a tenth of a cell at most), so one building stops where the next begins."""
@@ -911,7 +918,12 @@ def building_of(models, rec, door):
     seed = set(door.get('parts', []))
     x0, x1, z0, z1 = door['bbox']
     box = [x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3]
-    keep = {p['key'] for p in parts if p['key'] in seed or (p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
+    # The model names its buildings: the parts of one building hang under one node of their own ('town011_00_obj/bldg_kakutou/kakutou_roof', _body,
+    # _wall, _glass). A part under a building node that is not the door's own is another building, whatever its box touches (Saffron's dojo
+    # stands against the gym).
+    own_nodes = {building_node(p) for p in parts if p['key'] in seed} - {None}
+    other = lambda p: bool(own_nodes) and building_node(p) is not None and building_node(p) not in own_nodes
+    keep = {p['key'] for p in parts if p['key'] in seed or (not other(p) and p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
                                                              p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2])}
     gap = 0.1
     grown = True
@@ -919,7 +931,7 @@ def building_of(models, rec, door):
         grown = False
         boxes = [p['bbox'] for p in parts if p['key'] in keep]
         for p in parts:
-            if p['key'] in keep:
+            if p['key'] in keep or other(p):
                 continue
             b = p['bbox']
             if any(b[0] <= o[1] + gap and b[1] >= o[0] - gap and b[2] <= o[3] + gap and b[3] >= o[2] - gap for o in boxes):
