@@ -2881,7 +2881,8 @@ mod tests {
         assert!(!w.maps.iter().any(|m| m.source == "SevenIsland_UnusedHouse"), "the unused house is left out");
         // The harbours are the same room (LAYOUT_ISLAND_HARBOR); the Trainer Tower's lobby leads to its first floor, its outside and its lift.
         assert_eq!(w.map("four_island_harbor").tiles, w.map("seven_island_harbor").tiles);
-        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().map(|x| x.map.as_str()).collect();
+        // FireRed's own warps (a built room's stairs add `LANE` warps across their width, BL-3256: the lobby is built since rooms-sevii-by-rule).
+        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().filter(|x| x.source_index != LANE).map(|x| x.map.as_str()).collect();
         assert_eq!(lobby, ["trainer_tower_1f", "seven_island_trainer_tower", "trainer_tower_elevator"]);
         assert_eq!(w.map("trainer_tower_elevator").dynamic_warps, vec![Cell(2, 5)]);
     }

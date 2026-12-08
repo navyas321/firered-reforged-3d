@@ -1442,7 +1442,7 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 0;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 9_730;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 7_586;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1539,6 +1539,7 @@ mod tests {
                 "FiveIsland_House2",
                 "FiveIsland_PokemonCenter_1F",
                 "FiveIsland_PokemonCenter_2F",
+                "FiveIsland_ResortGorgeous_House",
                 "FourIsland_House1",
                 "FourIsland_House2",
                 "FourIsland_Mart",
@@ -1564,6 +1565,7 @@ mod tests {
                 "LavenderTown_VolunteerPokemonHouse",
                 "OneIsland_House1",
                 "OneIsland_House2",
+                "OneIsland_PokemonCenter_1F",
                 "OneIsland_PokemonCenter_2F",
                 "PalletTown_PlayersHouse_1F",
                 "PalletTown_PlayersHouse_2F",
@@ -1694,7 +1696,17 @@ mod tests {
                 "ThreeIsland_Mart",
                 "ThreeIsland_PokemonCenter_1F",
                 "ThreeIsland_PokemonCenter_2F",
+                "TrainerTower_1F",
+                "TrainerTower_2F",
+                "TrainerTower_3F",
+                "TrainerTower_4F",
+                "TrainerTower_5F",
+                "TrainerTower_6F",
+                "TrainerTower_7F",
+                "TrainerTower_8F",
                 "TrainerTower_Elevator",
+                "TrainerTower_Lobby",
+                "TrainerTower_Roof",
                 "TwoIsland_CapeBrink_House",
                 "TwoIsland_House",
                 "TwoIsland_JoyfulGameCorner",
@@ -1887,11 +1899,11 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        assert_eq!(rules, [("needs nothing", 999), ("no rule", 2_700), ("piece rule", 385), ("structure", 5_646)]);
+        assert_eq!(rules, [("needs nothing", 969), ("no rule", 1_009), ("piece rule", 325), ("structure", 5_283)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
-            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/power_plant (no row)", 991), ("secondary/trainer_tower (no row)", 862), ("unclear", 25)]
+            [("porthole", 3), ("secondary/power_plant (no row)", 991), ("unclear", 15)]
         );
     }
 
