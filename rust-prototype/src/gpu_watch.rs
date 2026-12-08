@@ -177,7 +177,7 @@ pub fn mark_instance() {}
 /// How many game instances run now, this one included: the processes holding the name `mark_instance` gives.
 #[cfg(windows)]
 fn instances() -> Result<usize, String> {
-    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES};
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
     use windows::core::HSTRING;
@@ -189,13 +189,24 @@ fn instances() -> Result<usize, String> {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| format!("CreateToolhelp32Snapshot: {e}"))?;
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut n = 0;
-        let mut more = Process32FirstW(snap, &mut entry).is_ok();
+        // The walk ends on ERROR_NO_MORE_FILES; any other error is said.
+        let step = |r: windows::core::Result<()>| match r {
+            Ok(()) => Ok(true),
+            Err(e) if e.code() == ERROR_NO_MORE_FILES.to_hresult() => Ok(false),
+            Err(e) => Err(format!("Process32: {e}")),
+        };
+        let mut more = step(Process32FirstW(snap, &mut entry))?;
         while more {
-            if let Ok(h) = OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
-                n += 1;
-                CloseHandle(h).map_err(|e| format!("CloseHandle: {e}"))?;
+            // A process with no mark (ERROR_FILE_NOT_FOUND) is no game; any other error is said.
+            match OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
+                Ok(h) => {
+                    n += 1;
+                    CloseHandle(h).map_err(|e| format!("CloseHandle: {e}"))?;
+                }
+                Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {}
+                Err(e) => return Err(format!("OpenFileMappingW({}): {e}", entry.th32ProcessID)),
             }
-            more = Process32NextW(snap, &mut entry).is_ok();
+            more = step(Process32NextW(snap, &mut entry))?;
         }
         CloseHandle(snap).map_err(|e| format!("CloseHandle: {e}"))?;
         Ok(n)
@@ -218,8 +229,13 @@ pub fn memory_minute(mut logged: Local<u128>) {
 /// Startup: our handlers on the render device.
 pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>) {
     mark_instance();
-    if let Some(info) = adapter {
-        let _ = ADAPTER.set((info.vendor, info.device));
+    match adapter {
+        Some(info) => {
+            if ADAPTER.set((info.vendor, info.device)).is_err() {
+                eprintln!("[gpu] the adapter was already set: the watch started twice");
+            }
+        }
+        None => eprintln!("[gpu] no RenderAdapterInfo: the game's graphics memory cannot be read"),
     }
     let Some(device) = device else { return };
     let device = device.wgpu_device();
@@ -379,6 +395,13 @@ mod tests {
         mark_instance();
         let after = instances().unwrap();
         assert!(after >= 1 && after >= before, "instances {before} then {after}");
+        // This very process is among them: its own mark opens.
+        // SAFETY: a mapping handle opened and closed here.
+        unsafe {
+            use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
+            let h = OpenFileMappingW(FILE_MAP_READ.0, false, &windows::core::HSTRING::from(instance_name(std::process::id()))).expect("this game's own mark");
+            windows::Win32::Foundation::CloseHandle(h).unwrap();
+        }
         let line = memory_line();
         assert!(line.contains("game instances running "), "{line}");
         if ADAPTER.get().is_none() {
@@ -399,6 +422,9 @@ mod tests {
         };
         let read = video_memory(desc.VendorId, desc.DeviceId);
         assert!(read.is_ok(), "{read:?}");
+        // A budget is given in one segment group at least (a card's own memory, or the system memory a software adapter uses).
+        let [(_, budget), (_, shared_budget)] = read.unwrap();
+        assert!(budget > 0 || shared_budget > 0, "no budget read: {budget} / {shared_budget}");
         assert!(video_memory(desc.VendorId ^ 0xffff, desc.DeviceId).is_err(), "no adapter has other ids");
     }
 }

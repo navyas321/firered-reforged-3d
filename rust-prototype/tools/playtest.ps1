@@ -702,7 +702,7 @@ function New-LostFault($Dir, $Lost, [string]$Map, $Cell, [string]$Beat, [string]
     $mem = @(Get-MemoryLines $Dir)
     return [pscustomobject]@{ kind = 'device-lost'; text = "the graphics device was lost: $($Lost[0])"; map = $Map; cell = $Cell
         label = $Label; beat = $Beat; act = $Act; picture = ''; state_at = ''; file = $null; line = $null
-        path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'device-lost'; log_tail = @($Lost) + @($mem | Select-Object -Last 6) }
+        path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'device-lost'; log_tail = @($Lost) + @($mem) }
 }
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
@@ -1647,6 +1647,8 @@ function Invoke-ProveCheck($Found, $Rr) {
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
+    # The check did not run to its end: nothing is proved either way, and the record stays as it is.
+    if ($o.lost) { Say "PROVE $($rec.id): NOT DECIDED, the graphics device was lost ($($o.record)); the record stays"; return }
     if ($o.env_fault) { Say "PROVE $($rec.id): NOT DECIDED, $($o.verdict)"; return }
     $again = @("$($o.record)" -split ',') -contains "$($rec.id)"
     if ($again) { Say "PROVE $($rec.id): NOT FIXED, the same signature came back; a seen row was added"; return }
@@ -1855,6 +1857,9 @@ function Get-LastPlaced([string]$Dir) {
 # A run that ended with no list (the clock, a death) files the place it was in, so one stuck map is a record and not a silent loss.
 function Add-StuckPlaceFault([string]$Dir, [string]$Why, $Ctx) {
     $at = Get-LastPlaced $Dir
+    # A lost graphics device is the device-lost record with its numbers, at the place the game last named, never a stuck place.
+    $lost = @(Get-DeviceLost $Dir)
+    if ($lost.Count) { [void](Add-Fault (New-LostFault $Dir $lost $at $null '' '' '') $Ctx); return $at }
     if (-not $at) { return '' }
     $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$at|stuck"; beat = ''; act = ''; map = $at; cell = $null
         text = "The run ended while the game was at $at (the last place it named): its scenery did not report loaded, or the game died there. $(Get-Oneline $Why 200)"
@@ -1893,6 +1898,8 @@ function Invoke-TourCommand {
     })
     # Coverage is this build's own: every result of this plan is read, and a map is covered only when a result of this plan says it was pictured.
     $pictured = New-Object System.Collections.Generic.HashSet[string]
+    # The maps of a batch whose game lost its graphics device: the device-lost record names that batch; no map record is filed for them.
+    $lostMaps = New-Object System.Collections.Generic.HashSet[string]
     $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
     $bad = @()
     foreach ($b in @($plan.batches)) {
@@ -1901,6 +1908,11 @@ function Invoke-TourCommand {
         $r = Read-Json $rf
         if (-not $r -or "$($r.plan_id)" -ne "$($plan.plan_id)") { continue }
         foreach ($m in @($r.pictured)) { [void]$pictured.Add("$m") }
+        if ("$($r.device_lost)") {
+            foreach ($m in @($r.maps)) { [void]$lostMaps.Add("$m") }
+            $bad += "$($b.name) (the graphics device was lost: $($r.device_lost))"
+            continue
+        }
         $failed = @($r.failed | Where-Object { $_ })
         if ($r.game_passed -ne $true -or $failed.Count) {
             $bad += "$($b.name) ($(if ($failed.Count) { "$($failed.Count) map(s) failed: " + ((@($failed | ForEach-Object { "$($_.map)" })) -join ', ') } else { "the game said: $($r.game_message)" }))"
@@ -1916,7 +1928,8 @@ function Invoke-TourCommand {
             }
         }
     }
-    $missing = @($reachable | Where-Object { -not $pictured.Contains("$_") })
+    $missing = @($reachable | Where-Object { -not $pictured.Contains("$_") -and -not $lostMaps.Contains("$_") })
+    if ($lostMaps.Count) { Say "tour: $($lostMaps.Count) map(s) not pictured because their batch's game lost its graphics device (the device-lost record)" }
     if ($bad.Count) { Say "tour: $($bad.Count) batch(es) ended with a failure: $($bad -join '; ')" }
     Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
     # A map is a fault only when every batch has had its say; with batches still missing the tour is not finished, and starting it again makes them.
@@ -1973,7 +1986,7 @@ function Invoke-TourBatchChild {
         $at = Get-LastPlaced $dir
         $r = Add-Fault (New-LostFault $dir $lost $at $null 'tour' '' '') @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
         Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = $false; game_message = (Get-Oneline "$($lost[0])" 300)
-            pictured = @(); failed = @($b.maps); warp_gaps = @(); sheets = 0; device_lost = "$($r.id)" }
+            pictured = @(); failed = @(); warp_gaps = @(); sheets = 0; device_lost = "$($r.id)" }
         Say "tour $($b.name): BUG $($r.id) (device-lost|gpu) at $(if ($at) { $at } else { 'no place named' }); the batch's result says so"
         return
     }
@@ -2247,6 +2260,12 @@ function Invoke-OneCheck($Rr, $Build) {
             if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
         }
     }
+    # Nothing an earlier run of this check left is read as this run's: its logs go aside first (a run refused before the game starts writes none).
+    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($lf in "$mode.log", "$mode-errors.log") {
+        $old = Join-Path $dir $lf
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($lf) + ".before-$oldStamp" + [IO.Path]::GetExtension($lf))) -Force }
+    }
     $assetsForRun = "$($Build.assets)"
     $copyOf = "$(Pick $raw @('assets_copy_of') '')"
     if ($copyOf) {
@@ -2273,7 +2292,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $f = New-LostFault $dir $lost '' $null $cid '' ''
         $r = Add-Fault $f $ctx
         Save-CheckMedia $cid $dir "$($r.id)"
-        return @{ verdict = "${cid}: BUG $($r.id) (device-lost|gpu)$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+        return @{ verdict = "${cid}: BUG $($r.id) (device-lost|gpu)$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false; lost = $true }
     }
     $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"

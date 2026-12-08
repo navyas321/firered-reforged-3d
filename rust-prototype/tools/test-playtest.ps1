@@ -52,8 +52,10 @@ if ($env:FR3D_TEST_GPU_LOST) {
     # The graphics device lost under the game, then the swap chain's panic: the game's watch writes its minute line, the loss and the memory at
     # the loss to its error stream (gpu_watch.rs eprintln), which run-smoke keeps as story-smoke-errors.log.
     [Console]::Error.WriteLine('[gpu] memory at 60000 ms: own 2100 MiB of a budget of 11200 MiB (the adapter''s memory), own 300 MiB of 15800 MiB (shared system memory); game instances running 6')
-    [Console]::Error.WriteLine('[gpu] device lost at 61234 ms: Unknown: Unexpected error variant (driver implementation is at fault)')
-    [Console]::Error.WriteLine('[gpu] memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB (the adapter''s memory), own 310 MiB of 15800 MiB (shared system memory); game instances running 6')
+    # FR3D_TEST_GPU_LOST = the loss's ms (a number), so each loss of a test has its own numbers; 'yes' = 61234.
+    $ms = if ("$($env:FR3D_TEST_GPU_LOST)" -match '^\d+$') { "$($env:FR3D_TEST_GPU_LOST)" } else { '61234' }
+    [Console]::Error.WriteLine("[gpu] device lost at $ms ms: Unknown: Unexpected error variant (driver implementation is at fault)")
+    [Console]::Error.WriteLine("[gpu] memory at the loss, $ms ms: own 2400 MiB of a budget of 11200 MiB (the adapter's memory), own 310 MiB of 15800 MiB (shared system memory); game instances running 6")
     [Console]::Error.WriteLine('thread panicked: Couldn''t get swap chain texture')
     Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"panic","text":"Couldn''t get swap chain texture","map":"m1","cell":[1,1],"beat":"D1","act":0,"act_text":"Go","signature":"panic|window/mod.rs:270"}'
     exit 101
@@ -245,7 +247,8 @@ try {
     # A second loss is a seen row with its own loss and memory lines; a loss after the record was closed brings it back open (review 754c).
     $lostId = if ($lostRec.Count) { "$($lostRec[0].id)" } else { '' }
     $again = @{}
-    foreach ($round in 'second', 'after-close') {
+    foreach ($round in @(@('second', '72000'), @('after-close', '83000'))) {
+        $ms = $round[1]; $round = $round[0]
         $tgr = Get-Content -Raw $tp | ConvertFrom-Json
         (@($tgr.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
         (ConvertTo-Json -InputObject $tgr -Depth 12) | Set-Content -Encoding ascii $tp
@@ -254,15 +257,15 @@ try {
             New-Item -ItemType Directory -Force -Path $closedDir | Out-Null
             Move-Item -Force (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$lostId.json") (Join-Path $closedDir "$lostId.json")
         }
-        $env:FR3D_TEST_GPU_LOST = 'yes'
+        $env:FR3D_TEST_GPU_LOST = $ms
         [void](Run-Playtest @('-Round', '-Only', 'K03'))
         $env:FR3D_TEST_GPU_LOST = $null
         $p = Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$lostId.json"
         $again[$round] = if ($lostId -and (Test-Path $p)) { Get-Content -Raw $p | ConvertFrom-Json } else { $null }
     }
     $s2 = if ($again['second']) { @($again['second'].seen)[-1] } else { $null }
-    Check ($s2 -and [int]$again['second'].count -eq 2 -and "$($s2.text)" -match 'device lost at 61234 ms' -and (@($s2.log_tail) -join ' ') -match 'memory at the loss, 61234 ms: own 2400 MiB') "a second loss is a seen row with its own loss and memory lines ($(if ($s2) { "$($s2.text)" } else { 'no record' }))"
-    Check ($again['after-close'] -and [int]$again['after-close'].count -eq 3 -and @($again['after-close'].came_back).Count -eq 1) "a loss after the device-lost record was closed brings it back open ($(if ($again['after-close']) { "count $($again['after-close'].count)" } else { 'not open' }))"
+    Check ($s2 -and [int]$again['second'].count -eq 2 -and "$($s2.text)" -match 'device lost at 72000 ms' -and (@($s2.log_tail) -join ' ') -match 'memory at the loss, 72000 ms: own 2400 MiB' -and "$($again['second'].text)" -match 'device lost at 61234 ms') "a second loss is a seen row with its own loss and memory lines, the record's own text the first loss's ($(if ($s2) { "$($s2.text)" } else { 'no record' }))"
+    Check ($again['after-close'] -and [int]$again['after-close'].count -eq 3 -and @($again['after-close'].came_back).Count -eq 1 -and "$(@($again['after-close'].seen)[-1].text)" -match 'device lost at 83000 ms') "a loss after the device-lost record was closed brings it back open ($(if ($again['after-close']) { "count $($again['after-close'].count)" } else { 'not open' }))"
     # (K03 plays on in the blocks below: the record stays open, the row goes back.)
     $tg2 = Get-Content -Raw $tp | ConvertFrom-Json
     (@($tg2.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
@@ -360,6 +363,11 @@ $d = Join-Path $RunDir $Name
 New-Item -ItemType Directory -Force $d | Out-Null
 Set-Content -Encoding ascii (Join-Path $d 'ride-flight-01.png') 'not really a picture'
 Set-Content -Encoding ascii (Join-Path $d 'env-seen.txt') ("mode=$Mode;args=$($Arguments -join ' ');flight=$($env:FR3D_RIDE_SMOKE)")
+if ($env:FR3D_TEST_CHECK -eq 'lost') {
+    # The game's error stream as run-smoke keeps it: the loss and the memory at the loss.
+    Set-Content -Encoding ascii (Join-Path $d "$Mode-errors.log") @('[gpu] device lost at 9100 ms: Unknown: Unexpected error variant', '[gpu] memory at the loss, 9100 ms: own 900 MiB of a budget of 11200 MiB (the adapter''s memory), own 50 MiB of 15800 MiB (shared system memory); game instances running 3')
+    throw "$Mode failed: exit code 101 (kept: *.failed-1.* in $d)"
+}
 if ($env:FR3D_TEST_CHECK -eq 'fail') {
     Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":false,"checks":[{"check":"on the CHARIZARD","detail":"fine","passed":true},{"check":"the pond stops a low flyer","detail":"at Cell(8, 16)","passed":false}]}'
     throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
@@ -397,8 +405,9 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     & git @git commit -q --allow-empty -m B
     $shaB = (& git -C $wt rev-parse HEAD).Trim()
     $openDir = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open'
-    foreach ($p in @(@('BUG-0ld00001', $shaA, @()), @('BUG-0ld00002', $shaA, @(@{ leg = 'C01'; commit = $shaB; at = 'x'; run_dir = 'x' })), @('BUG-0ld00003', '', @()))) {
-        $o = [ordered]@{ id = $p[0]; kind = 'missing-asset'; signature = "missing-asset|$($p[0])"; leg = 'C01'; commit = $p[1]; seen = @($p[2]); count = 1 }
+    foreach ($p in @(@('BUG-0ld00001', $shaA, @()), @('BUG-0ld00002', $shaA, @(@{ leg = 'C01'; commit = $shaB; at = 'x'; run_dir = 'x' })), @('BUG-0ld00003', '', @()), @('BUG-0ld00004', $shaA, @()))) {
+        $kindOf = if ($p[0] -eq 'BUG-0ld00004') { 'device-lost' } else { 'missing-asset' }
+        $o = [ordered]@{ id = $p[0]; kind = $kindOf; signature = "$kindOf|$($p[0])"; leg = 'C01'; commit = $p[1]; seen = @($p[2]); count = 1 }
         [IO.File]::WriteAllText((Join-Path $openDir "$($p[0]).json"), (ConvertTo-Json -InputObject $o -Depth 5))
     }
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-b.bin' $shaB)
@@ -406,6 +415,14 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $closedOld = Read-Rec 'closed' 'BUG-0ld00001'
     Check ($closedOld.closed_reason -match $shaB -and $closedOld.closed_reason -match $shaA) "a pass on the newer build closes the record filed on the older one and names both builds ($($closedOld.closed_reason))"
     Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
+    Check (Test-Path (Join-Path $openDir 'BUG-0ld00004.json')) 'a device-lost record filed on the older build stays open when the leg it was first seen on passes (a loss is not that leg''s)'
+    # A check whose game loses its graphics device files the device-lost record with that run's loss and memory lines, not a check record.
+    $env:FR3D_TEST_CHECK = 'lost'
+    $c5 = Run-Playtest @('-Check', '-Id', 'C01')
+    $env:FR3D_TEST_CHECK = 'good'
+    $lostOpen = @(Get-ChildItem $openDir -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.signature -eq 'device-lost|gpu' })
+    $lastSeen = if ($lostOpen.Count) { @($lostOpen[0].seen)[-1] } else { $null }
+    Check ($c5 -match 'C01: BUG BUG-\S+ \(device-lost\|gpu\)' -and $lastSeen -and "$($lastSeen.text)" -match 'device lost at 9100 ms' -and (@($lastSeen.log_tail) -join ' ') -match 'memory at the loss, 9100 ms: own 900 MiB') "a check that lost its graphics device files the device-lost record with its own numbers ($(Get-Oneline "$c5" 160))"
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
     # -Preflight: a fault outside the game stops the round with its cause, exit 3, and writes nothing (no table, no record, no log).
