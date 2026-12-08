@@ -182,11 +182,19 @@ def turned_root(thing, yaw):
 
 # SV-3 outdoors: the class of ground a cell one walks on shows, by FireRed's own data (import_world's tile letters and the
 # metatile behaviours of include/constants/metatile_behaviors.h), and the Let's Go picture each class wears: the picture of
-# the donor whose name the class's pattern takes and that lies on the most up-facing area of the donor's faces.
+# the donor whose name the class's pattern takes and that lies on the most up-facing area of the donor's faces. A picture is
+# Let's Go's common one (_com) or its area's own (_area02: Cinnabar's cliff tops wear cliff02_area02, none a _com cliff).
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
-CLASS_PICTURES = (('grass', r'^grass\d+_com$'), ('path', r'^soil\d+_com$'), ('sand', r'^sand\d+_com$'),
-                  ('rock', r'^(cliff|rock)\d+_com$'))
+CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
+                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
 GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+# SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
+# model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
+CLASS_DONORS = {
+    # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
+    # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
+    'sand': ('area02', 'road021_00'),
+}
 
 
 def cell_class(fm, x, z):
