@@ -1054,6 +1054,12 @@ function Copy-Resume($Oc, $Job) {
     Copy-Item -LiteralPath $Oc.resume_state -Destination $dest -Force
     return $dest
 }
+# The map and cell a game save begins on (its state's own `map` and `position`): what a run's end is compared with to know whether it made a step.
+function Get-StartPosition([string]$Path) {
+    $doc = Read-Json $Path
+    if ($null -eq $doc -or $null -eq $doc.state -or -not "$($doc.state.map)" -or $null -eq $doc.state.position) { throw "the start state $Path has no map and position to compare a run's end with" }
+    return [pscustomobject]@{ map = "$($doc.state.map)"; cell = (Get-CellText @($doc.state.position)) }
+}
 function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'owner_pid' 0
     Set-Prop $Row 'runs' ([int]$Row.runs + 1)
@@ -1080,7 +1086,17 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     if ($Oc.leg_cut) {
         $copy = Copy-Resume $Oc $Job
         $last = if ($Oc.reached.Count) { "$($Oc.reached[-1])" } else { "$($Job.after)" }
-        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg') {
+        # A beat longer than the clock (the Viridian Forest walk) is cut part-way and plays on from its saved state. A run is the chain driver's STUCK
+        # only when its game made no step: map, cell, act AND script label at the cut are all what they were when the run began. A run begins at
+        # the progress the cut before it left (resume_progress), or, from a saved state of a leg's start, on that state's own map and cell at act 0
+        # with no script.
+        $startProg = $null
+        if ($Row.PSObject.Properties['resume_progress'] -and $Row.resume_progress -and "$($Job.start_state)" -eq "$($Row.resume_state)") { $startProg = $Row.resume_progress }
+        else { $sp = Get-StartPosition $Job.start_state; $startProg = [pscustomobject]@{ map = $sp.map; cell = $sp.cell; act = '0'; label = '' } }
+        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
+        Set-Prop $Row 'resume_progress' $endProg
+        $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
