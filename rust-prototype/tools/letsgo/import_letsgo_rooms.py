@@ -1051,7 +1051,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
     key = (tuple(bones), bool(stairs), TIDY[0], tuple(leave))
     if key not in mdl.made_cache:
-        drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
+        drop = (tuple(wall_parts(mdl, bones[0])) if stairs else ()) + tuple(behind_wall(mdl, bones))
         tris = mdl.triangles(bones, drop + tuple(leave))
         if TIDY[0]:
             tris = tidy(tris)
@@ -1334,6 +1334,35 @@ def support(model, bone, e):
     return best[0] if best else None
 
 
+def behind_wall(model, bones):
+    """The sub-parts of a piece that lie behind its home room's wall: those whose middle is outside the room's bounds
+    (room_box). Let's Go builds an elevator's shaft, floor and back behind the wall its door is set in
+    (t007r0502_00 bm_elevator01_1: the door elevator01_02 at z 97 to 109, the shaft elevator_floor_01 at z -193 to 97, the
+    room's wall at z = 0); kept, the shaft was squeezed into the door's cells and drew the frame tilted off its wall with a
+    bar on the floor (tour read 12-07, Celadon Dept. Store 2F to 5F). Nothing behind a wall is seen from the room.
+    The room's bounds are its floor's and its walls' together: a window is set in the wall's thickness, in the room
+    (t002r0101_00 bm_window06_1 at z 96, the floor from z 100, the wall from z 89). A sub-part is behind the wall only
+    beside a part of the same piece in the room (the shaft goes with the door that is in it): a piece with nothing in its
+    room's bounds (t003r0101_00's landing pole, off the floor's edge) is what it is, and is kept whole. Returns the bones
+    to leave out."""
+    (x0, x1), (z0, z1) = room_box(model)
+    w = model.surface("wall")
+    we = model.extent([w]) if w is not None else None
+    if we:
+        x0, x1, z0, z1 = min(x0, we[0][0]), max(x1, we[0][1]), min(z0, we[2][0]), max(z1, we[2][1])
+    inside = lambda e: x0 <= (e[0][0] + e[0][1]) / 2 <= x1 and z0 <= (e[2][0] + e[2][1]) / 2 <= z1
+    out = []
+    for b in bones:
+        if b in model.objects:
+            continue
+        kids = [(c, model.extent([c])) for c in model.children.get(b, [])]
+        behind = [c for c, e in kids if e and not inside(e)]
+        own = model.meshes.get(b)
+        if behind and (own or any(e and inside(e) for _, e in kids)):
+            out += behind
+    return out
+
+
 def wall_parts(model, bone):
     """RC-16: the parts of a piece that are a wall of its home room (the panel behind the stairs): sub-parts reaching
     nine tenths of the room's wall height or more (as tall as the wall: it is the wall). Returns the bones to leave out."""
@@ -1383,11 +1412,16 @@ def doubled_bases(manifest):
     return out
 
 
+FLOOR_Y = 0.0  # Let's Go's floor level in a room model: the floor parts of 140 of the 157 room models with one have their top at y = 0
+
+
 def level_faces(model):
     """The model's level faces at its floor's height (RC-2a's rule for walls, applied to floors): upward faces whose
-    height is within 15 units of the height most of the upward area lies at. [(material, face, cols, area)]."""
+    height is within 15 units of FLOOR_Y, the height Let's Go stands a room's floor at. (Not the height most of the
+    upward area lies at: a roof's model holds the city below it, and the city's lawn, 17 to 31 metres down, was taken
+    for the roof's floor and bounds, tour read 12-07.) [(material, face, cols, area)]."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    ups, by_height = [], {}
+    ups = []
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1398,11 +1432,7 @@ def level_faces(model):
             continue
         y = (pa[1] + pb[1] + pc[1]) / 3
         ups.append((mi, f, cols, size / 2, y))
-        by_height[round(y / 10)] = by_height.get(round(y / 10), 0.0) + size / 2
-    if not ups:
-        return []
-    floor_y = max(by_height, key=by_height.get) * 10
-    return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - floor_y) <= 15]
+    return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - FLOOR_Y) <= 15]
 
 
 def room_box(model):
@@ -1455,14 +1485,20 @@ def ground_texture(model, texdir, above=-1e9):
     """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
     near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
     room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
+    Only a ground inside the room counts (its face's middle within room_box): the lawn Let's Go lays round a house or a gate,
+    seen through its door, is outside, and drawn as the floor it put grass inside Celadon Mansion and Fuchsia's house
+    (tour read 12-07; the census: ground faces of 7 room models, the Pewter Gym's all inside, the 6 others' all outside).
     Returns (texture, cells per repeat) or (None, None)."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    (x0, x1), (z0, z1) = room_box(model)
     area, span = {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         mat = model.m["materials"][mi]
         if not (mat["shader"] or "").startswith("FieldGroundShader"):
             continue
         pa, pb, pc = (cols[0][v] for v in f)
+        if not (x0 <= (pa[0] + pb[0] + pc[0]) / 3 <= x1 and z0 <= (pa[2] + pb[2] + pc[2]) / 3 <= z1):
+            continue
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
         vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
@@ -2332,7 +2368,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             TIDY[0] = info["class"] == "piece" and not stairs
             tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
-                log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
+                log(f"rooms: {name}: {kind}: left out its home room's wall or what lies behind it {[mdl.name(d) for d in drop]} (RC-16, behind_wall)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"

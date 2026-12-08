@@ -195,6 +195,88 @@ class KindTable(unittest.TestCase):
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 
+    def test_a_room_floor_is_lets_go_floor_inside_the_room_never_the_lawn_or_city_round_it(self):
+        """Tour read 12-07 (grass as the floor of Celadon Mansion, Fuchsia's house and both Celadon roofs): a ground face counts
+        for the floor only inside the room's bounds (the lawn round a house is outside them); a room with no floor part takes
+        the level faces at Let's Go's floor level, y = 0, never the city lawn that holds more area far below a roof."""
+        import tempfile
+        import import_letsgo_rooms as R
+
+        def flat(mi, x0, x1, z0, z1, y):
+            v = [(x0, y, z0), (x0, y, z1), (x1, y, z1), (x1, y, z0)]
+            uv = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
+            for f in ((0, 1, 2), (0, 2, 3)):
+                yield mi, f, {0: v, 3: uv}, None
+
+        class House:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "FieldGroundShader", "name": "lawn"}, {"shader": "FieldGroundShader", "name": "rug"}]}
+
+            def __init__(self, rug):
+                self.rug = rug
+
+            def triangles(self, roots):
+                yield from flat(0, -3000.0, -1000.0, -3000.0, 3000.0, 0.0)      # the lawn past the door: outside the room, more area
+                if self.rug:
+                    yield from flat(1, 100.0, 300.0, 100.0, 300.0, 0.0)         # a ground of the room's own (the Pewter Gym's field)
+
+        class Roof:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "x", "name": "city"}, {"shader": "x", "name": "deck"}]}
+            box = None
+
+            def surface(self, word):
+                return None                                                       # no floor part and no wall part by name
+
+            def triangles(self, roots):
+                yield from flat(0, -6500.0, 6500.0, -17000.0, -8000.0, -3100.0)   # the city below: most of the upward area
+                yield from flat(1, 100.0, 2500.0, -9500.0, -7800.0, 0.0)          # the roof's own floor
+
+        tex = tempfile.mkdtemp()
+        for n in ("lawn", "rug"):
+            open(os.path.join(tex, n + ".png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 800.0), (0.0, 800.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: mat["name"]
+        try:
+            self.assertEqual(R.ground_texture(House(False), tex), (None, None), "the lawn outside is never the room's floor")
+            self.assertEqual(R.ground_texture(House(True), tex)[0], "rug", "a ground inside the room still is")
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+        names = {Roof.m["materials"][mi]["name"] for mi, _, _, _ in R.level_faces(Roof())}
+        self.assertEqual(names, {"deck"})
+        self.assertEqual(R.room_box(Roof()), ((100.0, 2500.0), (-9500.0, -7800.0)), "the roof's bounds are its deck, not the city")
+
+    def test_what_lies_behind_a_rooms_wall_is_left_out_but_a_piece_is_never_emptied(self):
+        """Tour read 12-07 (Celadon Dept. Store's elevator shaft drawn into the door's cells) and the 12-07 rooms run that stopped
+        on a piece left with no part: an elevator's shaft behind the wall its door is in goes; a window set in the wall's
+        thickness stays (the room's bounds are its floor's and walls' together); a piece with nothing in the room is kept whole."""
+        import import_letsgo_rooms as R
+
+        class Room:
+            objects = {}
+            # bones: 0 the room, 1 the elevator (2 its door in the room, 3 its shaft behind the wall), 4 a window (5, 6 its
+            # panes in the wall's thickness), 7 a landing pole (8 off the floor's edge)
+            children = {0: [1, 4, 7], 1: [2, 3], 4: [5, 6], 7: [8]}
+            meshes = {}
+            ext = {2: ((100.0, 300.0), (0.0, 230.0), (97.0, 109.0)), 3: ((100.0, 300.0), (0.0, 230.0), (-193.0, 97.0)),
+                   5: ((170.0, 280.0), (95.0, 150.0), (95.0, 96.0)), 6: ((160.0, 290.0), (80.0, 160.0), (93.0, 99.0)),
+                   8: ((700.0, 1000.0), (20.0, 220.0), (-120.0, 30.0)), "wall": ((0.0, 1100.0), (0.0, 280.0), (89.0, 750.0))}
+
+            def extent(self, bones):
+                return self.ext.get(bones[0])
+
+            def surface(self, word):
+                return "wall" if word == "wall" else None
+
+        saved = R.room_box
+        R.room_box = lambda model: ((100.0, 1000.0), (100.0, 850.0))      # the floor's bounds
+        try:
+            self.assertEqual(R.behind_wall(Room(), [1]), [3], "the shaft behind the wall goes, the door stays")
+            self.assertEqual(R.behind_wall(Room(), [4]), [], "a window in the wall's thickness is in the room")
+            self.assertEqual(R.behind_wall(Room(), [7]), [], "a piece with nothing in the room is kept whole")
+        finally:
+            R.room_box = saved
+
     def test_a_wall_picture_takes_the_span_lets_go_maps_it_on_along_and_up_apart(self):
         """0.18.0 (the Vermilion Center's striped wall): a wall picture mapped once over a 6-cell wall and 2.5 cells up is
         6 cells to a repeat along and 2.5 up, not one rate for both (the plumb edges' rate read as the along rate showed
