@@ -2903,8 +2903,8 @@ mod tests {
     /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
     /// built room, each drawn stairs goes the way FireRed's own stairs go. FireRed says it in the metatile behaviour of the stairs' warp cell
     /// (pokefirered include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A, MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C,
-    /// MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F). `plan` decides by the map ids (`level_of`),
-    /// not by the behaviour, so the census can disagree with it. A stairs with no such warp on or beside it (a ladder's, a
+    /// MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F). `plan` decides by the map ids (`level_of`) first and reads the
+    /// landing's behaviour only when the ids say nothing, so the census can disagree with it. A stairs with no such warp on or beside it (a ladder's, a
     /// stairs drawn with no warp) is counted apart. The count is printed (`--nocapture`).
     /// The stairs census's one rule, for one room and its plan: (stairs whose warp says up or down, stairs with no such warp, the ones drawn
     /// the other way as lines).
