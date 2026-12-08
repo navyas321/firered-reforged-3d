@@ -86,7 +86,11 @@ FORMS = {
 # First match wins. A name is matched without its "gSpriteTemplate" or "SpriteTemplate" decoration, case as written.
 RULES = [
     (r'PaletteBlend|ShakeMonOrTerrain', 'stage'),
-    (r'^(SlideMon|HorizontalLunge|VerticalDip|SlidingKick|RapidSpin|FlyBallUp|FlyBallAttack|BounceBall|DiveBall)|SlideMonTo', 'body'),
+    # gSlidingKickSpriteTemplate draws the HANDS_AND_FEET sprite (battle_anim_fight.c:143-152) and gRapidSpinSpriteTemplate the RAPID_SPIN sprite
+    # (battle_anim_effects_3.c:412-421): each is a picture, not a task of the body, so each has its own form.
+    (r'^SlidingKick', 'foot'),
+    (r'^RapidSpin', 'whirl'),
+    (r'^(SlideMon|HorizontalLunge|VerticalDip|FlyBallUp|FlyBallAttack|BounceBall|DiveBall)|SlideMonTo', 'body'),
     (r'HitSplat', 'splat'),
     (r'AirCutterSlice|AirWaveCrescent|KnockOffStrike', 'slash'),
     (r'SkyAttackBird', 'orb_big'),
@@ -192,13 +196,25 @@ def row_of(template):
 
 
 # What a sprite graphics tag a script loads (`loadspritegfx ANIM_TAG_*`) stands for in our kit: the form a move whose script draws only
-# the plain hit splat takes from the graphics it loads (#698: FireRed's own script decides, not a hand table). Tags with no entry give
-# no form (ANIM_TAG_IMPACT is the splat itself). ROUND_SHADOW is the dark round shadow on the ground under FLY and BOUNCE: the kit form
-# `shadow` is that: a round mark flat on the ground at the user (the kit's ground ring, not growing).
+# the plain hit splat takes from the graphics it loads (#698: FireRed's own script decides, not a hand table). These are graphics that a
+# visual TASK draws (no sprite template of its own to take a form from): HANDS_AND_FEET (the tasks of MACH PUNCH and the kicks), ROCKS and
+# MUD_SAND (ROLLOUT's task), SWEAT_DROP (FACADE's and ENDEAVOR's tasks), RAPID_SPIN.
 TAG_FORMS = {
     'ANIM_TAG_HANDS_AND_FEET': 'foot', 'ANIM_TAG_RAPID_SPIN': 'whirl', 'ANIM_TAG_ROCKS': 'rocks', 'ANIM_TAG_MUD_SAND': 'dust',
-    'ANIM_TAG_SWEAT_DROP': 'drops', 'ANIM_TAG_ROUND_SHADOW': 'shadow',
+    'ANIM_TAG_SWEAT_DROP': 'drops',
 }
+# Every other tag a plain move can load, said out loud: it gives no form, and the move keeps what its script draws (its splat and its body
+# steps). A tag in neither table stops the build (gen_move_o1.py), so a new one is a decision, never a silent skip.
+#   IMPACT is the splat itself; ROUND_SHADOW is the attacker drawn as a ball by gFlyBallUp/AttackSpriteTemplate and gBounceBallShrink/
+#   LandSpriteTemplate (battle_anim_flying.c:129-150): body templates, steps of FLY and BOUNCE, not a part on the ground;
+#   the rest are drawn by tasks and templates that have no form in our kit yet: the census counts those moves as generic.
+NO_FORM_TAGS = [
+    'ANIM_TAG_IMPACT', 'ANIM_TAG_ROUND_SHADOW',
+    'ANIM_TAG_ICE_CRYSTALS', 'ANIM_TAG_GLOWY_BLUE_ORB', 'ANIM_TAG_HORN_HIT', 'ANIM_TAG_HORN_HIT_2', 'ANIM_TAG_RED_BALL',
+    'ANIM_TAG_GHOSTLY_SPIRIT', 'ANIM_TAG_NAIL', 'ANIM_TAG_WHITE_SHADOW', 'ANIM_TAG_RAIN_DROPS', 'ANIM_TAG_SPEED_DUST', 'ANIM_TAG_HAIL',
+    'ANIM_TAG_BLUEGREEN_ORB', 'ANIM_TAG_PURPLE_FLAME', 'ANIM_TAG_ICE_CHUNK', 'ANIM_TAG_SPARKLE_6', 'ANIM_TAG_WATER_IMPACT',
+    'ANIM_TAG_ICE_CUBE',
+]
 # The same for the effect sprites Pokemon Showdown's battle animation names (tools/showdown_sprites.py): the parts of the moves FireRed
 # has no script for.
 SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': 'glow', 'mudwisp': 'dust', 'heart': 'hearts', 'mistball': 'mist'}
@@ -235,6 +251,7 @@ def main(argv):
                  "forms of the moves FireRed has no script for, from Showdown's animation of them.",
         'forms': FORMS,
         'tags': TAG_FORMS,
+        'no_form_tags': NO_FORM_TAGS,
         'added': added_of(ROOT / 'move-showdown.json'),
         'templates': table,
     }

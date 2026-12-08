@@ -407,9 +407,30 @@ class OwnScriptsDecide(unittest.TestCase):
         tags = load('move-parts.json')['tags']
         for mid, tag in (('MOVE_LOW_KICK', 'ANIM_TAG_HANDS_AND_FEET'), ('MOVE_ROLLING_KICK', 'ANIM_TAG_HANDS_AND_FEET'),
                          ('MOVE_RAPID_SPIN', 'ANIM_TAG_RAPID_SPIN'), ('MOVE_ROLLOUT', 'ANIM_TAG_ROCKS'), ('MOVE_ROLLOUT', 'ANIM_TAG_MUD_SAND'),
-                         ('MOVE_ENDEAVOR', 'ANIM_TAG_SWEAT_DROP'), ('MOVE_FLY', 'ANIM_TAG_ROUND_SHADOW'), ('MOVE_BOUNCE', 'ANIM_TAG_ROUND_SHADOW')):
+                         ('MOVE_ENDEAVOR', 'ANIM_TAG_SWEAT_DROP')):
             self.assertIn(tag, FACTS[mid]['tags'], mid)
             self.assertIn(tags[tag], O1[mid]['forms'], mid)
+
+    def test_every_loaded_graphics_is_decided(self):
+        parts = load('move-parts.json')
+        decided = set(parts['tags']) | set(parts['no_form_tags'])
+        loaded = {t for m in FACTS.values() for t in m['tags']}
+        used = {t for t in loaded if t in decided}
+        self.assertEqual(sorted(set(parts['no_form_tags']) & set(parts['tags'])), [], 'a tag is either a form or none')
+        # every tag a plain move loads is decided (gen_move_o1.py stops on one that is not)
+        self.assertIn('ANIM_TAG_ROUND_SHADOW', parts['no_form_tags'])
+        self.assertTrue(used)
+
+    def test_fly_and_bounce_play_their_ball_as_steps_not_a_ground_mark(self):
+        # ROUND_SHADOW is the attacker drawn as a ball by the body templates (battle_anim_flying.c:129-150): steps, never a `shadow` part.
+        for mid in ('MOVE_FLY', 'MOVE_BOUNCE'):
+            self.assertNotIn('shadow', O1[mid]['forms'], mid)
+            self.assertTrue(O1[mid]['steps'], mid)
+
+    def test_the_kick_and_the_spin_are_pictures_of_their_own(self):
+        rows = load('move-parts.json')['templates']
+        self.assertEqual(rows['gSlidingKickSpriteTemplate']['form'], 'foot')
+        self.assertEqual(rows['gRapidSpinSpriteTemplate']['form'], 'whirl')
 
     def test_the_six_added_moves_take_showdown_forms(self):
         added = load('move-parts.json')['added']

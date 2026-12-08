@@ -59,7 +59,11 @@ def test_the_recoloured_balls_are_the_seven_with_no_pack():
     palette_of = {'timer': 'repeat'}
     for kind, _, colour in balls.RECOLOURED:
         lines = open(os.path.join(pals, '%s_ball.pal' % palette_of.get(kind, kind)), encoding='utf-8').read().split('\n')[3:19]
-        assert colour in [tuple(int(x) for x in l.split()) for l in lines if l.strip()], (kind, colour)
+        palette = [tuple(int(x) for x in l.split()) for l in lines if l.strip()]
+        # The colour is what `main_colour` gives on the icon in its own palette.
+        from PIL import Image
+        icon = Image.open(os.path.join(ROOT, 'reference', 'pokefirered', 'graphics', 'items', 'icons', '%s_ball.png' % kind))
+        assert balls.main_colour(list(icon.getdata()), palette) == colour, (kind, colour)
 
 
 def test_recolouring_turns_the_colour_and_leaves_the_greys():
@@ -140,3 +144,15 @@ if __name__ == '__main__':
         if name.startswith('test_') and callable(fn):
             fn()
             print('ok', name)
+
+
+def test_a_ball_that_cannot_be_turned_stops_the_import():
+    """No coloured texel, or one saturation all over, is an error that leaves the recolour (never a picture handed back unchanged)."""
+    import numpy as np
+    import pytest
+    import import_letsgo_balls as balls
+    flat = np.full((4, 4, 4), 200, dtype=np.uint8)
+    with pytest.raises(ValueError):
+        balls.recolour_texels(flat, (255, 0, 0))
+    with pytest.raises(ValueError):
+        balls.main_colour([0, 0, 0], [(0, 0, 0)] * 16)

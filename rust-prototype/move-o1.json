@@ -434,14 +434,13 @@
    "power": 85,
    "by_damage": false,
    "forms": [
-    "shadow",
     "splat"
    ],
    "steps": [
     "gBounceBallLandSpriteTemplate"
    ],
    "settled_at": 2,
-   "signature": "6eea1bb9e400"
+   "signature": "c6c37ea474fa"
   },
   "MOVE_BRICK_BREAK": {
    "type": "FIGHTING",
@@ -1398,14 +1397,13 @@
    "power": 90,
    "by_damage": false,
    "forms": [
-    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 2,
-   "signature": "15be2840260a"
+   "signature": "6dbc5cef01d8"
   },
   "MOVE_FOCUS_ENERGY": {
    "type": "NORMAL",
@@ -4812,7 +4810,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "a6cb3d369ca2",
+   "signature": "2415e238e368",
    "like": "MOVE_AEROBLAST"
   },
   "MOVE_ALLY_SWITCH": {
@@ -4979,14 +4977,13 @@
    "power": 120,
    "by_damage": false,
    "forms": [
-    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 7,
-   "signature": "9bf98f8d794a",
+   "signature": "4604b6f74037",
    "like": "MOVE_FLY"
   },
   "MOVE_BRINE": {
@@ -5307,14 +5304,13 @@
    "power": 120,
    "by_damage": false,
    "forms": [
-    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 7,
-   "signature": "04c9ede42357",
+   "signature": "eb1d292d8c05",
    "like": "MOVE_FLY"
   },
   "MOVE_DRAGON_HAMMER": {

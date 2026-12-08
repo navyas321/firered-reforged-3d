@@ -471,6 +471,7 @@ def fill_gap_sounds(mid, parts, length):
 # (`loadspritegfx`, move-facts.json `tags`) give it forms through move-parts.json's `tags` table (built by tools/build_move_parts.py);
 # a move FireRed has no script for takes the forms of Showdown's animation of it (move-parts.json `added`, from tools/showdown_sprites.py).
 TAGS = {}              # move-parts.json `tags`: a loaded sprite graphics tag -> a form, set by apply()
+NO_FORM_TAGS = set()   # move-parts.json `no_form_tags`: the tags that give no form on purpose, set by apply()
 ADDED = {}             # move-parts.json `added`: a move FireRed has no script for -> {forms, steps}, set by apply()
 STEPS = {}             # a move's id -> the steps of its own body its script (or Showdown's animation) runs, set by compose()
 
@@ -521,6 +522,9 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
     if mid in ADDED:
         names = ADDED[mid]['forms']          # a move whose Showdown animation draws no sprite keeps its pair's rows (the splat)
     elif plain:
+        unknown = [t for t in fact['tags'] if t not in TAGS and t not in NO_FORM_TAGS]
+        if unknown:
+            raise SystemExit(f'{mid}: the graphics {unknown} give no form and are not in move-parts.json no_form_tags: decide them in tools/build_move_parts.py')
         names = [TAGS[t] for t in fact['tags'] if t in TAGS]
     else:
         names = []
@@ -775,6 +779,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     form_row, forms = parts_table['templates'], parts_table['forms']
     TAGS.clear()
     TAGS.update(parts_table['tags'])
+    NO_FORM_TAGS.clear()
+    NO_FORM_TAGS.update(parts_table['no_form_tags'])
     ADDED.clear()
     ADDED.update(parts_table['added'])
     STEPS.clear()

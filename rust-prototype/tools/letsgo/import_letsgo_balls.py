@@ -35,16 +35,19 @@ BALLS = [
     ('premier', 'ob0212_00_premierball'),
 ]
 # The seven FireRed balls with no pack of their own (0.17.0, move-looks-generic-census): (the game's key, the ball whose model is nearest,
-# the ball's own main colour). The colour is the ball's cap colour in FireRed's own icon palette (graphics/items/icon_palettes: the
-# icon table gives TIMER the REPEAT BALL's palette); the model is that nearest ball's, its colour picture turned to that colour by
-# `recolour_glb`. The key is what src/battle_stage.rs ball_key looks up (item numbers 5 to 11, include/constants/items.h).
+# the ball's own main colour). The colour is `main_colour` of the ball's own icon (graphics/items/icons/<ball>.png) in its own icon
+# palette (graphics/items/icon_palettes/<ball>.pal; the icon table gives TIMER the REPEAT BALL's palette): the palette entry that most of
+# the icon's coloured pixels use, the coloured ones being those above Otsu's cut of the icon's own saturations. The values below are what
+# that rule gives on FireRed's files (test_balls.py checks them against reference/pokefirered when it is here); the model is the nearest
+# ball's, its colour picture turned to that colour by `recolour_glb`. The key is what src/battle_stage.rs ball_key looks up (item numbers
+# 5 to 11, include/constants/items.h).
 RECOLOURED = [
-    ('safari', 'ultra', (98, 123, 24)),
+    ('safari', 'ultra', (74, 148, 98)),
     ('net', 'great', (74, 180, 197)),
-    ('dive', 'great', (65, 139, 230)),
+    ('dive', 'great', (139, 205, 255)),
     ('nest', 'premier', (123, 197, 57)),
-    ('repeat', 'poke', (255, 148, 57)),
-    ('timer', 'premier', (255, 148, 57)),
+    ('repeat', 'poke', (222, 90, 57)),
+    ('timer', 'premier', (222, 90, 57)),
     ('luxury', 'ultra', (213, 156, 49)),
 ]
 # The clips the battle plays, by the name the game looks up, and the clip of the POKE BALL's pack each one is:
@@ -115,6 +118,22 @@ def otsu(values):
     return float(edges[int(np.argmax(between)) + 1])
 
 
+def main_colour(indices, palette):
+    """The main colour of an icon: `indices` is its pixels' palette indices (0 is the transparent one), `palette` its 16 RGB entries. The
+    pixels' saturations split into the coloured and the grey by Otsu's method (as in `recolour_texels`); the colour is the palette entry
+    that most of the coloured pixels use."""
+    from collections import Counter
+    used = Counter(i for i in indices if i != 0)
+    sat = {i: (max(palette[i]) - min(palette[i])) / max(max(palette[i]), 1) for i in used}
+    cut = otsu([sat[i] for i, n in used.items() for _ in range(n)])
+    if cut is None:
+        raise ValueError('the icon has one saturation all over: there is no coloured part')
+    coloured = [(n, i) for i, n in used.items() if sat[i] >= cut]
+    if not coloured:
+        raise ValueError('the icon has no coloured pixel')
+    return tuple(palette[max(coloured)[1]])
+
+
 def recolour_texels(rgba, target):
     """The ball's colour picture (an RGBA array) with its colour turned to `target` (an RGB): the texels with colour (the picture's own
     saturation splits into the coloured and the grey ones by Otsu's method, so the white, the black and the greys of the band and the
@@ -131,7 +150,7 @@ def recolour_texels(rgba, target):
         raise ValueError('the ball picture has one saturation all over: there is no coloured part to turn')
     pick = sat >= cut
     if not pick.any():
-        return rgba
+        raise ValueError('the ball picture has no coloured texel to turn')
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     d = np.maximum(mx - mn, 1e-9)
     hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) / 6
@@ -250,11 +269,8 @@ def main(romfs):
         entry = dict(entries[base_key], key=key, file='models/%s/%s.glb' % (key, key))
         dst = os.path.join(models, entry['file'].split('/', 1)[1])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        try:
-            data = recolour_glb(open(os.path.join(models, entries[base_key]['file'].split('/', 1)[1]), 'rb').read(), colour)
-        except Exception as e:
-            failed.append((key, e))
-            continue
+        # No try: a ball that cannot be turned stops Setup (a missing recolour is never a success).
+        data = recolour_glb(open(os.path.join(models, entries[base_key]['file'].split('/', 1)[1]), 'rb').read(), colour)
         open(dst, 'wb').write(data)
         entry['sha256'] = hashlib.sha256(data).hexdigest()
         entry['recoloured_from'] = base_key
@@ -265,8 +281,11 @@ def main(romfs):
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
     json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
     for key, why in failed:
-        print(key, 'not imported (drawn as the POKE BALL):', why)
+        print(key, 'not imported (drawn as the ball it is made from, or the POKE BALL):', why)
     print('balls: %d of %d ball models made' % (len(made), len(BALLS) + len(RECOLOURED)))
+    if failed:
+        # A ball that is not made stops Setup (the people's step calls this, so its exit code is this one).
+        raise SystemExit('balls: %d of %d ball models made, so Setup stops: %s' % (len(made), len(BALLS) + len(RECOLOURED), ', '.join(k for k, _ in failed)))
     return len(made)
 
 

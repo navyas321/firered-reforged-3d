@@ -897,7 +897,7 @@ mod tests {
     /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
     /// look when it is a signature move of move-big.json or its forms (move-o1.json) are not the plain hit alone and no other move has
     /// exactly that list; it SHARES a family look when another move has the same forms; it falls to the GENERIC hit when its only form
-    /// is `splat`, the plain hit, its script runs no step of the bodies and move-big has no look for it. A FireRed move whose script draws
+    /// is `splat`, the plain hit, or `glow`, the stand-in a script that draws no picture of ours gets, its script runs no step of the bodies and move-big has no look for it. A FireRed move whose script draws
     /// only the splat but runs steps (HorizontalLunge, VerticalDip, AttackerFadeToInvisible, WindUpLunge, TranslateMonElliptical...)
     /// has its OWN look: its steps (move-o1.json `steps`, read from the script by tools/gen_move_o1.py). The number of generic moves is
     /// printed and may only go down.
@@ -918,7 +918,7 @@ mod tests {
             let f = forms(m);
             if big["moves"].get(id).is_some() {
                 own.push(id.clone());
-            } else if f == ["splat"] {
+            } else if f == ["splat"] || f == ["glow"] {
                 if m["steps"].as_array().is_some_and(|s| !s.is_empty()) {
                     own.push(id.clone());
                 } else {
@@ -931,11 +931,16 @@ mod tests {
             }
         }
         generic.sort();
+        own.sort();
+        family.sort();
         println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
+        println!("own: {own:?}");
+        println!("family: {family:?}");
         assert_eq!(own.len() + family.len() + generic.len(), 536);
-        // Today's count: FireRed's own script of POUND, DOUBLE_SLAP and PURSUIT draws the plain hit and runs no step (#698: FireRed's own
-        // animation scripts decide, no hand table gives them a form); the ceiling falls as moves get looks of their own; it never rises.
-        const GENERIC_TODAY: usize = 3;
+        // Today's count: the moves whose own script (or its Showdown pair's) draws only the plain hit or nothing of ours and runs no step
+        // (#698: FireRed's own animation scripts decide, no hand table gives them a form; the `glow` stand-ins are counted here, not hidden
+        // as family); the ceiling falls as moves get looks of their own; it never rises.
+        const GENERIC_TODAY: usize = 42;
         assert!(generic.len() <= GENERIC_TODAY, "{} moves fall to the generic hit, more than {GENERIC_TODAY}: {generic:?}", generic.len());
     }
 }
