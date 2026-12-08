@@ -60,6 +60,8 @@ pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
+mod hm_census;
+#[cfg(test)]
 mod engine_sweep;
 pub mod controls_guide;
 pub mod breeding;
@@ -133,6 +135,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod people_spacing;
+pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;

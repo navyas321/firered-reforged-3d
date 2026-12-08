@@ -1,0 +1,70 @@
+## FireRed Reforged 3D 1.0.0 for Windows
+
+Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
+
+**Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
+
+### What you need
+
+- A Windows PC.
+- Your own files, all optional: a copy of Pokémon FireRed you made from a cartridge you own (USA, original or Rev 1, a .gba file), and a copy of Pokémon: Let's Go, Pikachu! or Eevee! you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. FireRed adds the battle sprites, the music and the sounds. Let's Go adds the 3D characters, the scenery and the Poké Balls.
+- Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
+- No game files are included in this download, and none are asked for or shared here.
+
+### Known problems
+
+**Faults we know of:**
+
+- Caves: Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
+- Field moves: FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
+- Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Start: The game closed once right after it started, with no message. It has not been reproduced and its cause is not found.
+- Game: If a story script gets stuck, nothing in the game notices; I'm stuck (U) is the way out.
+- Field moves: The bicycle is slower than FireRed's.
+- Story: No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.
+- Maps: About 78 doors in buildings have no marker drawn on them, most of them on the S.S. ANNE (35) and in Silph Co. (11).
+- Maps: The S.S. ANNE's rooms and deck may not line up with the ship.
+- Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms.
+- Maps: About 500 cells on 13 maps (Saffron City most of them) block you with nothing drawn there.
+- Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
+- Maps: Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery.
+- Maps: The Elite Four's rooms lose their look when the door shuts behind you, and the Indigo Plateau Center's ground floor is not built.
+- Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
+- Battle: No trainer after KOGA has been fought in a checked run, so a battle there may misbehave.
+- Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
+- Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
+- Story: In the Trainer Tower the walk-up can end three cells off and the floor battle may not start.
+
+**Not built yet:**
+
+- Story: Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- Buildings: Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
+- Battle: In battle, each move's own sound is still missing.
+- Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
+- Story: The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.
+- Field moves: TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT say they cannot be used in this version yet.
+- Options: There is no TEXT SPEED option.
+- Pokédex: The Pokédex has no AREA page.
+- Field: There is no weather in the field.
+- Pokémon: A Pokémon in a Box cannot be given or relieved of a held item.
+- Pokémon: ESPEON and UMBREON cannot be obtained under the Modern rules yet: they evolve from EEVEE by friendship at day or night, which waits for the game clock.
+- Pokémon: Pokémon from number 152 on have no 3D model and show a picture instead.
+- Story: The diploma and the Trainer Card's stars are not played through.
+- Battle: Many moves play a general animation of their type, and seven balls have no model.
+
+**Left out on purpose:**
+
+- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all but two.
+- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat and mail writing are left out; the Pokémon Centers' upstairs says so.
+- Game: The help system, the quest log and Teachy TV are left out.
+- Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
+- Story: A legendary Pokémon you have beaten does not come back.
+- Items: A Pokémon cannot be given a MAIL to write on: the game says it can't write MAIL here. A MAIL a Pokémon already holds can be taken back and read.
+
+### Report a problem
+
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+
+### What comes in 1.x
+
+1.0.x releases fix faults. 1.x.0 releases add features, each planned whole and followed by a fix release or two: the rest of the rooms and scenery, the places named under Known problems, and what the Pokédex and the Pokémon screens still lack.

@@ -10,7 +10,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-FILES = ['README.md', '.github/release/NOTES.md', 'installer/src/ui.rs', 'rust-prototype/src/main.rs',
+FILES = ['README.md', '.github/release/NOTES.md', '.github/release/NOTES-1.0.0.md', 'SUPPORT.md', 'installer/src/ui.rs', 'rust-prototype/src/main.rs',
          'rust-prototype/src/gamepad.rs', 'rust-prototype/src/battle_screen.rs', 'rust-prototype/src/launcher.rs',
          'rust-prototype/src/start_menu.rs']
 # Only string literals are checked in source files, so code comments can say what they need to.
