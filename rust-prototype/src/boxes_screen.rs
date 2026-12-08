@@ -1083,6 +1083,10 @@ mod tests {
         .insert_resource(super::super::field_screen::Field::new(0))
         .insert_resource(ButtonInput::<KeyCode>::default());
         app.add_systems(Update, (super::super::hand_back::new_frame, controls, bag_screen::controls).chain());
+        // On this thread, so the sounds the screens ask for are this test's own (sound_device::take_asked_here).
+        app.edit_schedule(Update, |s| {
+            s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+        });
         fn key(app: &mut App, k: KeyCode) {
             let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             input.reset_all();
