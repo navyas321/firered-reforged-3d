@@ -139,3 +139,37 @@ if __name__ == '__main__':
         if n.startswith('test_'):
             f()
     print('ok')
+
+
+def test_seams_from_per_map_gaps_match_seams_over_every_maps_triangles():
+    # pc-memory-spikes-1207: main() measures each map's edge gaps while that map's triangles are read and lets them go, instead of
+    # holding every map's triangles for the seams. Three maps: a (Let's Go ground that stops 0.3 short of its bottom edge on x 0-1),
+    # b below it (FireRed ground), and an indoor c (no seam). b's connection back to a is the same seam and is not measured twice.
+    def plain(i, w, h, indoor=False, connections=()):
+        return dict(id=i, tiles=['.' * w] * h, cells=[1] * (w * h), behaviors=[0] * (w * h), props=[], warps=[],
+                    connections=list(connections), indoor=indoor)
+    maps = {'a': plain('a', 3, 2, connections=[dict(map='b', direction='down', offset=0), dict(map='c', direction='up', offset=0)]),
+            'b': plain('b', 4, 2, connections=[dict(map='a', direction='up', offset=0)]),
+            'c': plain('c', 3, 2, indoor=True)}
+    scenery = {'a': dict(scenes=[])}
+    tris_all = {'a': [('/ground', tri) for tri in quad(-0.5, -0.5, 1.5, 1.2, 0.0)]}
+    heights_of = {i: r.Flat(0.0) for i in maps}
+    order = ['a', 'b', 'c']
+    old_plan = []
+    for i in order:  # the old main()'s seam loop
+        for c in maps[i]['connections']:
+            j = c['map']
+            if j not in maps or maps[j]['indoor'] or (j, i) in [(s[0], s[1]) for s in old_plan]:
+                continue
+            old_plan.append((i, j, c))
+    plan = r.seam_plan(order, maps)
+    assert plan == old_plan == [('a', 'b', maps['a']['connections'][0])]
+    gaps = {}
+    for i, asked in r.seam_queries(plan, maps).items():  # each map with only its own triangles, as main() reads them
+        for cell, d in sorted(asked):
+            gaps[(i, cell, d)] = r.own_ground_gap(maps[i], cell, d, {i: tris_all[i]} if i in tris_all else {}, scenery, heights_of[i])
+    old = [r.seam(maps[i], maps[j], c, heights_of, lambda m, cell, d: r.own_ground_gap(m, cell, d, tris_all, scenery, heights_of[m['id']]),
+                  scenery) for i, j, c in plan]
+    new = [r.seam(maps[i], maps[j], c, heights_of, lambda m, cell, d: gaps[(m['id'], cell, d)], scenery) for i, j, c in plan]
+    assert new == old
+    assert any(row['gap'] > 0 for row in new[0]['rows'])  # a's own ground is measured, not taken as FireRed's
