@@ -64,14 +64,16 @@ def to_image(t):
     return im.crop((0, 0, t['w'], t['h']))
 
 def export(d, outdir):
+    """Every picture of the BNTX `d` as `outdir`/<name>.png; the names written. A picture in a format FMTS does not read is skipped (and
+    said); any other error stops the export: a picture that fails to decode or save (a MemoryError among them) is never a skip."""
     os.makedirs(outdir, exist_ok=True)
     names = []
     for t in textures(d):
-        try:
-            to_image(t).save(os.path.join(outdir, t['name'] + '.png'))
-            names.append(t['name'])
-        except Exception as e:
-            print('  skip', t['name'], hex(t['fmt']), e)
+        if t['fmt'] >> 8 not in FMTS:
+            print('  skip', t['name'], hex(t['fmt']), 'unsupported format 0x%x' % t['fmt'])
+            continue
+        to_image(t).save(os.path.join(outdir, t['name'] + '.png'))
+        names.append(t['name'])
     return names
 
 
