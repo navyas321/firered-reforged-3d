@@ -524,6 +524,8 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// POWER TRICK is up (its ATTACK and DEFENSE are swapped in `stats`; a second use swaps them back, leaving the field or the battle swaps them back too).
+    pub power_trick: bool,
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
     /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
     pub badges: u8,
@@ -643,6 +645,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
@@ -676,10 +679,11 @@ impl Mon {
             .unwrap_or(&data.experience);
         let mut reached = Vec::new();
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
-            let before = self.stats;
+            // The window shows the party Pokemon's own stats (Cmd_drawlvlupbox reads GetMonData), POWER TRICK's swap undone.
+            let before = self.unswapped_stats();
             self.level += 1;
             self.recalculate(data, index);
-            reached.push((self.level, self.hp, self.stats[0], before, self.stats));
+            reached.push((self.level, self.hp, self.stats[0], before, self.unswapped_stats()));
         }
         reached
     }
@@ -699,6 +703,10 @@ impl Mon {
                     * (100 + 10 * data.natures[(self.personality % 25) as usize][i - 1] as i32)
                     / 100) as u16
             };
+        }
+        // POWER TRICK stays up through a level gained: its ATTACK and DEFENSE stay swapped (the volatile holds until it leaves the field).
+        if self.power_trick {
+            self.stats.swap(1, 2);
         }
         if self.hp != 0 {
             self.hp = self.hp + self.stats[0] - old_max;
@@ -823,12 +831,28 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
             castform: 0,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
+    }
+    /// The stats as the party Pokemon has them: POWER TRICK's swap undone (Showdown's clearVolatile sets the species again on leaving).
+    pub fn unswapped_stats(&self) -> [u16; 6] {
+        let mut s = self.stats;
+        if self.power_trick {
+            s.swap(1, 2);
+        }
+        s
+    }
+    /// This Pokemon as it goes back to the party or the foe's bench: POWER TRICK ends with the switch (Showdown's clearVolatile sets the species
+    /// again, sim/pokemon.ts 1530 and 1581), so its own ATTACK and DEFENSE are back.
+    pub fn leaving(&self) -> Mon {
+        let mut m = self.clone();
+        (m.stats, m.power_trick) = (self.unswapped_stats(), false);
+        m
     }
     /// What a Pokemon keeps when it leaves the field, by any way (a chosen switch, a forced one, back to a trainer's
     /// bench): FireRed keeps only its party data, so when it comes in again Cmd_switchindataupdate (battle_script_
@@ -843,7 +867,7 @@ impl Mon {
         (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed && self.mega.is_none() {
-            (m.level, m.stats) = (self.level, self.stats);
+            (m.level, m.stats) = (self.level, self.unswapped_stats());
         }
         // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
         let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
@@ -871,7 +895,7 @@ impl Mon {
         let transformed = self.status2 & (1 << 21) != 0;
         // A Mega Evolution is a state of the battle (MG-15): the party Pokemon keeps its own stats.
         if !transformed && self.mega.is_none() {
-            pokemon.stats = self.stats;
+            pokemon.stats = self.unswapped_stats();
         }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
@@ -1284,8 +1308,8 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
 /// MB-3: what the newest games do after the random factor (modifyDamage): the same-type bonus (1.5, as a
 /// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), the burn's ATTACK cut
 /// (`burn`, MB-6: 0.5 as a modifier, a physical move of a burned user without GUTS), then REFLECT or LIGHT SCREEN
-/// (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
-pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: bool) -> u32 {
+/// (`screen`, not on a critical hit: its modifier out of 4096, 0 for none; ModifyDamage), and at least 1.
+pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: u32) -> u32 {
     if stab {
         damage = modern_modify(damage, 3, 2);
     }
@@ -1298,8 +1322,8 @@ pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, sc
     if burn {
         damage = modern_modify(damage, 1, 2);
     }
-    if screen {
-        damage = modern_modify(damage, 1, 2);
+    if screen != 0 {
+        damage = modern_modify(damage, screen, 4096);
     }
     damage.max(1)
 }
@@ -2538,6 +2562,8 @@ pub struct DoubleTurn {
     reported: [bool; 4],
     /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
     faints_pending: bool,
+    /// QUASH took the battler's action to the end of the turn (Showdown's action.order = 201).
+    quashed: [bool; 4],
 }
 /// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2706,6 +2732,11 @@ pub struct Battle {
     pub turn_order: Vec<usize>,
     /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
     pub action_number: usize,
+    /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
+    /// loop takes it after the move and moves the action.
+    pub reorder: Option<(usize, bool)>,
+    /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
+    pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -2940,6 +2971,10 @@ pub struct Battle {
     /// `queue.cancelMove(pokemon)` (SMACK DOWN on a target in the air, moves.ts 16975-16978): its move this turn is taken off the queue.
     #[serde(default)]
     pub cancel_action: Each<bool>,
+    /// The double turn's battlers that chose a move this turn and are still the one that chose it (`DoubleTurn::slots`, read while the turn runs):
+    /// one sent in this turn has no move action (Showdown's queue holds the action of the Pokemon that chose it, sim/battle-queue.ts 324-332).
+    #[serde(default)]
+    pub acting: Each<bool>,
     #[serde(default)]
     pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
@@ -3013,6 +3048,26 @@ pub struct Battle {
     pub reflect_turns: Side<u8>,
     #[serde(default)]
     pub light_screen_turns: Side<u8>,
+    /// added-moves-shields-guards (Modern's added moves): AURORA VEIL's turns left on each side (it weakens both kinds of hit like a screen).
+    #[serde(default)]
+    pub aurora_veil_turns: Side<u8>,
+    /// AQUA RING on a battler (a sixteenth of its HP back each turn's end).
+    #[serde(default)]
+    pub aqua_ring: Each<bool>,
+    /// LASER FOCUS's turns left (its next move is a sure critical hit).
+    #[serde(default)]
+    pub laser_focus: Each<u8>,
+    /// SPIKY SHIELD up on a battler this turn (a contact move it stops hurts the user).
+    #[serde(default)]
+    pub spiky: Each<bool>,
+    /// QUICK GUARD and WIDE GUARD up on a side this turn.
+    #[serde(default)]
+    pub quick_guard: Side<bool>,
+    #[serde(default)]
+    pub wide_guard: Side<bool>,
+    /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
+    #[serde(default)]
+    pub rage_powder: Side<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3220,6 +3275,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3312,12 +3369,20 @@ impl Battle {
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -3405,6 +3470,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3496,12 +3563,20 @@ impl Battle {
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -3577,6 +3652,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3668,12 +3745,20 @@ impl Battle {
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
             mist_turns: [0; 2],
         }
     }
@@ -4174,10 +4259,12 @@ impl Battle {
         self.unable = [false; 4];
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 4];
+        (self.spiky, self.quick_guard, self.wide_guard) = ([false; 4], [false; 2], [false; 2]);
         self.bounce_move = [false; 4];
         self.steal_move = [false; 4];
         self.helping_hand = [false; 4];
         self.follow_me = [None; 2];
+        self.rage_powder = [false; 2];
         self.lightning_rod_redirected = [false; 4];
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
@@ -4307,22 +4394,40 @@ impl Battle {
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    /// Showdown's queue.willMove(battler) (sim/battle-queue.ts 324-332): the battler has an action still to come this turn (one sent in this turn has none).
+    /// Not fainted, its move action not cancelled (queue.cancelMove) and still to come in the turn's order.
+    pub fn will_move(&self, battler: usize) -> bool {
+        self.mons[battler].hp != 0
+            && self.acting[battler]
+            && !self.cancel_action[battler]
+            && self.turn_order.get(self.action_number + 1..).is_some_and(|rest| rest.contains(&battler))
+    }
     /// SwitchInClearSetData after BATON PASS (battle_main.c 2380-2440): the newcomer keeps the stat stages, CONFUSION,
     /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
     /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let power_trick = self.mons[side].power_trick;
         let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
+        // AQUA RING and LASER FOCUS (its turns left with it) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts 1267-1276) copies
+        // every volatile whose condition has no noCopy, and neither has one (moves.ts aquaring, laserfocus).
+        let (aqua_ring, laser_focus) = (self.aqua_ring[side], self.laser_focus[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
+        (self.aqua_ring[side], self.laser_focus[side]) = (aqua_ring, laser_focus);
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
+        if power_trick {
+            // Baton Pass copies the volatile and its onCopy swaps the incoming Pokemon's stats (moves.ts powertrick).
+            new.stats.swap(1, 2);
+            new.power_trick = true;
+        }
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
@@ -4402,6 +4507,7 @@ impl Battle {
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
+        self.acting[side] = false;
         self.last_resulting_move[side] = None;
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
@@ -4411,6 +4517,7 @@ impl Battle {
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;
         self.protected[side] = false;
+        (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
@@ -5221,7 +5328,7 @@ impl Battle {
         // The one that fell goes back to its party place as it is (down), so it is never offered again (`reserve`).
         let out = self.party_active[battler];
         if let Some(place) = self.party_order[side].get_mut(out) {
-            *place = self.mons[battler].clone();
+            *place = self.mons[battler].leaving();
         }
         self.say(line, Some("STRINGID_SWITCHINMON"));
         self.enter(battler, mon);
@@ -5241,6 +5348,7 @@ impl Battle {
         if let Some(turn) = self.double_turn.as_mut() {
             turn.slots[battler] = None;
         }
+        self.acting[battler] = false;
         self.case6_due = true;
         crate::engine::replacement_effects(self, engine_data()?, battler)
     }
@@ -5348,6 +5456,19 @@ impl Battle {
     /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
     /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
     /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
+    /// A FOLLOW ME on the other side draws `actor`'s move: RAGE POWDER's draw (moves.ts 14622-14630 onFoeRedirectTarget) passes over an attacker
+    /// that `runStatusImmunity('powder')` (sim/pokemon.ts, outside the in-tree pin) lets off: the typechart's powder immunity (GRASS, while the
+    /// newest types are on, MB-7), and the Immunity event's OVERCOAT (abilities.ts 3111, Showdown's number 142) and SAFETY GOGGLES (items.ts 5489).
+    pub(crate) fn drawn_by_follow_me(&self, actor: usize) -> Option<usize> {
+        let foes = side_of(actor) ^ 1;
+        let t = self.follow_me[foes].filter(|&t| self.mons[t].hp != 0)?;
+        let a = &self.mons[actor];
+        let powder_immune = (self.modern_types && a.types.contains(&12))
+            || (self.modern_abilities && a.ability == 142)
+            || a.held_item.as_deref() == Some("ITEM_SAFETY_GOGGLES");
+        (!(self.rage_powder[foes] && powder_immune)).then_some(t)
+    }
+
     /// FOLLOW ME and LIGHTNING ROD (D-5), as HandleAction_UseMove picks the target (battle_main.c 4026-4112): a FOLLOW ME up on the
     /// other side draws a MOVE_TARGET_SELECTED move to its user while that one has HP (4027-4033); with none up, an ELECTRIC move
     /// aimed at another battler (every kind but MOVE_TARGET_USER, 4036-4037) goes to a foe with LIGHTNING ROD (the first in turn order, `order`, other than
@@ -5359,10 +5480,8 @@ impl Battle {
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;
         if kind == "MOVE_TARGET_SELECTED" {
-            if let Some(t) = self.follow_me[foes] {
-                if self.mons[t].hp != 0 {
-                    return Ok(t);
-                }
+            if let Some(t) = self.drawn_by_follow_me(actor) {
+                return Ok(t);
             }
         }
         // gBattleStruct->moveTarget[attacker]: where the choice aimed the move, before HandleAction_UseMove's absent-place change.
@@ -5487,7 +5606,7 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
         let order = crate::engine::action_order(self, all, [false; 4]);
-        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false })
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4] })
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
     /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
@@ -5513,6 +5632,7 @@ impl Battle {
     fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
         let all = engine_data()?;
         self.turn_order = turn.order.clone();
+        self.acting = turn.slots.map(|s| s.is_some());
         let out = self.double_turn_steps(all, &mut turn);
         let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
         if out.is_err() && stopped && self.winner.is_none() {
@@ -5562,6 +5682,26 @@ impl Battle {
             let at = if target == actor { None } else { Some(target) };
             self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // AFTER YOU: the target's action goes to the front of what is left (queue.prioritizeAction, sim/battle-queue.ts 282-292).
+            // QUASH: it goes after every other action (order 201, moves.ts 14473), at the end of what is left.
+            if let Some((t, first)) = self.reorder.take() {
+                if let Some(i) = turn.order[turn.pos..].iter().position(|&x| x == t) {
+                    let v = turn.order.remove(turn.pos + i);
+                    turn.quashed[v] = !first;
+                    turn.order.insert(if first { turn.pos } else { turn.order.len() }, v);
+                    self.turn_order = turn.order.clone();
+                }
+            }
+            // After each action the queue sorts again by the speeds as they are now (sim/battle.ts 2978-2985: updateSpeed, then getActionSpeed on
+            // every queued action, then sort by comparePriority 409-416). The quashed actions all have order 201, so among themselves only their
+            // priority and their speed now decide (a battler slowed this turn goes later). They are the end of the order (nothing is put after them).
+            let tail = (turn.pos..turn.order.len()).find(|&k| turn.quashed[turn.order[k]]).unwrap_or(turn.order.len());
+            if turn.order.len() - tail > 1 {
+                let sorted = crate::engine::order_by_strike(self, all, turn.order[tail..].to_vec());
+                turn.order.truncate(tail);
+                turn.order.extend(sorted);
+                self.turn_order = turn.order.clone();
+            }
             // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
             // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
             if id == "MOVE_ROUND" && self.try_move_passed {
@@ -5670,7 +5810,7 @@ impl Battle {
             self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
-            let old = self.mons[1].clone();
+            let old = self.mons[1].leaving();
             let new = std::mem::replace(&mut self.foe_bench[pick], old);
             let line = format!("{label} sent out {}!", new.shown_name());
             self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
@@ -6971,7 +7111,7 @@ mod tests {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
             let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
-            assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
+            assert_eq!(modern_final(base * random / 100, stab, steps, false, 0), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
             fr = match steps { -1 => fr * 5 / 10, 1 => fr * 20 / 10, _ => fr };
@@ -7001,7 +7141,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, 0);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -7018,8 +7158,8 @@ mod tests {
         m.status = 1 << 6;
         assert_eq!(weather_speed(&m, 0, true), speed / 2);
         assert_eq!(weather_speed(&m, 0, false), speed / 4);
-        assert_eq!(modern_final(41, false, 0, true, false), 20);
-        assert_eq!(modern_final(41, false, 0, false, false), 41);
+        assert_eq!(modern_final(41, false, 0, true, 0), 20);
+        assert_eq!(modern_final(41, false, 0, false, 0), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0).unwrap();
         m.status = 1 << 4;
         let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
@@ -7129,6 +7269,24 @@ mod tests {
         b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
         b.mons[1].status2 |= 1 << 26; // MEAN LOOK
         assert!(!b.foe_acts(&data).unwrap());
+    }
+
+    /// POWER TRICK ends when its Pokemon goes back to the trainer's bench (Showdown's clearVolatile sets the species again, sim/pokemon.ts 1530
+    /// and 1581): the bench keeps its own ATTACK and DEFENSE.
+    #[test]
+    fn a_foe_that_withdraws_goes_back_with_its_own_attack_and_defense() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        let own = b.mons[1].stats;
+        assert_ne!(own[1], own[2]);
+        b.mons[1].stats.swap(1, 2);
+        b.mons[1].power_trick = true;
+        assert!(b.foe_acts(&data).unwrap());
+        assert_eq!((b.foe_bench[0].species.as_str(), b.foe_bench[0].stats, b.foe_bench[0].power_trick), ("Pikachu", own, false));
     }
 
     /// TA-10, TA-13 (comparison cases for FireRed's AI_TrySwitchOrUseItem): an expert whose only move cannot touch the foe leaves for the team
