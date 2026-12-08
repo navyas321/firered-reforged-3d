@@ -33,7 +33,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Battle: No trainer after KOGA has been fought in a checked run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
-- Story: In the Trainer Tower the walk-up can end three cells off and the floor battle may not start.
 
 **Not built yet:**
 
@@ -42,7 +41,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Battle: In battle, each move's own sound is still missing.
 - Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
 - Story: The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.
-- Field moves: TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT say they cannot be used in this version yet.
 - Options: There is no TEXT SPEED option.
 - Pokédex: The Pokédex has no AREA page.
 - Field: There is no weather in the field.
