@@ -3018,6 +3018,12 @@ pub struct Battle {
     /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
     #[serde(default)]
     pub rage_powder: Side<bool>,
+    /// MAGNET RISE's turns left on a battler (it floats: no GROUND move reaches it, and it is not grounded).
+    #[serde(default)]
+    pub magnet_rise: Each<u8>,
+    /// HEALING WISH waiting for the battler's place: whoever is sent in next is healed in full.
+    #[serde(default)]
+    pub healing_wish: Each<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3326,6 +3332,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3513,6 +3521,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3688,6 +3698,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -4421,6 +4433,7 @@ impl Battle {
         self.locked_move[side] = None;
         self.protected[side] = false;
         (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
+        self.magnet_rise[side] = 0;
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;

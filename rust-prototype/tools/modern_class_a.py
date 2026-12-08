@@ -22,7 +22,9 @@ import sys
 from pathlib import Path
 
 # added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM'}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_SPECIAL_ATTACK_DOWN_2'}
+# Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
+NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
@@ -49,6 +51,8 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           'all': 'MOVE_TARGET_USER',
           # added-moves-shields-guards: a condition on the user's own side (QUICK GUARD, WIDE GUARD, AURORA VEIL), as REFLECT's.
           'allySide': 'MOVE_TARGET_USER',
+          # added-moves-rest: a move on the user or its partner (ACUPRESSURE, LIFE DEW): the user in a single battle.
+          'adjacentAllyOrSelf': 'MOVE_TARGET_USER', 'allies': 'MOVE_TARGET_USER',
           # added-moves-formula-rest: METAL BURST aims at whoever hit its user last (the engine picks it); the row's own target is the selected one.
           'scripted': 'MOVE_TARGET_SELECTED'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
@@ -322,7 +326,7 @@ def class_a(src, added, fire_moves):
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
         special = None
-        if a['code']:
+        if a['code'] or sid in NO_CODE_SPECIALS:
             special = special_of('\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, [])))
             if special is None:
                 left[name] = 'code of its own in the simulator'
@@ -442,6 +446,16 @@ SPECIALS = [
     (r"const removeTarget = \['reflect'", 'EFFECT_EVASION_DOWN', ('after', 'defog')),
     (r"volatileStatus: 'laserfocus'", 'EFFECT_MODERN_OWN', (('own', 'laser_focus'), ('line', 'STRINGID_MODERN_LASER_FOCUS'))),
     (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
+    # added-moves-rest: the heals, the one-stage moves and the slot condition.
+    (r"const randomStat = this\.sample\(stats\)", 'EFFECT_MODERN_OWN', (('own', 'acupressure'), ('line', 'STRINGID_MODERN_ACUPRESSURE'))),
+    (r"this\.modify\(target\.baseMaxhp, 0\.75\)", 'EFFECT_MODERN_OWN', (('own', 'heal_pulse'), ('line', 'STRINGID_MODERN_HEAL_PULSE'))),
+    (r'name: "Life Dew"', 'EFFECT_MODERN_OWN', (('own', 'life_dew'), ('line', 'STRINGID_MODERN_LIFE_DEW'))),
+    (r"ally\.hasAbility\(\['plus', 'minus'\]\)", 'EFFECT_MODERN_OWN', (('own', 'magnetic_flux'), ('line', 'STRINGID_MODERN_MAGNETIC_FLUX'))),
+    (r"volatileStatus: 'magnetrise'", 'EFFECT_MODERN_OWN', (('own', 'magnet_rise'), ('line', 'STRINGID_MODERN_MAGNET_RISE'))),
+    (r"target\.getStat\('atk', false, true\)", 'EFFECT_MODERN_OWN', (('own', 'strength_sap'), ('line', 'STRINGID_MODERN_STRENGTH_SAP'))),
+    (r"this\.boost\(\{ atk: -1, spa: -1, spe: -1 \}", 'EFFECT_MODERN_OWN', (('own', 'venom_drench'), ('line', 'STRINGID_MODERN_VENOM_DRENCH'))),
+    (r"slotCondition: 'healingwish'", 'EFFECT_MODERN_OWN', (('own', 'healing_wish'), ('line', 'STRINGID_MODERN_HEALING_WISH'))),
+    (r'name: "Toxic Thread"', 'EFFECT_POISON', ('extra_stat_changes', stat_extras({'spe': -1}, False))),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 

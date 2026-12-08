@@ -163,6 +163,17 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
         || (b.wide_guard[side] && matches!(row.target.as_str(), "MOVE_TARGET_BOTH" | "MOVE_TARGET_FOES_AND_ALLY"))
 }
 
+/// A heal of `amount` HP (at most to the most HP): false when the battler is at full HP (or fainted), as the simulator's heal() returning 0.
+fn heal_hp(b: &mut Battle, i: usize, amount: u16) -> bool {
+    let (hp, max) = (b.mons[i].hp, b.mons[i].stats[0]);
+    if hp == 0 || hp >= max {
+        return false;
+    }
+    b.mons[i].hp = hp.saturating_add(amount).min(max);
+    b.show(ShowEvent::DataHpUpdate { side: i as u8, from: hp, to: b.mons[i].hp, max, substitute: false });
+    true
+}
+
 /// SPIKY SHIELD (moves.ts spikyshield onTryHit): a move that makes contact and is stopped by it costs its user an eighth of its most HP.
 fn spiky_punish(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     if !b.spiky[r.foe] || r.foe == r.actor || b.mons[r.actor].hp == 0 {
@@ -2984,6 +2995,11 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     if row.own.as_deref() == Some("final_gambit") && worked && r.out.hit {
         b.mons[r.actor].hp = 0;
     }
+    // HEALING WISH (moves.ts healingwish selfdestruct "ifHit", slotCondition): the user faints and its place's next arrival is healed in full.
+    if row.own.as_deref() == Some("healing_wish") && worked {
+        b.mons[r.actor].hp = 0;
+        b.healing_wish[r.actor] = true;
+    }
     // added-moves-formula: what an added move does after it (row.after).
     match row.after.as_deref() {
         // FELL STINGER (moves.ts fellstinger onAfterMoveSecondarySelf): the user's ATTACK up three stages when the target fainted from it.
@@ -3004,6 +3020,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             let flies = b.mons[t].types.contains(&2) || b.mons[t].ability == 26;
             if (flies || in_air) && b.mons[t].status3 & STATUS3_ROOTED == 0 || in_air {
                 b.smacked_down[t] = true;
+                b.magnet_rise[t] = 0;
                 if in_air {
                     b.mons[t].status3 &= !(1 << 6);
                     cancel_multi(b, t);
@@ -3418,6 +3435,10 @@ fn is_grounded(b: &Battle, i: usize) -> bool {
     // SMACK DOWN's volatile (moves.ts smackdown: "groundedness implemented in isGrounded").
     if b.smacked_down[i] {
         return true;
+    }
+    // MAGNET RISE (moves.ts magnetrise): floating.
+    if b.magnet_rise[i] != 0 {
+        return false;
     }
     !m.types.contains(&2) && m.ability != 26
 }
@@ -4705,9 +4726,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     r.modern_stab = stab;
                     let t = b.mons[r.foe].clone();
-                    if t.ability == 26 && move_type == 4 {
+                    if (t.ability == 26 || b.magnet_rise[r.foe] != 0) && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
-                        r.miss_type = 4; // B_MSG_GROUND_MISS
+                        r.miss_type = if t.ability == 26 { 4 } else { 0 }; // B_MSG_GROUND_MISS (LEVITATE's; MAGNET RISE's is "doesn't affect")
                     } else {
                         let power = data.moves.get(&r.move_id).map_or(0, |m| m.power);
                         let foresight = t.status2 & STATUS2_FORESIGHT != 0;
@@ -4977,9 +4998,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
                 let mv = move_of(data, &r.move_id)?;
                 let move_type = mv.move_type;
-                if t.ability == 26 && move_type == 4 {
+                if (t.ability == 26 || b.magnet_rise[r.foe] != 0) && move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
-                    r.miss_type = 4; // B_MSG_GROUND_MISS
+                    r.miss_type = if t.ability == 26 { 4 } else { 0 }; // B_MSG_GROUND_MISS
                 } else {
                     let (mut se, mut nve) = (false, false);
                     for (atk, def, mul) in type_table(data)? {
@@ -6998,6 +7019,84 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
+                        // moves.ts acupressure onHit: a random stat that is not at +6 rises two stages (fails when every one is).
+                        "acupressure" => {
+                            // Showdown's boost order, as the engine's stage slots: ATTACK 0, DEFENSE 1, SP. ATK 3, SP. DEF 4, SPEED 2, accuracy 5, evasion 6.
+                            let open: Vec<usize> = [0usize, 1, 3, 4, 2, 5, 6].into_iter().filter(|&i| b.mons[user].stages[i] < 12).collect();
+                            if open.is_empty() {
+                                false
+                            } else {
+                                let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().unwrap_or(0) as u16)) % open.len()];
+                                b.mons[user].stages[pick] = (b.mons[user].stages[pick] + 2).min(12);
+                                r.buff1 = STAT_NAMES[pick + 1].into();
+                                true
+                            }
+                        }
+                        // moves.ts healpulse onHit: half the target's most HP back (three quarters from a MEGA LAUNCHER user); fails at full HP.
+                        "heal_pulse" => {
+                            let max = b.mons[target].stats[0];
+                            let amount = if b.mons[user].ability == 178 { max * 3 / 4 } else { max.div_ceil(2) };
+                            heal_hp(b, target, amount)
+                        }
+                        // moves.ts lifedew: a quarter of the most HP back for the user and its partner.
+                        "life_dew" => {
+                            let mut any = false;
+                            for i in b.battlers().collect::<Vec<_>>() {
+                                if battle::side_of(i) == battle::side_of(user) {
+                                    let amount = (b.mons[i].stats[0] / 4).max(1);
+                                    any |= heal_hp(b, i, amount);
+                                }
+                            }
+                            any
+                        }
+                        // moves.ts magneticflux onHitSide: DEFENSE and SP. DEF up a stage for each of the user's side with PLUS or MINUS.
+                        "magnetic_flux" => {
+                            let mut any = false;
+                            for i in b.battlers().collect::<Vec<_>>() {
+                                if battle::side_of(i) == battle::side_of(user) && b.mons[i].hp != 0 && matches!(b.mons[i].ability, 57 | 58) {
+                                    for st in [1usize, 4] {
+                                        if b.mons[i].stages[st] < 12 {
+                                            b.mons[i].stages[st] += 1;
+                                            any = true;
+                                        }
+                                    }
+                                }
+                            }
+                            any
+                        }
+                        // moves.ts magnetrise: five turns afloat; not while smacked down, rooted or already up.
+                        "magnet_rise" => {
+                            if b.smacked_down[user] || b.mons[user].status3 & STATUS3_ROOTED != 0 || b.magnet_rise[user] != 0 {
+                                false
+                            } else {
+                                b.magnet_rise[user] = 5;
+                                true
+                            }
+                        }
+                        // moves.ts strengthsap onHit: the target's ATTACK (with its stages) as HP for the user, and its ATTACK down a stage; fails at -6.
+                        "strength_sap" => {
+                            if b.mons[target].stages[0] == 0 {
+                                false
+                            } else {
+                                let amount = battle::stage(b.mons[target].stats[1], b.mons[target].stages[0]) as u16;
+                                b.mons[target].stages[0] -= 1;
+                                heal_hp(b, user, amount);
+                                true
+                            }
+                        }
+                        // moves.ts venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED fall a stage each.
+                        "venom_drench" => {
+                            if b.mons[target].status & ((1 << 3) | (1 << 7)) == 0 {
+                                false
+                            } else {
+                                for st in [0usize, 3, 2] {
+                                    b.mons[target].stages[st] = b.mons[target].stages[st].saturating_sub(1);
+                                }
+                                true
+                            }
+                        }
+                        // moves.ts healingwish onTryHit: fails with nobody to send in (the user faints after the move, row_after).
+                        "healing_wish" => !b.reserve(battle::side_of(user)).is_empty(),
                         other => return Err(format!("{}: the part {other} is not built", r.move_id)),
                     };
                 if !works {
@@ -7355,6 +7454,14 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         let m = &b.mons[side];
         if m.status3 & STATUS3_ROOTED != 0 && m.hp != m.stats[0] && m.hp != 0 {
             run_script(b, data, "BattleScript_IngrainTurnHeal", side, -(max / 16).max(1))?;
+        }
+        // MAGNET RISE (moves.ts magnetrise condition, duration 5): a turn less, and its line when it ends.
+        if b.magnet_rise[side] != 0 {
+            b.magnet_rise[side] -= 1;
+            if b.magnet_rise[side] == 0 {
+                let r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+                say(b, data, "STRINGID_MODERN_MAGNET_RISE_ENDS", &r)?;
+            }
         }
         // AQUA RING (moves.ts aquaring onResidual, order 6): a sixteenth back (at least 1).
         if b.aqua_ring[side] && b.mons[side].hp != 0 && b.mons[side].hp != b.mons[side].stats[0] {
@@ -8038,6 +8145,17 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
         say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
         if b.mons[side].hp == 0 {
             return Ok(());
+        }
+    }
+    // HEALING WISH (moves.ts healingwish condition onSwap): the one sent in to the place is healed in full and loses its status.
+    if b.healing_wish[side] && b.mons[side].hp != 0 {
+        b.healing_wish[side] = false;
+        if b.mons[side].hp < b.mons[side].stats[0] || b.mons[side].status & 0xff != 0 {
+            b.mons[side].hp = b.mons[side].stats[0];
+            b.mons[side].status = 0;
+            let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+            r.scr = side;
+            say(b, data, "STRINGID_MODERN_HEALING_WISH_TRUE", &r)?;
         }
     }
     // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
@@ -9935,17 +10053,17 @@ mod tests {
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH",
+        "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH",
         "MOVE_COPYCAT",
-        "MOVE_EERIE_IMPULSE", 
+        
         "MOVE_GASTRO_ACID", 
-        "MOVE_GRAVITY", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
-        "MOVE_LIFE_DEW",
-        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE",
+        "MOVE_GRAVITY",
+       
+        "MOVE_MAGIC_ROOM",
         "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH",
        
-        "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", 
-        "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_WONDER_ROOM",
+        "MOVE_TAILWIND", 
+        "MOVE_TRICK_ROOM", "MOVE_WONDER_ROOM",
         
     ];
 
@@ -10444,6 +10562,116 @@ mod tests {
         (b.mons[0].stats[0], b.mons[0].hp) = (800, 500);
         end_of_turn_effects(&mut b, &all).unwrap();
         assert_eq!(b.mons[0].hp, 550, "{:?}", b.log);
+    }
+
+    /// ACUPRESSURE (moves.ts acupressure): a random stat that can still rise goes up two stages.
+    #[test]
+    fn acupressure_raises_one_stat_two_stages() {
+        let (mut b, all) = own_battle(&["MOVE_ACUPRESSURE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_ACUPRESSURE"), "{:?}", missing(&all, "MOVE_ACUPRESSURE", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].stages.iter().map(|&s| u32::from(s)).sum::<u32>(), 6 * 7 + 2, "{:?}", b.log);
+        b.mons[0].stages = [12; 7];
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "everything at +6");
+    }
+
+    /// EERIE IMPULSE (moves.ts eerieimpulse): SP. ATK down two stages. TOXIC THREAD: poison and SPEED down a stage.
+    #[test]
+    fn eerie_impulse_and_toxic_thread_hit_the_target() {
+        let (mut b, all) = own_battle(&["MOVE_EERIE_IMPULSE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_EERIE_IMPULSE"), "{:?}", missing(&all, "MOVE_EERIE_IMPULSE", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].stages[3], 4, "{:?}", b.log);
+        let (mut b, all) = own_battle(&["MOVE_TOXIC_THREAD"], "Rattata");
+        assert!(runs_today(&all, "MOVE_TOXIC_THREAD"), "{:?}", missing(&all, "MOVE_TOXIC_THREAD", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].status & (1 << 3) != 0 && b.mons[1].stages[2] == 5, "{:?}", b.log);
+    }
+
+    /// HEAL PULSE (moves.ts healpulse): half the target's most HP back, three quarters from MEGA LAUNCHER; fails at full HP. LIFE DEW: a quarter
+    /// of the user's side's.
+    #[test]
+    fn heal_pulse_and_life_dew_heal() {
+        let (mut b, all) = own_battle(&["MOVE_HEAL_PULSE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_HEAL_PULSE"), "{:?}", missing(&all, "MOVE_HEAL_PULSE", BUILT));
+        (b.mons[1].stats[0], b.mons[1].hp) = (400, 100);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 300, "{:?}", b.log);
+        b.mons[0].ability = 178;
+        b.mons[1].hp = 100;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 400, "{:?}", b.log);
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "full HP");
+        let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
+        assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
+        (b.mons[0].stats[0], b.mons[0].hp) = (400, 100);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 200, "{:?}", b.log);
+    }
+
+    /// MAGNETIC FLUX (moves.ts magneticflux): DEFENSE and SP. DEF up for a PLUS or MINUS user; nothing for others.
+    #[test]
+    fn magnetic_flux_needs_plus_or_minus() {
+        let (mut b, all) = own_battle(&["MOVE_MAGNETIC_FLUX"], "Rattata");
+        assert!(runs_today(&all, "MOVE_MAGNETIC_FLUX"), "{:?}", missing(&all, "MOVE_MAGNETIC_FLUX", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+        b.mons[0].ability = 57;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (7, 7), "{:?}", b.log);
+    }
+
+    /// MAGNET RISE (moves.ts magnetrise): five turns afloat; GROUND moves do not affect the user, who is not grounded.
+    #[test]
+    fn magnet_rise_floats_for_five_turns() {
+        let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_MAGNET_RISE"), "{:?}", missing(&all, "MOVE_MAGNET_RISE", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.magnet_rise[0] == 5 && !is_grounded(&b, 0), "{:?}", b.log);
+        b.mons[1].moves[0] = "MOVE_MUD_SHOT".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
+        for _ in 0..5 {
+            end_of_turn_effects(&mut b, &all).unwrap();
+        }
+        assert!(b.magnet_rise[0] == 0 && is_grounded(&b, 0), "{:?}", b.log);
+    }
+
+    /// STRENGTH SAP (moves.ts strengthsap): the target's ATTACK as HP for the user, and its ATTACK down a stage; fails at -6.
+    #[test]
+    fn strength_sap_heals_by_the_targets_attack() {
+        let (mut b, all) = own_battle(&["MOVE_STRENGTH_SAP"], "Rattata");
+        assert!(runs_today(&all, "MOVE_STRENGTH_SAP"), "{:?}", missing(&all, "MOVE_STRENGTH_SAP", BUILT));
+        (b.mons[0].stats[0], b.mons[0].hp, b.mons[1].stats[1]) = (800, 100, 50);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[1].stages[0]), (150, 5), "{:?}", b.log);
+        b.mons[1].stages[0] = 0;
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+    }
+
+    /// VENOM DRENCH (moves.ts venomdrench): a poisoned target's ATTACK, SP. ATK and SPEED fall a stage; fails on one that is not poisoned.
+    #[test]
+    fn venom_drench_needs_a_poisoned_target() {
+        let (mut b, all) = own_battle(&["MOVE_VENOM_DRENCH"], "Rattata");
+        assert!(runs_today(&all, "MOVE_VENOM_DRENCH"), "{:?}", missing(&all, "MOVE_VENOM_DRENCH", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+        b.mons[1].status = 1 << 3;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[1].stages[0], b.mons[1].stages[3], b.mons[1].stages[2]), (5, 5, 5), "{:?}", b.log);
+    }
+
+    /// HEALING WISH (moves.ts healingwish): the user faints and the next one sent in to its place is healed in full and cured; it fails with nobody
+    /// to send in.
+    #[test]
+    fn healing_wish_heals_the_next_arrival() {
+        let (mut b, all) = own_battle(&["MOVE_HEALING_WISH"], "Rattata");
+        assert!(runs_today(&all, "MOVE_HEALING_WISH"), "{:?}", missing(&all, "MOVE_HEALING_WISH", BUILT));
+        let alone = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(alone.result & FAILED != 0 || !b.reserve(0).is_empty() || b.mons[0].hp == 999, "nobody to send in: {:?}", b.log);
+        b.healing_wish[0] = true;
+        (b.mons[0].stats[0], b.mons[0].hp, b.mons[0].status) = (300, 10, 1 << 3);
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[0].status), (300, 0), "{:?}", b.log);
+        assert!(!b.healing_wish[0]);
     }
 
     /// FLING (moves.ts fling): the held item leaves the user, its power is the item's, and its own effect lands on the target (a status, a

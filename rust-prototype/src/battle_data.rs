@@ -347,6 +347,66 @@ were blown away!",
         "DEFOG and RAPID SPIN clearing hazards (Modern's added moves, added-moves-shields-guards)",
     ),
     (
+        "STRINGID_MODERN_ACUPRESSURE",
+        "{B_ATK_NAME_WITH_PREFIX}'s {B_BUFF1}
+sharply rose!",
+        "ACUPRESSURE (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_HEAL_PULSE",
+        "{B_DEF_NAME_WITH_PREFIX}'s HP
+was restored!",
+        "HEAL PULSE (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_LIFE_DEW",
+        "The user's side had its
+HP restored!",
+        "LIFE DEW (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_MAGNETIC_FLUX",
+        "The DEFENSE and SP. DEF of PLUS and
+MINUS Pokemon rose!",
+        "MAGNETIC FLUX (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_MAGNET_RISE",
+        "{B_ATK_NAME_WITH_PREFIX} levitated with
+electromagnetism!",
+        "MAGNET RISE (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_MAGNET_RISE_ENDS",
+        "{B_ATK_NAME_WITH_PREFIX}'s electromagnetism
+wore off!",
+        "MAGNET RISE ending (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_STRENGTH_SAP",
+        "{B_ATK_NAME_WITH_PREFIX} sapped
+{B_DEF_NAME_WITH_PREFIX}'s strength!",
+        "STRENGTH SAP (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_VENOM_DRENCH",
+        "{B_DEF_NAME_WITH_PREFIX}'s stats
+fell from the venom!",
+        "VENOM DRENCH (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_HEALING_WISH",
+        "{B_ATK_NAME_WITH_PREFIX} sacrificed itself
+for the next Pokemon!",
+        "HEALING WISH (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_HEALING_WISH_TRUE",
+        "The healing wish came true
+for {B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
+        "HEALING WISH reaching its place (Modern's added moves, added-moves-rest)",
+    ),
+    (
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
@@ -567,6 +627,14 @@ impl BattleData {
             ("goto", &["BattleScript_FirstTurnSemiInvulnerable"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_PHANTOM".to_string(), script: "BattleScript_ModernPhantomForce".to_string() });
+        // EERIE IMPULSE: SP. ATK down two stages (FireRed's EFFECT_SPECIAL_ATTACK_DOWN_2 has no script of its own: DEFENSE DOWN 2's with the stat changed).
+        script(&mut out, "BattleScript_ModernSpAtkDown2", &[
+            ("setstatchanger", &["STAT_SPATK", "2", "TRUE"]),
+            ("goto", &["BattleScript_EffectStatDown"]),
+        ]);
+        if let Some(e) = out.effects.iter_mut().find(|e| e.name == "EFFECT_SPECIAL_ATTACK_DOWN_2") {
+            e.script = "BattleScript_ModernSpAtkDown2".to_string();
+        }
         // THROAT CHOP's block (the canceller's step beside TAUNT's).
         script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
             ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),
