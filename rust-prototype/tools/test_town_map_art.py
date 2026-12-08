@@ -69,11 +69,6 @@ def main():
     # Tilemap: entry i uses tile i % 6, palette i % 5, and every seventh is turned both ways.
     entries = [(i % 6) | ((i % 5) << 12) | (0xC00 if i % 7 == 0 else 0) for i in range(600)]
     put('sKanto_Tilemap', lz_stored(struct.pack('<600H', *entries)), 0x2800)
-    # The Sevii pages: each its own tilemap over the same tiles (page n uses tile (i + n) % 6, palette 0).
-    seviis = {}
-    for n, name in enumerate(('sSevii123_Tilemap', 'sSevii45_Tilemap', 'sSevii67_Tilemap'), 1):
-        seviis[name] = [((i + n) % 6) for i in range(600)]
-        put(name, lz_stored(struct.pack('<600H', *seviis[name])), 0x3800 + 0x600 * n)
     put('sMapCursor_Gfx', lz_stored(b''.join(tile(20 + n) for n in range(8))), 0x3000)
     put('sPlayerIcon_Red', lz_stored(b''.join(tile(40 + n) for n in range(4))), 0x3200)
     put('sPlayerIcon_Leaf', lz_stored(b''.join(tile(60 + n) for n in range(4))), 0x3400)
@@ -114,15 +109,6 @@ def main():
             for px_y in (0, 3, 7):
                 for px_x in (0, 5, 7):
                     assert rows[ey + px_y][ex + px_x] == expected(entry_index, px_x, px_y), (entry_index, px_x, px_y)
-        for name, file in (('sSevii123_Tilemap', 'town_map_sevii_123.png'), ('sSevii45_Tilemap', 'town_map_sevii_45.png'), ('sSevii67_Tilemap', 'town_map_sevii_67.png')):
-            sw, sh, srows = png_pixels((out / file).read_bytes())
-            assert (sw, sh) == (240, 160), file
-            for entry_index in (0, 31, 599):
-                ex, ey = (entry_index % 30) * 8, (entry_index // 30) * 8
-                v = tile_values[seviis[name][entry_index]][3 * 8 + 5]
-                values = list(struct.unpack_from('<16H', region, 0))
-                assert srows[ey + 3][ex + 5] == rgb(values[v]), (file, entry_index)
-            assert srows != rows, 'a Sevii page is its own picture, not the Kanto one'
         for name in ('town_map_cursor_0.png', 'town_map_cursor_1.png', 'town_map_player_red.png', 'town_map_player_leaf.png', 'town_map_fly_0.png', 'town_map_fly_1.png'):
             w, h, rows = png_pixels((out / name).read_bytes())
             assert (w, h) == (16, 16), name

@@ -1,28 +1,51 @@
-//! The POKéDEX's AREA page (FireRed's pokedex area screen, wild_pokemon_area.c): for a kind, the Town Map with every map section marked
-//! where the kind is wild (land, water, ROCK SMASH, the rods), Kanto and the Sevii Islands as FireRed's four pages, a roamer's current place when
-//! it has been seen, and "AREA UNKNOWN" where nothing is known. Pure rules over the world and the wild tables; pokedex_screen.rs draws them.
-use crate::encounter::{self, WildGroup};
-use crate::{town_map, World};
-use std::collections::BTreeSet;
+//! The POKeDEX's AREA screen (pokedex_screen.c DexScreen_DrawMonAreaPage; wild_pokemon_area.c GetSpeciesPokedexAreaMarkers): for a kind, the red
+//! markers FireRed puts on the Pokedex's own area map. Pure rules over the world and the wild tables; pokedex_screen.rs draws them.
+//!
+//! The rule, as FireRed has it:
+//! - a roamer kind (ENTEI, SUICUNE, RAIKOU: `ROAMERS`, sRoamerPairs) is never looked up in the wild tables: it has one marker, and only when it pairs
+//!   with the player's starter, on the Kanto area of the map section the roamer is in now (GetRoamerPokedexAreaMarkers, the Kanto table only);
+//! - any other kind has a marker for every map whose wild table holds it (land, water, ROCK SMASH, fishing), at the Pokedex area of the map's section
+//!   (`DEX_AREAS_KANTO`; a section of a Sevii island counts only once the island is unlocked, `DEX_AREAS_SEVII`, GetUnlockedSeviiAreas);
+//! - the ALTERING CAVE has several tables and only the one the game is on now counts (VAR_ALTERING_CAVE_WILD_SET).
+//!
+//! No marker: the screen says "AREA UNKNOWN".
+use crate::encounter::{self, MapEncounters, WildGroup};
+use crate::pokedex_area_tables::{Marker, AREA_MARKERS, DEX_AREAS_KANTO, DEX_AREAS_SEVII};
+use crate::World;
 
-/// What the AREA page shows for one kind.
+/// sRoamerPairs: the roamer kind and the starter it pairs with.
+pub const ROAMERS: [(&str, &str); 3] = [("ENTEI", "BULBASAUR"), ("SUICUNE", "CHARMANDER"), ("RAIKOU", "SQUIRTLE")];
+
+/// What the screen needs to know of the game to find a kind's markers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Know<'a> {
+    /// GetUnlockedSeviiAreas: bit 0 to 6 for One to Seven Island (FLAG_WORLD_MAP_*_ISLAND).
+    pub unlocked: u8,
+    /// VAR_ALTERING_CAVE_WILD_SET (`encounter::altering_variant`): the ALTERING CAVE's table that counts.
+    pub variant: u16,
+    /// LeafGreen's kinds of a slot count too (`Rules::beyond_kanto`).
+    pub both: bool,
+    /// The roamer kind the player's starter pairs with (`roamer::species_for_starter`), and the map the roamer is on now when it roams.
+    pub roamer: Option<(&'a str, &'a str)>,
+}
+
+/// What the AREA screen shows for one kind.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AreaPage {
-    /// FireRed's pages in order (Kanto, then the Sevii Islands' 1-3, 4-5 and 6-7): every cell of its Town Map whose section the kind is wild in
-    /// (a section may span several cells).
-    pub pages: Vec<Vec<(i32, i32)>>,
-    /// A seen roamer's current section.
-    pub roamer: Option<String>,
+    /// One marker per area found, in FireRed's order (a duplicate is drawn twice, on the same place).
+    pub markers: Vec<Marker>,
+    /// The islands drawn (GetUnlockedSeviiAreas), bit 0 to 6.
+    pub unlocked: u8,
 }
 
 impl AreaPage {
-    /// FireRed's "AREA UNKNOWN": nowhere is known to hold the kind.
+    /// FireRed's "AREA UNKNOWN": no marker.
     pub fn unknown(&self) -> bool {
-        self.pages.iter().all(Vec::is_empty) && self.roamer.is_none()
+        self.markers.is_empty()
     }
-    /// The page the screen opens on: the first that has a mark (Kanto first), Kanto for none.
-    pub fn first_page(&self) -> usize {
-        self.pages.iter().position(|p| !p.is_empty()).unwrap_or(0)
+    /// kantoMapVoff (DexScreen_DrawMonAreaPage): the Kanto map stands 4 tiles down, and flush with the top when any of the islands Four to Seven is drawn.
+    pub fn kanto_voff(&self) -> i32 {
+        if self.unlocked >> 3 & 0xf != 0 { 0 } else { 4 }
     }
 }
 
@@ -30,46 +53,161 @@ fn holds(group: &WildGroup, species: &str, both: bool) -> bool {
     group.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species)))
 }
 
-/// The map sections the kind (`species`, the name as the wild tables write it, e.g. PIDGEY) is wild in: any map whose land, water, ROCK SMASH
-/// or fishing table holds it (`both`: LeafGreen's kinds of a slot count too, `Rules::beyond_kanto`).
-pub fn sections_of(world: &World, wild: &encounter::Data, species: &str, both: bool) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+/// IsSpeciesOnMap: the kind is in the map's land, water, fishing or ROCK SMASH table. (FireRed reads the fishing table with the land table's
+/// length, past its end: the real ten slots are what is read here.)
+fn on_map(t: &MapEncounters, species: &str, both: bool) -> bool {
+    [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten().any(|g| holds(g, species, both))
+        || t.fishing.as_ref().is_some_and(|f| f.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species))))
+}
+
+/// FindDexAreaByMapSec over a whole table: every Pokedex area the section has there.
+fn areas_of<'a>(table: &'a [(&'a str, &'a str)], section: &'a str) -> impl Iterator<Item = &'a str> {
+    table.iter().filter(move |(s, _)| *s == section).map(|(_, a)| *a)
+}
+
+/// GetAreaMarkerSubsprite: the marker of a Pokedex area (DEX_AREA_NONE has none).
+pub fn marker_of(area: &str) -> Option<Marker> {
+    AREA_MARKERS.iter().find(|(a, _)| *a == area).map(|(_, m)| *m)
+}
+
+/// The markers for a kind (`species`, the name as the wild tables write it, e.g. PIDGEY).
+pub fn page(world: &World, wild: &encounter::Data, species: &str, know: Know) -> AreaPage {
+    let mut page = AreaPage { markers: Vec::new(), unlocked: know.unlocked };
+    if ROAMERS.iter().any(|(r, _)| r.eq_ignore_ascii_case(species)) {
+        // GetRoamerPokedexAreaMarkers.
+        if let Some((paired, map)) = know.roamer.filter(|(paired, _)| paired.eq_ignore_ascii_case(species)) {
+            let _ = paired;
+            let section = world.maps.iter().find(|m| m.id == map).map_or("", |m| m.region_section.as_str());
+            if let Some(m) = areas_of(DEX_AREAS_KANTO, section).next().and_then(marker_of) {
+                page.markers.push(m);
+            }
+        }
+        return page;
+    }
     // The wild tables are named by the map's constant (crate::fishing::table_key), not by the world's id (the Sevii maps differ).
     for m in &world.maps {
         let Some(tables) = wild.encounters.get(&crate::fishing::table_key(world, &m.id)) else { continue };
-        let here = std::iter::once(tables).chain(tables.variants.iter().flat_map(|v| v.tables.iter())).any(|t| {
-            [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten().any(|g| holds(g, species, both))
-                || t.fishing.as_ref().is_some_and(|f| f.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species))))
-        });
-        if here && !m.region_section.is_empty() {
-            out.insert(m.region_section.clone());
+        if m.region_section.is_empty() || !on_map(tables.chosen(know.variant), species, know.both) {
+            continue;
+        }
+        page.markers.extend(areas_of(DEX_AREAS_KANTO, &m.region_section).filter_map(marker_of));
+        for (i, table) in DEX_AREAS_SEVII.iter().enumerate() {
+            if know.unlocked >> i & 1 != 0 {
+                page.markers.extend(areas_of(table, &m.region_section).filter_map(marker_of));
+            }
         }
     }
-    out
+    page
 }
 
-/// The page for a kind: the sections it is wild in as cells of each of FireRed's pages, and `roamer`, the map a seen roamer of this kind is on
-/// now (the caller gives it only for the player's roamer, once seen).
-pub fn page(world: &World, wild: &encounter::Data, species: &str, both: bool, roamer: Option<&str>) -> AreaPage {
-    let Some(map) = world.town_map.as_ref() else { return AreaPage::default() };
-    let mut sections = sections_of(world, wild, species, both);
-    let roamer = roamer.and_then(|m| town_map::section_of(world, m)).map(str::to_string);
-    if let Some(r) = &roamer {
-        sections.insert(r.clone());
+
+/// A picture: `w` by `h` pixels of RGBA bytes, row by row.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+}
+
+impl Picture {
+    pub fn new(w: usize, h: usize) -> Self {
+        Self { w, h, rgba: vec![0; w * h * 4] }
     }
-    let mut page = AreaPage { roamer, ..AreaPage::default() };
-    for grid in map.pages() {
-        let mut cells = Vec::new();
-        for (y, row) in grid.iter().enumerate() {
-            for (x, section) in row.iter().enumerate() {
-                if sections.contains(section) {
-                    cells.push((x as i32, y as i32));
+    fn at(&self, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * self.w + x) * 4;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
+    }
+    fn put(&mut self, x: i32, y: i32, px: [u8; 4]) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            let i = (y as usize * self.w + x as usize) * 4;
+            self.rgba[i..i + 4].copy_from_slice(&px);
+        }
+    }
+}
+
+/// The pictures Setup made from the player's file (import_battle_art.py pokedex_area_art).
+pub struct Pictures {
+    /// Kanto's map (96 by 72), then the seven islands' (32 by 24 for One to Three, 32 by 32 for the rest).
+    pub maps: Vec<Picture>,
+    /// The markers' tiles: one column of 37 tiles, 8 by 8 pixels each, a pixel clear where the shape has none.
+    pub markers: Picture,
+    /// The ellipse behind "AREA UNKNOWN" (88 by 16).
+    pub unknown: Picture,
+    /// The red of the BG1 tile the markers show through (colour 14 of the Pokedex's palette).
+    pub red: [u8; 3],
+}
+
+/// Where the windows stand, in pixels from the markers' origin (the sprite at (104, 32 + the Kanto map's offset)): sWindowTemplate_AreaMap_Kanto
+/// at tile (17, 4), the islands at x 13 (One to Four) and 17, 21, 25 (Five to Seven), y 4, 7, 10 and 13.
+pub const KANTO_AT: (i32, i32) = (32, 0);
+pub const ISLAND_AT: [(i32, i32); 7] = [(0, 0), (0, 24), (0, 48), (0, 72), (32, 72), (64, 72), (96, 72)];
+/// The area of the screen the windows take: 128 by 104 pixels from the origin.
+pub const AREA_W: usize = 128;
+pub const AREA_H: usize = 104;
+/// "AREA UNKNOWN"'s ellipse is blitted into the Kanto window at (4, 28).
+pub const UNKNOWN_AT: (i32, i32) = (4, 28);
+/// The red of BG1's tile the markers show through (colour 14 of the Pokedex's palette, the same as the importer wrote into its record).
+pub const RED: [u8; 3] = [205, 65, 57];
+
+/// FLAG_WORLD_MAP_ONE_ISLAND to SEVEN_ISLAND (SYS_FLAGS 0x9B to 0xA1; Seven's flag comes before Six's).
+pub const ISLAND_FLAGS: [u16; 7] = [0x89B, 0x89C, 0x89D, 0x89E, 0x89F, 0x8A1, 0x8A0];
+
+/// GetUnlockedSeviiAreas (field_specials.c): bit `i` for the island whose flag is set.
+pub fn unlocked_islands(flag: impl Fn(u16) -> bool) -> u8 {
+    ISLAND_FLAGS.iter().enumerate().fold(0, |m, (i, f)| if flag(*f) { m | 1 << i } else { m })
+}
+
+/// The markers' shapes, as the sprite sheet holds them: the first tile and the width and height in tiles (sSubsprite_*: tileOffset, SPRITE_SIZE).
+const SHAPES: [(usize, usize, usize); 7] = [(0, 1, 1), (1, 2, 1), (3, 1, 2), (5, 4, 2), (13, 2, 4), (21, 4, 2), (29, 2, 4)];
+
+/// What the AREA screen shows: Kanto's map and each unlocked island's picture side by side, then every marker as FireRed draws it (the object window
+/// of the markers lets BG1's red tile through, BLDALPHA 12/16 of the red over 8/16 of the map, each 5 bit channel at most 31), and for no marker
+/// the ellipse "AREA UNKNOWN" stands on. Transparent where no window is.
+pub fn compose(pictures: &Pictures, page: &AreaPage) -> Picture {
+    let mut out = Picture::new(AREA_W, AREA_H);
+    let blit = |out: &mut Picture, pic: &Picture, at: (i32, i32)| {
+        for y in 0..pic.h {
+            for x in 0..pic.w {
+                out.put(at.0 + x as i32, at.1 + y as i32, pic.at(x, y));
+            }
+        }
+    };
+    blit(&mut out, &pictures.maps[0], KANTO_AT);
+    for (i, at) in ISLAND_AT.iter().enumerate() {
+        if page.unlocked >> i & 1 != 0 {
+            blit(&mut out, &pictures.maps[i + 1], *at);
+        }
+    }
+    if page.unknown() {
+        blit(&mut out, &pictures.unknown, (KANTO_AT.0 + UNKNOWN_AT.0, KANTO_AT.1 + UNKNOWN_AT.1));
+    }
+    let mut inside = vec![false; AREA_W * AREA_H];
+    for m in &page.markers {
+        let (first, wide, high) = SHAPES[usize::from(m.shape)];
+        for y in 0..high * 8 {
+            for x in 0..wide * 8 {
+                let tile = first + (y / 8) * wide + x / 8;
+                if pictures.markers.at(x % 8, tile * 8 + y % 8)[3] != 0 {
+                    let (px, py) = (i32::from(m.x) + x as i32, i32::from(m.y) + y as i32);
+                    if px >= 0 && py >= 0 && (px as usize) < AREA_W && (py as usize) < AREA_H {
+                        inside[py as usize * AREA_W + px as usize] = true;
+                    }
                 }
             }
         }
-        page.pages.push(cells);
     }
-    page
+    // The five bit channel of an eight bit one, and back: the importer wrote each as `c * 255 / 31`, and this is that exactly undone.
+    let five = |v: u8| (u32::from(v) * 31 + 254) / 255;
+    let eight = |v: u32| (v * 255 / 31) as u8;
+    for (i, on) in inside.iter().enumerate() {
+        if *on && out.rgba[i * 4 + 3] != 0 {
+            for c in 0..3 {
+                let blended = (five(pictures.red[c]) * 12 + five(out.rgba[i * 4 + c]) * 8) >> 4;
+                out.rgba[i * 4 + c] = eight(blended.min(31));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -80,59 +218,86 @@ mod tests {
         World::load(&crate::game_data("world.json")).unwrap()
     }
 
-    /// PIDGEY is wild on Route 1's section and on the routes beside it; every cell of such a section is marked, and the page is not unknown.
-    #[test]
-    fn pidgey_is_marked_where_it_is_wild_and_a_kind_found_nowhere_is_unknown() {
-        let (world, wild) = (world(), encounter::Data::source());
-        let map = world.town_map.as_ref().unwrap();
-        let sections = sections_of(&world, &wild, "PIDGEY", false);
-        assert!(sections.contains("MAPSEC_ROUTE_1") && sections.contains("MAPSEC_ROUTE_2"), "{sections:?}");
-        let page = page(&world, &wild, "PIDGEY", false, None);
-        assert!(!page.unknown() && page.roamer.is_none());
-        let route1 = map.cell_of("MAPSEC_ROUTE_1").unwrap();
-        assert!(page.pages[0].contains(&route1));
-        assert!(page.pages[0].iter().all(|&(x, y)| sections.contains(map.section(x, y))), "only the sections it is wild in are marked");
-        // A kind no table holds has no area (a starter, a legendary found in one place only once seen is a different page): unknown.
-        let none = self::page(&world, &wild, "BULBASAUR", false, None);
-        assert!(none.unknown(), "{none:?}");
+    fn at(area: &str) -> Marker {
+        marker_of(area).unwrap()
     }
 
-    /// A roamer is on no table: with no sighting its page is unknown; seen, it shows the section it is in now.
+    /// The one test (the reviewer's): PIDGEY and a roamer through `page`, and a Sevii kind with its island locked and unlocked. PIDGEY is wild on
+    /// Route 1 and 2 and its markers are those areas' own; the SS ANNE has no area of its own (it is Vermilion's); a roamer has one marker at
+    /// the section it is in, and only when it pairs with the starter; a kind found nowhere is AREA UNKNOWN; a Sevii kind is marked only once its
+    /// island is unlocked, and the Kanto map moves up when islands Four to Seven are.
     #[test]
-    fn a_seen_roamer_is_marked_where_it_is_now_and_an_unseen_one_is_unknown() {
+    fn pidgey_a_roamer_and_a_sevii_kind_are_marked_as_firered_marks_them() {
         let (world, wild) = (world(), encounter::Data::source());
-        let map = world.town_map.as_ref().unwrap();
-        assert!(page(&world, &wild, "RAIKOU", false, None).unknown());
-        let seen = page(&world, &wild, "RAIKOU", false, Some("route5"));
-        assert!(!seen.unknown());
-        assert_eq!(seen.roamer.as_deref(), Some("MAPSEC_ROUTE_5"));
-        assert!(seen.pages[0].contains(&map.cell_of("MAPSEC_ROUTE_5").unwrap()));
+        let pidgey = page(&world, &wild, "PIDGEY", Know::default());
+        assert!(pidgey.markers.contains(&at("DEX_AREA_ROUTE_1")) && pidgey.markers.contains(&at("DEX_AREA_ROUTE_2")), "{pidgey:?}");
+        assert!(!pidgey.unknown() && pidgey.kanto_voff() == 4);
+        // A kind no table holds is unknown (a starter).
+        assert!(page(&world, &wild, "BULBASAUR", Know::default()).unknown());
+        // A roamer: the paired one marks the section it is in; one of another starter, or none roaming, is unknown; the wild tables are never read.
+        let paired = Know { roamer: Some(("RAIKOU", "route5")), ..Know::default() };
+        assert_eq!(page(&world, &wild, "RAIKOU", paired).markers, vec![at("DEX_AREA_ROUTE_5")]);
+        assert!(page(&world, &wild, "ENTEI", paired).unknown(), "a roamer that does not pair with the starter has no marker");
+        assert!(page(&world, &wild, "RAIKOU", Know::default()).unknown());
+        // A Sevii kind: nothing while its island is locked, a marker on the island's area once unlocked.
+        let sevii = |unlocked| page(&world, &wild, "SLUGMA", Know { unlocked, ..Know::default() });
+        assert!(sevii(0).unknown(), "SLUGMA lives on the Sevii Islands only (Mt. Ember): its island is locked");
+        let one = sevii(1);
+        assert!(!one.unknown() && one.kanto_voff() == 4, "{one:?}");
+        assert_eq!(sevii(1 << 3).kanto_voff(), 0, "island Four drawn: the Kanto map stands flush with the top");
     }
 
-    /// A kind wild only on the Sevii Islands is marked on a Sevii page (FireRed's own page, not a list of names), not on Kanto's, and the screen
-    /// opens on that page.
+    /// The ALTERING CAVE's table that counts is the current one: ZUBAT's and the rest of the cave's kinds mark the cave's area only for the table the
+    /// game is on.
     #[test]
-    fn a_sevii_kind_is_marked_on_the_sevii_pages_and_the_screen_opens_there() {
+    fn the_altering_cave_counts_only_its_current_table() {
         let (world, wild) = (world(), encounter::Data::source());
-        let map = world.town_map.as_ref().unwrap();
-        assert_eq!(map.pages().count(), 4, "Kanto and the three Sevii pages");
-        assert_eq!(map.place_of("MAPSEC_ONE_ISLAND").map(|p| p.0), Some(1));
-        assert_eq!(map.place_of("MAPSEC_FIVE_ISLAND").map(|p| p.0), Some(2));
-        assert_eq!(map.place_of("MAPSEC_SEVEN_ISLAND").map(|p| p.0), Some(3));
-        let mut kinds: Vec<String> = Vec::new();
-        for m in world.maps.iter().filter(|m| map.place_of(&m.region_section).is_some_and(|p| p.0 > 0)) {
-            let Some(t) = wild.encounters.get(&crate::fishing::table_key(&world, &m.id)) else { continue };
-            for g in [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten() {
-                kinds.extend(g.slots.iter().flat_map(|slot| slot.kinds(false).map(str::to_string)));
+        let cave = world.maps.iter().find(|m| m.region_section == "MAPSEC_ALTERING_CAVE").expect("the Altering Cave");
+        let tables = wild.encounters.get(&crate::fishing::table_key(&world, &cave.id)).expect("its tables");
+        let variants = tables.variants.as_ref().map_or(0, |v| v.tables.len());
+        assert!(variants > 1, "the cave has several tables");
+        let kinds_of = |v: u16| -> Vec<String> { tables.chosen(v).land.iter().flat_map(|g| g.slots.iter().flat_map(|s| s.kinds(true).map(str::to_string))).collect() };
+        // A kind of table 1 that table 0 lacks marks the cave on 6 (island Six unlocked) only while table 1 is current.
+        let only_one = kinds_of(1).into_iter().find(|k| !kinds_of(0).contains(k)).expect("a kind of the second table only");
+        let know = |variant| Know { unlocked: 1 << 5, variant, both: true, ..Know::default() };
+        assert!(page(&world, &wild, &only_one, know(1)).markers.contains(&at("DEX_AREA_ALTERING_CAVE")));
+        assert!(!page(&world, &wild, &only_one, know(0)).markers.contains(&at("DEX_AREA_ALTERING_CAVE")));
+    }
+
+    /// The markers are drawn as FireRed's hardware blends them: inside a marker's shape 12/16 of the red and 8/16 of the map under it, each five bit
+    /// channel at most 31; outside it the map; a locked island has no picture; "AREA UNKNOWN" stands on its ellipse.
+    #[test]
+    fn a_marker_blends_its_red_over_the_map_and_a_locked_island_is_not_drawn() {
+        let solid = |w: usize, h: usize, px: [u8; 4]| Picture { w, h, rgba: (0..w * h).flat_map(|_| px).collect() };
+        let mut markers = Picture::new(8, 8 * 37);
+        for y in 0..8 {
+            for x in 0..4 {
+                markers.rgba[(y * 8 + x) * 4 + 3] = 255; // tile 0 (circular): its left half
             }
         }
-        assert!(!kinds.is_empty(), "the Sevii maps hold wild tables");
-        let species = kinds.into_iter().find_map(|k| {
-            let p = page(&world, &wild, &k, false, None);
-            (p.pages[0].is_empty() && !p.unknown()).then_some((k, p))
-        });
-        let (kind, p) = species.expect("a kind wild only on the Sevii Islands");
-        assert!(p.first_page() > 0, "{kind}: {p:?}");
-        assert!(p.pages[p.first_page()].iter().all(|&(x, y)| !map.pages().nth(p.first_page()).unwrap()[y as usize][x as usize].eq(town_map::NONE)));
+        let maps = vec![solid(96, 72, [0, 0, 0, 255]), solid(32, 24, [255, 255, 255, 255]), solid(32, 24, [255, 255, 255, 255])]
+            .into_iter().chain((0..5).map(|_| solid(32, 32, [255, 255, 255, 255]))).collect();
+        let pictures = Pictures { maps, markers, unknown: solid(88, 16, [9, 9, 9, 255]), red: [205, 65, 57] };
+        let marker = Marker { shape: 0, x: 40, y: 10 };
+        let page = AreaPage { markers: vec![marker], unlocked: 1 };
+        let out = compose(&pictures, &page);
+        let at = |x: usize, y: usize| out.at(x, y);
+        // Over black: 12/16 of the red's 5 bit channels (205 -> 25, 65 -> 8, 57 -> 7): 18, 6, 5.
+        assert_eq!(at(40, 10), [(18u32 * 255 / 31) as u8, (6u32 * 255 / 31) as u8, (5u32 * 255 / 31) as u8, 255]);
+        assert_eq!(at(45, 10), [0, 0, 0, 255], "the right half of the tile is outside the shape");
+        assert_eq!(at(0, 0), [255, 255, 255, 255], "island One is unlocked: its picture stands at the origin");
+        assert_eq!(at(0, 30)[3], 0, "island Two is locked: nothing there");
+        assert_eq!(at(KANTO_AT.0 as usize + 4, 28 + 8), [0, 0, 0, 255], "a marker was found: no ellipse");
+        let none = compose(&pictures, &AreaPage { markers: vec![], unlocked: 0 });
+        assert_eq!(none.at(KANTO_AT.0 as usize + 4, 28), [9, 9, 9, 255], "no marker: the ellipse of AREA UNKNOWN");
+    }
+
+    /// GetUnlockedSeviiAreas: island Six's flag is after Seven's in the flag list, but its bit is the sixth.
+    #[test]
+    fn the_islands_unlocked_follow_their_flags() {
+        assert_eq!(unlocked_islands(|_| false), 0);
+        assert_eq!(unlocked_islands(|f| f == 0x8A1), 1 << 5, "0x8A1 is SIX_ISLAND");
+        assert_eq!(unlocked_islands(|f| f == 0x8A0), 1 << 6, "0x8A0 is SEVEN_ISLAND");
+        assert_eq!(unlocked_islands(|f| (0x89B..=0x89D).contains(&f)), 0b111);
     }
 }

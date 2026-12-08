@@ -1430,16 +1430,8 @@ assert len(grid)==15 and all(len(r)==22 for r in grid),'the Kanto map is 22 by 1
 visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):])}
 heal_ids=[h['id'] for h in heal]
 fly_to={m.group(1):heal_ids.index(m.group(2))+1 for m in re.finditer(r'\[(MAPSEC_\w+)\s*-\s*KANTO_MAPSEC_START\]\s*=\s*\{MAP\(\w+\),\s*(HEAL_LOCATION_\w+)\}',region_c) if m.group(2)!='HEAL_LOCATION_NONE'}
-# The Sevii Islands' three pages (region_map_layout_sevii_123.h, _45, _67: the same 22 by 15 LAYER_MAP, drawn by sSevii123_Tilemap and
-# the like, which import_battle_art.py makes pictures of); each page's sections are named and may be marked by the POKeDEX's AREA page.
-sevii=[]
-for part in ('123','45','67'):
-    text=(REF/f'src/data/region_map/region_map_layout_sevii_{part}.h').read_text(encoding='utf-8')
-    rows=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')])]
-    assert len(rows)==15 and all(len(r)==22 for r in rows),f'the Sevii {part} map is 22 by 15'
-    sevii.append(rows)
-used={x for row in grid for x in row if x!='MAPSEC_NONE'}|{x for page in sevii for row in page for x in row if x!='MAPSEC_NONE'}
-town_map=dict(sevii=sevii,grid=grid,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used})
+used={x for row in grid for x in row if x!='MAPSEC_NONE'}
+town_map=dict(grid=grid,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used})
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')

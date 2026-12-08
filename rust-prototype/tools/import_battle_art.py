@@ -174,9 +174,9 @@ def egg_icon(rom,out,symbols):
 # 160 pixels; the map's own 22 by 15 sections lie at 8 pixels each from (32, 32) (CreateMapCursor: the cursor's centre is
 # 8 * x + 36), so the screen draws FireRed's cursor, the player's icon and (on FLY's map) the fly icons over it; all are 16 by 16 sprites.
 TOWN_MAP_SYMBOLS=('sTopBar_Pal','sMapCursor_Pal','sPlayerIcon_RedPal','sPlayerIcon_LeafPal','sMiscIcon_Pal','sRegionMap_Pal','sMapCursor_Gfx',
-    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap','sSevii123_Tilemap','sSevii45_Tilemap','sSevii67_Tilemap','sFlyIcon')
+    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap','sFlyIcon')
 TOWN_MAP_WINDOW_SPAN=0x4000   # how far past sTopBar_Pal the file's region map data goes
-TOWN_MAP_FILES=('town_map.png','town_map_sevii_123.png','town_map_sevii_45.png','town_map_sevii_67.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png',
+TOWN_MAP_FILES=('town_map.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png',
     'town_map_fly_0.png','town_map_fly_1.png')
 def town_map_art(rom,symbols,out):
     """The region map's pictures from the file as PNG files in `out`: `symbols` maps a symbol name to every address (ROM offset)
@@ -229,31 +229,24 @@ def town_map_art(rom,symbols,out):
     region[2]=darken(region[2],95);region[2][15]=pal('sRegionMap_Pal',5)[2][15]
     palettes={n:region[n] for n in range(5)};palettes[12]=pal('sTopBar_Pal',1)[0]
     sheet=tiles(lz_data(where['sRegionMap_Gfx']))
-    def region_picture(tilemap):
-        """One page of the region map: LoadRegionMapGfx's tilemap of 30 by 20 entries over the shared tiles, 240 by 160 pixels."""
-        layout=struct.unpack('<600H',lz_data(where[tilemap]))
-        backdrop=colour(region[0][0])
-        image=[[backdrop]*240 for _ in range(160)]
-        for i,entry in enumerate(layout):
-            tile,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
-            assert tile<len(sheet) and pn in palettes,f'{tilemap} entry {i}: tile {tile} of {len(sheet)}, palette {pn}'
-            px=sheet[tile]
-            for y in range(8):
-                for x in range(8):
-                    v=px[(7-y if vflip else y)*8+(7-x if hflip else x)]
-                    if v:image[(i//30)*8+y][(i%30)*8+x]=colour(palettes[pn][v])
-        return png(240,160,image)
+    layout=struct.unpack('<600H',lz_data(where['sKanto_Tilemap']))
+    backdrop=colour(region[0][0])
+    image=[[backdrop]*240 for _ in range(160)]
+    for i,entry in enumerate(layout):
+        tile,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
+        assert tile<len(sheet) and pn in palettes,f'tilemap entry {i}: tile {tile} of {len(sheet)}, palette {pn}'
+        px=sheet[tile]
+        for y in range(8):
+            for x in range(8):
+                v=px[(7-y if vflip else y)*8+(7-x if hflip else x)]
+                if v:image[(i//30)*8+y][(i%30)*8+x]=colour(palettes[pn][v])
     def sprite(data,palette,first):
         """A 16 by 16 sprite of four tiles in 1D order, colour 0 clear."""
         t=tiles(data);assert len(t)>=first+4,f'{len(t)} tiles'
         return [[colour(palette[t[first+(y//8)*2+x//8][(y%8)*8+x%8]],255 if t[first+(y//8)*2+x//8][(y%8)*8+x%8] else 0) for x in range(16)] for y in range(16)]
     cursor=lz_data(where['sMapCursor_Gfx']);cpal=pal('sMapCursor_Pal',1)[0]
     pictures={
-        'town_map.png':region_picture('sKanto_Tilemap'),
-        # The Sevii Islands' three pages (sSevii123_Tilemap, sSevii45_Tilemap, sSevii67_Tilemap), put together the same way.
-        'town_map_sevii_123.png':region_picture('sSevii123_Tilemap'),
-        'town_map_sevii_45.png':region_picture('sSevii45_Tilemap'),
-        'town_map_sevii_67.png':region_picture('sSevii67_Tilemap'),
+        'town_map.png':png(240,160,image),
         # The cursor's two frames (sAnim_MapCursor: tiles 0 and 4, 20 frames each).
         'town_map_cursor_0.png':png(16,16,sprite(cursor,cpal,0)),
         'town_map_cursor_1.png':png(16,16,sprite(cursor,cpal,4)),
@@ -276,6 +269,62 @@ def town_map_symbols(path):
         if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
+
+# ---- area map begin
+# ---- the POKeDEX's area map (pokedex_screen.c DexScreen_DrawMonAreaPage, pokedex_area_markers.c) ---------------------------------------------------
+# The area screen draws Kanto's map (12 by 9 tiles) and the seven islands' (4 by 3, or 4 by 4 tiles) as windows over BG2, and marks where a kind lives
+# with markers: sprites of the object window (the shapes of sMarkerTiles' 37 tiles) through which BG1, one red tile (tile 15 of the Pokedex's own
+# tiles, colour 14), shows, blended 12/16 over 8/16 of the map. All of it is the player's own file's: the maps' tiles (4 bits a pixel, LZ77) with
+# the Pokedex palette (sKantoDexPalette, palette 0), the 37 marker tiles (the sMarkerTiles that CreatePokedexAreaMarkers loads), and the 88 by 16 ellipse behind
+# "AREA UNKNOWN" (sBlitTiles_WideEllipse, not compressed). Pictures are PNG; the markers' sheet is one column of 37 tiles, a clear pixel where the shape
+# has none.
+AREA_MAPS=(('kanto','sTilemap_AreaMap_Kanto',12,9),('island_1','sTilemap_AreaMap_OneIsland',4,3),('island_2','sTilemap_AreaMap_TwoIsland',4,3),
+    ('island_3','sTilemap_AreaMap_ThreeIsland',4,3),('island_4','sTilemap_AreaMap_FourIsland',4,4),('island_5','sTilemap_AreaMap_FiveIsland',4,4),
+    ('island_6','sTilemap_AreaMap_SixIsland',4,4),('island_7','sTilemap_AreaMap_SevenIsland',4,4))
+AREA_FILES=tuple(f'pokedex_area_{n}.png' for n,*_ in AREA_MAPS)+('pokedex_area_markers.png','pokedex_area_unknown.png')
+AREA_MARKER_TILES=37
+AREA_RED=14   # the colour of the BG1 tile 15 the markers show through
+def pokedex_area_art(rom,symbols,out):
+    """The area screen's pictures as PNG files in `out`; `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
+    def one(name):
+        assert len(symbols.get(name,()))==1,f'the symbol map has not exactly one {name}'
+        return symbols[name][0]
+    palette=[list(struct.unpack_from('<16H',rom,one('sKantoDexPalette')))][0]
+    def colour(v,alpha=255):return bytes([((v>>sh)&31)*255//31 for sh in (0,5,10)]+[alpha])
+    def tiles(data):
+        sheet=[]
+        for t in range(len(data)//32):
+            px=[]
+            for byte in data[t*32:t*32+32]:px.extend((byte&15,byte>>4))
+            sheet.append(px)
+        return sheet
+    def png(width,height,rows):
+        raw=bytearray()
+        for row in rows:raw.append(0);raw.extend(row)
+        return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes(raw)))+chunk(b'IEND',b'')
+    def window(sheet,wide,high):
+        """The tiles of a window in the order its tilemap puts them (row by row), as rows of RGBA bytes; colour 0 is the palette's own first colour."""
+        assert len(sheet)==wide*high,f'{len(sheet)} tiles for {wide} by {high}'
+        return [b''.join(colour(palette[sheet[(y//8)*wide+x//8][(y%8)*8+x%8]]) for x in range(wide*8)) for y in range(high*8)]
+    pictures={}
+    for name,symbol,wide,high in AREA_MAPS:
+        pictures[f'pokedex_area_{name}.png']=png(wide*8,high*8,window(tiles(lz(rom,one(symbol))),wide,high))
+    # The marker tiles: the sMarkerTiles CreatePokedexAreaMarkers loads is the one its own literal pool points at.
+    pool=one('CreatePokedexAreaMarkers')
+    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+0x1C4,2)}
+    found=[a for a in symbols.get('sMarkerTiles',()) if a in words]
+    assert len(found)==1,'sMarkerTiles is not in the literal pool of CreatePokedexAreaMarkers'
+    marks=tiles(lz(rom,found[0]));assert len(marks)==AREA_MARKER_TILES,f'{len(marks)} marker tiles'
+    pictures['pokedex_area_markers.png']=png(8,8*AREA_MARKER_TILES,[b''.join(bytes([255,255,255,255 if marks[t][y*8+x] else 0]) for x in range(8)) for t in range(AREA_MARKER_TILES) for y in range(8)])
+    # "AREA UNKNOWN"'s ellipse (BlitBitmapRectToWindow, no colour key): 88 by 16 pixels, 11 by 2 tiles.
+    ellipse=tiles(rom[one('sBlitTiles_WideEllipse'):one('sBlitTiles_WideEllipse')+0x2C0])
+    pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2))
+    assert tuple(pictures)==AREA_FILES
+    out.mkdir(parents=True,exist_ok=True)
+    for name,data in pictures.items():(out/name).write_bytes(data)
+    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[AREA_RED])[:3]],
+        files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
+# ---- area map end ------------------------------------------------------------------------------------------------------------------------------
 
 # ---- The Game Corner's slot machines (FireRed's slot machine source and its graphics/slot_machine/firered) ------------------------------------------
 # The machine's pictures are `static const` data of that source, so the symbol map names them (several statics share a name:
@@ -406,7 +455,8 @@ def main():
     slot_path=out/'slot_machine.json';slot_path.write_text(json.dumps(slot,separators=(',',':'))+'\n')
     # BL-3157: every record comes from the player's own file, so the record is untracked (no tracked provenance file).
     town_map=town_map_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
-    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,
+    area_map=pokedex_area_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,pokedex_area=area_map,
         slot_machine=dict(symbols=slot['symbols'],output_sha256=hashlib.sha256(slot_path.read_bytes()).hexdigest())),indent=2)+'\n')
     print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures and the town map; transparent native UI art.')
 
