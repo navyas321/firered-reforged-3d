@@ -622,6 +622,38 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
+/// One `[growth]` line a second while a ride smoke runs: what could be growing without end (the PC's memory spikes of 2026-12-07: a ride smoke game
+/// reached 9 GB): the step, every entity, and each asset kind's count (images with their bytes held). A job reads these beside the process's own
+/// working set to say which one climbs.
+pub(super) fn growth_log(
+    sm: Res<RideSmoke>,
+    time: Res<Time<Real>>,
+    mut last: Local<f32>,
+    entities: Query<Entity>,
+    (meshes, images, standard, field): (Res<Assets<Mesh>>, Res<Assets<Image>>, Res<Assets<StandardMaterial>>, Res<Assets<super::letsgo_material::FieldMaterial>>),
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    scenes: Res<Assets<Scene>>,
+) {
+    if sm.result.is_none() || time.elapsed_secs() - *last < 1. {
+        return;
+    }
+    *last = time.elapsed_secs();
+    let bytes: usize = images.iter().map(|(_, i)| i.data.as_ref().map_or(0, Vec::len)).sum();
+    println!(
+        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} standard {} field {} gltf {} scenes {}",
+        time.elapsed_secs(),
+        sm.at,
+        entities.iter().count(),
+        meshes.len(),
+        images.len(),
+        bytes / 1_048_576,
+        standard.len(),
+        field.len(),
+        gltfs.len(),
+        scenes.len()
+    );
+}
+
 /// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
 /// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
 /// One `[shot-log]` line per still, written the frame it is asked for.
