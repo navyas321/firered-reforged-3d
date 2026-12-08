@@ -3646,3 +3646,4 @@ mod data_file_tests {
 
 #[cfg(test)]
 mod puzzle_tests;
+// Quick-profile proof for #762 (a game-source-only change): not for merging.
