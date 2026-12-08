@@ -56,6 +56,8 @@ pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
+mod hm_census;
+#[cfg(test)]
 mod engine_sweep;
 pub mod controls_guide;
 pub mod breeding;

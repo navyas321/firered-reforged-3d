@@ -192,6 +192,41 @@ pub fn version_newer(candidate: &str, installed: &str) -> bool {
     matches!((parse(candidate), parse(installed)), (Some(c), Some(i)) if c > i)
 }
 
+/// One GitHub release as the update check reads it: its tag ("v1.0.1-beta.2" or "1.0.0"), whether GitHub marks it a
+/// prerelease (every beta after 1.0.0 is, see publish_tested.sh) and whether it is still a draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub tag: String,
+    pub prerelease: bool,
+    pub draft: bool,
+}
+
+/// "v1.0.1-beta.2" -> "1.0.1-beta.2": the number `version_newer` reads.
+pub fn tag_version(tag: &str) -> &str {
+    tag.trim().trim_start_matches(['v', 'V'])
+}
+
+/// The release a "new version" line names: the newest stable one (what GitHub's releases/latest names), or, when the
+/// player turned betas on, the newest of any kind. A draft is never offered, a prerelease only with betas on, and a
+/// tag that is no version is skipped. The order is `version_newer`'s: 1.1.0-beta.2 is older than 1.1.0 and newer than
+/// 1.0.3.
+pub fn newest_release(releases: &[Release], betas: bool) -> Option<&Release> {
+    releases
+        .iter()
+        .filter(|r| !r.draft && (betas || !r.prerelease) && version_newer(tag_version(&r.tag), "0.0.0-beta.0"))
+        .fold(None, |best: Option<&Release>, r| match best {
+            Some(b) if !version_newer(tag_version(&r.tag), tag_version(&b.tag)) => Some(b),
+            _ => Some(r),
+        })
+}
+
+/// True when the folder's config.ini has `betas = on` (a row on Setup's options page, off by default; "betas=on"
+/// is the same). Any other value, or no row, is off.
+pub fn betas_in(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("config.ini")) else { return false };
+    text.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "betas" && v.trim().eq_ignore_ascii_case("on"))
+}
+
 /// What this setup is to the installed game (D-234).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -506,6 +541,57 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn release(tag: &str, prerelease: bool) -> Release {
+        Release { tag: tag.into(), prerelease, draft: false }
+    }
+
+    #[test]
+    fn a_stable_install_is_offered_stable_releases_and_betas_on_offers_the_newest_of_any_kind() {
+        let all = [release("v1.0.3", false), release("v1.1.0-beta.1", true), release("v1.1.0-beta.2", true), release("v1.0.2", false)];
+        assert_eq!(newest_release(&all, false).map(|r| r.tag.as_str()), Some("v1.0.3"));
+        assert_eq!(newest_release(&all, true).map(|r| r.tag.as_str()), Some("v1.1.0-beta.2"));
+        // The stable of a number is newer than its own betas, whatever order GitHub lists them in.
+        let later = [release("v1.1.0", false), release("v1.1.0-beta.2", true), release("v1.0.3", false)];
+        assert_eq!(newest_release(&later, true).map(|r| r.tag.as_str()), Some("v1.1.0"));
+        assert_eq!(newest_release(&later, false).map(|r| r.tag.as_str()), Some("v1.1.0"));
+        // A draft is never offered; a tag that is no version is skipped; nothing to offer is None.
+        let mut draft = release("v2.0.0", false);
+        draft.draft = true;
+        assert_eq!(newest_release(&[draft, release("nightly", false), release("1.0.0", false)], true).map(|r| r.tag.as_str()), Some("1.0.0"));
+        assert_eq!(newest_release(&[release("v1.0.0-beta.1", true)], false), None);
+        assert_eq!(newest_release(&[], true), None);
+    }
+
+    #[test]
+    fn a_beta_is_older_than_its_stable_and_newer_than_the_stable_before() {
+        assert!(version_newer("1.1.0", "1.1.0-beta.2"));
+        assert!(version_newer("1.1.0-beta.2", "1.0.3"));
+        assert!(!version_newer("1.1.0-beta.2", "1.1.0"));
+        assert_eq!(tag_version("v1.1.0-beta.2"), "1.1.0-beta.2");
+    }
+
+    #[test]
+    fn betas_are_off_unless_config_ini_says_on() {
+        let dir = std::env::temp_dir().join(format!("fr3d-betas-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!betas_in(&dir), "no config.ini: off");
+        for (text, want) in [("fullscreen=1\n", false), ("betas = on\n", true), ("betas=on\n", true), ("betas=off\n", false), ("betas=\n", false)] {
+            std::fs::write(dir.join("config.ini"), text).unwrap();
+            assert_eq!(betas_in(&dir), want, "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// VERSION is the one number: Setup's own (built from it), the game's Cargo.toml and Setup's Cargo.toml agree.
+    #[test]
+    fn version_cargo_and_setup_agree() {
+        let version = include_str!("../../VERSION").trim();
+        assert_eq!(env!("CARGO_PKG_VERSION"), version, "Setup's Cargo.toml");
+        let game = include_str!("../../rust-prototype/Cargo.toml");
+        let line = game.lines().find(|l| l.trim_start().starts_with("version")).expect("the game's version line");
+        assert_eq!(line.split('"').nth(1), Some(version), "the game's Cargo.toml");
+    }
 
     /// D-234: the owner had 0.7.2 published again under its number and 0.7.3 withdrawn. Each install that is
     /// out there must be offered the update by the setup that carries a date, and by no other.
