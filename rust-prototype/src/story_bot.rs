@@ -12,7 +12,7 @@
 //!   wait <frames>
 //!   until <map>                        advance text until the player is on that map
 //!   battle                             wait for a battle, use move 1 until it ends
-//!   capture <name>                     screenshot to ../captures/bot_<name>.png (no exit)
+//!   capture <name>                     wait for the scenery to be drawn and uploaded, screenshot to ../captures/bot_<name>.png, wait for the file (no exit)
 //!   log                                print map / cell / party / flags summary
 //!   setflag <hex>                      set an event flag (a precondition: the story before the proof's own start)
 //!   mega                               print the KEY STONE count and the Mega Stones in the bag
@@ -92,6 +92,8 @@ pub(super) fn run(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    loaded: Res<super::scenery_loaded::SceneryLoaded>,
+    asked: Query<(), With<super::flat_check::PendingShot>>,
 ) {
     if !bot.enabled {
         return;
@@ -226,12 +228,33 @@ pub(super) fn run(
                 bot.quiet = 1;
             }
         }
+        // The picture is asked for once the game says the place is drawn and on the GPU (`SceneryLoaded::settled`), and the command ends
+        // when the file is on disk, so the script goes on (or `end` exits) only after the picture exists. A scene that failed to load
+        // is a named error, not a wait.
         "capture" => {
-            if t == 1 {
-                let path = format!("../captures/bot_{arg}.png");
-                crate::flat_check::shoot(&mut commands, path);
+            let path = format!("../captures/bot_{arg}.png");
+            if bot.quiet == 0 {
+                if !loaded.failed.is_empty() {
+                    let msg = format!("capture {arg}: scenery failed to load: {:?}", loaded.failed);
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                    done(&mut bot);
+                } else if loaded.settled(&s.game.map) {
+                    if std::path::Path::new(&path).exists() {
+                        if let Err(e) = std::fs::remove_file(&path) {
+                            let msg = format!("capture {arg}: cannot remove the old {path}: {e}");
+                            bot.note(msg.clone());
+                            bot.errors.push(msg);
+                            done(&mut bot);
+                            return;
+                        }
+                    }
+                    crate::flat_check::shoot(&mut commands, path);
+                    bot.quiet = 1;
+                }
+            } else if asked.is_empty() && std::path::Path::new(&path).exists() {
+                done(&mut bot);
             }
-            if t > 20 { done(&mut bot); }
         }
         "log" => {
             let party: Vec<String> = session.state.party.iter().map(|m| format!("species{} Lv{} {}hp", m.species, m.level, m.hp)).collect();
