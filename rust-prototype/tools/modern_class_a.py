@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 # added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED'}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
@@ -420,6 +420,10 @@ SPECIALS = [
     (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
     (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', ('own', 'final_gambit')),
     (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'))),
+    # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
+    (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
+    # PHANTOM FORCE: a two-turn move that vanishes (nothing hits it) and breaks through PROTECT.
+    (r'name: "Phantom Force"', 'EFFECT_MODERN_PHANTOM', ('own', 'phantom_force')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 

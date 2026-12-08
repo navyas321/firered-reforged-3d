@@ -263,9 +263,21 @@ nimble!",
         "BUG BITE and PLUCK taking and eating the target's berry (Modern's added moves, added-moves-formula-rest)",
     ),
     (
+        "STRINGID_MODERN_FLING",
+        "{B_ATK_NAME_WITH_PREFIX} flung its
+{B_LAST_ITEM}!",
+        "FLING throwing its held item (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_PHANTOM_FORCE_CHARGE",
+        "{B_ATK_NAME_WITH_PREFIX} vanished
+instantly!",
+        "PHANTOM FORCE's first turn (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_BURN_UP",
@@ -464,6 +476,19 @@ impl BattleData {
             ("goto", &["BattleScript_HitFromAtkAnimation"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_FIXED".to_string(), script: "BattleScript_ModernFixed".to_string() });
+        // PHANTOM FORCE: EFFECT_SEMI_INVULNERABLE's own script with a first-turn line of its own (entry 8 of gFirstTurnOfTwoStringIds); the second
+        // turn and the first turn's rest are FireRed's (setsemiinvulnerablebit takes its own bit).
+        if let Some(t) = out.string_tables.get_mut("gFirstTurnOfTwoStringIds") {
+            t.truncate(8);
+            t.push("STRINGID_MODERN_PHANTOM_FORCE_CHARGE".into());
+        }
+        script(&mut out, "BattleScript_ModernPhantomForce", &[
+            ("jumpifstatus2", &["BS_ATTACKER", "STATUS2_MULTIPLETURNS", "BattleScript_SecondTurnSemiInvulnerable"]),
+            ("jumpifword", &["CMP_COMMON_BITS", "gHitMarker", "HITMARKER_NO_ATTACKSTRING", "BattleScript_SecondTurnSemiInvulnerable"]),
+            ("setbyte", &["sTWOTURN_STRINGID", "8"]),
+            ("goto", &["BattleScript_FirstTurnSemiInvulnerable"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_PHANTOM".to_string(), script: "BattleScript_ModernPhantomForce".to_string() });
         // THROAT CHOP's block (the canceller's step beside TAUNT's).
         script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
             ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),

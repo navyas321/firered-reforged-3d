@@ -191,6 +191,8 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
     b.mons[r.foe].status3 & (0b11 << 3) != 0 && b.sure_hit_by[r.foe] == Some(r.actor)
 }
 
+/// PHANTOM FORCE's vanished state (the simulator's volatile `phantomforce`, semi-invulnerable): a bit FireRed's STATUS3 leaves free.
+const PHANTOM_BIT: u32 = 1 << 22;
 /// STATUS3_ROOTED (include/constants/battle.h).
 const STATUS3_ROOTED: u32 = 1 << 10;
 /// STATUS3_GRUDGE (include/constants/battle.h): GRUDGE's user, until it moves again.
@@ -1093,6 +1095,8 @@ struct Run {
     sync_effect: u8,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
+    /// FLING: the item thrown (its key and name), taken from the user as the move starts.
+    fling_item: Option<(String, String)>,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
     dynamic_power: u16,
     /// gBattleScripting.animTurn: set by setbyte and removelightscreenreflect, one more at each attackanimation that
@@ -3013,6 +3017,34 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             }
             say(b, data, "STRINGID_MODERN_BURN_UP", r)?;
         }
+        // FLING (moves.ts fling onHit + the item's own fling entry): a berry is eaten by the target, a status or a flinch lands on it.
+        Some("fling") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 => {
+            if let Some((item, name)) = r.fling_item.clone() {
+                let t = r.foe;
+                let f = fling_of(&item);
+                let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+                (s.foe, s.last_item) = (t, name.clone());
+                say(b, data, "STRINGID_MODERN_FLING", &s)?;
+                if let Some(f) = f {
+                    if f.berry && b.mons[t].ability != 60 {
+                        eat_berry(b, data, t, &item, &name)?;
+                    } else if b.substitute_hp[t] == 0 {
+                        let effect = match (f.status.as_deref(), f.flinch) {
+                            (Some("brn"), _) => 3,
+                            (Some("par"), _) => 5,
+                            (Some("psn"), _) => 2,
+                            (Some("tox"), _) => 6,
+                            (_, true) => 8,
+                            _ => 0,
+                        };
+                        if effect != 0 {
+                            s.effect = effect;
+                            let _ = set_move_effect(b, &mut s, false, true)?;
+                        }
+                    }
+                }
+            }
+        }
         // THROAT CHOP (moves.ts throatchop secondary, 100%): two turns without sound moves for the target.
         Some("throat_chop") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 => {
             b.throat_chop[r.foe] = 2;
@@ -3166,6 +3198,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         damaged: [false; 4],
         sync_effect: 0,
         twoturn: 0,
+        fling_item: None,
         bide_damage: 0,
         painsplit_hp: 0,
         with_ability: 0,
@@ -3327,7 +3360,7 @@ fn is_grounded(b: &Battle, i: usize) -> bool {
 /// Showdown's isSemiInvulnerable(): in the air (FLY, BOUNCE), under the ground (DIG) or under the water (DIVE). PHANTOM FORCE, SHADOW FORCE
 /// and SKY DROP are not built.
 fn is_semi_invulnerable(b: &Battle, i: usize) -> bool {
-    b.mons[i].status3 & (1 << 6 | 1 << 7 | 1 << 18) != 0
+    b.mons[i].status3 & (1 << 6 | 1 << 7 | 1 << 18 | PHANTOM_BIT) != 0
 }
 /// `isGrounded() && !isSemiInvulnerable()`, the test most of the terrains' conditions make (moves.ts electricterrain, grassyterrain, mistyterrain).
 fn terrain_grounded(b: &Battle, i: usize) -> bool {
@@ -3342,6 +3375,26 @@ fn terrain_blocks_sleep(b: &Battle, i: usize) -> bool {
 fn last_hit_on(b: &Battle, actor: usize) -> Option<(usize, u16)> {
     let side = battle::side_of(actor);
     b.hits_taken[actor].iter().rev().find(|&&(by, _)| battle::side_of(by) != side).copied()
+}
+
+/// What FLING does with an item (data/fling-powers.json, from the simulator's items.ts by tools/gen_fling.py).
+#[derive(Clone, Debug, serde::Deserialize)]
+struct FlingItem {
+    power: u16,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    flinch: bool,
+    #[serde(default)]
+    berry: bool,
+}
+
+/// FLING's entry for a FireRed item key ("ITEM_LIGHT_BALL" is the simulator's "lightball"), or None for an item that cannot be thrown.
+fn fling_of(item: &str) -> Option<FlingItem> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<String, FlingItem>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/fling-powers.json")).unwrap_or_default());
+    let id: String = item.trim_start_matches("ITEM_").chars().filter(|c| *c != '_').collect::<String>().to_lowercase();
+    table.get(&id).cloned()
 }
 
 /// A battler's weight in hectograms (sim/pokemon.ts getWeight: weighthg, at least 1): a Mega Evolution's own, else the species', less 100 kg for
@@ -3404,6 +3457,8 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
         "payback" => doubled(!(r.foe_moves_later || b.first_turn[r.foe] == 2)),
         // STOMPING TANTRUM: doubled after the user's move failed the turn before.
         "stomping_tantrum" => doubled(b.move_last_result[actor] == Some(false)),
+        // FLING: the thrown item's power.
+        "fling" => r.fling_item.as_ref().and_then(|(i, _)| fling_of(i)).map_or(0, |f| f.power),
         // ECHOED VOICE: the multiplier the field condition holds (run_move_at moves it as the move starts).
         // ROUND: doubled when it was brought forward behind another ROUND (sourceEffect 'round').
         "round" => doubled(b.round_boosted[actor]),
@@ -4262,6 +4317,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             known.len() >= 2 && known.iter().any(|m| *m == r.move_id) && !(0..known.len()).all(|i| known[i] == r.move_id || b.used_moves[actor] & (1 << i) != 0)
                         }
                         "fire_type" => !b.mons[actor].types.contains(&10),
+                        // FLING (moves.ts fling onPrepareHit/onTryHit): a thrown item with a table entry leaves its user as the move starts.
+                        "fling" => match b.mons[actor].held_item.clone().filter(|i| fling_of(i).is_some()) {
+                            Some(item) => {
+                                let name = std::mem::take(&mut b.mons[actor].held_item_name);
+                                b.mons[actor].held_item = None;
+                                r.fling_item = Some((item, name));
+                                false
+                            }
+                            None => true,
+                        },
                         "metal_burst" => match last_hit_on(b, actor) {
                             Some((by, _)) => {
                                 (r.foe, r.eff) = (by, by);
@@ -4452,7 +4517,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     continue;
                 }
                 let mut semi_miss = false;
-                for (bit, marker) in [(1u32 << 6, "HITMARKER_IGNORE_ON_AIR"), (1 << 7, "HITMARKER_IGNORE_UNDERGROUND"), (1 << 18, "HITMARKER_IGNORE_UNDERWATER")] {
+                // PHANTOM FORCE's state has no marker (onInvulnerability false: no move gets through).
+                for (bit, marker) in [(1u32 << 6, "HITMARKER_IGNORE_ON_AIR"), (1 << 7, "HITMARKER_IGNORE_UNDERGROUND"), (1 << 18, "HITMARKER_IGNORE_UNDERWATER"), (PHANTOM_BIT, "")] {
                     let m = hit_marker_bit(marker).unwrap_or(0);
                     if r.hit_marker & m == 0 && b.mons[r.foe].status3 & bit != 0 {
                         semi_miss = true;
@@ -5090,6 +5156,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     "MOVE_FLY" | "MOVE_BOUNCE" => 1 << 6,
                     "MOVE_DIG" => 1 << 7,
                     "MOVE_DIVE" => 1 << 18,
+                    "MOVE_PHANTOM_FORCE" => PHANTOM_BIT,
                     _ => 0,
                 };
                 if op == "setsemiinvulnerablebit" {
@@ -9700,10 +9767,10 @@ mod tests {
         "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_AURORA_VEIL",
         "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
         "MOVE_DEFOG", "MOVE_EERIE_IMPULSE", 
-        "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_GASTRO_ACID", 
+        "MOVE_FLOWER_SHIELD", "MOVE_GASTRO_ACID", 
         "MOVE_GRAVITY", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
         "MOVE_LASER_FOCUS", "MOVE_LIFE_DEW",
-        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_PHANTOM_FORCE",
+        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE",
         "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
         "MOVE_RAGE_POWDER", "MOVE_SPIKY_SHIELD",
         "MOVE_STICKY_WEB", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", 
@@ -10056,6 +10123,45 @@ mod tests {
         b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// FLING (moves.ts fling): the held item leaves the user, its power is the item's, and its own effect lands on the target (a status, a
+    /// berry eaten); it fails without a throwable item.
+    #[test]
+    fn fling_throws_the_held_item() {
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Rattata");
+        assert!(runs_today(&all, "MOVE_FLING"), "{:?}", missing(&all, "MOVE_FLING", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999, "no item");
+        // LIGHT BALL: power 30, paralysis.
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+        b.mons[0].held_item = Some("ITEM_LIGHT_BALL".into());
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].hp < 999 && b.mons[0].held_item.is_none(), "{:?}", b.log);
+        assert!(b.mons[1].status & (1 << 6) != 0, "paralysed: {:?}", b.log);
+        // A berry is eaten by the target.
+        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+        b.mons[0].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[1].hp = 500;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].held_item.is_none() && b.ate_berry[1] && b.mons[1].hp > 500, "{:?}", b.log);
+    }
+
+    /// PHANTOM FORCE (moves.ts phantomforce): the user vanishes for a turn (nothing reaches it) and strikes on the next.
+    #[test]
+    fn phantom_force_vanishes_then_strikes() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_PHANTOM_FORCE"), "{:?}", missing(&all, "MOVE_PHANTOM_FORCE", BUILT));
+        let _ = DATA.set(Some(all.clone()));
+        let (mut b, d2) = engine_battle(&d, &all, 5, &["MOVE_PHANTOM_FORCE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.mons[1].types = [3, 3];
+        b.mons[1].stats[0] = 999;
+        b.mons[1].hp = 999;
+        b.play(&d2, 0).unwrap();
+        assert!(b.mons[0].status3 & PHANTOM_BIT != 0 && b.mons[1].hp == 999, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.replace('
+', " ").contains("vanished instantly")), "{:?}", b.log);
+        b.play(&d2, 1).unwrap();
+        assert!(b.mons[1].hp < 999 && b.mons[0].status3 & PHANTOM_BIT == 0, "{:?}", b.log);
     }
 
     /// AUTOTOMIZE (moves.ts autotomize): SPEED up two stages and 100 kg off the weight.

@@ -1475,7 +1475,7 @@ fn typed_damage_core(
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
 /// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
-pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18) | (1 << 22); // bit 22: PHANTOM FORCE (Modern's added moves)
 
 /// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
 /// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
