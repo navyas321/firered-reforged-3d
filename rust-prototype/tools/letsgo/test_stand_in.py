@@ -127,6 +127,29 @@ def test_a_turned_piece_has_its_middle_at_the_origin():
         assert abs(x) < 1e-9 and abs(z) < 1e-9
 
 
+def test_a_cell_one_walks_on_shows_its_firered_class_in_the_donors_picture_of_that_class():
+    rows = ['Xgp.', 'W...']
+    beh = [0, stand_in.MB_TALL_GRASS, 0, 0, 0x15, stand_in.MB_SAND, stand_in.MB_MOUNTAIN_TOP, 0]
+    fm = made(rows, 'secondary/sevii_islands_123', kind='MAP_TYPE_ROUTE', section='MAPSEC_ONE_ISLAND', behaviors=beh)
+    got = [stand_in.cell_class(fm, x, z) for z in range(2) for x in range(4)]
+    assert got == ['blocked', 'grass', 'path', 'grass', 'water', 'sand', 'rock', 'grass']
+    quads = stand_in.class_quads(fm, lambda x, z: 0.0)
+    assert sorted((k, len(v)) for k, v in quads.items()) == [('grass', 3), ('path', 1), ('rock', 1), ('sand', 1)]
+    up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))            # a floor face (its normal is up)
+    big = ((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 0.0, 2.0))
+    side = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 5.0, 0.0))          # a wall: never counted
+    pics = {'grass01_com_soil01_com': ['grass01_com', 'soil01_com'], 'grass02_com': ['grass02_com'],
+            'cliff01_com_sand01_com': ['cliff01_com', 'sand01_com'], 'wall': ['cliff09_com']}
+    faces = [('grass01_com_soil01_com', up), ('grass02_com', big), ('cliff01_com_sand01_com', up), ('wall', side), ('wall', side)]
+    assert stand_in.class_pictures(faces, pics.get, 'm') == dict(grass='grass02_com', path='soil01_com', sand='sand01_com', rock='cliff01_com')
+    try:
+        stand_in.class_pictures(faces[:2], pics.get, 'one_island')
+    except stand_in.SeviiError as e:
+        assert 'one_island' in str(e) and 'sand' in str(e)
+    else:
+        raise AssertionError('a class the donor has no picture for must stop the import')
+
+
 def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_height():
     import tempfile
     fm = made(['XXX', 'X.X', 'XXX'], 'secondary/cave')

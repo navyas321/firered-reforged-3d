@@ -4,6 +4,7 @@ Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how 
 Pure Python: no game file is read here.
 """
 import math
+import re
 import statistics
 
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c, sSeviiMapsecs: the three Sevii region
@@ -156,6 +157,70 @@ def turned_root(thing, yaw):
     cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
     c, s = math.cos(yaw), math.sin(yaw)
     return -(cx * c + cz * s), -(-cx * s + cz * c)
+
+
+# SV-3 outdoors: the class of ground a cell one walks on shows, by FireRed's own data (import_world's tile letters and the
+# metatile behaviours of include/constants/metatile_behaviors.h), and the Let's Go picture each class wears: the picture of
+# the donor whose name the class's pattern takes and that lies on the most up-facing area of the donor's faces.
+MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
+CLASS_PICTURES = (('grass', r'^grass\d+_com$'), ('path', r'^soil\d+_com$'), ('sand', r'^sand\d+_com$'),
+                  ('rock', r'^(cliff|rock)\d+_com$'))
+GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+
+
+def cell_class(fm, x, z):
+    """SV-3: 'water' (a water tile), 'blocked' (a blocked tile: SV-4, SV-5 draw it), else the ground it shows: 'sand' (MB_SAND,
+    and MB_SHALLOW_WATER, the wet sand of a beach), 'rock' (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS: a mountain's bare rock), 'path'
+    (the general tileset's path metatiles, import_world's 'p'), else 'grass' (FireRed's plain ground and its tall grass)."""
+    ch = fm['tiles'][z][x]
+    if ch == 'W':
+        return 'water'
+    if ch == 'X':
+        return 'blocked'
+    w = len(fm['tiles'][0])
+    b = (fm.get('behaviors') or [0] * (w * len(fm['tiles'])))[z * w + x]
+    if b in (MB_SAND, MB_SHALLOW_WATER):
+        return 'sand'
+    if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
+        return 'rock'
+    if ch == 'p':
+        return 'path'
+    return 'grass'
+
+
+def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
+    """SV-3: {class: picture name} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES pattern takes,
+    the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures). A class
+    the donor has no picture for stops the import (SeviiError, naming the map and the class)."""
+    area = {}
+    for m, t in faces:
+        if _normal_y(t) < FLOOR_NORMAL:
+            continue
+        a = _area(t)
+        for pic in picture_of(m):
+            area[pic] = area.get(pic, 0.0) + a
+    out = {}
+    for cls, pat in CLASS_PICTURES:
+        if cls not in wanted:
+            continue
+        got = [(a, p) for p, a in area.items() if re.match(pat, p)]
+        if not got:
+            raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
+        out[cls] = max(got)[1]
+    return out
+
+
+def class_quads(fm, ground, holes=()):
+    """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
+    ground), every cell one walks on in the quad list of its class."""
+    out = {}
+    for z in range(len(fm['tiles'])):
+        for x in range(len(fm['tiles'][0])):
+            cls = cell_class(fm, x, z)
+            if cls in ('water', 'blocked') or (x, z) in holes:
+                continue
+            out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    return out
 
 
 # SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
