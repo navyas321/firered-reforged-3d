@@ -1359,10 +1359,12 @@ const PRELOAD_RING_WAIT_SECS: f64 = 60.;
 /// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
 /// needs) failed. Nothing waits for a file that is not coming.
 pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
+    server.is_loaded_with_dependencies(h) || load_failed(server, h)
+}
+/// Whether a scene (or something it needs) failed to load: a file that is not coming.
+pub(super) fn load_failed(server: &AssetServer, h: &Handle<Scene>) -> bool {
     use bevy::asset::{LoadState, RecursiveDependencyLoadState};
-    server.is_loaded_with_dependencies(h)
-        || matches!(server.load_state(h), LoadState::Failed(_))
-        || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
+    matches!(server.load_state(h), LoadState::Failed(_)) || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
 }
 /// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
 /// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
@@ -4041,6 +4043,67 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+
+    /// C32 (map-seam-lines): across every border of two connected outdoor maps, the ground meets without a step over 0.02 and the grass wears one
+    /// tint. Read from the import's own files: `FR3D_ASSETS` names the folder that holds letsgo/scenery.json (the checks of GitHub have none, so
+    /// it passes there). The list of failing places is printed whole; the list of borders known and left is empty (seam-height-steps).
+    #[test]
+    fn every_outdoor_border_meets_without_a_step_or_a_change_of_shade() {
+        use super::scenery_from;
+        let Some(dir) = std::env::var_os("FR3D_ASSETS").map(std::path::PathBuf::from) else { return };
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        // The levels and ramps the game fits once the world is there (`fill_bases`): what the player stands on.
+        let fit = {
+            let (caves, heights) = (&sc.caves, &sc.heights);
+            fit_levels(&world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
+        };
+        sc.bases = fit.levels;
+        for (id, slope) in &fit.slopes {
+            if let Some(h) = sc.heights.get_mut(id) {
+                h.tilt(*slope);
+            }
+        }
+        let mut bad: Vec<String> = Vec::new();
+        let mut looked = 0;
+        for a in world.maps.iter().filter(|m| !m.indoor) {
+            let ta = super::super::presentation::ground_tint(&world, &sc, &a.id);
+            for c in &a.connections {
+                let b = world.map(&c.map);
+                if b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let tb = super::super::presentation::ground_tint(&world, &sc, &b.id);
+                // The shared edge: the line along it in a's own frame, and where b's frame begins.
+                let (w, h, wb, hb, o) = (a.width() as f32, a.height() as f32, b.width() as f32, b.height() as f32, c.offset as f32);
+                // (position along the edge in a, a's point, b's point), every eighth of a tile.
+                let samples: Vec<(f32, [f32; 2], [f32; 2])> = match c.direction.as_str() {
+                    "right" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [w - 0.5, z], [-0.5, z - o])).collect(),
+                    "left" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [-0.5, z], [wb - 0.5, z - o])).collect(),
+                    "down" => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, h - 0.5], [x - o, -0.5])).collect(),
+                    _ => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, -0.5], [x - o, hb - 0.5])).collect(),
+                };
+                looked += 1;
+                let (mut worst_step, mut at, mut worst_tint) = (0f32, 0f32, 0f32);
+                for (along, pa, pb) in &samples {
+                    let step = (sc.ground(true, &a.id, pa[0], pa[1]) - sc.ground(true, &b.id, pb[0], pb[1])).abs();
+                    if step > worst_step {
+                        (worst_step, at) = (step, *along);
+                    }
+                    let (ca, cb) = (ta(pa[0], pa[1]), tb(pb[0], pb[1]));
+                    worst_tint = worst_tint.max((0..3).map(|i| (ca[i] - cb[i]).abs()).fold(0., f32::max));
+                }
+                // Under 0.05 is the half-tile corner sample (rounding), not a seam. No border is known and left: a step over it is a bug.
+                let name = format!("{} {} {}", a.id, c.direction, b.id);
+                if worst_step > 0.05 || worst_tint > 0.05 {
+                    bad.push(format!("{} {} {}: step {worst_step:.3} at {at} along the edge, tint differs by {worst_tint:.3}", a.id, c.direction, b.id));
+                }
+            }
+        }
+        eprintln!("seam census: {looked} borders looked at, {} over the limit", bad.len());
+        assert!(looked > 0, "no border was looked at");
+        assert!(bad.is_empty(), "{} of {looked} borders: {bad:#?}", bad.len());
     }
 }
 

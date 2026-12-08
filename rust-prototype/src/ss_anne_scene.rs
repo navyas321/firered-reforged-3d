@@ -289,6 +289,13 @@ mod tests {
     }
 }
 
+/// Where the hull's middle is once the departure has slid her `offset_px` FireRed pixels (0 or below) from her berth: the picture's
+/// offset is one tile in `TILE` pixels, times `scale` (her length over the picture's eight tiles). The ship's own entity (ss_anne_screen)
+/// and the camera (S10) both stand by this, so the view follows exactly the thing that moves.
+pub fn hull_middle_x(berth_middle: f32, scale: f32, offset_px: i32) -> f32 {
+    berth_middle + offset_px as f32 / TILE as f32 * scale
+}
+
 /// S10 (design/SSANNE-whole-fix.md): the camera while the departure runs, framed as `exhibit.framed` frames a thing: the eye on the
 /// gangway `FRAME_BACK` cells north of the player and `FRAME_UP` cells up, looking south over him at the hull's middle, which it turns
 /// with as the ship slides out. Returns (eye, target) in world cells.
@@ -301,6 +308,29 @@ pub fn departure_framing(player: (f32, f32), ship_middle: (f32, f32)) -> ((f32, 
 #[cfg(test)]
 mod framing_tests {
     use super::*;
+
+    /// The camera looks at the hull's middle in every frame of a whole departure (the same x the ship's entity is moved to), turning
+    /// west with it from the gangway, and the eye stays where it was: on the gangway, 9 north of the player.
+    #[test]
+    fn the_view_follows_the_hull_through_the_whole_departure() {
+        let (middle, scale, player) = (30., 26.3 / 8., (32., 13.));
+        let mut d = Departure::default();
+        d.start(120);
+        let (mut frames, mut last, mut turned) = (0, middle, 0);
+        while d.active() {
+            d.tick();
+            let x = hull_middle_x(middle, scale, d.boat_offset());
+            let (eye, target) = departure_framing(player, (x, 16.5));
+            assert_eq!((eye.0, eye.2, target.0), (player.0, player.1 - FRAME_BACK, x), "frame {frames}: the eye stays, the view is at the middle");
+            assert!(target.0 <= last + 1e-4, "frame {frames}: the ship only goes west");
+            if target.0 < last - 1e-4 {
+                turned += 1;
+            }
+            last = target.0;
+            frames += 1;
+        }
+        assert!(frames > 90 && turned > 20 && last < middle - 20., "{frames} frames, turned in {turned}, ended at x {last}");
+    }
 
     /// The eye stands north of the player and above, looks south at the hull, and turns with the ship's middle as it sails west.
     #[test]

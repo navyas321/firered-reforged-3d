@@ -38,24 +38,12 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 ## A look at the game
 
-| | |
-|---|---|
-| ![Viridian City](docs/screenshots/reforged-viridian-city.jpg) | ![Pewter City](docs/screenshots/reforged-pewter-city.jpg) |
-| *Viridian City in Let's Go's scenery.* | *Pewter City, on the way to Brock's Gym.* |
-| ![The Pewter Museum](docs/screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](docs/screenshots/reforged-pewter-museum-top.jpg) |
-| *The Museum's ground floor: Let's Go's reception counter, bookcases and glass cases.* | *The Museum's ground floor plan, seen from above.* |
-| ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
-| *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
-| ![A following ARCANINE](docs/screenshots/reforged-follower-walking.jpg) | ![A following PIDGEOT](docs/screenshots/reforged-follower-flying.jpg) |
-| *A Pokémon that follows you: ARCANINE walks beside you.* | *A flier such as PIDGEOT flies above you.* |
-| ![A move's look](docs/screenshots/reforged-move-look.jpg) | ![Fishing](docs/screenshots/reforged-fishing.jpg) |
-| *Every move has its own look and sound.* | *Fishing in Viridian City's pond.* |
-| ![A first catch](docs/screenshots/reforged-first-catch.jpg) | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) |
-| *A first catch opens its POKéDEX page.* | *A trainer's battle opens face to face, as in Let's Go.* |
-| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
-| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
-| ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
+<table>
+<tr><td width="50%"><img src="docs/screenshots/reforged-viridian-city.jpg" width="100%" alt="Viridian City in Let's Go's scenery"><br><sub>Viridian City in Let's Go's scenery</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Route 1: a wild PIDGEY and RATTATA in the tall grass"><br><sub>Route 1: a wild PIDGEY and RATTATA in the tall grass</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="Viridian Forest: tall grass between the trees, the gatehouse behind"><br><sub>Viridian Forest: tall grass between the trees, the gatehouse behind</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="A battle in the field: CHARIZARD against ONIX, with the move's own look"><br><sub>A battle in the field: CHARIZARD against ONIX, with the move's own look</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="A LAPRAS at Pallet Town's pond, ready to carry you across the water"><br><sub>A LAPRAS at Pallet Town's pond, ready to carry you across the water</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="A flying Pokemon follows you through Route 1's grass"><br><sub>A flying Pokemon follows you through Route 1's grass</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/reforged-center.jpg" width="100%" alt="Healing at a Pokémon Center"><br><sub>Healing at a Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/reforged-mart-room.jpg" width="100%" alt="Viridian City's Mart, from Let's Go's furniture"><br><sub>Viridian City's Mart, from Let's Go's furniture</sub></td></tr>
+</table>
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 
@@ -182,7 +170,15 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup. An update makes again by itself what a new version makes differently, when your files are still where they were. If they have moved, open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed. Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter. FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+
+- The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed.
+- Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
+- FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
+- In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
+- In battle, each move's own sound is still missing.
+
+The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
