@@ -2433,6 +2433,11 @@ def make_exterior(mid, models, out):
                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
 
 
+def sevii_made(maps):
+    """The Sevii maps the rules make (SV-A's caves, then SV-B's islands), in the order a run makes them."""
+    return sevii_maps(maps)
+
+
 def made_here(order, want):
     """The maps a run of `want` (None or empty: all) makes, the harbours with them: the maps whose walls file that run writes. The
     harbours were left out, so a whole import in several parts never wrote the dock's walls file and one in a single process did."""
@@ -2562,7 +2567,8 @@ def main(romfs, out, work, only=None, log=print):
         only = [m for m, v in MAPS.items() if not v.get('released')]
         if os.environ.get('FR3D_LETSGO_FIELD_MAPS'):
             only = [m for m in only if m in os.environ['FR3D_LETSGO_FIELD_MAPS'].split(',')]     # developers: a few maps, to try a change
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
+        # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
+        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii_made(world())
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
@@ -2647,7 +2653,7 @@ def main(romfs, out, work, only=None, log=print):
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
-        write_walls(out, made_here(order, want), log=log)
+        write_walls(out, made_here(order + sevii_made(maps), want), log=log)
 
 
 if __name__ == '__main__':
