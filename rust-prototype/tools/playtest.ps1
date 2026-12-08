@@ -260,26 +260,12 @@ function Get-ChainAfter($Route, [string]$LegId) {
 }
 function Update-Starts($T) {
     foreach ($r in @($T.rows)) {
-        if ($r.kind -ne 'leg' -or -not $r.start_leg) { continue }
-        if ($r.state -eq 'not-run' -and -not $r.start_state) {
-            $src = Get-StartSource $T $r
-            if ($src -and $src.end_state -and (Test-Path -LiteralPath $src.end_state)) {
-                Set-Prop $r 'start_state' $src.end_state
-                Set-Prop $r 'start_after' $src.end
-                Set-Prop $r 'start_made' ([bool]$src.end_made)
-            }
-            continue
-        }
-        # A leg that started from a made state and is not reached plays again from the real state once the leg before it has one, whether it
-        # stopped on a bug (Spread-End does it then) or was cut by the clock and plays on (12-08: K04 ran from K03.made, was cut, and kept
-        # playing on from that start after K03 was reached; the made start had the new game's whiteout place).
-        if ($r.start_made -and $r.state -in @('partial', 'bug')) {
-            $src = Get-StartSource $T $r
-            if ($src -and $src.end_state -and -not $src.end_made -and (Test-Path -LiteralPath $src.end_state)) {
-                Set-Prop $r 'start_state' $src.end_state; Set-Prop $r 'start_after' $src.end; Set-Prop $r 'start_made' $false
-                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
-                Set-Prop $r 'note' "runs again from the real state after $($src.id) was reached"
-            }
+        if ($r.kind -ne 'leg' -or $r.state -ne 'not-run' -or $r.start_state -or -not $r.start_leg) { continue }
+        $src = Get-StartSource $T $r
+        if ($src -and $src.end_state -and (Test-Path -LiteralPath $src.end_state)) {
+            Set-Prop $r 'start_state' $src.end_state
+            Set-Prop $r 'start_after' $src.end
+            Set-Prop $r 'start_made' ([bool]$src.end_made)
         }
     }
 }
@@ -958,8 +944,10 @@ function Spread-End($T, $Row) {
         if (-not $srcRow -or $srcRow.id -ne $Row.id) { continue }
         if ($s.state -eq 'not-run' -or $s.state -eq 'skipped-over') {
             Set-Prop $s 'start_state' $Row.end_state; Set-Prop $s 'start_after' $Row.end; Set-Prop $s 'start_made' ([bool]$Row.end_made)
-        } elseif ($s.state -eq 'bug' -and $s.start_made -and -not $Row.end_made) {
-            # It ran from a made state and found a bug of its own: it runs again from the real one (the record stays and merges).
+        } elseif ($s.state -in @('bug', 'partial') -and $s.start_made -and -not $Row.end_made) {
+            # It ran from a made state and found a bug of its own (the record stays and merges), or was cut by the clock and plays on from
+            # where it was (12-08: K04 ran from K03.made, was cut, and played on from that start after K03 was reached; the made state had
+            # the new game's whiteout place): it runs again from the real one.
             Set-Prop $s 'start_state' $Row.end_state; Set-Prop $s 'start_after' $Row.end; Set-Prop $s 'start_made' $false
             Set-Prop $s 'state' 'not-run'; Set-Prop $s 'runs' 0; Set-Prop $s 'resume_state' $null; Set-Prop $s 'resume_after' $null
             Set-Prop $s 'note' "runs again from the real state after $($Row.id) was reached"
