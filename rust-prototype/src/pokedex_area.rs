@@ -34,13 +34,15 @@ fn holds(group: &WildGroup, species: &str, both: bool) -> bool {
 /// or fishing table holds it (`both`: LeafGreen's kinds of a slot count too, `Rules::beyond_kanto`).
 pub fn sections_of(world: &World, wild: &encounter::Data, species: &str, both: bool) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for (map, tables) in &wild.encounters {
-        let here = [tables.land.as_ref(), tables.water.as_ref(), tables.rock_smash.as_ref()].into_iter().flatten().any(|g| holds(g, species, both))
-            || tables.fishing.as_ref().is_some_and(|f| f.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species))));
-        if here {
-            if let Some(section) = town_map::section_of(world, map) {
-                out.insert(section.to_string());
-            }
+    // The wild tables are named by the map's constant (crate::fishing::table_key), not by the world's id (the Sevii maps differ).
+    for m in &world.maps {
+        let Some(tables) = wild.encounters.get(&crate::fishing::table_key(world, &m.id)) else { continue };
+        let here = std::iter::once(tables).chain(tables.variants.iter().flat_map(|v| v.tables.iter())).any(|t| {
+            [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten().any(|g| holds(g, species, both))
+                || t.fishing.as_ref().is_some_and(|f| f.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species))))
+        });
+        if here && !m.region_section.is_empty() {
+            out.insert(m.region_section.clone());
         }
     }
     out
@@ -117,11 +119,17 @@ mod tests {
         assert_eq!(map.place_of("MAPSEC_ONE_ISLAND").map(|p| p.0), Some(1));
         assert_eq!(map.place_of("MAPSEC_FIVE_ISLAND").map(|p| p.0), Some(2));
         assert_eq!(map.place_of("MAPSEC_SEVEN_ISLAND").map(|p| p.0), Some(3));
-        let species = wild.encounters.iter().filter(|(m, _)| town_map::section_of(&world, m).and_then(|s| map.place_of(s)).is_some_and(|p| p.0 > 0)).find_map(|(_, t)| {
-            let g = t.land.as_ref()?;
-            let s = g.slots.first()?.kinds(false).next()?.to_string();
-            let p = page(&world, &wild, &s, false, None);
-            (p.pages[0].is_empty() && !p.unknown()).then_some((s, p))
+        let mut kinds: Vec<String> = Vec::new();
+        for m in world.maps.iter().filter(|m| map.place_of(&m.region_section).is_some_and(|p| p.0 > 0)) {
+            let Some(t) = wild.encounters.get(&crate::fishing::table_key(&world, &m.id)) else { continue };
+            for g in [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten() {
+                kinds.extend(g.slots.iter().flat_map(|slot| slot.kinds(false).map(str::to_string)));
+            }
+        }
+        assert!(!kinds.is_empty(), "the Sevii maps hold wild tables");
+        let species = kinds.into_iter().find_map(|k| {
+            let p = page(&world, &wild, &k, false, None);
+            (p.pages[0].is_empty() && !p.unknown()).then_some((k, p))
         });
         let (kind, p) = species.expect("a kind wild only on the Sevii Islands");
         assert!(p.first_page() > 0, "{kind}: {p:?}");
