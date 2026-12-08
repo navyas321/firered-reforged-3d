@@ -46,6 +46,9 @@ const F_GRASS: u32 = 524288;
 const F_BUILDING: u32 = 1048576;
 /// The player's own materials: SWEET SCENT's red leaves out exactly his sprite's palette (`field_screen::sweet_keep_player`).
 const F_SCENT_KEEP: u32 = 2097152;
+/// A person's or Pokemon's piece worn in a plain material while SWEET SCENT is on: the shader reddens it with the object palettes' value
+/// (`FadeParams::e.y`), as it does every KIND_CHAR material.
+const F_SCENT_OBJECT: u32 = 4194304;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -169,7 +172,8 @@ pub(super) struct FadeParams {
     /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
     c: Vec4,
     d: Vec4,
-    /// x how far everything is faded toward red (SWEET SCENT), 0 to 1; written by `field_screen::sweet_tint`, kept by `fade`.
+    /// SWEET SCENT's red, 0 to 1: x the world's (the background palettes), y the people's and Pokemon's (the object palettes, a frame later);
+    /// written by `field_screen::sweet_tint`, kept by `fade`.
     pub(super) e: Vec4,
 }
 
@@ -757,10 +761,11 @@ pub(super) fn fade(
 
 /// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
 /// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`).
-pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer) -> FieldMaterial {
+pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) -> FieldMaterial {
+    let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
         base: base.clone(),
-        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, flags, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
     }
 }
 

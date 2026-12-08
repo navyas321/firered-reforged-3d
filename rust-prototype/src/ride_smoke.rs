@@ -132,6 +132,16 @@ enum Step {
     SetupFlight,
     /// `FR3D_RIDE_SMOKE=scent`: SWEET SCENT's red at its full (8 of 16), on or off (the field's own `sweet_use`).
     Scent(bool),
+    /// `FR3D_RIDE_SMOKE=fieldmoves`: a Story game with a CHANSEY (SOFTBOILED) at full HP, a PIDGEY at a third of its HP and an ABRA
+    /// (TELEPORT); the last healing spot is VIRIDIAN CITY's.
+    SetupFieldMoves,
+    /// On an open card: HM, then the field move `k` in its list, A (by what the screen shows).
+    UseFieldMove(usize),
+    /// In SOFTBOILED's chooser: the cursor to slot n, A (a chooser that never opens is stopped by the run's guard, which names this step).
+    ChooseCard(usize),
+    /// TELEPORT has ended: the field's teleport is over and the player is free again (a run that never gets there is stopped by the run's
+    /// own guard, which names this step).
+    TeleportDone,
     /// The player's model is drawn (a person model of the player, shown).
     PlayerDrawn,
     /// The scene camera is exactly where it was a frame ago: the third-person rig eases toward its goal and, once there, stops (a fixed point,
@@ -269,6 +279,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("scent") {
             return Self { result: enabled.then_some(result), script: scent_script(), min_checks: 1, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fieldmoves") {
+            return Self { result: enabled.then_some(result), script: fieldmoves_script(), min_checks: 2, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
             return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
@@ -607,9 +620,18 @@ fn look8_script() -> Vec<Step> {
 /// SWEET SCENT's red (0.19.0): the world drawn plain, then at the full tint (the field shader fades every material but a person's or a
 /// Pokemon's, FireRed's background palettes), then plain again. The player stands in the middle and is not faded.
 fn scent_script() -> Vec<Step> {
-    vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::PlayerDrawn, Step::CamSteady, Step::Shot("ride-scent-0-plain"), Step::CamMark,
+    vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("pallet", 13, 19, Cell(0, -1)), Step::Scenery, Step::PlayerDrawn, Step::CamSteady, Step::Shot("ride-scent-0-plain"), Step::CamMark,
         Step::Scent(true), Step::Wait(10), Step::Shot("ride-scent-1-red"), Step::Wait(10), Step::Check("scent: the red is on"), Step::Check("scent: the same camera as the plain still"),
         Step::Scent(false), Step::Wait(10), Step::Shot("ride-scent-2-plain-again"), Step::Wait(40)]
+}
+
+/// SOFTBOILED from the CHANSEY's card onto the PIDGEY (its two bars, then the line), and TELEPORT from the ABRA's card to the healing spot.
+fn fieldmoves_script() -> Vec<Step> {
+    vec![Step::Wait(40), Step::SetupFieldMoves, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::PlayerDrawn, Step::CamSteady,
+        Step::OpenCard(0), Step::UseFieldMove(field_move::SOFT_BOILED), Step::ChooseCard(1), Step::Wait(12), Step::Shot("fm-softboiled-1-bars"), Step::Wait(80),
+        Step::Shot("fm-softboiled-2-line"), Step::Check("softboiled: the HP moved"), Step::Back(4), Step::Wait(30),
+        Step::OpenCard(2), Step::UseFieldMove(field_move::TELEPORT), Step::Wait(30), Step::Shot("fm-teleport-1-scene"), Step::TeleportDone, Step::Wait(30),
+        Step::Check("teleport: at the healing spot"), Step::Shot("fm-teleport-2-arrived"), Step::Wait(20)]
 }
 
 fn flight_script() -> Vec<Step> {
@@ -1136,6 +1158,84 @@ pub(super) fn drive(
         }
         Step::CamMark => {
             sm.cam_mark = camera.single().ok().map(|t| t.translation);
+            sm.next();
+        }
+        Step::SetupFieldMoves => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHANSEY");
+            member(&mut session, "SPECIES_PIDGEY");
+            member(&mut session, "SPECIES_ABRA");
+            let pidgey = &mut session.state.party[1];
+            pidgey.hp = pidgey.stats[0] / 3;
+            if let Some(i) = s.world.respawns.iter().position(|r| r.fly_map.as_deref() == Some("viridian")) {
+                session.state.respawn = u16::try_from(i + 1).unwrap_or(0);
+            }
+            s.place("route1", Cell(12, 30), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::UseFieldMove(k) => {
+            if sm.sub == 0 {
+                if beat {
+                    let hm = team.list().iter().position(|a| *a == team_screen::Action::Hm);
+                    match (team.mode.clone(), hm) {
+                        (team_screen::Mode::Actions(i), Some(n)) if i == n => keys.press(KeyCode::Space),
+                        (team_screen::Mode::Actions(i), Some(n)) if i < n => keys.press(KeyCode::ArrowRight),
+                        (team_screen::Mode::HmMenu(i), _) => match team.hm_moves.iter().position(|m| *m == k) {
+                            Some(n) if n == i => {
+                                keys.press(KeyCode::Space);
+                                sm.sub = 1;
+                            }
+                            Some(n) if n > i => keys.press(KeyCode::ArrowDown),
+                            Some(_) => keys.press(KeyCode::ArrowUp),
+                            None => {
+                                sm.check("the field move is in the HM list", false, format!("{k} not in {:?}", team.hm_moves));
+                                sm.sub = 1;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            } else if sm.t % 6 == 3 {
+                sm.next();
+            }
+        }
+        Step::ChooseCard(n) => {
+            if sm.sub == 0 {
+                if beat && team.softboiled.is_some() {
+                    if team.cursor == n {
+                        keys.press(KeyCode::Space);
+                        sm.sub = 1;
+                    } else if team.cursor < n {
+                        keys.press(KeyCode::ArrowDown);
+                    } else {
+                        keys.press(KeyCode::ArrowUp);
+                    }
+                }
+            } else if sm.t % 6 == 3 {
+                sm.next();
+            }
+        }
+        Step::TeleportDone => {
+            if field.teleport_use.is_none() && !s.game.script_locked && sm.t > 1 {
+                sm.next();
+            }
+        }
+        Step::Check(name) if name.starts_with("softboiled: ") || name.starts_with("teleport: ") => {
+            let (ok, detail) = if name.starts_with("softboiled: ") {
+                // fldeff_softboiled.c 47-60: a fifth of the user's maximum HP goes from it to the one chosen, no more than that one lacks.
+                let party = &session.state.party;
+                let (giver, taker) = (&party[0], &party[1]);
+                let fifth = giver.stats[0] / 5;
+                let want = (giver.stats[0] - fifth, (taker.stats[0] / 3 + fifth).min(taker.stats[0]));
+                ((giver.hp, taker.hp) == want, format!("{:?} want {want:?}", (giver.hp, taker.hp)))
+            } else {
+                let spot = usize::from(session.state.respawn).checked_sub(1).and_then(|i| s.world.respawns.get(i));
+                let want = spot.and_then(|r| r.fly_map.clone().map(|m| (m, Cell(r.fly_x, r.fly_y))));
+                (want.as_ref().is_some_and(|(m, c)| *m == s.game.map && *c == s.game.position), format!("at {} {:?} want {want:?}", s.game.map, s.game.position))
+            };
+            sm.check(name, ok, detail);
             sm.next();
         }
         Step::Check(name) if name.starts_with("scent: ") => {

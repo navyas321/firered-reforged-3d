@@ -156,6 +156,8 @@ const F_GRASS: u32 = 524288u;
 const F_BUILDING: u32 = 1048576u;
 // The player's own materials (letsgo_material.rs F_SCENT_KEEP): SWEET SCENT's red leaves out exactly his sprite's palette.
 const F_SCENT_KEEP: u32 = 2097152u;
+// A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
+const F_SCENT_OBJECT: u32 = 4194304u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -549,10 +551,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
     }
     // SWEET SCENT (fldeff_sweetscent.c): every palette fades toward red but the player's own, which is the materials marked F_SCENT_KEEP.
-    if (fade_data.e.x > 0.0 && (lg.flags & F_SCENT_KEEP) == 0u) {
+    // The people and Pokemon (KIND_CHAR, or a plain material marked F_SCENT_OBJECT) are the object palettes, blended on the pass after the
+    // background's (palette.c 411-437): their value is e.y, the world's e.x.
+    let object = lg.kind == KIND_CHAR || (lg.flags & F_SCENT_OBJECT) != 0u;
+    let scent = select(fade_data.e.x, fade_data.e.y, object);
+    if (scent > 0.0 && (lg.flags & F_SCENT_KEEP) == 0u) {
         // BlendPalette (palette.c): each channel moves toward the colour by y/16, on the palette's own (sRGB) values, with the exact transfer.
         let encoded = srgb_encode(max(out.color.rgb, vec3<f32>(0.0)));
-        let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(fade_data.e.x, 0.0, 1.0));
+        let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(scent, 0.0, 1.0));
         out.color = vec4<f32>(srgb_decode(blended), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

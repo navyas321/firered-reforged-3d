@@ -327,12 +327,14 @@ pub struct NormalFade {
     pub active: bool,
     /// The y last blended into the background palettes: how far the world is faded, in sixteenths.
     pub bg_y: u8,
+    /// The y last blended into the object (sprite) palettes, on the pass after the background's (objPaletteToggle): the people's.
+    pub obj_y: u8,
 }
 
 impl NormalFade {
     /// BeginNormalPaletteFade with a delay of 0 or more (deltaY 2).
     pub fn begin(delay: u8, start: u8, target: u8) -> Self {
-        let mut f = Self { delay, delay_counter: delay, y: start, target, y_dec: start >= target, active: true, bg_y: start, ..Self::default() };
+        let mut f = Self { delay, delay_counter: delay, y: start, target, y_dec: start >= target, active: true, bg_y: start, obj_y: start, ..Self::default() };
         f.update();
         f
     }
@@ -358,6 +360,9 @@ impl NormalFade {
             }
             self.delay_counter = 0;
             self.bg_y = self.y;
+        } else {
+            // palette.c 424-437: the second pass blends the object palettes (selectedPalettes >> 16) at the same y.
+            self.obj_y = self.y;
         }
         self.obj_toggle = !self.obj_toggle;
         if !self.obj_toggle {
@@ -449,6 +454,15 @@ impl Scent {
     /// The blend over the picture, 0 to 0.5, toward RGB(31, 0, 0).
     pub fn red(self) -> f32 {
         self.y() as f32 / 16.
+    }
+    /// How red the people and Pokemon on the field are, in sixteenths: the object palettes, blended on the pass after the background's,
+    /// so each step reaches them one frame after the world (palette.c 411-437).
+    pub fn people_y(self) -> u32 {
+        self.fade.map_or(0, |f| u32::from(f.obj_y))
+    }
+    /// The people's blend, 0 to 0.5.
+    pub fn people_red(self) -> f32 {
+        self.people_y() as f32 / 16.
     }
 }
 
@@ -727,16 +741,19 @@ mod tests {
     /// BeginNormalPaletteFade's own update and the frame's; then 4 delay frames, the background pass, the object pass, per step; four
     /// finishing frames; the task counts 64 once the fade is no longer active and tries on the frame that sees 64). The red is 0 on frames
     /// 0-4, 2 on 5-10, 4 on 11-16, 6 on 17-22, 8 from 23 to the try on frame 94; on a fail the red falls back the same way from the try's frame
-    /// and EventScript_FailSweetScent runs on that fade's frame 30.
+    /// and EventScript_FailSweetScent runs on that fade's frame 30. The people's red (the object palettes, blended on the pass after the
+    /// background's) takes each step one frame later: 6, 12, 18 and 24, and 6, 12, 18 and 24 on the way back.
     #[test]
     fn the_scent_s_red_rises_in_four_steps_holds_and_falls_back() {
         let mut s = Scent::default();
         assert_eq!(s.y(), 0, "nothing before the scent starts");
         let mut reds = Vec::new();
+        let mut people = Vec::new();
         let mut frames = Vec::new();
         loop {
             let f = s.frame();
             reds.push(s.y());
+            people.push(s.people_y());
             frames.push(f);
             if f == ScentFrame::Try {
                 break;
@@ -748,10 +765,13 @@ mod tests {
         assert!(frames[1..94].iter().all(|f| *f == ScentFrame::Holding));
         let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
         assert_eq!(reds, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people, want, "the people's step lands one frame after the world's");
         assert_eq!(s.fade.map(|f| f.active), Some(false), "no longer active from frame 29");
         // Nothing answered: the fade back on the try's frame, the script on its frame 30.
         s.fail();
         let mut back = vec![s.y()];
+        let mut people_back = vec![s.people_y()];
         loop {
             let f = s.frame();
             if f == ScentFrame::FailScript {
@@ -759,12 +779,15 @@ mod tests {
             }
             assert_eq!(f, ScentFrame::Holding);
             back.push(s.y());
+            people_back.push(s.people_y());
             assert!(back.len() < 1000, "the fail script never ran");
         }
         assert_eq!(back.len(), 30, "the script runs on the fade back's frame 30");
         let want: Vec<u32> = (0..30u32).map(|t| match t { 0..=4 => 8, 5..=10 => 6, 11..=16 => 4, 17..=22 => 2, _ => 0 }).collect();
         assert_eq!(back, want);
-        assert_eq!(Scent::tinted().y(), 8, "8 of 16 toward red");
+        let want: Vec<u32> = (0..30u32).map(|t| match t { 0..=5 => 8, 6..=11 => 6, 12..=17 => 4, 18..=23 => 2, _ => 0 }).collect();
+        assert_eq!(people_back, want);
+        assert_eq!((Scent::tinted().y(), Scent::tinted().people_y()), (8, 8), "8 of 16 toward red");
     }
 
     /// SweetScentWildEncounter (wild_encounter.c): the roamer on the map answers first on a one-in-four draw; the table otherwise; a tile that

@@ -3147,12 +3147,13 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
 }
 
 /// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
-/// world's materials read one shared value (`FadeParams::e`) and no layer is drawn over the picture. Other people and Pokemon are faded as
-/// the world is; the player's own materials are marked and the shader leaves them out (`sweet_keep_player`).
+/// materials read two shared values (`FadeParams::e`) and no layer is drawn over the picture: the world's (the background palettes) and the
+/// people's and Pokemon's (the object palettes, blended on the pass after, so each step reaches them one frame later). The player's own
+/// materials are marked and the shader leaves them out (`sweet_keep_player`).
 pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
-    let red = field.sweet_use.map_or(0., |s| s.red());
-    if line.0.e.x != red {
-        line.0.e = Vec4::new(red, 0., 0., 0.);
+    let (world, people) = field.sweet_use.map_or((0., 0.), |s| (s.red(), s.people_red()));
+    if line.0.e.x != world || line.0.e.y != people {
+        line.0.e = Vec4::new(world, people, 0., 0.);
     }
 }
 
@@ -3191,8 +3192,10 @@ pub(super) fn sweet_keep_player(
 pub(super) struct ScentPlain(Handle<StandardMaterial>);
 
 /// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
-/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the one shared value,
-/// as it does every other world material; after the scent the plain material is put back. The player's own block parts are left as they are.
+/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
+/// world's or, for a piece of another person or a Pokemon, the people's (`sweet_tint`), as it does every other material; after the scent the
+/// plain material is put back. The player's own block parts are left as they are.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sweet_tint_plain(
     mut c: Commands,
     field: Res<Field>,
@@ -3201,13 +3204,15 @@ pub(super) fn sweet_tint_plain(
     mut wrapped: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
     pieces: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (Without<ScentPlain>, Without<super::PlayerPart>)>,
     worn: Query<(Entity, &ScentPlain)>,
-    mut cache: Local<std::collections::HashMap<AssetId<StandardMaterial>, Handle<super::letsgo_material::FieldMaterial>>>,
+    (parents, people): (Query<&ChildOf>, Query<&super::models::Character>),
+    mut cache: Local<std::collections::HashMap<(AssetId<StandardMaterial>, bool), Handle<super::letsgo_material::FieldMaterial>>>,
 ) {
     if field.sweet_use.is_some() {
         let Some(fade) = fade else { return };
         for (e, m) in &pieces {
             let Some(base) = standard.get(&m.0) else { continue };
-            let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade))).clone();
+            let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
+            let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
             c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
         }
     } else if !worn.is_empty() {
@@ -10467,6 +10472,52 @@ mod songs_reach_the_music_tests {
         let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
         assert!(seen[fight].2 < 1., "the battle's song began to fade out after the battle: {seen:?}");
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
+    /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
+    /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
+    /// with a table) the try on frame 94 starts a wild battle, and the red stays on into it at 8 of 16 (fldeff_sweetscent.c 72-75).
+    #[test]
+    fn sweet_scent_runs_in_the_fields_frames_and_its_red_stays_into_the_battle() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("scent", &[]);
+        let at = world.map("route1").spawn;
+        let mut a = app(&world, "route1", at, Cell(0, 1), &dir, &[], true);
+        // The map's entry first: the scent is used from a field that takes keys.
+        for _ in 0..600 {
+            let f = a.world().resource::<Field>();
+            if f.entry.is_empty() && !f.entering && !f.active() {
+                break;
+            }
+            frame(&mut a, false);
+        }
+        a.world_mut().resource_mut::<Field>().sweet_use = Some(firered_native_prototype::field_move::Scent::default());
+        let (mut world_y, mut people_y) = (Vec::new(), Vec::new());
+        let mut tried = None;
+        for n in 0..200u32 {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ (a whole number of
+            // nanoseconds, a hair either side of it) runs the field's loop exactly once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            frame(&mut a, false);
+            let s = a.world().resource::<Field>().sweet_use.expect("the scent is on until its battle is over");
+            world_y.push(s.y());
+            people_y.push(s.people_y());
+            if s.answered {
+                tried = Some(n);
+                break;
+            }
+        }
+        assert_eq!(tried, Some(94), "the try on the scent's frame 94 answered with a battle");
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
+        assert_eq!(world_y, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people_y, want);
+        assert!(a.world().resource::<crate::battle_screen::Screen>().active, "the wild battle began on the try's frame");
+        frame(&mut a, false);
+        let s = a.world().resource::<Field>().sweet_use.expect("the red stays on into the battle");
+        assert_eq!((s.y(), s.people_y()), (8, 8));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
