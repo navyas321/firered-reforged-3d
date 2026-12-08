@@ -648,6 +648,28 @@ pub(super) fn growth_log(
         let main = i.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD);
         (b + if main { len } else { 0 }, n + usize::from(main && len > 0), big.max(len))
     });
+    // What the meshes weigh (vertex and index bytes, `mesh_mb`; `mesh_main_mb` of it kept in the main world by the asset's usage) and what the
+    // images weigh on the GPU with their mip chains (`gpu_image_mb`: size x block bytes x levels), so a process peak can be split.
+    let (mesh_all, mesh_main) = meshes.iter().fold((0usize, 0usize), |(a, m), (_, mesh)| {
+        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap_or(0);
+        (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
+    });
+    let gpu_images: usize = images.iter().map(|(_, i)| {
+        let d = &i.texture_descriptor;
+        let block = d.format.block_copy_size(None).unwrap_or(4) as usize;
+        let mut total = 0usize;
+        for level in 0..d.mip_level_count.max(1) {
+            let (w, h) = ((d.size.width >> level).max(1) as usize, (d.size.height >> level).max(1) as usize);
+            total += w * h * d.size.depth_or_array_layers as usize * block;
+        }
+        total
+    }).sum();
+    println!(
+        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {}",
+        mesh_all / 1_048_576,
+        mesh_main / 1_048_576,
+        gpu_images / 1_048_576
+    );
     println!(
         "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} main_held_mb {} main_held_n {} biggest_mb {} standard {} field {} gltf {} scenes {}",
         time.elapsed_secs(),
