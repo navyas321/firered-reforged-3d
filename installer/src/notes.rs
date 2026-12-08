@@ -618,6 +618,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The item groups' listings as their importers write them, whole and listing nothing: what an install whose notes say the item groups
+    /// were made has beside them (without them those groups are damaged, `files_missing`).
+    fn whole_item_listings(dir: &Path) {
+        for (file, text) in [
+            ("assets/letsgo_items/items.json", r#"{"size": 128, "items": {}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {}}}"#),
+            ("assets/items/icons/icons.json", r#"{"size": 96, "items": {}}"#),
+        ] {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    }
+
     /// D-424: an import makes only the groups that are not current for the files it is handed.
     #[test]
     fn an_import_makes_only_what_is_not_current_for_its_files() {
@@ -635,6 +647,7 @@ mod tests {
         // All five made by the current recipe from these files: nothing, also when the files are renamed or
         // handed in the other order.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
+        whole_item_listings(&dir);
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
         let renamed = vec![Source { name: "u.nsp".into(), ..update.clone() }, Source { name: "g.nsp".into(), ..game.clone() }];
         assert!(to_make(&dir, "Let's Go", &renamed, false).is_empty());
@@ -737,6 +750,7 @@ mod tests {
         }
         std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
         std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        whole_item_listings(&dir);
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
         let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
@@ -880,6 +894,7 @@ mod tests {
         old_notes(&dir, &|r| r.rows.iter().all(|row| row.was.is_some()));
         let newer: Vec<Note> = recipes().iter().filter(|r| r.from == "Let's Go" && r.rows.iter().any(|row| row.was.is_none())).map(|r| note(&r.group, both.to_vec(), "")).collect();
         write(&dir, &newer).unwrap();
+        whole_item_listings(&dir);
         assert!(!recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().any(|row| row.id == "look-route-24-ledges"), "this test adds a rooms row the table does not have yet");
         let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
         // The table those notes were made by: every number became a row the note holds, so nothing is made.
