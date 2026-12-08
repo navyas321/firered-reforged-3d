@@ -796,6 +796,11 @@ pub(super) fn drive(
         return;
     }
     let Some(step) = sm.script.get(sm.at).cloned() else {
+        // The script's last picture is asked for, not yet on disk: the game exits only once every picture of the run is captured and
+        // saved (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came back).
+        if !sm.shots.iter().all(|f| super::flat_check::captured(&path.with_file_name(f))) {
+            return;
+        }
         finish(sm, &mut exit, &session);
         return;
     };

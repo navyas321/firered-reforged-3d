@@ -81,6 +81,11 @@ fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
+/// Whether the picture of `file` has been captured and is on disk (its capture is recorded by `on_captured`, and the file exists).
+pub fn captured(file: &std::path::Path) -> bool {
+    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file)) && file.exists()
+}
+
 /// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
     PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
