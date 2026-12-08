@@ -557,6 +557,7 @@ pub(super) fn draw(
                             }),
                             tag: None,
                             held: firered_native_prototype::held_items::mark(data, m.held_item),
+                            held_picture: super::bag_draw::item_image(&server, data, m.held_item),
                         };
                         let info = if m.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
                         let here = screen.cursor == Place::Party(i);

@@ -1,0 +1,28 @@
+{
+ "fill": 0.5625,
+ "yaw": -16.13,
+ "pitch": 23.88,
+ "source": "Let's Go bin/app/icon_item/itemdummy.arc, texture item_0004^j (Poke Ball), read by fit_item_view.py",
+ "check": {
+  "greatball": {
+   "fill": 0.5625,
+   "yaw": -16.13,
+   "pitch": 23.88
+  },
+  "masterball": {
+   "fill": 0.5625,
+   "yaw": -16.13,
+   "pitch": 23.88
+  },
+  "pokeball": {
+   "fill": 0.5625,
+   "yaw": -16.13,
+   "pitch": 23.88
+  },
+  "ultraball": {
+   "fill": 0.5625,
+   "yaw": -16.13,
+   "pitch": 23.88
+  }
+ }
+}

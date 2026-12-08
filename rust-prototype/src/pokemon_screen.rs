@@ -822,6 +822,7 @@ pub(super) fn draw(
                     None => (p.follows && rules.following_pokemon()).then_some("FOLLOWING"),
                 },
                 held: firered_native_prototype::held_items::mark(data, p.held_item),
+                held_picture: super::bag_draw::item_image(&server, data, p.held_item),
             };
             let info = if p.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info };
             let state = if team.picked == Some(i) {
@@ -940,6 +941,10 @@ pub(super) fn draw(
                                 // The held item (FireRed's summary: ITEM, under the experience), or NONE.
                                 id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|it| {
                                     it.spawn(kit.text(t::NUMBER, "ITEM", t::INK_SOFT));
+                                    // The item's own picture (D-592: its Let's Go render, its icon, FireRed's icon), beside the name.
+                                    if let Some(img) = super::bag_draw::item_image(&server, data, m.held_item) {
+                                        it.spawn((ImageNode::new(img), Node { width: px(t::HELD_ICON), height: px(t::HELD_ICON), ..default() }));
+                                    }
                                     it.spawn(kit.text(t::NUMBER, held_name(data, m), t::INK));
                                 });
                                 let (share, next) = experience(data, m);
@@ -1406,7 +1411,7 @@ mod tests {
         let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
         for (status, want) in [(1u32 << 3, true), (0, false)] {
             mon.status = status;
-            let info = CardInfo { name: "CHARMELEON".into(), level: mon.level, hp: mon.hp, max_hp: mon.stats[0], gender: None, status: card_status(&mon), portrait: None, tag: None, held: firered_native_prototype::held_items::Mark::None };
+            let info = CardInfo { name: "CHARMELEON".into(), level: mon.level, hp: mon.hp, max_hp: mon.stats[0], gender: None, status: card_status(&mon), portrait: None, tag: None, held: firered_native_prototype::held_items::Mark::None, held_picture: None };
             let mut world = World::new();
             world.commands().spawn(Node::default()).with_children(|b| parts::card(b, &kit, &info, CardState::Normal, Accent::Flame));
             world.flush();

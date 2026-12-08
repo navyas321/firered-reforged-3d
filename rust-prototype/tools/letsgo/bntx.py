@@ -5,7 +5,7 @@ from PIL import Image
 
 # format type (high byte) -> (block w/h, bytes per block, decoder or None for raw)
 FMTS = {
-    0x02: (1, 1, 'r8'), 0x0b: (1, 4, 'rgba8'), 0x0c: (1, 4, 'rgba8'),
+    0x02: (1, 1, 'r8'), 0x05: (1, 2, 'rgb5a1'), 0x0b: (1, 4, 'rgba8'), 0x0c: (1, 4, 'rgba8'),
     0x1a: (4, 8, t2d.decode_bc1), 
     0x1c: (4, 16, t2d.decode_bc3), 0x1d: (4, 8, t2d.decode_bc4),
     0x1e: (4, 16, t2d.decode_bc5), 0x20: (4, 16, t2d.decode_bc7),
@@ -47,6 +47,16 @@ def textures(d):
         yield dict(name=name_at(d, name_off), fmt=fmt, w=w, h=h, block_h=1 << (layout & 7),
                    data=d[mip0:mip0 + size])
 
+def rgb5a1(lin, w, h):
+    """The 16-bit type 0x05 (the format table's R5G5B5A1, 0x501: Let's Go's 32 x 32 item icons) as RGBA bytes: little-endian words, red in the
+    low five bits, then green, then blue, alpha in the top bit. Read off the real icons: the Great Ball's top is blue, the Ultra Ball's yellow."""
+    out = bytearray(w * h * 4)
+    for i in range(w * h):
+        v = lin[i * 2] | (lin[i * 2 + 1] << 8)
+        out[i * 4:i * 4 + 4] = bytes(((v & 31) * 255 // 31, ((v >> 5) & 31) * 255 // 31, ((v >> 10) & 31) * 255 // 31, 255 if v >> 15 else 0))
+    return bytes(out)
+
+
 def to_image(t):
     ft = t['fmt'] >> 8
     if ft not in FMTS:
@@ -56,6 +66,8 @@ def to_image(t):
     lin = deswizzle(t['data'], wb, hb, bpp, t['block_h'])
     if dec == 'rgba8':
         return Image.frombytes('RGBA', (t['w'], t['h']), lin)
+    if dec == 'rgb5a1':
+        return Image.frombytes('RGBA', (t['w'], t['h']), rgb5a1(lin, t['w'], t['h']))
     if dec == 'r8':
         return Image.frombytes('L', (t['w'], t['h']), lin)
     raw = dec(lin, wb * 4, hb * 4)

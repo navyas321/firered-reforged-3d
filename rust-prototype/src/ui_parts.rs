@@ -179,6 +179,8 @@ pub struct CardInfo {
     pub tag: Option<&'static str>,
     /// The held item's icon at the picture's lower right (party_menu.c UpdatePartyMonHeldItemSprite).
     pub held: firered_native_prototype::held_items::Mark,
+    /// The held item's own picture (D-592) when it has one; the drawn icon otherwise.
+    pub held_picture: Option<Handle<Image>>,
 }
 
 /// An egg's card (BR-9): FireRed's party menu shows only "EGG": no level, no HP, no status, no sex, no item, and not the kind's picture.
@@ -435,7 +437,7 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     BackgroundColor(t::PAPER),
                     round(t::HELD_ICON / 2.),
                 ))
-                .with_child((ImageNode::new(kit.icons.get(icon)), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
+                .with_child((ImageNode::new(info.held_picture.clone().unwrap_or_else(|| kit.icons.get(icon))), Node { width: px(t::HELD_ICON * 0.75), height: px(t::HELD_ICON * 0.75), ..default() }));
             }
         });
         c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
@@ -567,18 +569,26 @@ pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str,
 }
 /// `list_row` with more components on its root (a mouse target, BL-3014 H-14).
 pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle) {
-    list_row_core(p, kit, icon, None, name, count, selected, accent, width, extra, false);
+    list_row_core(p, kit, icon, None, None, name, count, selected, accent, width, extra, false);
 }
 /// `list_row` with a Pokemon's party icon (its `<kind>_icon.png`, 0.21.0) in the disc in place of `icon`; None draws `icon`, today's look.
 pub fn list_row_mon(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32) {
-    list_row_core(p, kit, icon, mon, name, count, selected, accent, width, (), false);
+    list_row_core(p, kit, icon, mon, None, name, count, selected, accent, width, (), false);
+}
+/// `list_row` with an item's own picture (Let's Go's, FireRed's: item_picture.rs) in the disc in place of `icon`; None draws `icon`.
+pub fn list_row_item(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, picture: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32) {
+    list_row_core(p, kit, icon, None, picture, name, count, selected, accent, width, (), false);
+}
+/// `list_row_item` with more components on its root (the shop's mouse target).
+pub fn list_row_item_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, picture: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle) {
+    list_row_core(p, kit, icon, None, picture, name, count, selected, accent, width, extra, false);
 }
 /// `list_row` with a small dot before the value: the value differs from the one it is measured against (OPTION's rules,
 /// against the shown preset, BL-3218).
 pub fn list_row_marked(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, marked: bool) {
-    list_row_core(p, kit, icon, None, name, count, selected, accent, width, (), marked);
+    list_row_core(p, kit, icon, None, None, name, count, selected, accent, width, (), marked);
 }
-fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle, marked: bool) {
+fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Option<Handle<Image>>, item: Option<Handle<Image>>, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle, marked: bool) {
     let mut e = p.spawn((
         Node {
             width: px(width),
@@ -602,11 +612,14 @@ fn list_row_core(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, mon: Optio
             BackgroundColor(if selected { t::ON_ACCENT } else { t::PAPER_2 }),
             round(t::ROW_ICON / 2.),
         ))
-        .with_children(|disc| match mon {
-            Some(img) => {
+        .with_children(|disc| match (mon, item) {
+            (Some(img), _) => {
                 disc.spawn((mon_icon_image(img, t::UNTINTED), Node { width: px(t::ROW_MON_ICON), height: px(t::ROW_MON_ICON), ..default() }));
             }
-            None => {
+            (None, Some(img)) => {
+                disc.spawn((ImageNode::new(img), Node { width: px(t::ROW_ICON_ART), height: px(t::ROW_ICON_ART), ..default() }));
+            }
+            (None, None) => {
                 disc.spawn(icon_image(kit, icon, t::ROW_ICON_ART, t::UNTINTED));
             }
         });
@@ -1249,7 +1262,7 @@ mod tests {
     fn the_picked_up_card_carries_the_move_halo() {
         let (fonts, icons) = (Fonts { bold: Handle::default(), medium: Handle::default() }, crate::ui_icons::Icons::default());
         let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
-        let info = CardInfo { name: "SKY".into(), level: 5, hp: 10, max_hp: 20, gender: None, status: None, portrait: Some(Portrait::Letter('S')), tag: None, held: firered_native_prototype::held_items::Mark::None };
+        let info = CardInfo { name: "SKY".into(), level: 5, hp: 10, max_hp: 20, gender: None, status: None, portrait: Some(Portrait::Letter('S')), tag: None, held: firered_native_prototype::held_items::Mark::None, held_picture: None };
         for (state, halos) in [(CardState::PickedUp, 2), (CardState::Selected, 0), (CardState::Normal, 0)] {
             let mut world = World::new();
             world.commands().spawn(Node::default()).with_children(|b| card(b, &kit, &info, state, Accent::Flame));

@@ -597,10 +597,10 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects"];
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
-        assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
+        assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music", "firered_items"]);
         // All five made by the current recipe from these files: nothing, also when the files are renamed or
         // handed in the other order.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
@@ -628,11 +628,11 @@ mod tests {
         let file = dir.join("firered.gba");
         std::fs::write(&file, vec![7u8; 4096]).unwrap();
         let rom = vec![fingerprint(&file).unwrap()];
-        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 2);
-        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), "")]).unwrap();
+        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 3);
+        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert!(to_make(&dir, "FireRed", &[fingerprint(&file).unwrap()], false).is_empty());
         // The music made by an older recipe: its two scripts, and not the battle pictures'.
-        write(&dir, &[older("firered_music", &rom)]).unwrap();
+        write(&dir, &[older("firered_music", &rom), note("firered_battle", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert_eq!(stages_of(&to_make(&dir, "FireRed", &rom, false), &crate::install::FIRERED_STAGES), ["import_music.py", "import_sound.py"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -873,7 +873,7 @@ mod tests {
         // The numbers as they stood when rows replaced them (0.18.1): a number raised or lowered here changes what every
         // note on a player's disk holds. A change to an import is a new row, never a number.
         let frozen: Vec<(String, u64)> = table["recipes"].as_array().unwrap().iter().map(|r| (r["group"].as_str().unwrap().to_string(), r["recipe"].as_u64().unwrap())).collect();
-        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("bdsp_pokemon", 1)];
+        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("letsgo_items", 1), ("firered_items", 1), ("bdsp_pokemon", 1)];
         assert_eq!(frozen, expected.map(|(g, n)| (g.to_string(), n)), "the recipe numbers are frozen");
         let mut seen = std::collections::BTreeSet::new();
         for r in table["recipes"].as_array().unwrap() {
