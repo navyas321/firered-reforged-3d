@@ -662,6 +662,8 @@ pub(super) struct Scenery {
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
+    /// The border heights both maps of a border read at their shared edge (`fit_seams`), by map: one table per border, so the two sides are the same number.
+    pub seams: HashMap<String, Vec<Seam>>,
     /// Maps whose ground is FireRed's own (D-184, LS-3b): the import dropped the model's ground, and the game
     /// draws one from the height map, which follows FireRed's ledge rows.
     pub own_ground: std::collections::HashSet<String>,
@@ -706,6 +708,42 @@ impl Scenery {
     /// says: the S.S. ANNE's dock is `MAP_TYPE_INDOOR` in FireRed and is the pier, the sea and the ship. The manifest's own entry decides, never a name.
     pub fn draws_outdoors(&self, id: &str) -> bool {
         self.scenes.get(id).is_some_and(|s| !s.is_empty()) && !self.caves.contains(id)
+    }
+}
+/// One edge of a border: the ground along it at every sample of the first map's own edge, from the first sample's centre, `step` apart.
+pub(super) struct SeamEdge {
+    first: f32,
+    step: f32,
+    values: Vec<f32>,
+}
+impl SeamEdge {
+    /// The ground at `along` (the first map's frame), linear between samples: the one function both maps of a border call, so the same input gives the same bits.
+    fn at(&self, along: f32) -> f32 {
+        let t = ((along - self.first) / self.step).clamp(0., (self.values.len() - 1) as f32);
+        let (i, f) = (t.floor() as usize, t - t.floor());
+        let j = (i + 1).min(self.values.len() - 1);
+        self.values[i] * (1. - f) + self.values[j] * f
+    }
+}
+/// One map's side of a border: its edge (`dir`: 'u', 'd', 'l', 'r'; `limit` its coordinate), how far along it the border runs (`lo`..`hi`, strictly inside:
+/// the corner belongs to two borders), the width over which the map's own ground fades into the table, and the shift into the table's frame.
+pub(super) struct Seam {
+    dir: u8,
+    limit: f32,
+    band: f32,
+    lo: f32,
+    hi: f32,
+    shift: f32,
+    edge: std::sync::Arc<SeamEdge>,
+}
+impl Seam {
+    /// The table's ground at map-local (x, z) and the weight it has there (1 on the edge itself), or None away from this border.
+    fn at(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        let (depth, along) = match self.dir { b'r' => (self.limit - x, z), b'l' => (x - self.limit, z), b'd' => (self.limit - z, x), _ => (z - self.limit, x) };
+        if !(along > self.lo && along < self.hi && depth < self.band) {
+            return None;
+        }
+        Some((self.edge.at(along + self.shift), if depth <= 0. { 1. } else { 1. - depth / self.band }))
     }
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
@@ -819,7 +857,53 @@ impl Scenery {
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
         let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
-        stand + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
+        let own = stand + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z));
+        // At a border the ground is the border's table, the same value from both maps; a sample's width in from the edge it fades into the map's own.
+        match self.seams.get(map).and_then(|v| v.iter().find_map(|s| s.at(x, z))) {
+            Some((table, k)) if k >= 1. => table,
+            Some((table, k)) => own + (table - own) * k,
+            None => own,
+        }
+    }
+    /// The shared border heights (`Seam`) of every border of two outdoor maps, once the levels and ramps are in: the table of a border is the ground of the
+    /// map whose id sorts first, along its edge; the other map reads it too (in its own frame, shifted by the connection's offset).
+    pub fn fit_seams(&mut self, world: &firered_native_prototype::World) {
+        self.seams.clear();
+        let mut made: Vec<(String, Seam)> = Vec::new();
+        for a in world.maps.iter().filter(|m| !m.indoor) {
+            for c in &a.connections {
+                let b = world.map(&c.map);
+                if b.indoor || a.id >= b.id {
+                    continue;
+                }
+                let (w, h, wb, hb, o) = (a.width() as f32, a.height() as f32, b.width() as f32, b.height() as f32, c.offset as f32);
+                let along_z = matches!(c.direction.as_str(), "right" | "left");
+                let (len_a, len_b) = if along_z { (h, hb) } else { (w, wb) };
+                let (lo, hi) = ((o - 0.5).max(-0.5), (o + len_b - 0.5).min(len_a - 0.5));
+                if hi <= lo {
+                    continue;
+                }
+                let edge_a = match c.direction.as_str() { "right" => w - 0.5, "down" => h - 0.5, _ => -0.5 };
+                let (dir_b, edge_b) = match c.direction.as_str() { "right" => (b'l', -0.5), "left" => (b'r', wb - 0.5), "down" => (b'u', -0.5), _ => (b'd', hb - 0.5) };
+                let dir_a = match c.direction.as_str() { "right" => b'r', "left" => b'l', "down" => b'd', _ => b'u' };
+                let res_a = self.heights.get(&a.id).map_or(1., |g| g.res());
+                let res_b = self.heights.get(&b.id).map_or(1., |g| g.res());
+                let (first, step) = (0.5 / res_a - 0.5, 1. / res_a);
+                let values = (0..(len_a * res_a).round() as usize)
+                    .map(|j| {
+                        let al = first + j as f32 * step;
+                        let (x, z) = if along_z { (edge_a, al) } else { (al, edge_a) };
+                        self.ground(true, &a.id, x, z)
+                    })
+                    .collect();
+                let edge = std::sync::Arc::new(SeamEdge { first, step, values });
+                made.push((a.id.clone(), Seam { dir: dir_a, limit: edge_a, band: 1. / res_a, lo, hi, shift: 0., edge: edge.clone() }));
+                made.push((b.id.clone(), Seam { dir: dir_b, limit: edge_b, band: 1. / res_b, lo: lo - o, hi: hi - o, shift: o, edge }));
+            }
+        }
+        for (id, seam) in made {
+            self.seams.entry(id).or_default().push(seam);
+        }
     }
     /// How far a map stands above the world's lowest ground (BL-3258): its flat height, or the lift of its height map.
     pub fn level(&self, map: &str) -> f32 {
@@ -1312,6 +1396,7 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
         }
     }
     scenery.slopes = fit.slopes;
+    scenery.fit_seams(&s.world);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
     for m in s.world.maps.iter().filter(|m| m.indoor) {
@@ -3906,6 +3991,38 @@ mod tests {
         Heights::new(res, w, h, grid)
     }
 
+    /// The border table: two maps of a border (Pallet Town and Route 1, made-up heights that disagree) read the SAME ground at their shared edge, bit
+    /// for bit, along the whole border; a sample in from the edge the map's own ground still shows.
+    #[test]
+    fn the_two_maps_of_a_border_read_one_ground_bit_for_bit() {
+        use super::Scenery;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = Scenery::default();
+        scenery.heights.insert("pallet".into(), made_heights(&world, "pallet", &|x, z| 0.3 * x + 0.1 * z));
+        scenery.heights.insert("route1".into(), made_heights(&world, "route1", &|x, z| 0.05 * z - 0.2 * x));
+        scenery.bases.insert("pallet".into(), 0.);
+        scenery.bases.insert("route1".into(), 0.7);
+        scenery.fit_seams(&world);
+        let (a, b) = (world.map("pallet"), world.map("route1"));
+        let c = a.connections.iter().find(|c| c.map == "route1").unwrap();
+        assert_eq!(c.direction, "up", "Pallet Town's north edge meets Route 1");
+        let o = c.offset as f32;
+        let mut looked = 0;
+        for k in 0..(a.width() as i32 * 8) {
+            let x = k as f32 / 8. - 0.5;
+            if x <= o - 0.5 || x >= o + b.width() as f32 - 0.5 || x <= -0.5 {
+                continue;
+            }
+            let (ga, gb) = (scenery.ground(true, "pallet", x, -0.5), scenery.ground(true, "route1", x - o, b.height() as f32 - 0.5));
+            assert_eq!(ga.to_bits(), gb.to_bits(), "at {x} along the edge: {ga} against {gb}");
+            looked += 1;
+        }
+        assert!(looked > 0, "no point of the border was looked at");
+        // Inside the map, a full sample from the edge, the map's own ground (not the table's).
+        let own = 0.7 + scenery.heights["route1"].at(5., b.height() as f32 - 3.);
+        assert_eq!(scenery.ground(true, "route1", 5., b.height() as f32 - 3.), own);
+    }
+
     /// The maps Setup's Let's Go import makes a height map for (tools/letsgo/import_letsgo_field.py's MAPS, 0.17.0), each as a bare
     /// shape: a map's own height, 0 where a person can walk across the world without a climb, with Pallet Town rising 6 towards the
     /// sea. Every other outdoor map (Saffron City, the sea routes 19 to 21, Cinnabar Island and the islands) is the kit's, flat.
@@ -4065,6 +4182,7 @@ mod tests {
                 h.tilt(*slope);
             }
         }
+        sc.fit_seams(&world);
         let mut bad: Vec<String> = Vec::new();
         let mut looked = 0;
         for a in world.maps.iter().filter(|m| !m.indoor) {
@@ -4075,14 +4193,14 @@ mod tests {
                     continue;
                 }
                 let tb = super::super::presentation::ground_tint(&world, &sc, &b.id);
-                // The shared edge: the line along it in a's own frame, and where b's frame begins.
+                // The shared edge: the line along it in a's own frame, and where b's frame begins (a corner point belongs to two borders: left out).
                 let (w, h, wb, hb, o) = (a.width() as f32, a.height() as f32, b.width() as f32, b.height() as f32, c.offset as f32);
                 // (position along the edge in a, a's point, b's point), every eighth of a tile.
                 let samples: Vec<(f32, [f32; 2], [f32; 2])> = match c.direction.as_str() {
-                    "right" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [w - 0.5, z], [-0.5, z - o])).collect(),
-                    "left" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z >= o - 0.5 && *z <= o + hb - 0.5).map(|z| (z, [-0.5, z], [wb - 0.5, z - o])).collect(),
-                    "down" => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, h - 0.5], [x - o, -0.5])).collect(),
-                    _ => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x >= o - 0.5 && *x <= o + wb - 0.5).map(|x| (x, [x, -0.5], [x - o, hb - 0.5])).collect(),
+                    "right" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z > o - 0.5 && *z > -0.5 && *z < o + hb - 0.5).map(|z| (z, [w - 0.5, z], [-0.5, z - o])).collect(),
+                    "left" => (0..(h * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|z| *z > o - 0.5 && *z > -0.5 && *z < o + hb - 0.5).map(|z| (z, [-0.5, z], [wb - 0.5, z - o])).collect(),
+                    "down" => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x > o - 0.5 && *x > -0.5 && *x < o + wb - 0.5).map(|x| (x, [x, h - 0.5], [x - o, -0.5])).collect(),
+                    _ => (0..(w * 8.) as i32).map(|k| k as f32 / 8. - 0.5).filter(|x| *x > o - 0.5 && *x > -0.5 && *x < o + wb - 0.5).map(|x| (x, [x, -0.5], [x - o, hb - 0.5])).collect(),
                 };
                 looked += 1;
                 let (mut worst_step, mut at, mut worst_tint) = (0f32, 0f32, 0f32);
