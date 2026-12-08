@@ -50,7 +50,13 @@ pub struct GpuUploads {
     pub unmade: usize,
     /// What the main world shows that has not loaded yet (a smoke run only, see `loading`).
     pub loading: usize,
+    /// What is shown and can never be drawn (a smoke run only; `NeverDrawn` names each): a step waiting for it would wait for ever.
+    pub failed: usize,
 }
+
+/// The things a smoke run shows that can never be drawn, by name (see `never_drawn`): a smoke stops on the first report that has any.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct NeverDrawn(pub Vec<String>);
 
 impl GpuUploads {
     /// Everything the main world held when its extract number was `since` is on the GPU: two extracts later the report that follows
@@ -126,7 +132,7 @@ pub struct GpuUploadsPlugin(pub bool);
 
 impl Plugin for GpuUploadsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GpuUploads>().init_resource::<ViewsDrawn>();
+        app.init_resource::<GpuUploads>().init_resource::<ViewsDrawn>().init_resource::<NeverDrawn>();
     }
     fn finish(&self, app: &mut App) {
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
@@ -196,8 +202,14 @@ fn pipeline_draw(state: &CachedPipelineState) -> ViewDraw {
 }
 
 fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDraw>, watch: Res<WatchMaterials>, prepared: Res<ErasedRenderAssets<PreparedMaterial>>) {
-    let unprepared = if watch.0 { unprepared_materials(&mut main, &prepared) } else { 0 };
-    let loading = if watch.0 { loading(&mut main) } else { 0 };
+    let mut never = Vec::new();
+    let unprepared = if watch.0 { unprepared_materials(&mut main, &prepared, &mut never) } else { 0 };
+    let loading = if watch.0 { loading(&mut main, &mut never) } else { 0 };
+    if watch.0 {
+        let mut failed_views: Vec<Entity> = drawn.views.iter().filter(|(_, v)| **v == ViewDraw::Failed).map(|(e, _)| *e).collect();
+        failed_views.sort();
+        never.extend(failed_views.into_iter().map(|cam| format!("camera {cam}: a mesh it shows has a pipeline that can never be made (its shader does not compile)")));
+    }
     let unmade = if watch.0 { drawn.views.values().filter(|v| **v != ViewDraw::Whole).count() + usize::from(drawn.waiting > 0) } else { 0 };
     let mut extracts = 0;
     if let Some(mut uploads) = main.get_resource_mut::<GpuUploads>() {
@@ -206,7 +218,11 @@ fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDr
         uploads.unprepared = unprepared;
         uploads.unmade = unmade;
         uploads.loading = loading;
+        uploads.failed = never.len();
         extracts = uploads.extracts;
+    }
+    if let Some(mut n) = main.get_resource_mut::<NeverDrawn>() {
+        n.0 = never;
     }
     if let Some(mut views) = main.get_resource_mut::<ViewsDrawn>() {
         views.extracts = extracts;
@@ -214,25 +230,48 @@ fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDr
     }
 }
 
-/// How many distinct materials of the main world's drawn meshes (assets that exist there) the render world has not prepared.
-fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<PreparedMaterial>) -> usize {
+/// How many distinct materials of the main world's drawn meshes (assets that exist there) the render world has not prepared. A material
+/// one of whose pictures failed to load is never prepared (its bind group waits for the picture for ever): it goes to `never`, by name,
+/// and is not counted as waiting.
+fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<PreparedMaterial>, never: &mut Vec<String>) -> usize {
     use super::letsgo_material::FieldMaterial;
+    use bevy::asset::{LoadState, VisitAssetDependencies};
     let mut seen: HashSet<bevy::asset::UntypedAssetId> = HashSet::default();
     let mut missing = 0;
     let mut plain = main.query::<&MeshMaterial3d<StandardMaterial>>();
     let mut field = main.query::<&MeshMaterial3d<FieldMaterial>>();
-    let plain_assets = main.get_resource::<Assets<StandardMaterial>>();
-    let field_assets = main.get_resource::<Assets<FieldMaterial>>();
-    for m in plain.iter(main) {
-        let id = m.0.id();
-        if plain_assets.is_some_and(|a| a.contains(id)) && seen.insert(id.untyped()) && prepared.get(id).is_none() {
+    let world: &World = main;
+    let (Some(server), plain_assets, field_assets) = (world.get_resource::<AssetServer>(), world.get_resource::<Assets<StandardMaterial>>(), world.get_resource::<Assets<FieldMaterial>>()) else {
+        return 0;
+    };
+    // The pictures of a material that failed to load, by path.
+    let failed_of = |ids: &mut dyn Iterator<Item = bevy::asset::UntypedAssetId>| -> Vec<String> {
+        ids.filter(|id| matches!(server.get_load_state(*id), Some(LoadState::Failed(_)))).map(|id| server.get_path(id).map_or_else(|| format!("{id:?}"), |p| p.to_string())).collect()
+    };
+    let mut wait_or_fail = |what: String, pictures: Vec<String>, never: &mut Vec<String>| {
+        if pictures.is_empty() {
             missing += 1;
+        } else {
+            never.push(format!("{what}: its picture(s) {pictures:?} failed to load"));
+        }
+    };
+    for m in plain.iter(world) {
+        let id = m.0.id();
+        let Some(mat) = plain_assets.and_then(|a| a.get(id)) else { continue };
+        if seen.insert(id.untyped()) && prepared.get(id).is_none() {
+            let mut deps = Vec::new();
+            mat.visit_dependencies(&mut |d| deps.push(d));
+            wait_or_fail(format!("material {id:?}"), failed_of(&mut deps.into_iter()), never);
         }
     }
-    for m in field.iter(main) {
+    for m in field.iter(world) {
         let id = m.0.id();
-        if field_assets.is_some_and(|a| a.contains(id)) && seen.insert(id.untyped()) && prepared.get(id).is_none() {
-            missing += 1;
+        let Some(mat) = field_assets.and_then(|a| a.get(id)) else { continue };
+        if seen.insert(id.untyped()) && prepared.get(id).is_none() {
+            let mut deps = Vec::new();
+            mat.base.visit_dependencies(&mut |d| deps.push(d));
+            deps.extend(mat.extension.pictures().map(|h| h.id().untyped()));
+            wait_or_fail(format!("Let's Go material {id:?}"), failed_of(&mut deps.into_iter()), never);
         }
     }
     missing
@@ -240,17 +279,20 @@ fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<Prepared
 
 /// What the main world shows that has not loaded yet: a shown UI picture whose image is not in `Assets<Image>`, a shown text
 /// whose font is not in `Assets<Font>`, a scene not spawned whole (`SceneSpawner::instance_is_ready`; hidden ones too: a model is spawned
-/// hidden and shown once it is ready, models::spawn), and a shown Let's Go mesh
-/// whose material `letsgo_material::swap` has not taken yet. An asset whose load failed is not counted: it never comes, and what shows it
-/// is the step's own check.
-fn loading(main: &mut World) -> usize {
+/// hidden and shown once it is ready, models::spawn), and a shown Let's Go mesh whose material `letsgo_material::swap` has not taken yet.
+/// A UI picture, font or scene whose load failed is not counted: it never comes, and what shows it is the step's own check. What can never
+/// be drawn goes to `never`, by name: a shown mesh whose mesh failed to load, and a Let's Go mesh `swap` can never take (no scene file above
+/// it: `LgUnswappable`).
+fn loading(main: &mut World, never: &mut Vec<String>) -> usize {
     use bevy::asset::LoadState;
     use bevy::gltf::GltfMaterialExtras;
     use bevy::scene::{SceneInstance, SceneSpawner};
+    use super::letsgo_material::{LgSeen, LgUnswappable};
     let mut ui = main.query::<(&ImageNode, &InheritedVisibility)>();
     let mut texts = main.query::<(&TextFont, &InheritedVisibility)>();
     let mut scenes = main.query::<(&SceneRoot, Option<&SceneInstance>)>();
-    let mut unswapped = main.query_filtered::<&InheritedVisibility, (With<GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<super::letsgo_material::LgSeen>)>();
+    let mut unswapped = main.query_filtered::<(Entity, &InheritedVisibility, Has<LgUnswappable>), (With<GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<LgSeen>)>();
+    let mut meshes = main.query::<(Entity, &Mesh3d, &InheritedVisibility)>();
     let world: &World = main;
     let (Some(server), Some(images), Some(fonts), Some(spawner), Some(scene_assets)) =
         (world.get_resource::<AssetServer>(), world.get_resource::<Assets<Image>>(), world.get_resource::<Assets<Font>>(), world.get_resource::<SceneSpawner>(), world.get_resource::<Assets<Scene>>())
@@ -265,7 +307,18 @@ fn loading(main: &mut World) -> usize {
         .iter(world)
         .filter(|(root, instance)| !failed(root.0.id().untyped()) && !(scene_assets.contains(root.0.id()) && instance.is_some_and(|i| spawner.instance_is_ready(**i))))
         .count();
-    n += unswapped.iter(world).filter(|v| v.get()).count();
+    for (e, v, unswappable) in unswapped.iter(world) {
+        if unswappable {
+            never.push(format!("Let's Go mesh {e}: no scene file above it, so its material can never be swapped"));
+        } else if v.get() {
+            n += 1;
+        }
+    }
+    for (e, mesh, v) in meshes.iter(world) {
+        if v.get() && failed(mesh.0.id().untyped()) {
+            never.push(format!("mesh of {e}: {} failed to load", server.get_path(mesh.0.id()).map_or_else(|| format!("{:?}", mesh.0.id()), |p| p.to_string())));
+        }
+    }
     n
 }
 

@@ -646,7 +646,7 @@ fn swapped(model: Entity, children: &Query<&Children>, unswapped: &Query<(), Uns
 }
 
 /// A mesh part with a Let's Go material not swapped yet.
-type Unswapped = (With<bevy::gltf::GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<super::letsgo_material::LgSeen>);
+type Unswapped = (With<bevy::gltf::GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<super::letsgo_material::LgSeen>, Without<super::letsgo_material::LgUnswappable>);
 
 /// Drives the two passes: frame from the resting and posed bounds, measure the drawn pixels, reframe, copy.
 pub(super) fn update(

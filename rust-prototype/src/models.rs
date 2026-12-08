@@ -1417,6 +1417,17 @@ impl SceneResidency {
     }
     /// How many of the drawn maps still have a scene loading (the fade waits for them after a way through): all of
     /// them when the held scenes are not yet chosen for `map`.
+    /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
+    pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .now
+            .iter()
+            .filter_map(|id| self.handles.get(id).map(|hs| (id, hs)))
+            .flat_map(|(id, hs)| hs.iter().filter(|h| failed(h)).map(move |h| format!("{id}: {}", h.path().map_or_else(|| format!("{:?}", h.id()), |p| p.to_string()))))
+            .collect();
+        out.sort();
+        out
+    }
     pub fn pending(&self, map: &str, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> usize {
         if self.for_map != map {
             return 1;

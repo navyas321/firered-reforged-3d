@@ -41,6 +41,8 @@ pub(super) struct TeamSmoke {
     /// The Down hold of step 12 (BL-3111): the cursor as last seen, and how many times the game moved it.
     cursor_seen: usize,
     cursor_moves: u32,
+    /// The game's own repeat of the held Down has come (`MenuRepeat::repeated`, its frame at menu_repeat::REPEAT_AFTER of holding).
+    repeat_fired: bool,
     done: bool,
     /// Kinds run without their model (--no-models: all of them; --hide-model a,b: those).
     no_models: bool,
@@ -173,11 +175,11 @@ fn track_cursor(seen: &mut usize, moves: &mut u32, cursor: usize) {
     }
 }
 
-/// Step 12 holds Down until the game has moved the cursor twice: the press, then the held key's first repeat (menu_repeat::REPEAT_AFTER).
-/// The hold is as long as the game's own repeat takes, never a count of frames; through all of it the world would move the player if it
-/// did not stand still.
-fn hold_is_over(cursor_moves: u32) -> bool {
-    cursor_moves >= 2
+/// Step 12 holds Down until the game's own repeat of it has come (`MenuRepeat::repeated`, at menu_repeat::REPEAT_AFTER of holding on the
+/// game clock), or the game no longer holds Down as a list key (then no repeat will ever come). The hold is as long as the game's own repeat
+/// takes, never a count of frames; through all of it the world would move the player if it did not stand still.
+fn hold_is_over(repeat_fired: bool, game_holds_down: bool) -> bool {
+    repeat_fired || !game_holds_down
 }
 
 /// Step 12's verdict: the player did not move, and the game moved the cursor for the press and repeated it while Down was held.
@@ -190,6 +192,13 @@ fn wrapped(text: &str, layout: &TextLayoutInfo) -> (usize, usize) {
     let written = text.lines().count();
     let drawn = layout.glyphs.iter().map(|g| g.line_index + 1).max().unwrap_or(0);
     (written, drawn)
+}
+
+/// While the smoke waits (after a key, for the game to settle, for a still to be taken) the evolution and trade scene stands still
+/// (`evolution_screen::ClockHeld`): a scene step looks at every frame it does not wait on, so its stills are of the moments their times name,
+/// however long the PC takes to draw (the 0.18.x trade stills read the next line under load). PreUpdate, after `drive`, which sets the wait.
+pub(super) fn hold_scene(sm: Res<TeamSmoke>, stills: Query<(), With<crate::flat_check::PendingShot>>, mut held: ResMut<super::evolution_screen::ClockHeld>) {
+    held.0 = sm.result.is_some() && !sm.done && (sm.since.is_some() || !stills.is_empty());
 }
 
 /// Plays the keys and checks each stage (PreUpdate, after the controller translation).
@@ -214,7 +223,14 @@ pub(super) fn drive(
     (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
-    (residency, server, uploads, stills): (Res<models::SceneResidency>, Res<AssetServer>, Res<super::gpu_uploads::GpuUploads>, Query<(), With<crate::flat_check::PendingShot>>),
+    (residency, server, uploads, stills, never, repeat): (
+        Res<models::SceneResidency>,
+        Res<AssetServer>,
+        Res<super::gpu_uploads::GpuUploads>,
+        Query<(), With<crate::flat_check::PendingShot>>,
+        Res<super::gpu_uploads::NeverDrawn>,
+        Res<super::menu_repeat::MenuRepeat>,
+    ),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -233,6 +249,14 @@ pub(super) fn drive(
     // read in (a key pressed here, in PreUpdate, is read by this frame's Update) says every mesh shown was drawn with its pipeline and every
     // material and picture is on the GPU, nothing shown is still loading (GpuUploads::settled_since), every still asked for has been taken,
     // and no HP bar of the POKeMON screen is still rising (FireRed's own frames). No count of frames.
+    // Something shown can never be drawn (a picture, a mesh or a pipeline that failed): no wait would ever end, so the run stops here and
+    // names it.
+    if uploads.failed > 0 && sm.step != 99 {
+        sm.check("nothing shown failed to load or to draw", false, never.0.join("; "));
+        sm.step = 99;
+        sm.since = None;
+        sm.then_press = None;
+    }
     if let Some(since) = sm.since {
         if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() {
             return;
@@ -349,8 +373,17 @@ pub(super) fn drive(
         }
         // The field prompt names T; open the screen with one Pokemon.
         1 => {
-            if prefs.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) > 0 {
-                return;
+            if prefs.letsgo_scenery && !s.world.map(&s.game.map).indoor {
+                // A scene whose file, or a file it needs, failed to load never loads: the run stops and names it.
+                let failed = residency.failed(&|h| matches!(server.recursive_dependency_load_state(h), bevy::asset::RecursiveDependencyLoadState::Failed(_)));
+                if !failed.is_empty() {
+                    sm.check("the route's scenery loads", false, format!("{failed:?}"));
+                    sm.step = 99;
+                    return;
+                }
+                if residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) > 0 {
+                    return;
+                }
             }
             // The field (D-102): the place chip and the prompt bar, no text box while nothing is to read.
             let fh = &field_hud.shown;
@@ -508,15 +541,17 @@ pub(super) fn drive(
             keys.press(KeyCode::ArrowDown);
             sm.cursor_seen = team.cursor;
             sm.cursor_moves = 0;
+            sm.repeat_fired = false;
             sm.step_frames = 0;
             sm.step = 12;
         }
         12 => {
             sm.step_frames += 1;
             track_cursor(&mut sm.cursor_seen, &mut sm.cursor_moves, team.cursor);
-            // Held until the press and the game's first repeat are seen (a cursor that never moves is a stuck step, named by the
-            // hang guard).
-            if !hold_is_over(sm.cursor_moves) {
+            // Held until the game's first repeat of Down has come (its frame is the one before this look: the repeat runs in Update), or
+            // the game no longer holds Down as a list key; then the cursor's moves decide.
+            sm.repeat_fired |= repeat.repeated;
+            if !hold_is_over(sm.repeat_fired, repeat.holds(KeyCode::ArrowDown)) {
                 return;
             }
             keys.release(KeyCode::ArrowDown);
@@ -525,7 +560,7 @@ pub(super) fn drive(
             sm.check(
                 "the world stands still: Down moved the cursor, not the player",
                 held_down_passes(still, moves),
-                format!("cursor moved {moves} times in {frames} frames (now {}), player {:?}", team.cursor, s.game.position),
+                format!("cursor moved {moves} times in {frames} frames (now {}), the game's repeat came {}, player {:?}", team.cursor, sm.repeat_fired, s.game.position),
             );
             // Esc closes; reaching the field it would close the game.
             keys.press(KeyCode::Escape);
@@ -1282,12 +1317,18 @@ pub(super) fn drive(
             sm.step = 327;
         }
         327 => {
-            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            let Some(target) = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]) else {
+                sm.check("the team has the BULBASAUR the machine is taught to", false, format!("{:?}", session.state.party.iter().map(|m| m.species).collect::<Vec<_>>()));
+                sm.step = 99;
+                return;
+            };
+            // Down until the cursor is on it: at most one walk down the team (a cursor that does not get there fails by name).
             if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
                 sm.since = Some(pressed_at);
             } else {
+                sm.check("the cursor is on the BULBASAUR", team.cursor == target, format!("cursor {}, BULBASAUR at {target}", team.cursor));
                 sm.step_frames = 0;
                 keys.press(KeyCode::Space);
                 sm.step = 328;
@@ -1324,12 +1365,18 @@ pub(super) fn drive(
             sm.since = Some(pressed_at);
         }
         332 => {
-            let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
+            let Some(target) = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]) else {
+                sm.check("the team has the BULBASAUR the machine is taught to", false, format!("{:?}", session.state.party.iter().map(|m| m.species).collect::<Vec<_>>()));
+                sm.step = 99;
+                return;
+            };
+            // Down until the cursor is on it: at most one walk down the team (a cursor that does not get there fails by name).
             if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
                 sm.since = Some(pressed_at);
             } else {
+                sm.check("the cursor is on the BULBASAUR", team.cursor == target, format!("cursor {}, BULBASAUR at {target}", team.cursor));
                 sm.step_frames = 0;
                 keys.press(KeyCode::Space);
                 sm.step = 333;
@@ -2064,11 +2111,11 @@ pub(super) fn drive(
                 sm.since = Some(pressed_at);
                 return;
             }
-            // A ends the last line.
+            // A ends the last line. Between stills the step looks every frame and sets no wait, so the scene's clock runs (`hold_scene`).
             if matches!(run.phase, evolution_screen::Phase::Done) && sm.strip_shot == times.len() + 1 {
                 keys.press(KeyCode::Space);
+                sm.since = Some(pressed_at);
             }
-            sm.since = Some(pressed_at);
         }
         // D-566, an in-game trade of a BOXED Pokemon through the real path (Vermilion's ELYSSA wants a SPEAROW for her FARFETCH'D): a SPEAROW is
         // put in box 1's last place, the script asks (YES), X on the chooser opens the boxes, A on the SPEAROW chooses it, the scene runs,
@@ -2111,10 +2158,11 @@ pub(super) fn drive(
             }
             if let Some(run) = evo.run.clone() {
                 sm.strip_shot = 1;
+                // Looked at every frame while it runs (no wait set, so its clock runs: `hold_scene`); A once it is done.
                 if matches!(run.phase, evolution_screen::Phase::Done) {
                     keys.press(KeyCode::Space);
+                    sm.since = Some(pressed_at);
                 }
-                sm.since = Some(pressed_at);
                 return;
             }
             if sm.strip_shot == 0 || s.game.script_locked || s.game.dialogue.is_some() {
@@ -2360,22 +2408,24 @@ mod tests {
         assert!(held_down_passes(true, hold(2, &frames)));
     }
 
-    /// The press alone is one move: the hold goes on until the game repeats it.
+    /// The hold ends on the game's own repeat, or when the game no longer holds Down (no repeat will come); the press alone is one
+    /// move and does not pass.
     #[test]
-    fn the_press_alone_does_not_end_the_hold() {
+    fn the_hold_ends_on_the_game_s_repeat() {
         assert_eq!(hold(2, &[3; 24]), 1);
-        assert!(!hold_is_over(1) && !held_down_passes(true, 1));
-        assert!(hold_is_over(2) && held_down_passes(true, 2));
+        assert!(!hold_is_over(false, true), "Down held by the game, its repeat not come yet: the hold goes on");
+        assert!(hold_is_over(true, true), "the game's repeat came");
+        assert!(hold_is_over(false, false), "the game does not hold Down: no repeat will come, the moves decide");
+        assert!(!held_down_passes(true, 1) && held_down_passes(true, 2));
     }
 
     /// It cannot pass by accident: a cursor that never moves fails, whatever its slot; a player who moved fails.
     #[test]
     fn no_move_or_a_moving_player_fails() {
-        // The hold ends on the game's moves, however many frames have gone: no number of still frames ends it.
+        // A cursor that never moves counts no move, however many frames go by; once the game's repeat has come it fails.
         let mut never = (3, 0);
-        for f in 1..=3_000 {
+        for _ in 1..=3_000 {
             track_cursor(&mut never.0, &mut never.1, 3);
-            assert!(!hold_is_over(never.1), "a cursor that never moved ended the hold at frame {f}");
         }
         assert_eq!(never.1, 0);
         assert!(!held_down_passes(true, 0));

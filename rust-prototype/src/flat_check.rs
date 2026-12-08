@@ -183,7 +183,11 @@ pub fn release_shots(
             p.waited += 1;
             continue;
         }
-        assert!(!busy, "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is still uploading (or a mip chain is still being built): the run fails here", p.file.display());
+        assert!(
+            !busy,
+            "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is not done (mip chains being built: {mips}; uploads {now:?}: busy = the budget used up, unprepared = materials waiting for a picture, unmade = views with a pipeline not made, failed = things shown that can never be drawn): the run fails here",
+            p.file.display()
+        );
         if let Some(take) = p.take.take() {
             take(&mut c);
         }

@@ -1475,6 +1475,7 @@ fn main() {
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
@@ -1507,7 +1508,13 @@ fn main() {
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
         .insert_resource(motion_probe::MotionProbe::new(
             probe.clone(),
-            motion_probe::clock_fps(args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()), team_smoke),
+            motion_probe::clock_fps(
+                args.iter().position(|a| a == "--fps").map(|i| {
+                    let v = args.get(i + 1).unwrap_or_else(|| panic!("--fps needs a number of frames a second after it"));
+                    v.parse::<f64>().unwrap_or_else(|e| panic!("--fps {v}: not a number of frames a second ({e})"))
+                }),
+                team_smoke,
+            ),
         ))
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
@@ -1608,7 +1615,7 @@ fn main() {
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
-        .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
+        .add_systems(PreUpdate, (team_smoke::drive, team_smoke::hold_scene).chain().after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
