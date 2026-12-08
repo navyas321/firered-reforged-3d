@@ -2398,6 +2398,28 @@ mod tests {
     /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
     /// sign frame and the cry.
     #[test]
+    fn the_link_room_message_runs_and_setwarp_sets_the_way_back() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        // The wireless room's line comes up as a message, with the script's own text address.
+        let mut vm = Vm::start(&field, "CableClub_EventScript_EnterWirelessLinkRoom").unwrap();
+        let first = match vm.run(&field, &core, &mut state, 64).unwrap() {
+            Step::Host(Host::Message(a)) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(field.label("CableClub_Text_DirectYouToYourRoom").unwrap(), first);
+        // The Safari Zone's out-of-balls script sets the way back to the gate (4, 1) and ends; the warp itself comes after it.
+        let mut vm = Vm::start(&field, "SafariZone_EventScript_OutOfBallsMidBattle").unwrap();
+        for _ in 0..50 {
+            if matches!(vm.run(&field, &core, &mut state, 64).unwrap(), Step::End) {
+                break;
+            }
+        }
+        assert!(vm.set_warp.is_some_and(|(_, x, y)| (x, y) == (4, 1)), "{:?}", vm.set_warp);
+    }
+
+    #[test]
     fn the_first_part_s_missing_commands_run() {
         let field = Data::source();
         let core = crate::core::Data::source();
@@ -2469,6 +2491,19 @@ mod tests {
         for row in &rows {
             let filled = crate::own_words::fill(&row.line, &|_| Some("X".to_string())).unwrap();
             assert!(!filled.contains("{BUTTON"), "{}", row.label);
+        }
+    }
+
+    /// The MACH BIKE and the ACRO BIKE do not exist in FireRed's play: no script of the game gives either one (an `additem` or a
+    /// `giveitem`'s item variable set to it), so a player can never hold them.
+    #[test]
+    fn nobody_gives_the_mach_bike_or_the_acro_bike() {
+        let (field, core) = (Data::source(), crate::core::Data::source());
+        for bike in ["ITEM_MACH_BIKE", "ITEM_ACRO_BIKE"] {
+            let id = core.ids[bike].to_le_bytes();
+            let additem = field.bytes.windows(3).any(|w| w[0] == 0x44 && w[1..] == id);
+            let giveitem = field.bytes.windows(5).any(|w| w[0] == 0x16 && w[1] == 0x00 && w[2] == 0x80 && w[3..] == id);
+            assert!(!additem && !giveitem, "{bike} is given by a script");
         }
     }
 
@@ -3578,6 +3613,68 @@ mod tests {
         };
         assert_eq!(lessons(crate::core::Rules::modern()), 2, "Modern: taught twice");
         assert_eq!(lessons(crate::core::Rules::firered()), 1, "FireRed original: taught once, refused the second time");
+    }
+    /// The Move Reminder on Two Island (TwoIsland_House_EventScript_MoveManiac) through his real script, both presets: he asks for 2 TINYMUSHROOMs,
+    /// `ChooseMonForMoveRelearner` and `TeachMoveRelearnerMove` run, and the mushrooms are handed over only after a move was learned (VAR_0x8004 = 1);
+    /// a list left with nothing learned takes nothing and asks again, and B on the chooser ends it.
+    #[test]
+    fn the_move_maniac_takes_two_tiny_mushrooms_only_after_a_move_is_taught() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for rules in [crate::core::Rules::modern(), crate::core::Rules::firered()] {
+            for learn in [true, false] {
+                let mut state = State::new(&core, 42, 1234);
+                state.rules = Some(rules.clone());
+                let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, core.ids["SPECIES_CHARMANDER"], 30, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+                mon.moves = [core.ids["MOVE_SCRATCH"], 0, 0, 0];
+                let can = crate::learn::relearnable(&core, &mon);
+                assert!(!can.contains(&core.ids["MOVE_SCRATCH"]) && can.len() >= 3, "a level 30 CHARMANDER knowing SCRATCH can remember its level-up moves: {can:?}");
+                state.party.push(mon);
+                let tiny = core.ids["ITEM_TINY_MUSHROOM"];
+                assert!(state.bag.add(&core, &mut state.events, tiny, 2));
+                let mut vm = Vm::start(&field, "TwoIsland_House_EventScript_MoveManiac").unwrap();
+                let (mut choosers, mut lists, mut ended) = (0, 0, false);
+                for _ in 0..1024 {
+                    match vm.run(&field, &core, &mut state, 64).unwrap() {
+                        Step::End => {
+                            ended = true;
+                            break;
+                        }
+                        Step::Host(Host::Choice(Request::YesNo { .. })) => {
+                            state.events.var_set(0x800d, 1).unwrap();
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "ChooseMonForMoveRelearner" => {
+                            choosers += 1;
+                            // The first time slot 0 is chosen (the screen answers the slot and how many moves it can remember); the second, B.
+                            if choosers == 1 {
+                                state.events.var_set(0x8004, 0).unwrap();
+                                state.events.var_set(0x8005, crate::learn::relearnable(&core, &state.party[0]).len() as u16).unwrap();
+                            } else {
+                                state.events.var_set(0x8004, 7).unwrap();
+                            }
+                        }
+                        Step::Host(Host::Special { name, .. }) if name == "TeachMoveRelearnerMove" => {
+                            lists += 1;
+                            if learn {
+                                let mv = crate::learn::relearnable(&core, &state.party[0])[0];
+                                crate::learn::give_move(&core, &mut state.party[0], mv).unwrap();
+                                state.events.var_set(0x8004, 1).unwrap();
+                            } else {
+                                state.events.var_set(0x8004, 0).unwrap();
+                            }
+                        }
+                        Step::Host(Host::Special { destination, .. }) => {
+                            state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(ended, "his script ends ({rules:?}, learn {learn})");
+                assert_eq!(lists, 1, "the list is shown once");
+                assert_eq!(choosers, if learn { 1 } else { 2 }, "after a move is taught he is done; with none taught he asks again");
+                assert_eq!(state.bag.has(&core, tiny, 2), !learn, "the mushrooms go only after a move is taught ({rules:?})");
+            }
+        }
     }
 }
 

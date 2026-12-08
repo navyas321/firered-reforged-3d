@@ -427,6 +427,7 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
         }
         // A line FireRed's string gives a sound ({PLAY_SE}): at the line.
         ShowEvent::Line { id: Some(id), .. } => string_sounds(id).into_iter().map(|e| Beat::Sound(Ask::Effect(e), 0.)).collect(),
+        ShowEvent::Effect { name } => vec![Beat::Sound(Ask::Effect(name.clone()), 0.)],
         ShowEvent::Fanfare { song } => firered_native_prototype::sound_hooks::fanfare_hook(song).map(hook).into_iter().collect(),
         _ => vec![],
     }
@@ -1068,7 +1069,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             | ShowEvent::StatusAnimation { .. }
             | ShowEvent::Status2Animation { .. }
             | ShowEvent::MakeVisible { .. }
-            | ShowEvent::Fanfare { .. } => {}
+            | ShowEvent::Fanfare { .. }
+            | ShowEvent::Effect { .. } => {}
             // MG-10: the scene between the two lines.
             ShowEvent::MegaEvolve { side, key, shiny } => beats.push(Beat::Mega { side: usize::from(*side), key: key.clone(), shiny: *shiny }),
             // Cmd_playfaintcry: the FAINT cry of the Pokemon on that side (PlayerHandleFaintingCry -25,
@@ -3891,6 +3893,7 @@ fainted!".into(), id: None },
         assert_eq!(status(1 << 5), ["status.freeze", "status.freeze.hail"]);
         assert!(status(1 << 6).is_empty(), "Status_Paralysis has no sound");
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() }], [None, None])), ["level.up"]);
+        assert_eq!(sounds_of(vec![ShowEvent::Effect { name: "SE_FLEE".into() }], [None, None]), [Ask::Effect("SE_FLEE".into())]);
     }
 
     /// Every hook the director asks for is in the table, and an ask reaches the sound player as FireRed's sound: a cry
