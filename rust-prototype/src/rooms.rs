@@ -1756,12 +1756,12 @@ mod tests {
     ///   unclear   listed with no status, but its plan is not complete (a metatile with no row, or a row still unclear)
     /// Printed sorted by cells, most first, so the kinds worth a piece rule come first (`cargo test ... -- --nocapture`).
     /// Each cell is answered by one rule, and the cells of each are counted exactly (a room built, a kind named or a piece rule added
-    /// changes them, and this test with them):
-    ///   needs nothing  FireRed's metatile behavior says nothing stands there (room_needs: a floor property, a way through, a move)
+    /// changes them, and this test with them). The kind table decides first; behavior only where the table has no row:
     ///   structure      its kind is built from the grid (walls, floor, ways through, sea, void: `Class::Structure`)
     ///   piece rule     its kind is a piece, a thing on a wall, a cover or a cushion that names the Let's Go parts the importer looks for
-    ///   no rule        none of these yet: its metatile has no row in room-kinds.json (counted by tileset), or its row is unclear, or its
-    ///                  kind names no Let's Go part (counted by kind)
+    ///   needs nothing  no row in room-kinds.json, and FireRed's metatile behavior gives nothing to stand there (room_needs)
+    ///   no rule        none of these yet: a metatile with no row whose behavior needs something (counted by tileset), a row still
+    ///                  unclear, or a kind that names no Let's Go part (counted by kind)
     #[test]
     fn the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing() {
         use crate::room_needs::{cell_needs, Needs};
@@ -1787,11 +1787,15 @@ mod tests {
                         CellKind::Kind(k) => kinds().kinds.get(k),
                         _ => None,
                     };
-                    let rule = match (&needs, info) {
-                        (Needs::Nothing(_), _) => "needs nothing",
-                        (_, Some(i)) if i.class == Class::Structure => "structure",
-                        (_, Some(i)) if matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion) && !i.letsgo.is_empty() => "piece rule",
-                        _ => "no rule",
+                    // The kind table first: a row that names the cell's kind decides it. FireRed's behavior decides only a cell the
+                    // table has no row for (its behavior may say which side blocks a step or that the cell warps, which does not say
+                    // that nothing stands there: a sofa on MB_IMPASSABLE_SOUTH, a teleporter on MB_WARP_DOOR).
+                    let rule = match info {
+                        Some(i) if i.class == Class::Structure => "structure",
+                        Some(i) if matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion) && !i.letsgo.is_empty() => "piece rule",
+                        Some(_) => "no rule",
+                        None if matches!(needs, Needs::Nothing(_)) => "needs nothing",
+                        None => "no rule",
                     };
                     *rules.entry(rule).or_default() += 1;
                     if rule == "no rule" {
@@ -1840,7 +1844,7 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        assert_eq!(rules, [("needs nothing", 2_744), ("no rule", 2_700), ("piece rule", 383), ("structure", 3_903)]);
+        assert_eq!(rules, [("needs nothing", 999), ("no rule", 2_700), ("piece rule", 385), ("structure", 5_646)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
