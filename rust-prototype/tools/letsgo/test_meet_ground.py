@@ -45,3 +45,23 @@ def test_a_door_set_back_in_its_front_is_a_recess_not_a_depth_of_the_building():
     # Steps lying wholly in front of the door's wall are no wall: the recess is that of the walls.
     steps = box_building(1.0, 3.0, 5.0, 7.0)
     assert abs(f.door_recess([part, steps], (2.0, 4.7), down) - 1.3) < 1e-6
+
+
+def test_a_recessed_door_is_placed_by_the_front_of_its_walls_as_the_one_rule():
+    # R1 as the rule (reviewer-2 on #685): a door set back 1.3 cells in its walls is placed with the FRONT of its walls on the entry's far edge,
+    # the first time, not as a second chance after another placement failed; a door that is the front is placed by its own face.
+    import import_letsgo_field as f
+    import world_fit
+    from test_area_rules import made_map
+    fm = made_map(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........'])
+    wall = box_building(0.0, 8.0, 1.0, 5.2)
+    door = dict(opening='down', bbox=(3.0, 5.0, 3.9, 4.0), centre=(4.0, 3.95), node='door', parts=[(1, 0)], kind='gate')
+    rec = dict(doors=[door], name='m')
+    models = type('M', (), {'aparts': staticmethod(lambda r: [wall])})()
+    entry = dict(at=(4.0, 5.0), kind='gate', map='m', cells=[(3, 5), (4, 5)])
+    ground = lambda x, z: 0.0
+    pl = f.place_building(models, [(rec, door, 'own')], entry, fm, ground)
+    assert pl is not None and pl['cells'] == []
+    face, shift = world_fit.door_face(door), f.door_recess([wall], world_fit.door_face(door), door)
+    assert shift > 0 and abs(pl['src'][1] - (face[1] + shift)) < 1e-9
+    assert abs(pl['dst'][1] - (world_fit.tile_face(entry['at'], 'down')[1] - 1)) < 1e-9

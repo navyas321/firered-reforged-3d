@@ -1120,7 +1120,7 @@ def door_recess(parts, src, door):
     if door['opening'] not in OUTWARD:      # a door that faces no way has no front to recess from
         return 0.0
     ox, oz = OUTWARD[door['opening']]
-    walls = [p for p in parts if not beyond_door(p, door)]
+    walls = [p for p in parts if not beyond_door(p, door, 0.0)]
     if not walls:
         return 0.0
     if oz:
@@ -1128,29 +1128,6 @@ def door_recess(parts, src, door):
         return max(0.0, (far - src[1]) * oz)
     far = min(p['bbox'][0] for p in walls) if ox < 0 else max(p['bbox'][1] for p in walls)
     return max(0.0, (far - src[0]) * ox)
-
-
-def recessed_fit(models, tried, entry, fm, ground):
-    """R1: a building whose door is set back in its front is also tried with the FRONT of its walls on the far edge of the entry (the edge away from
-    the player), so the entry's cells and the alcove beside them lie in front of it, not under it, and the door stands back inside as the model
-    has it (Route 2's gates: FireRed's doorway is four cells wide and the model's front, door in its middle, is not). A porch that stands over a
-    cell one walks on is taken off as for any building (`porch_off`). The first of the buildings tried, at the largest scale of a quarter or
-    more, that then covers no cell one walks on: a placement dict, else None."""
-    for rec, d, keep, parts, src, dst in tried:
-        r = door_recess(parts, src, d)
-        if r <= 0.05:
-            continue
-        ox, oz = OUTWARD[d['opening']]
-        src2 = (src[0] + ox * r, src[1] + oz * r)
-        dst2 = (dst[0] - ox, dst[1] - oz)
-        for k in area_rules.BUILDING_SCALES:
-            keep_k = fence_off(parts, keep, src2, dst2, k, ground, fm, entry['cells'])
-            kept = [p for p in parts if p['key'] in keep_k]
-            keep_k = porch_off(kept, keep_k, src2, dst2, k, ground, fm, entry['cells'], d)
-            cells, dy = area_rules.placed_cells([p for p in parts if p['key'] in keep_k], src2, dst2, k, ground, fm, entry['cells'])
-            if not cells:
-                return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src2, dst=dst2, cells=[], shrunk=False, recess=r)
-    return None
 
 
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
@@ -1184,6 +1161,15 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             continue
         src = world_fit.door_face(d)
         dst = world_fit.tile_face(entry['at'], d['opening'])
+        # R1: a door set back in its walls (Route 2's gates: half a cell behind the front of the wings) is placed by the FRONT of its walls: the front
+        # stands on the far edge of the entry, so the entry's cells and the alcove beside them lie in front of the building and the door stands back
+        # inside as the model has it. The model's own numbers decide: `recess` is how far the walls stand in front of the door's slab, 0 for a door
+        # that is the front, and the same placement rule serves both.
+        recess = door_recess(parts, src, d)
+        if recess > 0:
+            ox, oz = OUTWARD[d['opening']]
+            src = (src[0] + ox * recess, src[1] + oz * recess)
+            dst = (dst[0] - ox, dst[1] - oz)
         tried.append((rec, d, keep, parts, src, dst))
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
@@ -1239,19 +1225,11 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             log(f'entry {entry["at"]} ({entry["kind"]}): keeps the building of {pin_best["rec"]["name"]} {pin_best["door"]["node"]} at its best pinned fit '
                 f'(scale {pin_best["scale"]}, axes {pin_best["axis"]}): {len(pin_best["cells"])} cell(s) one walks on stay under its walls: {pin_best["cells"][:6]}')
             return pin_best
-        rec_fit = recessed_fit(models, tried, entry, fm, ground)
-        if rec_fit is not None:
-            log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec_fit["rec"]["name"]} {rec_fit["door"]["node"]} with its front on the entry and its door set back {rec_fit["recess"]:.2f}: scale {rec_fit["scale"]}')
-            return rec_fit
         return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
     if landmark(entry) and best is not None:
         return best
-    rec_fit = recessed_fit(models, tried, entry, fm, ground)
-    if rec_fit is not None:
-        log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec_fit["rec"]["name"]} {rec_fit["door"]["node"]} with its front on the entry and its door set back {rec_fit["recess"]:.2f}: scale {rec_fit["scale"]}')
-        return rec_fit
     return None
 
 
