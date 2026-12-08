@@ -12,15 +12,10 @@
 //!
 //! What the smoke does NOT walk, and why (the unit tests carry them): the Fan Club's fans (their specials are the timer only), the Hall of Fame's record in
 //! the PC, the National Pokedex scene at Pallet Town (outside stretch 8), and the room lighting's picture (league.rs tests carry its timeline).
-use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy};
+use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy, won};
 
 /// The Champion's highest Pokemon is 63 and LANCE's 60: the lead trains to this at the Plateau before the League.
 const LEAGUE_LEVEL: u8 = 60;
-
-/// How many trainer battles the map has seen (the smoke's own list of the maps trainer battles were fought on).
-fn fights(w: &Seen, map: &str) -> usize {
-    w.fought.iter().filter(|m| m.as_str() == map).count()
-}
 
 /// A line the game (or a battle) said, lower case, a line break a space.
 fn said(w: &Seen, words: &str) -> bool {
@@ -50,8 +45,8 @@ macro_rules! enter {
 
 /// A room of the League: the one who stands in it, beaten (a trainer battle on the room's map).
 macro_rules! beaten {
-    ($name:expr, $map:expr, $who:expr) => {
-        Beat { name: $name, reached: |w| fights(w, $map) > 0, acts: &[Act::Talk($map, $who)] }
+    ($name:expr, $map:expr, $who:expr, $key:expr) => {
+        Beat { name: $name, reached: |w| won(w.session, $key), acts: &[Act::Talk($map, $who)] }
     };
 }
 
@@ -65,7 +60,7 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("viridian_gym", None), Act::Heal("viridian_center"), Act::Talk("viridian_gym", "Giovanni")],
     },
     // ---- Route 22: GIOVANNI's defeat makes the rival wait at the gate (his second fight, after the first on the way to Viridian's Forest).
-    Beat { name: "Route 22's rival, the second fight", reached: |w| fights(w, "route22") >= 2, acts: &[Act::Go("route22", Some((33, 5)))] },
+    Beat { name: "Route 22's rival, the second fight", reached: |w| won(w.session, "TRAINER_RIVAL_ROUTE22_LATE_CHARMANDER"), acts: &[Act::Go("route22", Some((33, 5)))] },
     // ---- Route 23: the seven guards, then Victory Road. The way crosses water: SURF.
     Beat { name: "Victory Road's 1F (the seven guards of Route 23 passed)", reached: |w| w.s.game.map == "victory_road_1f", acts: &[Act::Sail("victory_road_1f", None)] },
     Beat { name: "Victory Road's 2F (the 1F's boulder on its switch)", reached: |w| w.s.game.map == "victory_road_2f", acts: &[Act::Push("victory_road_1f"), Act::Go("victory_road_2f", None)] },
@@ -80,15 +75,15 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // ---- The League: the door guard lets a player with eight badges through; each room's door opens on its beaten trainer.
     enter!("LORELEI's room", "league_lorelei"),
-    beaten!("LORELEI beaten", "league_lorelei", "Lorelei"),
+    beaten!("LORELEI beaten", "league_lorelei", "Lorelei", "TRAINER_ELITE_FOUR_LORELEI"),
     enter!("BRUNO's room", "league_bruno"),
-    beaten!("BRUNO beaten (his PINSIR Mega Evolves)", "league_bruno", "Bruno"),
+    beaten!("BRUNO beaten (his PINSIR Mega Evolves)", "league_bruno", "Bruno", "TRAINER_ELITE_FOUR_BRUNO"),
     enter!("AGATHA's room", "league_agatha"),
-    beaten!("AGATHA beaten", "league_agatha", "Agatha"),
+    beaten!("AGATHA beaten", "league_agatha", "Agatha", "TRAINER_ELITE_FOUR_AGATHA"),
     enter!("LANCE's room", "league_lance"),
-    beaten!("LANCE beaten (one of his three Megas)", "league_lance", "Lance"),
+    beaten!("LANCE beaten (one of his three Megas)", "league_lance", "Lance", "TRAINER_ELITE_FOUR_LANCE"),
     // ---- The Champion: the room's scene walks the player in and the rival fights at once; OAK comes in, and the way goes on to the Hall of Fame.
-    Beat { name: "The Champion's room, the rival fought", reached: |w| fights(w, "league_champion") > 0, acts: &[Act::Go("league_champion", None)] },
+    Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
     Beat { name: "The Hall of Fame", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
     // ---- The Hall of Fame's pages, the warp to the Plateau's door, the credits' scene there, and the walk home.
     Beat { name: "The HALL OF FAME's words", reached: |w| said(w, "hall of fame"), acts: &[] },

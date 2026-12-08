@@ -254,6 +254,21 @@ mod tests {
         assert_eq!(state.party[0].held_item, coat);
     }
 
+    /// MAIL (writing it needs easy chat, which is left out: `Offer::Mail`, listed in docs/known-faults.json), but a MAIL a Pokemon already holds
+    /// (a save's own, a trade's) is shown with the MAIL icon, can be taken back into the BAG, and the BAG shows its card.
+    #[test]
+    fn a_mail_a_pokemon_holds_is_shown_and_taken_back() {
+        let (data, mut state) = game();
+        let mail = data.ids["ITEM_RETRO_MAIL"];
+        assert!(is_mail(&data, mail) && !is_mail(&data, data.ids["ITEM_KINGS_ROCK"]));
+        state.party[0].held_item = mail;
+        assert_eq!(held(&state, 0), Some(mail));
+        assert_eq!(mark(&data, mail), Mark::Mail, "the party card shows the MAIL icon");
+        assert_eq!(take(&data, &mut state, 0), Take::Took(mail));
+        assert_eq!((state.party[0].held_item, state.bag.has(&data, mail, 1)), (0, true), "back in the BAG");
+        assert_eq!(took_line("CHARMANDER", &item_name(&data, mail)), "Received the RETRO MAIL\nfrom CHARMANDER.");
+    }
+
     /// FireRed's words (strings.c).
     #[test]
     fn the_lines_are_firered_s() {

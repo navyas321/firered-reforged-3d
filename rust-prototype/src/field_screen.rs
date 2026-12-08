@@ -141,6 +141,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The map whose people and layout the field has taken in (set where the field loads them, in `update`): until it is the map the player is on,
+    /// the field will still rebuild the place (its people, the layout reset), so the place is not as it will be drawn (scenery_loaded.rs).
+    pub(super) taken_in: String,
     /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
     /// lands on (BL-3205).
     warps_seen: u32,
@@ -185,6 +188,10 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
+    pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
+    /// TELEPORT chosen in the party card (fldeff_teleport.c): where the last heal spot is, the way he faces, and whether the spin out has begun.
+    pub(super) teleport_use: Option<(firered_native_prototype::escape::Destination, firered_native_prototype::Cell, bool)>,
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
@@ -432,6 +439,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            taken_in: String::new(),
             warps_seen: 0,
             stood: None,
             player_walked: false,
@@ -474,6 +482,8 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            sweet_use: None,
+            teleport_use: None,
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
@@ -542,6 +552,24 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// The field is still taking a map in: its entry scripts are not all looked at, or a screen fade of a script is running or held. The map
+    /// is not what the player sees until this is over (scenery_loaded.rs waits for it).
+    pub(super) fn in_transition(&self) -> bool {
+        self.entering || !self.entry.is_empty() || self.fade.active() || self.fade.is_held()
+    }
+    /// A test's way to have the field mid-entry.
+    #[cfg(test)]
+    pub(super) fn take_in(&mut self, map: &str) {
+        self.taken_in = map.to_string();
+    }
+    #[cfg(test)]
+    pub(super) fn begin_entering(&mut self) {
+        self.entering = true;
+    }
+    #[cfg(test)]
+    pub(super) fn entering_over(&mut self) {
+        self.entering = false;
+    }
     /// The model key of the thing shown in a close look (exhibit.rs), while the script that opened it is still running.
     pub(super) fn exhibit(&self) -> Option<&str> {
         self.exhibit.as_deref().filter(|_| self.vm.is_some())
@@ -567,6 +595,14 @@ impl Field {
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
+    }
+    /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
+    pub(super) fn vm_place(&self) -> u32 {
+        self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
+    }
+    /// The running script's label, for the softlock watch's line (none with no script).
+    pub(super) fn vm_label(&self) -> String {
+        self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
     }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
@@ -700,6 +736,7 @@ impl Field {
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
+            self.taken_in = map;
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -757,6 +794,7 @@ impl Field {
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
         }
+        self.taken_in = map.clone();
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
             // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
@@ -863,8 +901,7 @@ impl Field {
         let vm = self.vm.as_ref().ok_or("No current script")?;
         // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
         if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
-            let _ = at;
-            return decode_pages(raw, &vm.strings, &self.names);
+                return decode_pages(raw, &vm.strings, &self.names);
         }
         // `msgbox gStringVar4`: the text a special wrote (the Trainer Tower's speeches).
         if let Some(raw) = vm.string4.as_ref().filter(|_| self.data.imports.get(&address).is_some_and(|name| name == "gStringVar4")) {
@@ -3006,6 +3043,186 @@ pub(super) fn may_save(field: &Field, game: &firered_native_prototype::Game, in_
     !returning && field_takes_keys(field, game) && super::persistence::quiet(in_battle, game)
 }
 
+/// TELEPORT after the Pokemon's scene (fldeff_teleport.c FldEff_UseTeleport, field_effect.c Task_DoTeleportFieldEffect): once the Pokemon is
+/// released he spins (a quarter turn every 8 frames, faster as he rises) up out of sight (warp_fx.rs `Effect::out`, the same as the script's
+/// `warpteleport`); then the warp to the last heal spot (SetWarpDestinationToLastHealLocation), where he spins down (`Effect::into`,
+/// FieldCallback_TeleportIn) facing as he did.
+fn teleport_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &super::battle_screen::Screen) {
+    let Some((dest, facing, started)) = field.teleport_use.clone() else { return };
+    if battle.active {
+        field.teleport_use = None;
+        simulation.game.script_locked = false;
+        return;
+    }
+    if !started {
+        if field.fx.as_ref().is_some_and(|f| !f.released) {
+            return;
+        }
+        field.warp_fx = Some(firered_native_prototype::warp_fx::Effect::out(facing));
+        field.teleport_use = Some((dest, facing, true));
+        return;
+    }
+    if field.warp_fx.is_some() {
+        simulation.game.script_locked = true;
+        return;
+    }
+    field.teleport_use = None;
+    if let Err(e) = warp_to(field, session, simulation, &dest.map, dest.cell) {
+        session.error = format!("Teleport unavailable: {e}");
+        eprintln!("{}", session.error);
+        return;
+    }
+    simulation.game.facing = facing;
+    field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(facing));
+}
+
+/// SWEET SCENT after the Pokemon's scene (fldeff_sweetscent.c StartSweetScentFieldEffect, TrySweetScentEncounter): the scent's sound, the
+/// screen fading toward red (`field_move::Scent::y`, drawn by `sweet_tint`), 64 frames of the scent, then SweetScentWildEncounter
+/// (`field_move::sweet_scent`): the roamer on this map first (TryStartRoamerEncounter, a one in four draw, then its battle), else where he
+/// stands on land or water and the map has that table, a wild battle begins at once (no rate test, no Repel). Where nothing answers the red
+/// fades back and EventScript_FailSweetScent ("Looks like there's nothing here...") runs.
+fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, sound: &mut super::sound_device::SoundPlayer) {
+    use firered_native_prototype::field_move::{self as fm, SweetScent};
+    let Some(mut scent) = field.sweet_use else { return };
+    if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
+        return;
+    }
+    // A battle the scent started is over: the field's palettes are made again on the way back (the success path, fldeff_sweetscent.c 72-75,
+    // leaves the red on into the battle's transition and never restores it itself).
+    if scent.answered {
+        field.sweet_use = None;
+        return;
+    }
+    // One frame of fldeff_sweetscent.c and palette.c (`field_move::Scent::frame`).
+    match scent.frame() {
+        fm::ScentFrame::Started => {
+            sound.sounds.effect("SE_M_SWEET_SCENT");
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::Holding => {
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::FailScript => {
+            field.sweet_use = None;
+            simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
+            simulation.game.script_locked = true;
+            return;
+        }
+        fm::ScentFrame::Try => {}
+    }
+    let party_slot = session.state.party.iter().position(|p| p.hp > 0);
+    let outcome = {
+        let Field { encounter_data, encounters, .. } = &mut *field;
+        fm::sweet_scent(&simulation.world, &simulation.game, &mut session.state, encounter_data, encounters)
+    };
+    match (outcome, party_slot) {
+        (SweetScent::Roamer, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            if let Err(e) = begin_roamer_battle(slot, field, simulation, session, battle) {
+                session.error = format!("Sweet scent roamer unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        (SweetScent::Wild { species, level, water }, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            field.wild_on_water = water;
+            if let Err(e) = begin_wild_battle_as(&species, level, slot, Ghost::None, None, field, simulation, session, battle) {
+                session.error = format!("Sweet scent encounter unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        _ => {
+            scent.fail();
+            field.sweet_use = Some(scent);
+        }
+    }
+}
+
+/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
+/// materials read two shared values (`FadeParams::e`) and no layer is drawn over the picture: the world's (the background palettes) and the
+/// people's and Pokemon's (the object palettes, blended on the pass after, so each step reaches them one frame later). The player's own
+/// materials are marked and the shader leaves them out (`sweet_keep_player`).
+pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
+    let (world, people) = field.sweet_use.map_or((0., 0.), |s| (s.red(), s.people_red()));
+    if line.0.e.x != world || line.0.e.y != people {
+        line.0.e = Vec4::new(world, people, 0., 0.);
+    }
+}
+
+/// A material of the player's own model that has been marked as his (SWEET SCENT leaves it out).
+#[derive(Component)]
+pub(super) struct ScentKept;
+
+/// FireRed leaves out exactly the player's own sprite palette. While the scent is on, each piece of the player's model gets its own copy of
+/// its material with the shader's "player's own" flag set (a copy, so no other person who wears the same material is spared), once.
+pub(super) fn sweet_keep_player(
+    mut c: Commands,
+    field: Res<Field>,
+    mut materials: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    people: Query<(Entity, &super::models::Character)>,
+    children: Query<&Children>,
+    pieces: Query<&MeshMaterial3d<super::letsgo_material::FieldMaterial>, Without<ScentKept>>,
+) {
+    if field.sweet_use.is_none() {
+        return;
+    }
+    for (root, who) in &people {
+        if !who.is_player() {
+            continue;
+        }
+        for e in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok(m) = pieces.get(e) else { continue };
+            let Some(mut own) = materials.get(&m.0).cloned() else { continue };
+            own.extension.keep_from_scent();
+            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+        }
+    }
+}
+
+/// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
+#[derive(Component)]
+pub(super) struct ScentPlain(Handle<StandardMaterial>);
+
+/// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
+/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
+/// world's or, for a piece of another person or a Pokemon, the people's (`sweet_tint`), as it does every other material; after the scent the
+/// plain material is put back. The player's own block parts are left as they are.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sweet_tint_plain(
+    mut c: Commands,
+    field: Res<Field>,
+    fade: Option<Res<super::letsgo_material::FadeBuffer>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut wrapped: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    pieces: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (Without<ScentPlain>, Without<super::PlayerPart>)>,
+    worn: Query<(Entity, &ScentPlain)>,
+    (parents, people): (Query<&ChildOf>, Query<&super::models::Character>),
+    mut cache: Local<std::collections::HashMap<(AssetId<StandardMaterial>, bool), Handle<super::letsgo_material::FieldMaterial>>>,
+) {
+    if field.sweet_use.is_some() {
+        let Some(fade) = fade else { return };
+        for (e, m) in &pieces {
+            let Some(base) = standard.get(&m.0) else { continue };
+            let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
+            let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
+        }
+    } else if !worn.is_empty() {
+        for (e, w) in &worn {
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
+        }
+        cache.clear();
+    }
+}
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -3022,7 +3239,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>),
+    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3043,9 +3260,12 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
+    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open (a screen with
+    // no start menu has no prompt to wait for).
+    if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
         field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
@@ -3296,6 +3516,8 @@ pub(super) fn update(
                     field.fx = None;
                 }
             }
+            // SWEET SCENT: one frame of its task and the palette fade per game frame (OverworldBasic runs once a frame, overworld.c 1460-1471).
+            sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
             // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
             // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
             if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {
@@ -4713,9 +4935,8 @@ pub(super) fn update(
                         }
                         // The ferry (seagallop.c): the screen is black already (the script faded it); the boat runs its crossing and the
                         // script goes on at the other shore.
-                        // A place the game has no map for (FOUR ISLAND on, NAVEL ROCK, BIRTH ISLAND) is not sailed to: its special falls to the
-                        // unported ones below and answers as closed for now.
-                        "DoSeagallopFerryScene" if firered_native_prototype::seagallop::arrival_script(session.state.events.var_get(0x8006).unwrap_or(u16::MAX)).is_some() => {
+                        // Every place FireRed's ferry sails to has its arrival here (seagallop::arrival_script), so none is turned back.
+                        "DoSeagallopFerryScene" => {
                             let (origin, to) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
                             field.ferry_to = to;
                             field.ferry_east = firered_native_prototype::seagallop::eastbound(origin, to);
@@ -4857,10 +5078,9 @@ pub(super) fn update(
                             }
                             for (var, picture) in &out.gfx {
                                 let table = firered_native_prototype::people_models::table();
-                                let number = table
-                                    .number(picture)
-                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
-                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                // A picture with no number in people-models.json fails and says which (tower_sets::FALLBACK_OBJ_GFX is FireRed's own choice of
+                                // picture for a class with none, made before this; a picture the table cannot number is our data gap, never a stand-in).
+                                let number = table.number(picture).ok_or_else(|| format!("The Tower's picture {picture} has no number in people-models.json (its row has no \"id\")"))?;
                                 let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
                                 session.state.events.var_set(0x4010 + index, number)?;
                             }
@@ -4983,7 +5203,9 @@ pub(super) fn update(
                         // (the slot, or SLOT_CANCEL: team_screen::answer_choice) when it closes, and the script goes on.
                         // ChooseSendDaycareMon (daycare.c 1555, ChooseMonForDaycare party_menu.c 6315) is the same chooser with the same line
                         // (PARTY_MSG_CHOOSE_MON_2, gText_ChoosePokemon2 "Choose a POKéMON.") and the same answer in VAR_0x8004.
-                        "ChoosePartyMon" | "ChooseSendDaycareMon" => {
+                        // ChooseMonForWirelessMinigame (party_menu.c 6240, behind the Wireless Adapter) answers the same way: the slot, or a cancel (7,
+                        // which the script reads as "not chosen": PARTY_SIZE or more) in VAR_0x8004.
+                        "ChoosePartyMon" | "ChooseSendDaycareMon" | "ChooseMonForWirelessMinigame" => {
                             // D-566: a trade's chooser also offers the boxes where the rules have them (X / Y on the chooser).
                             let trade = std::mem::take(&mut field.trade_pending);
                             field.trade_from = None;
@@ -5358,7 +5580,7 @@ pub(super) fn update(
                         // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
                         // the help system (O-17). AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
                         // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
-                        // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
+                        // notes.
                         "DisableMsgBoxWalkaway"
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
@@ -5374,8 +5596,19 @@ pub(super) fn update(
                         // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
-                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "ChangeBoxPokemonNickname" => {}
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent" => {}
+                        // The naming screen of a boxed Pokemon (field_specials.c ChangeBoxPokemonNickname): the box and place the last
+                        // Pokemon sent to the PC took (VAR_0x8010 and VAR_0x8011, core.rs give_mon) take the party's place for the
+                        // screen, and the name given is kept on the boxed one when it closes (team_screen::end_box_naming).
+                        "ChangeBoxPokemonNickname" => {
+                            let (b, p) = (usize::from(session.state.events.var_get(0x8010)?), usize::from(session.state.events.var_get(0x8011)?));
+                            let Session { data, state, box_naming, party_lent, .. } = &mut *session;
+                            if super::team_screen::begin_box_naming(data, state, box_naming, b, p) {
+                                *party_lent = true;
+                                team.open_for_nickname(0);
+                                return Ok(());
+                            }
+                        }
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
@@ -5401,6 +5634,67 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
                         }
                         "CloseLink" => {}
+                        // The search for a link partner (cable_club.c, union_room.c: TryBattleLinkup, TryTradeLinkup, and the wireless TryBecomeLinkLeader
+                        // and TryJoinLinkGroup): with no cable and no adapter no partner ever answers, so the search ends as the player's B ends it,
+                        // LINKUP_FAILED, and each attendant's own script says its own "Please do visit again." (or asks again, for the wireless ones).
+                        "TryBattleLinkup" | "TryTradeLinkup" | "TryBecomeLinkLeader" | "TryJoinLinkGroup" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::link_answers::LINKUP_FAILED)?;
+                        }
+                        // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
+                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerBag copy between FireRed's live party and bag
+                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerBag" => {}
+                        // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
+                        "IsPokemonJumpSpeciesInParty" => {
+                            let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        "IsDodrioInParty" => {
+                            let yes = firered_native_prototype::link_answers::dodrio_in_party(&session.data, &session.state.party);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        "HasAtLeastOneBerry" => {
+                            let yes = firered_native_prototype::link_answers::has_at_least_one_berry(&session.data, &session.state.bag);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        // The record boards (one window, A or B closes it) of a game never played: every record 0.
+                        "ShowPokemonJumpRecords" | "ShowDodrioBerryPickingRecords" | "ShowBerryCrushRankings" => {
+                            let text = match name.as_str() {
+                                "ShowPokemonJumpRecords" => firered_native_prototype::link_answers::pokemon_jump_records(),
+                                "ShowDodrioBerryPickingRecords" => firered_native_prototype::link_answers::dodrio_records(),
+                                _ => firered_native_prototype::link_answers::berry_crush_rankings(),
+                            };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
+                        }
+                        // The Seven Island house's e-Reader trainer, with none stored (battle_tower.c): ValidateEReaderTrainer finds the saved trainer
+                        // empty (checksum 0) and answers 1, so the old woman says her own line and no trainer visits. The rest are reached only
+                        // for a stored trainer: with an empty one the name and the greeting are empty, the party chooser is declined (0: her
+                        // "Oh, you won't battle?"), and the battle and the party cut to three never start.
+                        "ValidateEReaderTrainer" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 1)?;
+                        }
+                        "ChooseHalfPartyForBattle" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
+                        "BufferEReaderTrainerName" => {
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = String::new();
+                            }
+                        }
+                        "BufferEReaderTrainerGreeting" | "SetEReaderTrainerGfxId" | "StartSpecialBattle" | "ReducePlayerPartyToThree" => {}
+                        // The save prompt before a link (start_menu.c Field_AskSaveTheGame, task50_save_game): FireRed's own SAVE dialog opens over the
+                        // field, the script waits (`waitstate`), and VAR_RESULT says TRUE when a game was saved, FALSE when the player said no.
+                        "Field_AskSaveTheGame" => {
+                            // A screen with no start menu (a test rig, a headless run) has no dialog to save in: the answer is NO.
+                            if let Some(menu) = start_menu.as_mut() {
+                                menu.open_save_for_script(&mut session);
+                                return Ok(());
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
                         "NameRaterWasNicknameChanged" => {
@@ -7632,7 +7926,7 @@ mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (a link attendant, the ferry) ends with the plain
+    /// Review row 9: a place reachable but not built (the Easy Chat screen) ends with the plain
     /// "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
@@ -7640,10 +7934,10 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "EventScript_SetSail".into();
+        field.script_label = "Common_ShowEasyChatScreen".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: DoSeagallopFerryScene");
+        end_early(&mut field, &session, &mut game, "Unported original special: ShowEasyChatScreen");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -8278,6 +8572,7 @@ mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8403,6 +8698,16 @@ mod chooser_tests {
             sim.game.interact(&world);
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
+        play(app, script, answers, pick)
+    }
+
+    /// A script by its label, started as an attendant's or a sign's would be (no person needed), played as `talk` plays one.
+    pub(super) fn run_script(app: &mut App, label: &str, answers: &[u16], pick: Pick) -> Talk {
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some((label.to_string(), String::new()));
+        play(app, label, answers, pick)
+    }
+
+    fn play(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
         let mut dark = Vec::new();
         for frame in 0..6000 {
@@ -8507,6 +8812,17 @@ mod chooser_tests {
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// The Seven Island house's old woman with no e-Reader trainer stored (no e-Reader here): ValidateEReaderTrainer says so as FireRed's
+    /// own function does (battle_tower.c, an empty trainer), and her script says her own line about watching battles, never the closed line
+    /// and never a challenge from a visiting trainer.
+    #[test]
+    fn the_seven_island_old_woman_with_no_ereader_trainer_says_her_own_line() {
+        let mut app = app_in("SevenIsland_House_Room1", &[("CHARMANDER", 8)], &[], &[]);
+        let said = talk(&mut app, "SevenIsland_House_Room1_EventScript_OldWoman", &[], Pick::Cancel).said.join("
+");
+        assert!(said.contains("I may not look like much now") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "ValidateEReaderTrainer: 1, no trainer");
+    }
     /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
     /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
     /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
@@ -8525,6 +8841,97 @@ mod chooser_tests {
         assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
         let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
         assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
+    }
+    /// The wireless link tries, behind the adapter the game never has: with the search ended by no partner (LINKUP_FAILED), FireRed's own
+    /// scripts ask for a leader again and, on the third choice, say "Please do visit again."; never the closed line.
+    #[test]
+    fn a_link_leader_search_that_finds_no_partner_asks_again_and_ends_with_the_attendants_goodbye() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        // 0 joins, 1 leads, 2 leaves: lead (no partner), join (no partner), leave.
+        for first in [1, 0] {
+            let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[], &[]);
+            let said = run_script(&mut app, "CableClub_EventScript_ChooseLinkLeaderFrom2", &[first, 2], Pick::Cancel).said.join("\n");
+            assert!(said.contains("LEADER") && said.contains("Please do visit again") && !said.contains(closed), "{said}");
+        }
+    }
+
+    /// The Joyful Game Corner's minigames (cable_club.inc, behind the adapter): the party's species decide whether the attendant lets the player
+    /// choose one (POKéMON JUMP: the species of its list; DODRIO BERRY-PICKING: a DODRIO) or explains the rule; the chooser's cancel
+    /// ends in "come again". The berry check of the BERRY CRUSH service: no berry, FireRed's "must have at least one BERRY".
+    #[test]
+    fn the_minigame_attendant_checks_the_team_and_the_bag_as_firered_does() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let go = |team: &[(&str, u8)], script: &str, answers: &[u16]| {
+            let mut app = app_in("TwoIsland_JoyfulGameCorner", team, &[], &[]);
+            let said = run_script(&mut app, script, answers, Pick::Cancel).said.join("\n");
+            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            (said, app.world().resource::<Session>().state.events.var_get(0x8004).unwrap())
+        };
+        // POKéMON JUMP: a CHARMANDER may enter (the chooser opens, B leaves it), a SNORLAX may not (the rule is explained when asked).
+        let (said, slot) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_PlayPokemonJump", &[]);
+        assert!(said.contains("Which POK") && said.contains("come again") && slot >= 6, "{said} {slot}");
+        let (said, _) = go(&[("SNORLAX", 8)], "CableClub_EventScript_PlayPokemonJump", &[1]);
+        assert!(!said.contains("Which POK") && said.contains("can't jump") && said.contains("come again"), "{said}");
+        // DODRIO BERRY-PICKING: only a DODRIO.
+        let (said, slot) = go(&[("DODRIO", 20)], "CableClub_EventScript_PlayDodrioBerryPicking", &[]);
+        assert!(said.contains("Which POK") && said.contains("come again") && slot >= 6, "{said} {slot}");
+        let (said, _) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_PlayDodrioBerryPicking", &[1]);
+        assert!(!said.contains("Which POK") && said.contains("have to have a DODRIO"), "{said}");
+        // BERRY CRUSH with nothing in the bag: FireRed's line, then the service list, left with its third choice.
+        let (said, _) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_WirelessBerryCrush", &[1, 2]);
+        assert!(said.contains("at least one BERRY") && said.contains("Please do visit again"), "{said}");
+        // The check itself: the POUCH and one berry make it true, one without the other does not (item.c 142).
+        let mut app = app_in("TwoIsland_JoyfulGameCorner", &[], &[], &[]);
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let session = &mut *session;
+        let (pouch, cheri) = (session.data.ids["ITEM_BERRY_POUCH"], session.data.ids["ITEM_CHERI_BERRY"]);
+        let has = |s: &Session| firered_native_prototype::link_answers::has_at_least_one_berry(&s.data, &s.state.bag);
+        assert!(!has(session));
+        session.state.bag.add(&session.data, &mut session.state.events, pouch, 1);
+        assert!(!has(session), "the pouch alone");
+        session.state.bag.add(&session.data, &mut session.state.events, cheri, 1);
+        assert!(has(session), "the pouch and a berry");
+    }
+
+    /// The boards of the Joyful Game Corner and of Cerulean's House 5 as a game never played shows them: FireRed's own words with every record 0,
+    /// up until A or B closes the window and the script ends (releaseall).
+    #[test]
+    fn the_record_boards_show_a_game_never_played_and_close_on_a_button() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        for (map, script, words) in [
+            ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowPokemonJumpRecords", "POKéMON JUMP RECORDS"),
+            ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowDodrioBerryPickingRecords", "DODRIO BERRY-PICKING RECORDS"),
+            ("CeruleanCity_House5", "CeruleanCity_House5_EventScript_BerryCrushRankings", "Pressing-Speed Rankings"),
+        ] {
+            let mut app = app_in(map, &[("CHARMANDER", 8)], &[], &[]);
+            let said = run_script(&mut app, script, &[], Pick::Cancel).said.join("\n");
+            assert!(said.contains(words) && !said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(said.contains(": 0") || said.contains("0.00 Times/sec."), "{said}");
+        }
+    }
+
+    /// The Mystery Gift man's script with no Wonder Card saved: `trywondercardscript` does nothing and the script runs on into FireRed's own
+    /// thank-you line, never the closed line.
+    #[test]
+    fn the_mystery_gift_man_with_no_card_goes_on_to_his_thank_you() {
+        let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "CableClub_EventScript_MysteryGiftMan", &[], Pick::Cancel).said.join("\n");
+        assert!(said.contains("MYSTERY GIFT") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+    }
+
+    /// The SEAGALLOP (seagallop.c): the sailor's own EventScript_SetSail fades out, the crossing runs its frames and the player is set down
+    /// at the harbour of the place the script named in VAR_0x8006, FireRed's group and number; every place of the ferry's list is one (Four
+    /// Island on, Navel Rock and Birth Island among them), none is answered with the closed line.
+    #[test]
+    fn the_ferry_sails_to_every_harbour_of_its_list() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (to, harbour) in [(4, "FourIsland_Harbor"), (9, "NavelRock_Harbor"), (10, "BirthIsland_Harbor"), (8, "CinnabarIsland")] {
+            let mut app = app_in("OneIsland_Harbor", &[("CHARMANDER", 8)], &[], &[(0x8004, 1), (0x8006, to)]);
+            let said = run_script(&mut app, "EventScript_SetSail", &[], Pick::Cancel).said.join("\n");
+            assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+            let sim = app.world().resource::<Simulation>();
+            assert_eq!(world.map(&sim.game.map).source, harbour, "sailed to place {to}");
+        }
     }
     /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
     /// Town with two Pokemon, started by A on her. The script asks, the team screen opens as the chooser, the script waits; slot 2
@@ -9135,6 +9542,10 @@ mod no_save_tests {
         Chooser,
         /// No script at all: the player stands free in the field (the menu may open).
         Free,
+        /// The Cable Club's save prompt (`special Field_AskSaveTheGame`): SAVE's question is up over the field, the script waiting on it.
+        Save,
+        /// The same question asked on the way into the Trade Center (CableClub_EventScript_TradeCenter).
+        SaveTrade,
     }
 
     struct Rig {
@@ -9191,6 +9602,8 @@ mod no_save_tests {
         session.state.money += 1;
         let label = match case {
             Case::Chooser => ("PalletTown_RivalsHouse_EventScript_GroomMon", "DAISY"),
+            Case::Save => ("CableClub_EventScript_TryEnterColosseum", ""),
+            Case::SaveTrade => ("CableClub_EventScript_TradeCenter", ""),
             _ => ("PalletTown_EventScript_SignLadyShowSign", ""),
         };
         if !matches!(case, Case::Free) {
@@ -9262,6 +9675,7 @@ mod no_save_tests {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
                 Case::Free => n >= 4,
+                Case::Save | Case::SaveTrade => app.world().resource::<super::super::start_menu::StartMenu>().script_save,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
@@ -9328,6 +9742,53 @@ mod no_save_tests {
         };
         for key in super::super::gamepad::button_keys(ctx, button) {
             press(app, key);
+        }
+    }
+
+    /// The save prompt before a link (start_menu.c Field_AskSaveTheGame): the script's own SAVE question opens over the field and the script
+    /// waits; NO ends it with FALSE, so the attendant's own script says FireRed's "Please do visit again." and nothing is written; YES (and
+    /// the overwrite question that follows when a save is there) saves, and VAR_RESULT is TRUE; the search for a partner that follows finds
+    /// none, so the attendant says the same goodbye (a battle in the Colosseum's script, and the Trade Center's).
+    #[test]
+    fn the_cable_club_save_prompt_asks_saves_on_yes_and_answers_false_on_no() {
+        for (case, pad, yes) in [(Case::Save, false, false), (Case::Save, false, true), (Case::Save, true, false), (Case::Save, true, true), (Case::SaveTrade, false, true), (Case::SaveTrade, true, false)] {
+            let mut rig = waiting(case);
+            {
+                let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+                assert!(menu.open && menu.asking == Some(true) && menu.save_ask.as_ref().is_some_and(|a| a.question() == "Would you like to save the game?"), "FireRed's question is up");
+            }
+            assert!(rig.app.world().resource::<Field>().active(), "the script waits on it");
+            if yes {
+                act(&mut rig.app, pad, Act::A);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "saved: TRUE");
+                assert!(rig.app.world().resource::<Session>().notice.is_some(), "the game was saved");
+            } else {
+                act(&mut rig.app, pad, Act::Right);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 0, "not saved: FALSE");
+                assert_eq!(std::fs::read(&rig.file).unwrap(), rig.before, "NO writes nothing");
+            }
+            let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+            assert!(!menu.open && !menu.script_save && menu.asking.is_none(), "the whole menu closes either way");
+            {
+                let mut said = Vec::new();
+                for n in 0..3000 {
+                    // The line is read before any key is pressed on it (the one that answered NO is gone), then as the script plays on.
+                    if let Some((_, pages, at)) = &rig.app.world().resource::<Simulation>().game.dialogue {
+                        said.extend(pages.get(*at).cloned());
+                    }
+                    tick(&mut rig.app, n % 4 == 0);
+                    if !rig.app.world().resource::<Field>().active() && rig.app.world().resource::<Simulation>().game.dialogue.is_none() {
+                        break;
+                    }
+                }
+                // NO is FALSE and the script gives up; YES saved and the search that follows (TryBattleLinkup, TryTradeLinkup) finds no partner
+                // (LINKUP_FAILED): the same goodbye, and never the closed line.
+                assert!(said.iter().any(|l| l.contains("Please do visit again")), "{said:?}");
+                assert!(!said.iter().any(|l| l.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE)), "{said:?}");
+            }
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
         }
     }
 
@@ -10012,6 +10473,52 @@ mod songs_reach_the_music_tests {
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
+    /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
+    /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
+    /// with a table) the try on frame 94 starts a wild battle, and the red stays on into it at 8 of 16 (fldeff_sweetscent.c 72-75).
+    #[test]
+    fn sweet_scent_runs_in_the_fields_frames_and_its_red_stays_into_the_battle() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("scent", &[]);
+        let at = world.map("route1").spawn;
+        let mut a = app(&world, "route1", at, Cell(0, 1), &dir, &[], true);
+        // The map's entry first: the scent is used from a field that takes keys.
+        for _ in 0..600 {
+            let f = a.world().resource::<Field>();
+            if f.entry.is_empty() && !f.entering && !f.active() {
+                break;
+            }
+            frame(&mut a, false);
+        }
+        a.world_mut().resource_mut::<Field>().sweet_use = Some(firered_native_prototype::field_move::Scent::default());
+        let (mut world_y, mut people_y) = (Vec::new(), Vec::new());
+        let mut tried = None;
+        for n in 0..200u32 {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ (a whole number of
+            // nanoseconds, a hair either side of it) runs the field's loop exactly once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            frame(&mut a, false);
+            let s = a.world().resource::<Field>().sweet_use.expect("the scent is on until its battle is over");
+            world_y.push(s.y());
+            people_y.push(s.people_y());
+            if s.answered {
+                tried = Some(n);
+                break;
+            }
+        }
+        assert_eq!(tried, Some(94), "the try on the scent's frame 94 answered with a battle");
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
+        assert_eq!(world_y, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people_y, want);
+        assert!(a.world().resource::<crate::battle_screen::Screen>().active, "the wild battle began on the try's frame");
+        frame(&mut a, false);
+        let s = a.world().resource::<Field>().sweet_use.expect("the red stays on into the battle");
+        assert_eq!((s.y(), s.people_y()), (8, 8));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// BL-3259, through the real path: the PC's script (EventScript_PC) on the runner, the list, the boxes, and the controller's B (the
@@ -10366,6 +10873,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;

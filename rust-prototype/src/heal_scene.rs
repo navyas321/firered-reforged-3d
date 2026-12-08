@@ -366,17 +366,24 @@ mod tests {
 
     /// 0.17.2 (C7, the owner's find: three balls floating over the counter and no machine drawn in Pewter's Center): in every room with a
     /// healing nurse the balls stand on a machine that is drawn. A room built from Let's Go's things has the plan's "healing machine" piece
-    /// (and so its model); a room still drawn as FireRed's blocks has FireRed's own machine blocks. Named, never skipped silently: the Trainer
-    /// Tower's lobby, drawn from FireRed's blocks that have no machine at all (the balls rest at FireRed's fixed place beside the nurse).
+    /// (and so its model); a room still drawn as FireRed's blocks has FireRed's own machine blocks. One rule for a room that has neither: FireRed
+    /// draws the heal effect's monitor and balls as sprites at a fixed screen place (FldEff_PokecenterHeal, field_effect.c 756-769: first ball
+    /// 93,36, monitor 128,24) and the nurse's script is the shared EventScript_PkmnCenterNurse (data/scripts/pkmn_center_nurse.inc 24-25:
+    /// `dofieldeffect FLDEFF_POKECENTER_HEAL`, `waitfieldeffect`), called by the Trainer Tower lobby's nurse too
+    /// (data/maps/TrainerTower_Lobby/scripts.inc 96-100); the effect needs no machine block, so such a room has none and the game puts the balls at
+    /// the place beside the nurse (`heal_scene::machine`'s last answer). A room with a Pokemon Center's own nurse script is never that room.
     #[test]
     fn every_room_with_a_nurse_draws_a_healing_machine_under_the_balls() {
-        const KNOWN: [(&str, &str); 1] = [("TrainerTower_Lobby", "no machine blocks, no machine piece: FireRed's effect is drawn beside the nurse")];
         let w = world();
         let (mut built_rooms, mut block_rooms, mut named) = (0, 0, 0);
         for m in &w.maps {
             for n in m.npcs.iter().filter(|n| n.graphics == "OBJ_EVENT_GFX_NURSE" && m.service(n) == Some(Service::Heal)) {
-                if let Some((_, why)) = KNOWN.iter().find(|(room, _)| *room == m.source) {
-                    println!("known, no machine drawn: {}: {why}", m.source);
+                if !rooms::built(m) && blocks(m).is_empty() && rooms::plan(m).pieces.iter().all(|p| p.kind != KIND) {
+                    // The decomp's own case (the doc above): no machine anywhere in the room, the effect's sprites at the fixed place beside the nurse.
+                    assert!(!n.script.contains("PokemonCenter"), "{}: a Pokemon Center's nurse in a room with no machine drawn", m.source);
+                    let got = machine(m, n.at).unwrap_or_else(|| panic!("{}: no place for the balls", m.source));
+                    let (x, y) = (n.at.0 as f32, n.at.1 as f32);
+                    assert!(got.rect.lo == [x - 2.5, y - 0.5] && got.rect.hi == [x - 0.5, y + 0.5], "{}: the balls rest beside the nurse: {got:?}", m.source);
                     named += 1;
                     continue;
                 }

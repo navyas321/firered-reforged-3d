@@ -364,6 +364,9 @@ pub(super) struct StartMenu {
     click: bool,
     /// EXIT's question is open, with this answer highlighted (BL-3060).
     pub leaving: Option<usize>,
+    /// SAVE's dialog was opened by a script (`special Field_AskSaveTheGame`, FireRed's save prompt before a link): it answers in VAR_RESULT
+    /// (TRUE saved, FALSE not) and closes the whole menu when it ends, saved or not (start_menu.c task50_save_game).
+    pub script_save: bool,
 }
 
 impl StartMenu {
@@ -386,6 +389,25 @@ impl StartMenu {
         self.picking = Some(first_pick(own, Some(proposed)));
         self.asking = None;
         self.save_ask = None;
+    }
+    /// A script's save prompt (`special Field_AskSaveTheGame`): SAVE's dialog opens over the field, VAR_RESULT is FALSE until a save is made.
+    pub fn open_save_for_script(&mut self, session: &mut persistence::Session) {
+        self.open_save(session);
+        self.open = true;
+        self.just_changed = true;
+        self.script_save = true;
+        let _ = session.state.events.var_set(0x800d, 0);
+    }
+    /// The script's save prompt ends: the whole menu closes and VAR_RESULT says whether a game was saved. Nothing happens for a menu the player opened.
+    fn end_script_save(&mut self, session: &mut persistence::Session, saved: bool) {
+        if std::mem::take(&mut self.script_save) {
+            let _ = session.state.events.var_set(0x800d, u16::from(saved));
+            self.picking = None;
+            self.asking = None;
+            self.save_ask = None;
+            self.open = false;
+            self.just_changed = true;
+        }
     }
     /// The field leaves the keys alone while the menu is open or changed this frame.
     /// The menu's drawn screen, for the smoke's fit check.
@@ -552,8 +574,10 @@ pub(super) fn controls(
                     None => {
                         // As F5: the line shows in the text box once the menu closes.
                         session.choose_manual(what.save());
-                        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                        let saved = session.save_now(&s.game);
+                        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
                         session.notice = Some((line, 4.));
+                        menu.end_script_save(&mut session, saved.is_ok());
                         menu.asking = None;
                         menu.save_ask = None;
                         menu.picking = None;
@@ -564,6 +588,8 @@ pub(super) fn controls(
                 Some(false) => {
                     menu.asking = None;
                     menu.save_ask = None;
+                    // A script's prompt ends on NO (task50_save_game: SAVECB_RETURN_CANCEL gives FALSE).
+                    menu.end_script_save(&mut session, false);
                 }
                 None => {}
             }
@@ -595,8 +621,10 @@ pub(super) fn controls(
                 match pick(n, &card, holds_this_game(&session, n, &card)) {
                     Pick::SaveNow => {
                         session.choose_manual(n);
-                        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                        let saved = session.save_now(&s.game);
+                        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
                         session.notice = Some((line, 4.));
+                        menu.end_script_save(&mut session, saved.is_ok());
                         menu.picking = None;
                         menu.open = false;
                         menu.just_changed = true;
@@ -607,7 +635,10 @@ pub(super) fn controls(
                     }
                 }
             }
-            Some(false) => menu.picking = None,
+            Some(false) => {
+                menu.picking = None;
+                menu.end_script_save(&mut session, false);
+            }
             None => {}
         }
         return;
@@ -937,7 +968,7 @@ pub(super) fn save_menu_mouse(
         if menu.asking.is_some() {
             menu.asking = None;
             menu.save_ask = None;
-        } else {
+        } else if !menu.script_save {
             menu.picking = None;
         }
         return;

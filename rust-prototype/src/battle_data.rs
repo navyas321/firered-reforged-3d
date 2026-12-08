@@ -83,6 +83,16 @@ pub struct Move {
     /// D-374 (MM-5): after a hit that worked, the target is forced out (DRAGON TAIL, CIRCLE THROW).
     #[serde(default)]
     pub force_switch: bool,
+    /// added-moves-formula: the name of the power or hit formula the engine reads for this row ("acrobatics", "electro_ball", "hex",
+    /// "freeze_dry", "hurricane"...; calculate_base_damage, the accuracy and the type tests).
+    #[serde(default)]
+    pub formula: Option<String>,
+    /// added-moves-formula: what the move does after it ("fell_stinger", "smack_down", "autotomize"; row_after).
+    #[serde(default)]
+    pub after: Option<String>,
+    /// added-moves-formula-rest: the move thaws its frozen user as it is used (the simulator's `defrost` flag: BURN UP).
+    #[serde(default)]
+    pub thaws_user: bool,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -156,6 +166,21 @@ pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SP
 /// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
 pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     (
+        "STRINGID_MODERN_POWER_TRICK",
+        "{B_ATK_NAME_WITH_PREFIX} switched its\\nATTACK and DEFENSE!",
+        "POWER TRICK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_AFTER_YOU",
+        "{B_DEF_NAME_WITH_PREFIX} took the\\nkind offer!",
+        "AFTER YOU (Modern's added moves, added-moves-swaps-splits): the simulator's line is 'took the kind offer'",
+    ),
+    (
+        "STRINGID_MODERN_QUASH",
+        "{B_DEF_NAME_WITH_PREFIX}'s move was\\npostponed!",
+        "QUASH (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
         "STRINGID_MODERN_SIMPLE_BEAM",
         "{B_DEF_NAME_WITH_PREFIX} acquired\\nSIMPLE!",
         "SIMPLE BEAM (Modern's added moves, added-moves-swaps-splits): the ability it gives",
@@ -191,9 +216,89 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "WORRY SEED (Modern's added moves, added-moves-swaps-splits): the ability it gives",
     ),
     (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN",
+        "An electric current runs across\nthe battlefield!",
+        "ELECTRIC TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_GRASSY_TERRAIN",
+        "Grass grew to cover\nthe battlefield!",
+        "GRASSY TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN",
+        "Mist swirled about\nthe battlefield!",
+        "MISTY TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN_ENDS",
+        "The electric current disappeared\nfrom the battlefield.",
+        "ELECTRIC TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_GRASSY_TERRAIN_ENDS",
+        "The grass disappeared from\nthe battlefield.",
+        "GRASSY TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN_ENDS",
+        "The mist disappeared from\nthe battlefield.",
+        "MISTY TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN_PROTECTS",
+        "{B_EFF_NAME_WITH_PREFIX} surrounds itself\nwith electrified terrain!",
+        "ELECTRIC TERRAIN keeping a grounded battler awake (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN_PROTECTS",
+        "{B_EFF_NAME_WITH_PREFIX} surrounds itself\nwith a protective mist!",
+        "MISTY TERRAIN keeping a grounded battler from a status (Modern's added moves, added-moves-terrains)",
+    ),
+    (
         "STRINGID_MODERN_SOAK",
         "{B_DEF_NAME_WITH_PREFIX} transformed\\ninto the WATER type!",
         "SOAK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_SMACK_DOWN",
+        "{B_DEF_NAME_WITH_PREFIX} fell straight\\ndown!",
+        "SMACK DOWN grounding its target (Modern's added moves, added-moves-formula)",
+    ),
+    (
+        "STRINGID_MODERN_AUTOTOMIZE",
+        "{B_ATK_NAME_WITH_PREFIX} became\\nnimble!",
+        "AUTOTOMIZE lightening its user (Modern's added moves, added-moves-formula)",
+    ),
+    (
+        "STRINGID_MODERN_STEAL_EAT",
+        "{B_ATK_NAME_WITH_PREFIX} stole and ate its\\ntarget's {B_LAST_ITEM}!",
+        "BUG BITE and PLUCK taking and eating the target's berry (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_FLING",
+        "{B_ATK_NAME_WITH_PREFIX} flung its\\n{B_LAST_ITEM}!",
+        "FLING throwing its held item (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_BURN_ITEM",
+        "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\\nwas burned up!",
+        "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_PHANTOM_FORCE_CHARGE",
+        "{B_ATK_NAME_WITH_PREFIX} vanished\\ninstantly!",
+        "PHANTOM FORCE's first turn (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_BURN_UP",
+        "{B_ATK_NAME_WITH_PREFIX} burned\\nitself out!",
+        "BURN UP taking its user's FIRE type (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_THROAT_CHOP",
+        "The effects of THROAT CHOP prevent\\n{B_ATK_NAME_WITH_PREFIX} from using certain moves!",
+        "THROAT CHOP stopping a sound move (Modern's added moves, added-moves-formula-rest)",
     ),
     (
         "STRINGID_MODERN_REFLECT_TYPE",
@@ -326,6 +431,36 @@ impl BattleData {
         script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
         // added-moves-swaps-splits: a status move with a part of its own (Move::own), done by `modernown` at the point FireRed's status moves
         // test their target (after the accuracy check, before the "used" line) and said with the row's own line in place of SPLASH's.
+        // added-moves-terrains: the three terrains' lines. The ends and the blocks are said from tables (printfromtable) by the terrain's number;
+        // the blocks sit in FireRed's own gUproarAwakeStringIds as its entries 3 (ELECTRIC) and 4 (MISTY), so the sleep moves' and REST's
+        // "can't make asleep" scripts say them; the end-of-turn effects and a status block from a secondary effect use the two scripts below.
+        out.string_tables.insert("gModernTerrainEnds".into(), vec![
+            "STRINGID_MODERN_ELECTRIC_TERRAIN_ENDS".into(),
+            "STRINGID_MODERN_GRASSY_TERRAIN_ENDS".into(),
+            "STRINGID_MODERN_MISTY_TERRAIN_ENDS".into(),
+        ]);
+        if let Some(t) = out.string_tables.get_mut("gUproarAwakeStringIds") {
+            t.truncate(3);
+            t.push("STRINGID_MODERN_ELECTRIC_TERRAIN_PROTECTS".into());
+            t.push("STRINGID_MODERN_MISTY_TERRAIN_PROTECTS".into());
+        }
+        script(&mut out, "BattleScript_ModernTerrainEnds", &[
+            ("printfromtable", &["gModernTerrainEnds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernTerrainBlocks", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printfromtable", &["gUproarAwakeStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("return", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernTerrainHeal", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("end2", &[]),
+        ]);
         script(&mut out, "BattleScript_ModernOwn", &[
             ("attackcanceler", &[]),
             ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
@@ -339,6 +474,56 @@ impl BattleData {
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
+        // COPYCAT: MIRROR MOVE's own shape, with the move last used by anyone (Showdown's lastMove) in place of the one that hit the user.
+        script(&mut out, "BattleScript_ModernCopycat", &[
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("pause", &["B_WAIT_TIME_LONG"]),
+            ("trycopycat", &["BattleScript_ModernCopycatNothing"]),
+            ("ppreduce", &[]),
+            ("orbyte", &["gMoveResultFlags", "MOVE_RESULT_FAILED"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // No move used yet in the battle: copycat's onHit returns nothing (moves.ts 2862-2863), which counts as done, so no "But it failed!".
+        script(&mut out, "BattleScript_ModernCopycatNothing", &[
+            ("ppreduce", &[]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_COPYCAT".to_string(), script: "BattleScript_ModernCopycat".to_string() });
+        // added-moves-formula-rest: FINAL GAMBIT and METAL BURST, a fixed damage (SONIC BOOM's script with `modernfixed` for its `setword`).
+        script(&mut out, "BattleScript_ModernFixed", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("typecalc", &[]),
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_SUPER_EFFECTIVE | MOVE_RESULT_NOT_VERY_EFFECTIVE"]),
+            ("modernfixed", &[]),
+            ("adjustsetdamage", &[]),
+            ("goto", &["BattleScript_HitFromAtkAnimation"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_FIXED".to_string(), script: "BattleScript_ModernFixed".to_string() });
+        // PHANTOM FORCE: EFFECT_SEMI_INVULNERABLE's own script with a first-turn line of its own (entry 8 of gFirstTurnOfTwoStringIds); the second
+        // turn and the first turn's rest are FireRed's (setsemiinvulnerablebit takes its own bit).
+        if let Some(t) = out.string_tables.get_mut("gFirstTurnOfTwoStringIds") {
+            t.truncate(8);
+            t.push("STRINGID_MODERN_PHANTOM_FORCE_CHARGE".into());
+        }
+        script(&mut out, "BattleScript_ModernPhantomForce", &[
+            ("jumpifstatus2", &["BS_ATTACKER", "STATUS2_MULTIPLETURNS", "BattleScript_SecondTurnSemiInvulnerable"]),
+            ("jumpifword", &["CMP_COMMON_BITS", "gHitMarker", "HITMARKER_NO_ATTACKSTRING", "BattleScript_SecondTurnSemiInvulnerable"]),
+            ("setbyte", &["sTWOTURN_STRINGID", "8"]),
+            ("goto", &["BattleScript_FirstTurnSemiInvulnerable"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_PHANTOM".to_string(), script: "BattleScript_ModernPhantomForce".to_string() });
+        // THROAT CHOP's block (the canceller's step beside TAUNT's).
+        script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
+            ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // PARENTAL BOND (data/abilities.ts 3171-3188): BattleScript_EffectHit's own opening, then the multi-hit loop with two hits
         // (setmultihitcounter 2, as EFFECT_MULTI_HIT's 290-296 sets up); the second hit's quarter damage is the engine's (`Run::parental`).
         script(&mut out, "BattleScript_ModernParentalHit", &[
@@ -388,6 +573,10 @@ impl BattleData {
             // The simulator's pulse flag (WATER PULSE), which MEGA LAUNCHER reads under Modern.
             if crate::battle::modern_table()["moves"][id.as_str()]["pulse"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PULSE") {
                 mv.flags.push("FLAG_PULSE".into());
+            }
+            // The simulator's punch flag, which IRON FIST reads under Modern.
+            if crate::battle::modern_table()["moves"][id.as_str()]["punch"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PUNCH") {
+                mv.flags.push("FLAG_PUNCH".into());
             }
             // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
             if let Some(move_type) = move_type {

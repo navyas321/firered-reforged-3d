@@ -124,9 +124,10 @@ pub struct Roamers {
     pub history: [String; 3],
 }
 
-/// RM-1: the kind by the player's starter (VAR_STARTER_MON: 0 BULBASAUR, 1 SQUIRTLE, 2 CHARMANDER).
+/// RM-1: the kind by the player's starter (VAR_STARTER_MON: 0 BULBASAUR, 1 SQUIRTLE, 2 CHARMANDER; field_specials.c 1519-1535: a value
+/// past the table is taken as 0, so BULBASAUR), then roamer.c GetRoamerSpecies: BULBASAUR ENTEI, CHARMANDER SUICUNE, any other RAIKOU.
 pub fn species_for_starter(var: u16) -> &'static str {
-    match var {
+    match if var > 2 { 0 } else { var } {
         0 => ORDER[0],
         2 => ORDER[1],
         _ => ORDER[2],
@@ -535,6 +536,40 @@ mod tests {
             let r = roamers.current.as_ref().unwrap();
             assert_eq!((r.active, r.hp, r.status), (stays, 33, 0x8), "winner {winner}, caught {caught}");
         }
+    }
+
+    /// roamer.c GetRoamerSpecies over GetStarterSpecies (field_specials.c 1519-1535): the player's starter picks the kind: BULBASAUR (0) ENTEI,
+    /// SQUIRTLE (1) RAIKOU, CHARMANDER (2) SUICUNE; a value past the table reads as 0, so ENTEI; the pair order the others follow in is
+    /// wild_pokemon_area.c sRoamerPairs (ENTEI, SUICUNE, RAIKOU), wrapping.
+    #[test]
+    fn the_starter_picks_the_kind_and_the_pair_order_follows_firered_s() {
+        assert_eq!([0u16, 1, 2, 3, 99, u16::MAX].map(species_for_starter), ["ENTEI", "RAIKOU", "SUICUNE", "ENTEI", "ENTEI", "ENTEI"]);
+        assert_eq!([0u8, 1, 2].map(|n| kind_after("SUICUNE", n)), ["SUICUNE", "RAIKOU", "ENTEI"]);
+        assert_eq!([0u8, 1, 2].map(|n| kind_after("RAIKOU", n)), ["RAIKOU", "ENTEI", "SUICUNE"]);
+        assert_eq!([0u8, 1, 2].map(|n| kind_after("ENTEI", n)), ["ENTEI", "SUICUNE", "RAIKOU"]);
+    }
+
+    /// TryStartRoamerEncounter (1 in 4 of the encounters that would have happened) and RoamerMove (1 in 16 a jump to another set, else a
+    /// neighbour) are draws of the game's own RNG: over many draws the shares are FireRed's, within a margin the draw's own spread allows.
+    #[test]
+    fn the_meeting_is_one_in_four_and_the_jump_one_in_sixteen() {
+        let core = Data::source();
+        let mut state = State::new(&core, 5, 6);
+        let met = (0..8000).filter(|_| roll(&mut state)).count();
+        assert!((1800..2200).contains(&met), "{met} of 8000 draws is not about 1 in 4");
+        let mut rng = Rng { state: 11, calls: 0 };
+        let (mut jumps, mut walks) = (0, 0);
+        for _ in 0..8000 {
+            let mut roamers = roamer_at("route5");
+            roamers.history = Default::default();
+            match roamers.step(&mut rng) {
+                Moved::Jumped => jumps += 1,
+                Moved::Walked => walks += 1,
+                Moved::Stayed => {}
+            }
+        }
+        assert!((350..650).contains(&jumps), "{jumps} of 8000 moves jumped; FireRed's is 1 in 16 (500)");
+        assert_eq!(jumps + walks, 8000, "every move goes somewhere");
     }
 
     /// RM-8: the area shows only while it roams, and only for the kind that roams.

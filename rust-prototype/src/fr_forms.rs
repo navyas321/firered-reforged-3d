@@ -212,6 +212,12 @@ pub mod deoxys {
     pub const SPECIES: &str = "SPECIES_DEOXYS";
 }
 
+/// The model key a species NAME draws with where it is placed in the world (people-models.json's `pokemon` rows): the key the battle draws that
+/// kind with (`pokemon_key`), so the field and the battle never differ: FireRed's DEOXYS is its ATTACK Forme, any other kind is its own key.
+pub fn world_key(species: &str) -> String {
+    if species == deoxys::SPECIES { deoxys::KEY.into() } else { crate::battle::kind_key_of(species.trim_start_matches("SPECIES_")) }
+}
+
 /// The model and picture key of a Pokemon beyond its kind's own: an UNOWN's letter, DEOXYS's ATTACK Forme; else its regional form's.
 pub fn pokemon_key(data: &Data, m: &Pokemon, kind_key: String) -> String {
     if let Some(letter) = unown::letter_of(data, m) {
@@ -338,6 +344,9 @@ mod tests {
         let mut deoxys = unown.clone();
         deoxys.species = id;
         assert_eq!(pokemon_key(&data, &deoxys, "deoxys".into()), "deoxys_attack");
+        // BUG-e435feff (D-713): Birth Island's DEOXYS (picture 150) is drawn with the key the battle draws DEOXYS with, whatever the catalog holds.
+        assert_eq!(crate::people_models::model_key("OBJ_EVENT_GFX_DEOXYS_N"), Some(pokemon_key(&data, &deoxys, "deoxys".into()).as_str()));
+        assert_eq!(crate::people_models::model_key("OBJ_EVENT_GFX_PIKACHU"), Some("pikachu"));
         deoxys.species = data.id("SPECIES_PIDGEY").unwrap();
         assert_eq!(pokemon_key(&data, &deoxys, "pidgey".into()), "pidgey");
     }
