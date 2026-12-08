@@ -1157,11 +1157,13 @@ OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}   # 
 def door_recess(parts, src, door):
     """R1 (receipts 12-06 #7): how far the WALLS of a building stand in front of its door's slab, along the way the door faces (model units): the door
     is set back in them (Route 2's gates: the door is half a cell behind the front of the wings). A porch or steps that lie wholly outside the door's
-    wall (`beyond_door`) are no wall. 0 for a door that is the front of its building."""
+    wall (`beyond_door`), and any part that hangs above the building's floor (a canopy), are no wall. 0 for a door that is the front of its building."""
     if door['opening'] not in OUTWARD:      # a door that faces no way has no front to recess from
         return 0.0
     ox, oz = OUTWARD[door['opening']]
-    walls = [p for p in parts if not beyond_door(p, door, 0.0)]
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    # the walls are the parts that stand on the building's floor (their lowest vertex is the building's lowest): a canopy, an eave or a lamp over the door hangs above it
+    walls = [p for p in parts if not beyond_door(p, door, 0.0) and min(v[1] for _, tri in p['tris'] for v in tri) <= low + area_rules.FLOAT_NOISE]
     if not walls:
         return 0.0
     if oz:

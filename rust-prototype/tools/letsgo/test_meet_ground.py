@@ -64,3 +64,12 @@ def test_a_recessed_door_is_placed_by_the_front_of_its_walls_as_the_one_rule():
     face, shift = world_fit.door_face(door), f.door_recess([wall], world_fit.door_face(door), door)
     assert shift > 0 and abs(pl['src'][1] - (face[1] + shift)) < 1e-9
     assert abs(pl['dst'][1] - (world_fit.tile_face(entry['at'], 'down')[1] - 1)) < 1e-9
+
+
+def test_a_canopy_over_the_door_is_no_wall_for_the_recess():
+    import import_letsgo_field as f
+    wall = box_building(0.0, 4.0, 3.0, 6.0)
+    # a canopy in front of the door: a part that hangs 1 cell above the floor and reaches half a cell further out than the wall
+    canopy = dict(key=(2, 0), kind='building', tris=[('bm_comroof01', [(1.0, 1.0, 5.0), (3.0, 1.0, 5.0), (3.0, 1.2, 6.5)])], bbox=(1.0, 3.0, 5.0, 6.5))
+    down = dict(opening='down', bbox=(1.5, 2.5, 5.9, 6.0))
+    assert f.door_recess([wall, canopy], (2.0, 6.0), down) == f.door_recess([wall], (2.0, 6.0), down) == 0.0
