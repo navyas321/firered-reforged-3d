@@ -2283,20 +2283,12 @@ function Invoke-OneCheck($Rr, $Build) {
         }
     }
     $assetsForRun = "$($Build.assets)"
-    $copyOf = "$(Pick $raw @('assets_copy_of') '')"
-    if ($copyOf) {
-        # A COPY of the owner's installed assets (the install itself is never run or written): the run's own folder, removed after.
-        $copyRoot = Join-Path $dir 'assets-copy'
-        if (-not (Test-Path -LiteralPath (Join-Path $copyRoot 'assets'))) { & robocopy.exe (Join-Path $copyOf 'assets') (Join-Path $copyRoot 'assets') /E /NFL /NDL /NJH /NJS /NP | Out-Null }
-        $assetsForRun = $copyRoot
-    }
     try {
         & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $assetsForRun -RunDir $buildDir -Name $name -TimeoutSeconds $RunTimeout | Out-Null
     } catch {
         $passed = $false
         $message = "$($_.Exception.Message)"
     } finally {
-        if ($copyOf -and (Test-Path -LiteralPath (Join-Path $dir 'assets-copy'))) { Remove-Item -LiteralPath (Join-Path $dir 'assets-copy') -Recurse -Force -ErrorAction SilentlyContinue }
         foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
     }
     $res = Get-CheckResult $dir $mode
