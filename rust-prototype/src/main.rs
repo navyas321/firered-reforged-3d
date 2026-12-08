@@ -114,6 +114,7 @@ mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
 mod scenery_loaded;
+mod softlock;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -1606,6 +1607,7 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
+        .add_systems(Last, ride_smoke::shot_log)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1644,6 +1646,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .insert_resource(softlock::Mode { fault_run: qa })
+        .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()

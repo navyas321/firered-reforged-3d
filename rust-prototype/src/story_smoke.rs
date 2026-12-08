@@ -436,6 +436,8 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
+    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
+    still_beat: Option<usize>,
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
@@ -996,16 +998,22 @@ pub(super) fn drive(
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
-    let menus = menu.open || bag.open || team.open;
+    let menus = a_menu_is_up(menu.open, bag.open, team.open, town.blocks_field());
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through).
-    if !busy && !menus && fade.alpha() == 0. && (beat.reached)(&seen) {
-        let name = beat.name;
-        sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
-        sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
+    // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
+    // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
+    let holds = fade.alpha() == 0. && (beat.reached)(&seen);
+    if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.shots.push(shot);
+        sm.still_beat = Some(sm.beat);
+    }
+    if !busy && !menus && holds {
+        let name = beat.name;
+        sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
+        sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
         // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
         // from the last one: FR3D_STORY_FROM with FR3D_STORY_AFTER naming that beat).
@@ -1728,6 +1736,13 @@ fn teach(
     false
 }
 
+/// Whether a screen the player opened is still up: the start menu, the BAG, the party card, or the town map (open, or closed this
+/// frame). A beat is not reached while one is (K02, BUG-c2b79893: "The TOWN MAP opened from the BAG" counted as reached with the map
+/// still open, the walk to Route 22 began, and its Down presses moved the map's cursor instead of the player).
+fn a_menu_is_up(menu: bool, bag: bool, team: bool, town_map: bool) -> bool {
+    menu || bag || team || town_map
+}
+
 /// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
 /// has been open and pictured and every menu is shut again.
 fn town_map(
@@ -1828,6 +1843,16 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).
+    #[test]
+    fn a_beat_waits_for_the_town_map_to_close() {
+        assert!(a_menu_is_up(false, false, false, true), "the town map open or just closed is a screen up");
+        assert!(!a_menu_is_up(false, false, false, false), "nothing up: the beat may be reached");
+        for (m, b, t) in [(true, false, false), (false, true, false), (false, false, true)] {
+            assert!(a_menu_is_up(m, b, t, false));
+        }
+    }
+
     /// The rule that answers a named row of a list: from every cursor row of the Rocket Hideout's list (B1F, B2F, B4F, Exit) the keys reach
     /// each row in at most three steps and then A; a name no row has is left to the default.
     #[test]

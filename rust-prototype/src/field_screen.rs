@@ -141,6 +141,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The map whose people and layout the field has taken in (set where the field loads them, in `update`): until it is the map the player is on,
+    /// the field will still rebuild the place (its people, the layout reset), so the place is not as it will be drawn (scenery_loaded.rs).
+    pub(super) taken_in: String,
     /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
     /// lands on (BL-3205).
     warps_seen: u32,
@@ -432,6 +435,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            taken_in: String::new(),
             warps_seen: 0,
             stood: None,
             player_walked: false,
@@ -549,6 +553,10 @@ impl Field {
     }
     /// A test's way to have the field mid-entry.
     #[cfg(test)]
+    pub(super) fn take_in(&mut self, map: &str) {
+        self.taken_in = map.to_string();
+    }
+    #[cfg(test)]
     pub(super) fn begin_entering(&mut self) {
         self.entering = true;
     }
@@ -581,6 +589,14 @@ impl Field {
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
+    }
+    /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
+    pub(super) fn vm_place(&self) -> u32 {
+        self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
+    }
+    /// The running script's label, for the softlock watch's line (none with no script).
+    pub(super) fn vm_label(&self) -> String {
+        self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
     }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
@@ -714,6 +730,7 @@ impl Field {
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
+            self.taken_in = map;
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -771,6 +788,7 @@ impl Field {
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
         }
+        self.taken_in = map.clone();
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
             // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
@@ -5375,7 +5393,7 @@ pub(super) fn update(
                         // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
                         // the help system (O-17). AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
                         // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
-                        // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
+                        // notes.
                         "DisableMsgBoxWalkaway"
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
@@ -5391,8 +5409,19 @@ pub(super) fn update(
                         // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
-                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "ChangeBoxPokemonNickname" => {}
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent" => {}
+                        // The naming screen of a boxed Pokemon (field_specials.c ChangeBoxPokemonNickname): the box and place the last
+                        // Pokemon sent to the PC took (VAR_0x8010 and VAR_0x8011, core.rs give_mon) take the party's place for the
+                        // screen, and the name given is kept on the boxed one when it closes (team_screen::end_box_naming).
+                        "ChangeBoxPokemonNickname" => {
+                            let (b, p) = (usize::from(session.state.events.var_get(0x8010)?), usize::from(session.state.events.var_get(0x8011)?));
+                            let Session { data, state, box_naming, party_lent, .. } = &mut *session;
+                            if super::team_screen::begin_box_naming(data, state, box_naming, b, p) {
+                                *party_lent = true;
+                                team.open_for_nickname(0);
+                                return Ok(());
+                            }
+                        }
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
