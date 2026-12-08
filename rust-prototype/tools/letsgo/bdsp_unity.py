@@ -367,9 +367,69 @@ def role_clips_elsewhere(base, mons_no, loaded, roles):
     return found
 
 
+def read_meshes(B, cab, sk, ctx, report):
+    """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
+    A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
+    frame), shaders (shader_table), hidden (the renderers the idle hides)."""
+    _, MeshHandler = _unitypy()
+    cache, materials, mat_index = {}, [], {}
+    meshes = []
+    for ro in [o for o in B.of_type('SkinnedMeshRenderer') if cab_of(o.assets_file.name) == cab]:
+        r = B.typetree(ro)
+        rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
+        mo = B.ref(ro, r['m_Mesh'])
+        if mo is None:
+            report['skipped_renderers'].append('%s: its mesh is in a bundle that is not loaded' % rname)
+            continue
+        mesh = mo.read()
+        mtt = B.typetree(mo)
+        h = MeshHandler(mesh)
+        h.process()
+        bones = [b['m_PathID'] for b in r['m_Bones']]
+        if any(b not in sk.node_of for b in bones):
+            report['skipped_renderers'].append('%s: a bone outside the Origin tree' % rname)
+            continue
+        n = h.m_VertexCount
+        pos = [br.convert_vertex(v) for v in h.m_Vertices]
+        nrm = [br.convert_vertex(br.unit(v)) for v in (h.m_Normals or [(0.0, 1.0, 0.0)] * n)]
+        raw_uv = list(h.m_UV0 or [(0.0, 0.0)] * n)
+        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
+        bw = h.m_BoneWeights or [(1.0, 0, 0, 0)] * n
+        bi = h.m_BoneIndices or [(0, 0, 0, 0)] * n
+        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
+        ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
+        step = 2 if h.m_Use16BitIndices else 4
+        prims = []
+        refs = r['m_Materials']
+        # Unity draws submesh i with material i. A submesh past the last material is not drawn; a material past the last submesh draws the last
+        # submesh again over itself (Renderer.sharedMaterials), a second pass the glTF cannot hold: that renderer fails the kind, named.
+        if len(refs) > len(mesh.m_SubMeshes):
+            raise ValueError('%s: %d materials on %d submeshes: Unity draws its last submesh again with the extra ones' % (rname, len(refs), len(mesh.m_SubMeshes)))
+        for si, sm in enumerate(mesh.m_SubMeshes):
+            if si >= len(refs):
+                report['undrawn_submeshes'].append('%s: submesh %d has no material, so Unity does not draw it' % (rname, si))
+                continue
+            first = sm.firstByte // step
+            idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+            raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
+            tris = br.convert_triangles(raw_tris)
+            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
+            if got is None:
+                continue
+            m, own = got
+            if id(m) not in mat_index:
+                mat_index[id(m)] = len(materials)
+                materials.append(m)
+            prims.append((tris, mat_index[id(m)], own))
+        if not prims:
+            continue
+        meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
+                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=rname in ctx['hidden']))
+    return meshes, materials
+
+
 def read_kind(romfs, row):
     """Reads one kind (a catalog row) into (skeleton, meshes, materials, clips, report). See bdsp_reader.write_model."""
-    _, MeshHandler = _unitypy()
     names = br.bundle_names(row['AssetBundleName'])
     base = pokemons_dir(romfs)
     paths = {k: os.path.join(base, *v.split('/')) for k, v in names.items()}
@@ -424,59 +484,7 @@ def read_kind(romfs, row):
         if path.startswith('CusAnimVis_'):
             vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', trs[pid]['t'])[0]     # not moved by the idle: its own Transform's x
     hidden = ey.hidden_renderers(vis)
-    ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs))
+    ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[], undrawn_submeshes=[])
-    cache, materials, mat_index = {}, [], {}
-    meshes = []
-    for ro in [o for o in B.of_type('SkinnedMeshRenderer') if cab_of(o.assets_file.name) == battle_cab]:
-        r = B.typetree(ro)
-        rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
-        mo = B.ref(ro, r['m_Mesh'])
-        if mo is None:
-            report['skipped_renderers'].append('%s: its mesh is in a bundle that is not loaded' % rname)
-            continue
-        mesh = mo.read()
-        mtt = B.typetree(mo)
-        h = MeshHandler(mesh)
-        h.process()
-        bones = [b['m_PathID'] for b in r['m_Bones']]
-        if any(b not in sk.node_of for b in bones):
-            report['skipped_renderers'].append('%s: a bone outside the Origin tree' % rname)
-            continue
-        n = h.m_VertexCount
-        pos = [br.convert_vertex(v) for v in h.m_Vertices]
-        nrm = [br.convert_vertex(br.unit(v)) for v in (h.m_Normals or [(0.0, 1.0, 0.0)] * n)]
-        raw_uv = list(h.m_UV0 or [(0.0, 0.0)] * n)
-        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        bw = h.m_BoneWeights or [(1.0, 0, 0, 0)] * n
-        bi = h.m_BoneIndices or [(0, 0, 0, 0)] * n
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
-        ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
-        step = 2 if h.m_Use16BitIndices else 4
-        prims = []
-        refs = r['m_Materials']
-        # Unity draws submesh i with material i. A submesh past the last material is not drawn; a material past the last submesh draws the last
-        # submesh again over itself (Renderer.sharedMaterials), a second pass the glTF cannot hold: that renderer fails the kind, named.
-        if len(refs) > len(mesh.m_SubMeshes):
-            raise ValueError('%s: %d materials on %d submeshes: Unity draws its last submesh again with the extra ones' % (rname, len(refs), len(mesh.m_SubMeshes)))
-        for si, sm in enumerate(mesh.m_SubMeshes):
-            if si >= len(refs):
-                report['undrawn_submeshes'].append('%s: submesh %d has no material, so Unity does not draw it' % (rname, si))
-                continue
-            first = sm.firstByte // step
-            idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
-            raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
-            tris = br.convert_triangles(raw_tris)
-            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
-            if got is None:
-                continue
-            m, own = got
-            if id(m) not in mat_index:
-                mat_index[id(m)] = len(materials)
-                materials.append(m)
-            prims.append((tris, mat_index[id(m)], own))
-        if not prims:
-            continue
-        meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
-                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=rname in hidden))
+    meshes, materials = read_meshes(B, battle_cab, sk, ctx, report)
     return sk, meshes, materials, chosen, report
