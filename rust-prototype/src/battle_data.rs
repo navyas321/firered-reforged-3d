@@ -255,6 +255,31 @@ nimble!",
         "AUTOTOMIZE lightening its user (Modern's added moves, added-moves-formula)",
     ),
     (
+        "STRINGID_MODERN_STEAL_EAT",
+        "{B_ATK_NAME_WITH_PREFIX} stole and ate its\ntarget's {B_LAST_ITEM}!",
+        "BUG BITE and PLUCK taking and eating the target's berry (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_BURN_ITEM",
+        "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\nwas burned up!",
+        "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_BERRY_EFFECT",
+        "{B_ATK_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\ntook effect!",
+        "A berry eaten at once by BUG BITE or PLUCK doing its work (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_BURN_UP",
+        "{B_ATK_NAME_WITH_PREFIX} burned\nitself out!",
+        "BURN UP taking its user's FIRE type (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
+        "STRINGID_MODERN_THROAT_CHOP",
+        "The effects of THROAT CHOP prevent\n{B_ATK_NAME_WITH_PREFIX} from using certain moves!",
+        "THROAT CHOP stopping a sound move (Modern's added moves, added-moves-formula-rest)",
+    ),
+    (
         "STRINGID_MODERN_REFLECT_TYPE",
         "{B_ATK_NAME_WITH_PREFIX} became the same\\ntype as {B_DEF_NAME_WITH_PREFIX}!",
         "REFLECT TYPE (Modern's added moves, added-moves-swaps-splits)",
@@ -428,6 +453,25 @@ impl BattleData {
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
+        // added-moves-formula-rest: FINAL GAMBIT and METAL BURST, a fixed damage (SONIC BOOM's script with `modernfixed` for its `setword`).
+        script(&mut out, "BattleScript_ModernFixed", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("typecalc", &[]),
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_SUPER_EFFECTIVE | MOVE_RESULT_NOT_VERY_EFFECTIVE"]),
+            ("modernfixed", &[]),
+            ("adjustsetdamage", &[]),
+            ("goto", &["BattleScript_HitFromAtkAnimation"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_FIXED".to_string(), script: "BattleScript_ModernFixed".to_string() });
+        // THROAT CHOP's block (the canceller's step beside TAUNT's).
+        script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
+            ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // PARENTAL BOND (data/abilities.ts 3171-3188): BattleScript_EffectHit's own opening, then the multi-hit loop with two hits
         // (setmultihitcounter 2, as EFFECT_MULTI_HIT's 290-296 sets up); the second hit's quarter damage is the engine's (`Run::parental`).
         script(&mut out, "BattleScript_ModernParentalHit", &[

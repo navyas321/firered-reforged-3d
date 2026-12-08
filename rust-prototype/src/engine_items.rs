@@ -487,6 +487,39 @@ pub fn move_end(mon: &mut Mon, held: &Held) -> Option<Used> {
     cure(mon, held, false)
 }
 
+/// A berry eaten at once, its trigger not asked (Showdown's `onEat`: BUG BITE and PLUCK give the eater the effect whatever its HP): the
+/// HP berries heal their parameter (SITRUS a quarter of the most HP), the first move at 0 PP (else one below its most) gets the PP back, a
+/// stat berry raises its stat one stage, LANSAT's FOCUS ENERGY, and the cures cure what is there. None when nothing happened.
+pub fn eat_now(mon: &mut Mon, held: &Held, max_pp: impl Fn(usize) -> u8) -> Option<Used> {
+    let max_hp = mon.stats[0];
+    match held.effect.as_str() {
+        "HOLD_EFFECT_RESTORE_HP" if mon.hp != 0 && mon.hp < max_hp => {
+            let amount = if held.param >= 30 { max_hp / 4 } else { u16::from(held.param) };
+            let heal = amount.min(max_hp - mon.hp);
+            mon.hp += heal;
+            Some(Used { healed: heal, ..Used::script("") })
+        }
+        "HOLD_EFFECT_RESTORE_PP" => {
+            let slot = (0..mon.moves.len().min(4)).find(|&i| mon.pp.get(i) == Some(&0)).or_else(|| (0..mon.moves.len().min(4)).find(|&i| mon.pp.get(i).is_some_and(|&p| p < max_pp(i))))?;
+            let to = mon.pp[slot].saturating_add(10).min(max_pp(slot));
+            mon.pp[slot] = to;
+            Some(Used { pp: Some((slot, to)), ..Used::script("") })
+        }
+        e if stat_up_stage(e).is_some() => {
+            let stage = stat_up_stage(e)?;
+            (mon.stages[stage] < 12).then(|| {
+                mon.stages[stage] += 1;
+                Used { raise: Some((stage, 1)), ..Used::script("") }
+            })
+        }
+        "HOLD_EFFECT_CRITICAL_UP" if mon.status2 & STATUS2_FOCUS_ENERGY == 0 => {
+            mon.status2 |= STATUS2_FOCUS_ENERGY;
+            Some(Used::script(""))
+        }
+        _ => cure(mon, held, true),
+    }
+}
+
 /// The status-curing berries, shared by both cases; `end2` picks the End2 script (ITEMEFFECT_NORMAL) or the Ret
 /// one (ITEMEFFECT_MOVE_END). The original's ITEMEFFECT_MOVE_END does not check HP; the normal case does (above).
 fn cure(mon: &mut Mon, held: &Held, end2: bool) -> Option<Used> {

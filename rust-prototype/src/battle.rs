@@ -2908,6 +2908,14 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen; kept until the Pokemon leaves), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
+    #[serde(default)]
+    pub ate_berry: Each<bool>,
+    #[serde(default)]
+    pub used_moves: Each<u8>,
+    #[serde(default)]
+    pub throat_chop: Each<u8>,
     /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
     /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
     #[serde(default)]
@@ -3276,6 +3284,9 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             autotomized: [0; 4],
@@ -3452,6 +3463,9 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             autotomized: [0; 4],
@@ -3616,6 +3630,9 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             autotomized: [0; 4],
@@ -4358,6 +4375,7 @@ impl Battle {
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.ate_berry[side], self.used_moves[side], self.throat_chop[side]) = (false, 0, 0);
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
@@ -4587,7 +4605,14 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i) || self.is_belch_or_chop_out(side, i)
+    }
+    /// BELCH before a berry is eaten (moves.ts belch onDisableMove) and a sound move under THROAT CHOP (its condition's onDisableMove).
+    pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
+        let Some(id) = self.mons[side].moves.get(i) else { return false };
+        (id == "MOVE_BELCH" && !self.ate_berry[side])
+            || (self.throat_chop[side] != 0
+                && crate::engine::active().and_then(|all| all.moves.get(id)).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND")))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.

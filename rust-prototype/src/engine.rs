@@ -1702,6 +1702,12 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
+            // THROAT CHOP (moves.ts throatchop condition onBeforeMove, priority 6, the step before TAUNT's): a sound move stops.
+            7 if b.throat_chop[a] != 0 && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND")) => {
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_ModernMoveUsedThroatChop"));
+            }
             // CANCELLER_TAUNTED (battle_util.c 1385-1394): a move without power stops ("can't use X after the TAUNT!").
             7 if b.taunt_timer[a] != 0 && r.mv.power == 0 => {
                 b.unable[a] = true;
@@ -2843,6 +2849,10 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     // The simulator's moveThisTurnResult: false when the move was stopped, missed or failed (STOMPING TANTRUM reads last turn's).
     b.move_this_result[actor] = Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor]);
     b.round_boosted[actor] = false;
+    // LAST RESORT's moveSlot.used: the slot is marked as its PP is paid (a move stopped before that does not count).
+    if !b.unable[actor] {
+        b.used_moves[actor] |= 1 << slot.min(7);
+    }
     if b.modern_details {
         modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
@@ -2855,6 +2865,24 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     b.last_landed[r.actor] = None;
     b.last_hit_type[r.actor] = 0;
     Ok(r.out)
+}
+
+/// A berry eaten by `eater` that it does not hold (BUG BITE, PLUCK): its effect at once (engine_items::eat_now), BELCH's record, and one line.
+fn eat_berry(b: &mut Battle, data: &BattleData, eater: usize, item: &str, s: &Run) -> Result<(), String> {
+    b.ate_berry[eater] = true;
+    let Some((effect, param)) = data.item_holds.get(item) else { return Ok(()) };
+    let held = crate::engine_items::Held { effect: effect.clone(), param: *param as u8 };
+    let (moves, ups) = (b.mons[eater].moves.clone(), b.mons[eater].pp_bonuses);
+    let max_pp = |i: usize| {
+        let base = moves.get(i).and_then(|m| move_of(data, m).ok()).map_or(0, |m| u16::from(m.pp));
+        (base + base * 20 * u16::from((ups >> (2 * i)) & 3) / 100) as u8
+    };
+    if crate::engine_items::eat_now(&mut b.mons[eater], &held, max_pp).is_some() {
+        let mut t = script_run(data, "BattleScript_EffectHit", eater, 0)?;
+        (t.foe, t.last_item) = (s.foe, s.last_item.clone());
+        say(b, data, "STRINGID_MODERN_BERRY_EFFECT", &t)?;
+    }
+    Ok(())
 }
 
 /// MA-3 part 2b: an added move's second secondary (its row's extra_secondaries: the fangs' flinch), rolled apart
@@ -2920,6 +2948,10 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             interpret(b, data, s, 0)?;
         }
     }
+    // FINAL GAMBIT (moves.ts finalgambit selfdestruct "ifHit"): the user faints once the hit has landed.
+    if row.own.as_deref() == Some("final_gambit") && worked && r.out.hit {
+        b.mons[r.actor].hp = 0;
+    }
     // added-moves-formula: what an added move does after it (row.after).
     match row.after.as_deref() {
         // FELL STINGER (moves.ts fellstinger onAfterMoveSecondarySelf): the user's ATTACK up three stages when the target fainted from it.
@@ -2946,6 +2978,41 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 }
                 say(b, data, "STRINGID_MODERN_SMACK_DOWN", r)?;
             }
+        }
+        // BUG BITE and PLUCK (moves.ts bugbite, pluck onHit): the target's BERRY (not behind STICKY HOLD) is taken and eaten by the user at once.
+        Some("steal_eat") if worked && r.out.hit && b.mons[r.actor].hp != 0 && r.foe < b.mons.len() && b.mons[r.foe].ability != 60 => {
+            let t = r.foe;
+            if let Some(item) = b.mons[t].held_item.clone().filter(|i| i.ends_with("_BERRY")) {
+                let name = std::mem::take(&mut b.mons[t].held_item_name);
+                b.mons[t].held_item = None;
+                let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+                (s.foe, s.last_item) = (t, name);
+                say(b, data, "STRINGID_MODERN_STEAL_EAT", &s)?;
+                eat_berry(b, data, r.actor, &item, &s)?;
+            }
+        }
+        // INCINERATE (moves.ts incinerate onHit): the target's BERRY burned up (not behind STICKY HOLD); it cannot be got back.
+        Some("burn_item") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.mons[r.foe].ability != 60 => {
+            let t = r.foe;
+            if b.mons[t].held_item.as_deref().is_some_and(|i| i.ends_with("_BERRY")) {
+                let name = std::mem::take(&mut b.mons[t].held_item_name);
+                b.mons[t].held_item = None;
+                let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+                (s.foe, s.last_item) = (t, name);
+                say(b, data, "STRINGID_MODERN_BURN_ITEM", &s)?;
+            }
+        }
+        // BURN UP (moves.ts burnup self.onHit): the user's FIRE type goes ("???").
+        Some("burn_up") if worked && r.out.hit => {
+            let m = &mut b.mons[r.actor];
+            for t in m.types.iter_mut().filter(|t| **t == 10) {
+                *t = 9;
+            }
+            say(b, data, "STRINGID_MODERN_BURN_UP", r)?;
+        }
+        // THROAT CHOP (moves.ts throatchop secondary, 100%): two turns without sound moves for the target.
+        Some("throat_chop") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 => {
+            b.throat_chop[r.foe] = 2;
         }
         // AUTOTOMIZE (moves.ts autotomize onHit): 100 kg off the user's weight while it is over 0.1 kg.
         Some("autotomize") if worked && weight_hg_of(b, data, r.actor) > 1 => {
@@ -3212,6 +3279,10 @@ fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::en
 /// stat berry's raise is SET_STATCHANGER(stat, n, FALSE) for the script's statbuffchange.
 pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used: &crate::engine_items::Used) -> Result<(), String> {
     b.mons[holder].hp -= used.healed;
+    // BELCH: a held berry eaten counts (the simulator's ateBerry).
+    if b.mons[holder].held_item.as_deref().is_some_and(|i| i.ends_with("_BERRY")) {
+        b.ate_berry[holder] = true;
+    }
     let mut r = script_run(data, used.script, holder, -i64::from(used.healed))?;
     r.scr = holder;
     r.last_item = b.mons[holder].held_item_name.clone();
@@ -3262,6 +3333,17 @@ fn terrain_grounded(b: &Battle, i: usize) -> bool {
 /// Whether the terrain keeps this battler from falling asleep (ELECTRIC and MISTY: 1 and 3).
 fn terrain_blocks_sleep(b: &Battle, i: usize) -> bool {
     matches!(b.terrain, 1 | 3) && terrain_grounded(b, i)
+}
+
+/// The damage `actor` took last this turn from a hit of the other side and who dealt it (METAL BURST's getLastDamagedBy(true): the later of the
+/// two records is not kept apart, so the larger one is taken).
+fn last_hit_on(b: &Battle, actor: usize) -> Option<(usize, u16)> {
+    let side = battle::side_of(actor);
+    [(b.physical_dmg[actor], b.physical_by[actor]), (b.special_dmg[actor], b.special_by[actor])]
+        .into_iter()
+        .filter(|&(d, by)| d != 0 && battle::side_of(by) != side)
+        .max_by_key(|&(d, _)| d)
+        .map(|(d, by)| (by, d))
 }
 
 /// A battler's weight in hectograms (sim/pokemon.ts getWeight: weighthg, at least 1): a Mega Evolution's own, else the species', less 100 kg for
@@ -4167,6 +4249,31 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // #106's read: and not while the target must recharge (the pinned onTry's mustrecharge).
                     let recharging = b.mons[target_of(b, &r, actor)].status2 & (1 << 22) != 0;
                     if !(attacking && r.foe_moves_later) || recharging {
+                        r.out.result |= FAILED;
+                        jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
+                        continue;
+                    }
+                }
+                // added-moves-formula-rest: the tests of BELCH (a berry eaten), LAST RESORT (every other move used, and itself known), BURN UP (a FIRE
+                // user) and METAL BURST (it takes aim at whoever last hit its user this turn, else it fails).
+                if let Some(test) = data.moves.get(&r.move_id).and_then(|m| m.test.as_deref()) {
+                    let failed = match test {
+                        "ate_berry" => !b.ate_berry[actor],
+                        "last_resort" => {
+                            let known = &b.mons[actor].moves;
+                            known.len() >= 2 && known.iter().any(|m| *m == r.move_id) && !(0..known.len()).all(|i| known[i] == r.move_id || b.used_moves[actor] & (1 << i) != 0)
+                        }
+                        "fire_type" => !b.mons[actor].types.contains(&10),
+                        "metal_burst" => match last_hit_on(b, actor) {
+                            Some((by, _)) => {
+                                (r.foe, r.eff) = (by, by);
+                                false
+                            }
+                            None => true,
+                        },
+                        _ => false,
+                    };
+                    if failed {
                         r.out.result |= FAILED;
                         jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
                         continue;
@@ -6585,6 +6692,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // added-moves-swaps-splits (Modern's added moves with a part of their own, Move::own): done on the target after the accuracy check; a
             // move that cannot work, or whose target stands behind a SUBSTITUTE it does not bypass, jumps to the failure.
+            // added-moves-formula-rest (EFFECT_MODERN_FIXED): FINAL GAMBIT's damage is the user's HP; METAL BURST's is one and a half times the damage
+            // the user took from its target (at least 1).
+            "modernfixed" => {
+                let own = data.moves.get(&r.move_id).and_then(|m| m.own.clone()).unwrap_or_default();
+                r.damage = match own.as_str() {
+                    "final_gambit" => i64::from(b.mons[actor].hp),
+                    _ => last_hit_on(b, actor).map_or(0, |(_, d)| (i64::from(d) * 3 / 2).max(1)),
+                };
+            }
             "modernown" => {
                 let row = data.moves.get(&r.move_id).ok_or_else(|| format!("{} is not a move of the data", r.move_id))?;
                 let own = row.own.clone().ok_or_else(|| format!("{}: EFFECT_MODERN_OWN with no part of its own", r.move_id))?;
@@ -6705,7 +6821,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernfixed", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -6937,6 +7053,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
                 run_script(b, data, "BattleScript_SafeguardEnds", side, 0)?;
             }
         }
+    }
+    // THROAT CHOP's volatile (duration 2): a turn less.
+    for t in b.throat_chop.iter_mut() {
+        *t = t.saturating_sub(1);
     }
     // ECHOED VOICE's condition (duration 2): a turn less, gone at 0.
     if b.echoed_duration != 0 {
@@ -9580,15 +9700,15 @@ mod tests {
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
         "MOVE_ACUPRESSURE", "MOVE_AFTER_YOU", "MOVE_ALLY_SWITCH", "MOVE_AQUA_RING", "MOVE_AURORA_VEIL",
-        "MOVE_BELCH", "MOVE_BUG_BITE", "MOVE_BURN_UP", "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
+        "MOVE_COPYCAT", "MOVE_COTTON_GUARD",
         "MOVE_DEFOG", "MOVE_EERIE_IMPULSE", 
-        "MOVE_FINAL_GAMBIT", "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_GASTRO_ACID", 
+        "MOVE_FLING", "MOVE_FLOWER_SHIELD", "MOVE_GASTRO_ACID", 
         "MOVE_GRAVITY", "MOVE_HEALING_WISH", "MOVE_HEAL_PULSE",
-        "MOVE_INCINERATE", "MOVE_LASER_FOCUS", "MOVE_LAST_RESORT", "MOVE_LIFE_DEW",
-        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_METAL_BURST", "MOVE_PHANTOM_FORCE",
-        "MOVE_PLUCK", "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
+        "MOVE_LASER_FOCUS", "MOVE_LIFE_DEW",
+        "MOVE_MAGIC_ROOM", "MOVE_MAGNETIC_FLUX", "MOVE_MAGNET_RISE", "MOVE_PHANTOM_FORCE",
+        "MOVE_POWER_TRICK", "MOVE_PSYCHO_SHIFT", "MOVE_QUASH", "MOVE_QUICK_GUARD",
         "MOVE_RAGE_POWDER", "MOVE_SPIKY_SHIELD",
-        "MOVE_STICKY_WEB", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", "MOVE_THROAT_CHOP",
+        "MOVE_STICKY_WEB", "MOVE_STRENGTH_SAP", "MOVE_TAILWIND", 
         "MOVE_TOXIC_SPIKES", "MOVE_TOXIC_THREAD", "MOVE_TRICK_ROOM", "MOVE_VENOM_DRENCH", "MOVE_WIDE_GUARD", "MOVE_WONDER_ROOM",
         
     ];
@@ -9823,6 +9943,113 @@ mod tests {
         b.mons[1].hp = 999;
         let out = run_move(&mut b, &all, 0, 1).unwrap();
         assert!(out.result & NO_EFFECT == 0 && b.mons[1].hp < 999, "{:?}", b.log);
+    }
+
+    /// BUG BITE and PLUCK (moves.ts bugbite, pluck): the target's berry is taken and eaten by the user at once (an ORAN BERRY heals 10 here at
+    /// any HP), BELCH's record is set; INCINERATE burns a berry up and leaves any other item.
+    #[test]
+    fn bug_bite_pluck_and_incinerate_take_the_berry() {
+        for mv in ["MOVE_BUG_BITE", "MOVE_PLUCK"] {
+            let (mut b, all) = own_battle(&[mv], "Rattata");
+            assert!(runs_today(&all, mv), "{mv}: {:?}", missing(&all, mv, BUILT));
+            b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+            b.mons[1].held_item_name = "ORAN BERRY".into();
+            b.mons[0].hp = 100;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.mons[1].held_item.is_none() && b.ate_berry[0] && b.mons[0].hp == 110, "{mv}: {:?}", b.log);
+            assert!(b.log.iter().any(|l| l.contains("stole and ate") && l.contains("ORAN BERRY")), "{mv}: {:?}", b.log);
+        }
+        let (mut b, all) = own_battle(&["MOVE_INCINERATE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_INCINERATE"), "{:?}", missing(&all, "MOVE_INCINERATE", BUILT));
+        b.mons[1].held_item = Some("ITEM_LEFTOVERS".into());
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_LEFTOVERS"), "only a berry burns");
+        b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[1].held_item_name = "ORAN BERRY".into();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].held_item.is_none() && !b.ate_berry[1], "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("ORAN BERRY") && l.contains("burned up")), "{:?}", b.log);
+    }
+
+    /// BELCH (moves.ts belch): cannot be chosen or used until the user has eaten a berry.
+    #[test]
+    fn belch_waits_for_a_berry() {
+        let (mut b, all) = own_battle(&["MOVE_BELCH"], "Rattata");
+        assert!(runs_today(&all, "MOVE_BELCH"), "{:?}", missing(&all, "MOVE_BELCH", BUILT));
+        assert!(b.is_limited(0, 0));
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED != 0 && b.mons[1].hp == 999, "{:?}", b.log);
+        b.ate_berry[0] = true;
+        assert!(!b.is_limited(0, 0));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].hp < 999, "{:?}", b.log);
+    }
+
+    /// LAST RESORT (moves.ts lastresort onTry): fails until every other move the user knows has been used, and without another move.
+    #[test]
+    fn last_resort_needs_every_other_move_used() {
+        let (mut b, all) = own_battle(&["MOVE_LAST_RESORT", "MOVE_TACKLE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_LAST_RESORT"), "{:?}", missing(&all, "MOVE_LAST_RESORT", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0);
+        run_move(&mut b, &all, 0, 1).unwrap();
+        b.mons[1].hp = 999;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].hp < 999, "{:?}", b.log);
+        let (mut b, all) = own_battle(&["MOVE_LAST_RESORT"], "Rattata");
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "alone it fails");
+    }
+
+    /// BURN UP (moves.ts burnup): fails unless the user is FIRE; afterwards its FIRE type is gone.
+    #[test]
+    fn burn_up_takes_the_fire_type() {
+        let (mut b, all) = own_battle(&["MOVE_BURN_UP"], "Rattata");
+        assert!(runs_today(&all, "MOVE_BURN_UP"), "{:?}", missing(&all, "MOVE_BURN_UP", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999);
+        b.mons[0].types = [10, 10];
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[1].hp < 999 && b.mons[0].types == [9, 9], "{:?} {:?}", b.mons[0].types, b.log);
+        assert!(b.log.iter().any(|l| l.contains("burned") && l.contains("itself out")), "{:?}", b.log);
+    }
+
+    /// THROAT CHOP (moves.ts throatchop): the target cannot choose or use a sound move for two turns.
+    #[test]
+    fn throat_chop_silences_the_target() {
+        let (mut b, all) = own_battle(&["MOVE_THROAT_CHOP"], "Rattata");
+        assert!(runs_today(&all, "MOVE_THROAT_CHOP"), "{:?}", missing(&all, "MOVE_THROAT_CHOP", BUILT));
+        b.mons[1].moves[0] = "MOVE_ROUND".into();
+        assert!(!b.is_limited(1, 0));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.throat_chop[1], 2, "{:?}", b.log);
+        assert!(b.is_limited(1, 0));
+        let hp = b.mons[0].hp;
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[0].hp == hp && b.log.iter().any(|l| l.contains("THROAT CHOP prevent")), "{:?}", b.log);
+        end_of_turn_effects(&mut b, &all).unwrap();
+        end_of_turn_effects(&mut b, &all).unwrap();
+        assert!(b.throat_chop[1] == 0 && !b.is_limited(1, 0));
+    }
+
+    /// FINAL GAMBIT (moves.ts finalgambit): damage equal to the user's HP, and the user faints.
+    #[test]
+    fn final_gambit_spends_the_user() {
+        let (mut b, all) = own_battle(&["MOVE_FINAL_GAMBIT"], "Rattata");
+        assert!(runs_today(&all, "MOVE_FINAL_GAMBIT"), "{:?}", missing(&all, "MOVE_FINAL_GAMBIT", BUILT));
+        b.mons[0].hp = 300;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[1].hp, b.mons[0].hp), (699, 0), "{:?}", b.log);
+    }
+
+    /// METAL BURST (moves.ts metalburst): one and a half times the damage the user took from the other side this turn, to whoever dealt it; it
+    /// fails when nothing hit the user.
+    #[test]
+    fn metal_burst_returns_one_and_a_half_times() {
+        let (mut b, all) = own_battle(&["MOVE_METAL_BURST"], "Rattata");
+        assert!(runs_today(&all, "MOVE_METAL_BURST"), "{:?}", missing(&all, "MOVE_METAL_BURST", BUILT));
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999);
+        (b.physical_dmg[0], b.physical_by[0]) = (40, 1);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - 60, "{:?}", b.log);
     }
 
     /// AUTOTOMIZE (moves.ts autotomize): SPEED up two stages and 100 kg off the weight.
