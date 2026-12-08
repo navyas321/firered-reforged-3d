@@ -56,6 +56,10 @@ pub fn took_line(mon: &str, item: &str) -> String {
 pub fn bag_full_line(pocket: &str) -> String {
     format!("The {pocket} is full. The POK\u{e9}MON's\nitem could not be removed.")
 }
+/// gText_PlacedItemInBag (strings.c 628): the PC's line when a Pokemon's item goes into the BAG (Task_ItemToBag, MSG_PLACED_IN_BAG).
+pub const PLACED_IN_BAG_LINE: &str = "Placed item in the BAG.";
+/// gText_BagIsFull2 (strings.c 629): the PC's line when the BAG has no room for it (Task_ItemToBag, MSG_BAG_FULL).
+pub const PC_BAG_FULL_LINE: &str = "The BAG is full.";
 
 /// An item's name as FireRed writes it.
 pub fn item_name(data: &Data, id: u16) -> String {

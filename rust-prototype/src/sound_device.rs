@@ -151,7 +151,24 @@ impl SoundPlayer {
     }
 }
 
-pub(super) use firered_native_prototype::sound::{ask, take_asked};
+pub(super) use firered_native_prototype::sound::take_asked;
+
+/// A hook asked for by a screen's own logic (firered_native_prototype::sound::ask). Under test this thread keeps its own list too
+/// (`asked_here`), since tests run side by side and the shared queue is not theirs alone.
+pub(super) fn ask(hook: &'static str) {
+    #[cfg(test)]
+    ASKED_HERE.with(|q| q.borrow_mut().push(hook));
+    firered_native_prototype::sound::ask(hook);
+}
+#[cfg(test)]
+thread_local! {
+    static ASKED_HERE: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// What this test's own thread has asked for through `ask`, emptied.
+#[cfg(test)]
+pub(super) fn take_asked_here() -> Vec<&'static str> {
+    ASKED_HERE.with(|q| std::mem::take(&mut *q.borrow_mut()))
+}
 
 /// The game's clock reaches the sound player: its timers, the duplicate rule's frame and the OPTION rows.
 pub(super) fn advance(time: Res<Time>, p: Res<Preferences>, mut sound: ResMut<SoundPlayer>) {

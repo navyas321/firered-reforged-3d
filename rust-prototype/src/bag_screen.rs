@@ -696,7 +696,7 @@ pub(super) fn controls(
                 bag.just_closed = true;
                 bag.mode = Mode::List;
                 if let Some(b) = boxes.as_mut() {
-                    b.resume(None);
+                    b.resume();
                 }
                 hand.by_key();
                 break;
@@ -713,15 +713,15 @@ pub(super) fn controls(
                             bag.pc_give = None;
                             bag.just_closed = true;
                             bag.mode = Mode::List;
-                            let persistence::Session { data, state, .. } = &mut *session;
-                            let mon = super::boxes_screen::name_of_at(data, state, at);
-                            let line = if firered_native_prototype::held_items::give_at(data, state, at, id) {
-                                firered_native_prototype::held_items::gave_line(&mon, &firered_native_prototype::held_items::item_name(data, id))
-                            } else {
-                                firered_native_prototype::item_use::wont_have_effect(data)
-                            };
+                            // GiveChosenBagItem (pokemon_storage_system_tasks.c 2086-2100): the item is set on the Pokemon and leaves the
+                            // BAG, and the boxes reopen without a line. It has no failure branch: the boxes offer GIVE only to a Pokemon
+                            // holding nothing, and the BAG offers only what it holds, so a refused give is a broken rule, said as an error.
+                            let persistence::Session { data, state, error, .. } = &mut *session;
+                            if !firered_native_prototype::held_items::give_at(data, state, at, id) {
+                                *error = format!("GIVE in the boxes could not put item {id} on the Pokemon at {at:?}: it is an EGG, holds an item already, or the BAG lacks it.");
+                            }
                             if let Some(b) = boxes.as_mut() {
-                                b.resume(Some(line));
+                                b.resume();
                             }
                             hand.by_key();
                         }

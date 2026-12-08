@@ -59,6 +59,8 @@ pub(super) struct TeamSmoke {
     /// The A-press proof: the people to try (map, the cell to stand on, the way to face, their script) and where it stands.
     a_cases: Vec<(String, firered_native_prototype::Cell, firered_native_prototype::Cell, String)>,
     a_try: usize,
+    /// The boxes' ITEM GIVE: the item under the BAG's cursor and how many the BAG had.
+    box_item: Option<(u16, u16)>,
 }
 
 impl TeamSmoke {
@@ -1822,8 +1824,9 @@ pub(super) fn drive(
             sm.step = 13610;
             sm.wait = 6;
         }
-        // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); the same Pokemon made to hold a
-        // berry shows TAKE / CANCEL; B goes back to the list and up to SUMMARY.
+        // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); GIVE opens the BAG on ITEMS, A gives the
+        // item under its cursor with no line; ITEM is then TAKE / INFO / CANCEL; B goes back to the list on ITEM; TAKE puts it in the BAG with
+        // "Placed item in the BAG."; then up to SUMMARY.
         13610 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 13611;
@@ -1838,27 +1841,95 @@ pub(super) fn drive(
             let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
             sm.check("A on ITEM opens its menu with GIVE and CANCEL for a Pokemon holding nothing", words(&boxes) == Some((vec!["GIVE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
             shot(sm, &mut c, "box-item-give");
-            let persistence::Session { data, state, .. } = &mut *session;
-            if let Some(m) = state.storage.boxes[0][0].as_mut() {
-                m.held_item = data.ids["ITEM_ORAN_BERRY"];
+            // The run's BAG may have nothing in ITEMS here: one POTION to give (set-up, not the thing proved).
+            if bag_screen::items(&session, 0).is_empty() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let firered_native_prototype::core::State { bag, events, .. } = state;
+                bag.add(data, events, data.ids["ITEM_POTION"], 1);
             }
+            keys.press(KeyCode::Space);
+            sm.step = 13615;
+        }
+        // The BAG opens for this Pokemon (bag_screen.rs `pc_give`): the step stays until it is open.
+        13615 => {
+            if !bag.open {
+                return;
+            }
+            let list = bag_screen::items(&session, 0);
+            let picked = list.get(bag.cursors[0].min(list.len().saturating_sub(1))).copied();
+            let holds = picked.is_some_and(|(id, _)| firered_native_prototype::held_items::offer(&session.data, id) == firered_native_prototype::held_items::Offer::Hold);
+            sm.check("GIVE opens the BAG on ITEMS for the boxed Pokemon, on an item it can hold", bag.pc_give == Some(firered_native_prototype::held_items::At::Box(0, 0)) && bag.pocket == 0 && holds && !boxes.open, format!("{:?} pocket {} item {picked:?} boxes open {}", bag.pc_give, bag.pocket, boxes.open));
+            shot(sm, &mut c, "box-item-bag");
+            sm.box_item = picked;
+            keys.press(KeyCode::Space);
+            sm.step = 13616;
+        }
+        // A on the item: the BAG closes and the boxes are back (the step stays until they are), with the item held and no line.
+        13616 => {
+            if bag.open || !boxes.open {
+                return;
+            }
+            let (id, before) = sm.box_item.unwrap_or_default();
+            let held = session.state.storage.boxes[0][0].as_ref().map_or(0, |m| m.held_item);
+            let now = bag_screen::items(&session, 0).iter().find(|(i, _)| *i == id).map_or(0, |(_, n)| *n);
+            sm.check("A in the BAG gives the item: held, one fewer in the BAG, no line (GiveChosenBagItem)", held == id && now + 1 == before && boxes.line.is_none() && session.error.is_empty(), format!("held {held} of {id}, BAG {before} -> {now}, line {:?}, error {:?}", boxes.line, session.error));
+            keys.press(KeyCode::Space);
+            sm.step = 13617;
+            sm.wait = 6;
+        }
+        13617 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 13618;
+            sm.wait = 6;
+        }
+        13618 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 13619;
+            sm.wait = 6;
+        }
+        13619 => {
+            keys.press(KeyCode::Space);
             sm.step = 13613;
             sm.wait = 12;
         }
         13613 => {
             let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
-            sm.check("the same Pokemon holding a berry shows TAKE and CANCEL", words(&boxes) == Some((vec!["TAKE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
+            sm.check("the Pokemon holding the item shows TAKE, INFO and CANCEL", words(&boxes) == Some((vec!["TAKE".to_string(), "INFO".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
             shot(sm, &mut c, "box-item-take");
-            if let Some(m) = session.state.storage.boxes[0][0].as_mut() {
-                m.held_item = 0;
-            }
             keys.press(KeyCode::ShiftLeft);
             sm.step = 13614;
             sm.wait = 12;
         }
         13614 => {
             sm.check("B on the item menu goes back to the list, on ITEM", boxes.item_menu.is_none() && boxes.actions == Some(2), format!("{:?} {:?}", boxes.item_menu, boxes.actions));
+            keys.press(KeyCode::Space);
+            sm.step = 13620;
+            sm.wait = 6;
+        }
+        13620 => {
+            keys.press(KeyCode::Space);
+            sm.step = 13621;
+            sm.wait = 12;
+        }
+        13621 => {
+            let (id, before) = sm.box_item.unwrap_or_default();
+            let held = session.state.storage.boxes[0][0].as_ref().map_or(0, |m| m.held_item);
+            let now = bag_screen::items(&session, 0).iter().find(|(i, _)| *i == id).map_or(0, |(_, n)| *n);
+            let line = boxes.shown.line.clone();
+            sm.check("TAKE puts the item in the BAG and says the PC's line", held == 0 && now == before && line == firered_native_prototype::held_items::PLACED_IN_BAG_LINE, format!("held {held}, BAG {before} -> {now}, line {line:?}"));
+            shot(sm, &mut c, "box-item-placed");
             keys.press(KeyCode::ArrowUp);
+            sm.step = 13622;
+            sm.wait = 12;
+        }
+        13622 => {
+            sm.check("the D-pad closes TAKE's line and the cursor stays", boxes.line.is_none() && boxes.cursor == super::boxes_screen::Place::Box(0), format!("{:?} {:?}", boxes.line, boxes.cursor));
+            keys.press(KeyCode::Space);
+            sm.step = 13623;
+            sm.wait = 12;
+        }
+        13623 => {
+            keys.press(KeyCode::ArrowDown);
             sm.step = 1362;
             sm.wait = 6;
         }
