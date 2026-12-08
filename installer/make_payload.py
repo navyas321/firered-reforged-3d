@@ -252,9 +252,25 @@ def stage_import_tools():
     log('import tools staged')
 
 
+def toolchain_root(proto_tools, root, shared=None):
+    """The folder holding `cargo` (with `bin`) and `rustup`: the checkout's own tools when it has the toolchain, else FR3D_TOOLS, else the
+    shared checkout beside a worktree (<root's parent>/src/rust-prototype/tools), else None (cargo from the PATH, its own home). A fresh
+    worktree has empty cargo and rustup folders, which found no crates and failed the payload (2026-12-07)."""
+    def has(t):
+        return (pathlib.Path(t) / 'cargo' / 'bin').is_dir() and (pathlib.Path(t) / 'rustup').is_dir()
+    for t in (proto_tools, shared if shared is not None else os.environ.get('FR3D_TOOLS'), pathlib.Path(root).parent / 'src' / 'rust-prototype' / 'tools'):
+        if t and has(t):
+            return pathlib.Path(t)
+    return None
+
+
 def cargo_env():
-    tools = PROTO / 'tools'
-    env = dict(os.environ, RUSTUP_HOME=str(tools / 'rustup'), CARGO_HOME=str(tools / 'cargo'))
+    tools = toolchain_root(PROTO / 'tools', ROOT)
+    env = dict(os.environ)
+    if tools is None:
+        env['PATH'] = os.pathsep.join([str(GCC.parent), env.get('PATH', '')])
+        return env
+    env.update(RUSTUP_HOME=str(tools / 'rustup'), CARGO_HOME=str(tools / 'cargo'))
     env['PATH'] = os.pathsep.join([str(tools / 'cargo' / 'bin'), str(GCC.parent), env.get('PATH', '')])
     return env
 
