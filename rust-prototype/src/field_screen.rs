@@ -3087,6 +3087,12 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
     if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
         return;
     }
+    // A battle the scent started is over: the field's palettes are made again on the way back (the success path, fldeff_sweetscent.c 72-75,
+    // leaves the red on into the battle's transition and never restores it itself).
+    if scent.answered {
+        field.sweet_use = None;
+        return;
+    }
     // One frame of fldeff_sweetscent.c and palette.c (`field_move::Scent::frame`).
     match scent.frame() {
         fm::ScentFrame::Started => {
@@ -3113,7 +3119,9 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
     };
     match (outcome, party_slot) {
         (SweetScent::Roamer, Some(slot)) => {
-            field.sweet_use = None;
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
             simulation.game.script_locked = false;
             if let Err(e) = begin_roamer_battle(slot, field, simulation, session, battle) {
                 session.error = format!("Sweet scent roamer unavailable: {e}");
@@ -3121,7 +3129,9 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
             }
         }
         (SweetScent::Wild { species, level, water }, Some(slot)) => {
-            field.sweet_use = None;
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
             simulation.game.script_locked = false;
             field.wild_on_water = water;
             if let Err(e) = begin_wild_battle_as(&species, level, slot, Ghost::None, None, field, simulation, session, battle) {
@@ -3250,7 +3260,6 @@ pub(super) fn update(
     if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
-    sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
     teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
@@ -3502,6 +3511,8 @@ pub(super) fn update(
                     field.fx = None;
                 }
             }
+            // SWEET SCENT: one frame of its task and the palette fade per game frame (OverworldBasic runs once a frame, overworld.c 1460-1471).
+            sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
             // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
             // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
             if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {

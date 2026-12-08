@@ -387,6 +387,8 @@ pub struct Scent {
     pub count: u8,
     /// FailSweetScentEncounter: nothing answered and the red fades back.
     pub failing: bool,
+    /// A battle answered: the red stays on into it (the success path restores no palette, fldeff_sweetscent.c 72-75).
+    pub answered: bool,
 }
 
 /// What one frame of the scent asks of the field.
@@ -409,7 +411,7 @@ impl Scent {
         while fade.active {
             fade.update();
         }
-        Self { fade: Some(fade), count: 0, failing: false }
+        Self { fade: Some(fade), ..Self::default() }
     }
     /// One frame: the task's part first, then UpdatePaletteFade (OverworldBasic runs RunTasks before UpdatePaletteFade). The task created by
     /// StartSweetScentFieldEffect has priority 0 and is put ahead of the running show-mon task, so it first runs on the next frame.
