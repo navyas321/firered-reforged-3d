@@ -37,7 +37,6 @@ FORMS = {
     'bolt':      dict(kind='mesh', shape='streak', path='fall', r=0.06, life=8, white=0.7, tail=1.0),
     'ring':      dict(kind='mesh', shape='ring', path='at_target', r=0.3, life=16, white=0.2, grow=[0.3, 1.7]),
     'ring_in':   dict(kind='mesh', shape='ring', path='at_target', r=0.5, life=16, white=0.2, grow=[1.7, 0.3]),
-    'shadow':    dict(kind='mesh', shape='ring', path='at_user', r=0.3, life=24, white=0.0, grow=[1.0, 1.0]),   # a round mark flat on the ground at the user
     'ring_user': dict(kind='mesh', shape='ring', path='at_user', r=0.35, life=18, white=0.2, grow=[0.4, 1.6]),
     'wave_ring': dict(kind='mesh', shape='ring', path='travel', r=0.28, life=18, white=0.2, grow=[0.6, 1.4]),
     'slash':     dict(kind='mesh', shape='slash', path='at_target', r=0.5, life=10, white=0.5),
@@ -205,8 +204,8 @@ TAG_FORMS = {
 }
 # Every other tag a plain move can load, said out loud: it gives no form, and the move keeps what its script draws (its splat and its body
 # steps). A tag in neither table stops the build (gen_move_o1.py), so a new one is a decision, never a silent skip.
-#   IMPACT is the splat itself; ROUND_SHADOW is the attacker drawn as a ball by gFlyBallUp/AttackSpriteTemplate and gBounceBallShrink/
-#   LandSpriteTemplate (battle_anim_flying.c:129-150): body templates, steps of FLY and BOUNCE, not a part on the ground;
+#   IMPACT is the splat itself; ROUND_SHADOW is the attacker drawn as a ball by gFlyBallUp/AttackSpriteTemplate (battle_anim_flying.c:129-150)
+#   and gBounceBallShrink/LandSpriteTemplate (battle_anim_flying.c:245-255, 267-277): body templates, steps of FLY and BOUNCE, not a part on the ground;
 #   the rest are drawn by tasks and templates that have no form in our kit yet: the census counts those moves as generic.
 NO_FORM_TAGS = [
     'ANIM_TAG_IMPACT', 'ANIM_TAG_ROUND_SHADOW',
@@ -227,6 +226,9 @@ def added_of(path):
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     out = {}
     for mid, m in doc['moves'].items():
+        unmapped = [n for n in m['sprites'] if n not in SHOWDOWN_FORMS]
+        if unmapped:
+            raise SystemExit(f'{mid}: the Showdown sprites {unmapped} have no form in SHOWDOWN_FORMS: decide them in tools/build_move_parts.py')
         forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
         out[mid] = {'forms': forms}
     return out

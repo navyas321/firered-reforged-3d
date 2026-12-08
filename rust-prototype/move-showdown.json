@@ -1,5 +1,6 @@
 {
- "about": "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only), made by tools/showdown_sprites.py; never edited by hand.",
+ "about": "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only), made by tools/showdown_sprites.py from smogon/pokemon-showdown-client at ce010f8d7c2a526368797e381a5be6b12f23a17b; never edited by hand.",
+ "client_commit": "ce010f8d7c2a526368797e381a5be6b12f23a17b",
  "moves": {
   "MOVE_CIRCLE_THROW": {
    "showdown": "circlethrow",

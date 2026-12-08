@@ -93,18 +93,6 @@
     0.3
    ]
   },
-  "shadow": {
-   "kind": "mesh",
-   "shape": "ring",
-   "path": "at_user",
-   "r": 0.3,
-   "life": 24,
-   "white": 0.0,
-   "grow": [
-    1.0,
-    1.0
-   ]
-  },
   "ring_user": {
    "kind": "mesh",
    "shape": "ring",

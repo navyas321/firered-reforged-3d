@@ -414,18 +414,24 @@ class OwnScriptsDecide(unittest.TestCase):
     def test_every_loaded_graphics_is_decided(self):
         parts = load('move-parts.json')
         decided = set(parts['tags']) | set(parts['no_form_tags'])
-        loaded = {t for m in FACTS.values() for t in m['tags']}
-        used = {t for t in loaded if t in decided}
         self.assertEqual(sorted(set(parts['no_form_tags']) & set(parts['tags'])), [], 'a tag is either a form or none')
-        # every tag a plain move loads is decided (gen_move_o1.py stops on one that is not)
-        self.assertIn('ANIM_TAG_ROUND_SHADOW', parts['no_form_tags'])
-        self.assertTrue(used)
+        rows = parts['templates']
+        # the moves gen_move_o1.py takes as plain: every picture their script draws is the splat (stage and body rows are not pictures)
+        plain = [mid for mid, f in FACTS.items() if mid not in parts['added']
+                 and all(rows[t]['form'] == 'splat' for t, _ in f['templates'] if t in rows and rows[t]['kind'] not in ('stage', 'body'))]
+        for mid in plain:
+            self.assertEqual([t for t in FACTS[mid]['tags'] if t not in decided], [], mid)
+        loaded = {t for mid in plain for t in FACTS[mid]['tags']}
+        self.assertEqual(sorted(loaded - set(parts['tags'])), sorted(parts['no_form_tags']), 'every no-form tag is one a plain move loads')
+        self.assertIn('ANIM_TAG_ROUND_SHADOW', FACTS['MOVE_FLY']['tags'])
+        self.assertIn('MOVE_FLY', plain)
 
     def test_fly_and_bounce_play_their_ball_as_steps_not_a_ground_mark(self):
-        # ROUND_SHADOW is the attacker drawn as a ball by the body templates (battle_anim_flying.c:129-150): steps, never a `shadow` part.
-        for mid in ('MOVE_FLY', 'MOVE_BOUNCE'):
-            self.assertNotIn('shadow', O1[mid]['forms'], mid)
-            self.assertTrue(O1[mid]['steps'], mid)
+        # ROUND_SHADOW is the attacker drawn as a ball by the body templates (battle_anim_flying.c:129-150 for FLY, :245-255 and
+        # :267-277 for BOUNCE): steps, and no `shadow` form exists to draw it as a mark on the ground.
+        self.assertNotIn('shadow', load('move-parts.json')['forms'])
+        self.assertEqual(O1['MOVE_FLY']['steps'], ['gFlyBallAttackSpriteTemplate'])
+        self.assertEqual(O1['MOVE_BOUNCE']['steps'], ['gBounceBallLandSpriteTemplate'])
 
     def test_the_kick_and_the_spin_are_pictures_of_their_own(self):
         rows = load('move-parts.json')['templates']
@@ -435,12 +441,18 @@ class OwnScriptsDecide(unittest.TestCase):
     def test_the_six_added_moves_take_showdown_forms(self):
         added = load('move-parts.json')['added']
         self.assertEqual(sorted(added), ['MOVE_CIRCLE_THROW', 'MOVE_DOUBLE_HIT', 'MOVE_FORCE_PALM', 'MOVE_LOW_SWEEP', 'MOVE_PLAY_ROUGH', 'MOVE_ROCK_CLIMB'])
-        for mid, row in added.items():
-            self.assertEqual(O1[mid]['forms'], row['forms'] or ['splat'], mid)
+        want = {'MOVE_CIRCLE_THROW': ['glow', 'fist'], 'MOVE_DOUBLE_HIT': ['glow'], 'MOVE_FORCE_PALM': ['fist'], 'MOVE_LOW_SWEEP': ['foot'],
+                'MOVE_PLAY_ROUGH': ['fist', 'dust', 'foot', 'hearts', 'mist'], 'MOVE_ROCK_CLIMB': []}
+        self.assertEqual({mid: row['forms'] for mid, row in added.items()}, want)
+        # a move whose Showdown animation draws no sprite (ROCK_CLIMB) keeps what its pair's script draws: the splat
+        self.assertEqual({mid: O1[mid]['forms'] for mid in want},
+                         {'MOVE_CIRCLE_THROW': ['glow', 'fist'], 'MOVE_DOUBLE_HIT': ['glow'], 'MOVE_FORCE_PALM': ['fist'], 'MOVE_LOW_SWEEP': ['foot'],
+                          'MOVE_PLAY_ROUGH': ['fist', 'dust', 'foot', 'hearts', 'mist'], 'MOVE_ROCK_CLIMB': ['splat']})
 
     def test_a_splat_only_move_with_steps_lists_them(self):
         self.assertIn('gHorizontalLungeSpriteTemplate', O1['MOVE_TACKLE']['steps'])
-        self.assertTrue(O1['MOVE_ROCK_CLIMB']['steps'], 'an added move plays the steps of its pair')
+        self.assertEqual(O1['MOVE_ROCK_CLIMB']['steps'], ['AnimTask_WindUpLunge', 'gSlideMonToOffsetSpriteTemplate', 'gSlideMonToOriginalPosSpriteTemplate'],
+                         'an added move plays the steps of its pair')
         self.assertEqual(O1['MOVE_POUND']['steps'], [])
 
 
