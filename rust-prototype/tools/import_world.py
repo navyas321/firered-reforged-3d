@@ -550,14 +550,15 @@ def decode_layout(layout):
     # CanFish and the surfing check read (item_use.c, field_player_avatar.c MetatileAtCoordsIsWaterTile).
     terrains=[((attrs[0][v&1023] >> 9) & 31) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 9) & 31) for v in words]
     encounter_types=[((attrs[0][v&1023] >> 24) & 7) if (v&1023)<640 else ((attrs[1][(v&1023)-640] >> 24) & 7) for v in words]
-    # The metatile's layer type (bits 12 to 15 of its attribute word; include/fieldmap.h METATILE_LAYER_TYPE_NORMAL 0, COVERED 1, SPLIT 2) and
+    # The metatile's layer type (bits 29 and 30 of its attribute word: src/fieldmap.c 70 and 81, sMetatileAttrMasks/Shifts
+    # [METATILE_ATTRIBUTE_LAYER_TYPE]; include/global.fieldmap.h METATILE_LAYER_TYPE_NORMAL 0, COVERED 1, SPLIT 2) and
     # whether it draws nothing (every one of its 8 tile references, both layers, is tile 0: the blank tile). layer_marks keeps both per cell:
     # the layer type in the low four bits, 16 added when the metatile is blank (room-pieces-built-census: a solid cell that draws nothing has
     # nothing standing on it to build).
     refs=[metatile_layers(TILESETS[symbol]) for symbol in [layout['primary_tileset'],layout['secondary_tileset']]]
     def layer_mark(v):
         i=v&1023;t=0 if i<640 else 1;j=i if i<640 else i-640
-        return ((attrs[t][j]>>12)&15)|(16 if all((r&0x3ff)==0 for r in refs[t][j]) else 0)
+        return ((attrs[t][j]>>29)&3)|(16 if all((r&0x3ff)==0 for r in refs[t][j]) else 0)
     layer_marks=[layer_mark(v) for v in words]
     rows=[]
     for y in range(height):
