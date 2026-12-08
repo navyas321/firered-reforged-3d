@@ -2895,6 +2895,21 @@ pub struct Battle {
     pub terrain: u8,
     #[serde(default)]
     pub terrain_turns: u8,
+    /// ECHOED VOICE's field condition (moves.ts echoedvoice): its multiplier (1 to 5) and the turns it has left (2 when used; at 0 it is gone).
+    #[serde(default)]
+    pub echoed_multiplier: u8,
+    #[serde(default)]
+    pub echoed_duration: u8,
+    /// The simulator's moveThisTurnResult and moveLastTurnResult for each battler (None: no move), STOMPING TANTRUM's test.
+    #[serde(default)]
+    pub move_this_result: Each<Option<bool>>,
+    #[serde(default)]
+    pub move_last_result: Each<Option<bool>>,
+    /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
+    #[serde(default)]
+    pub smacked_down: Each<bool>,
+    #[serde(default)]
+    pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
@@ -3250,6 +3265,12 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -3418,6 +3439,12 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -3574,6 +3601,12 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -4087,6 +4120,9 @@ impl Battle {
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
         self.special_dmg = [0; 4];
+        // The simulator's residual: moveLastTurnResult = moveThisTurnResult, then the latter cleared.
+        self.move_last_result = self.move_this_result;
+        self.move_this_result = [None; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4307,6 +4343,8 @@ impl Battle {
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
+        (self.move_this_result[side], self.move_last_result[side]) = (None, None);
+        (self.smacked_down[side], self.autotomized[side]) = (false, 0);
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
     /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
