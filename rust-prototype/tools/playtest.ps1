@@ -452,7 +452,8 @@ function Add-Fault($F, $Ctx) {
         Set-Prop $rec 'count' ([int]$rec.count + 1)
         # A loss after its record was closed is never hidden in the closed record: it comes back open.
         $came = (($found.Folder -eq 'fixed') -and (Test-HoldsFix $rec "$($Ctx.commit)")) -or ($lostOne -and $found.Folder -eq 'closed')
-        if ($came) { Set-Prop $rec 'came_back' (@($rec.came_back) + @($seen)) }
+        # A record that never came back has no came_back: @($null) would carry a null row in front of the first one.
+        if ($came) { Set-Prop $rec 'came_back' (@($rec.came_back | Where-Object { $null -ne $_ }) + @($seen)) }
         Save-Json $found.Path $rec
         if ($came) { [void](Move-Record $found 'open') }
         return [pscustomobject]@{ id = $recId; is_new = $false; folder = $(if ($came) { 'open' } else { $found.Folder }); came_back = $came; signature = $sig }
