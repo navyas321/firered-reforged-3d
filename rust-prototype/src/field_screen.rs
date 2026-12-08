@@ -9049,10 +9049,13 @@ mod chooser_tests {
     fn the_ruby_paths_braille_sign_puts_its_cursor_after_each_line() {
         let mut app = app_in("MtEmber_RubyPath_B5F", &[("CHARMANDER", 8)], &[], &[]);
         let talk = run_script(&mut app, "MtEmber_RubyPath_B5F_EventScript_BrailleMessage", &[], Pick::Cancel);
-        assert_eq!(talk.said.len(), 8, "{:?}", talk.said);
         let lines = ["Braille_Text_Everything", "Braille_Text_HasMeaning1", "Braille_Text_Existence", "Braille_Text_HasMeaning2", "Braille_Text_BeingAlive", "Braille_Text_HasMeaning3", "Braille_Text_HaveDreams"];
         let field = firered_native_prototype::field::Data::source();
-        let widths: Vec<u16> = lines.iter().map(|l| firered_native_prototype::braille::width(&firered_native_prototype::braille::encode(field.text(field.labels[*l]).unwrap()).unwrap())).collect();
+        let cells = |label: &str| firered_native_prototype::braille::encode(field.text(field.labels[label]).unwrap()).unwrap();
+        // The pages shown, in the script's order: the seven lines, then Braille_Text_UsePower (`braillemessage`, then `waitbuttonpress`).
+        let pages: Vec<String> = lines.iter().chain(["Braille_Text_UsePower"].iter()).map(|l| firered_native_prototype::braille::page(&cells(*l))).collect();
+        assert_eq!(talk.said, pages);
+        let widths: Vec<u16> = lines.iter().map(|l| firered_native_prototype::braille::width(&cells(*l))).collect();
         // The rig sees the cursor once a frame: a cursor put at the place the last one was (the same width) is one sighting.
         let mut want: Vec<(u16, u16)> = widths.iter().map(|w| (w + 27, 130)).collect();
         want.dedup();
