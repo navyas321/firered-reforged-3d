@@ -524,6 +524,8 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// POWER TRICK is up (its ATTACK and DEFENSE are swapped in `stats`; a second use swaps them back, leaving the field or the battle swaps them back too).
+    pub power_trick: bool,
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
     /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
     pub badges: u8,
@@ -643,6 +645,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
@@ -823,6 +826,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
@@ -836,6 +840,14 @@ impl Mon {
     /// `came` as it was in the party, with this one's HP, status, held item (KNOCK OFF's mark with it), experience,
     /// EVs and PP. Not kept: a ROLE PLAY or SKILL SWAP ability, CAMOUFLAGE or CONVERSION 2 types, a MIMIC slot (its move
     /// and PP) and a TRANSFORM (its moves, PP, stats and types); stages and the other battle states end at the switch.
+    /// The stats as the party Pokemon has them: POWER TRICK's swap undone (Showdown's clearVolatile sets the species again on leaving).
+    pub fn unswapped_stats(&self) -> [u16; 6] {
+        let mut s = self.stats;
+        if self.power_trick {
+            s.swap(1, 2);
+        }
+        s
+    }
     pub fn left_field(&self, came: &Mon) -> Mon {
         let mut m = came.clone();
         let transformed = self.status2 & (1 << 21) != 0;
@@ -843,7 +855,7 @@ impl Mon {
         (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed && self.mega.is_none() {
-            (m.level, m.stats) = (self.level, self.stats);
+            (m.level, m.stats) = (self.level, self.unswapped_stats());
         }
         // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
         let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
@@ -871,7 +883,7 @@ impl Mon {
         let transformed = self.status2 & (1 << 21) != 0;
         // A Mega Evolution is a state of the battle (MG-15): the party Pokemon keeps its own stats.
         if !transformed && self.mega.is_none() {
-            pokemon.stats = self.stats;
+            pokemon.stats = self.unswapped_stats();
         }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
@@ -2707,8 +2719,6 @@ pub struct Battle {
     /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
     /// loop takes it after the move and moves the action.
     pub reorder: Option<(usize, bool)>,
-    /// POWER TRICK is up on a battler (its ATTACK and DEFENSE swapped; a second use swaps them back); gone when it leaves.
-    pub power_trick: Each<bool>,
     /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
     pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
@@ -3181,7 +3191,6 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
-            power_trick: [false; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -3353,7 +3362,6 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
-            power_trick: [false; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -3512,7 +3520,6 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
-            power_trick: [false; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -4220,8 +4227,14 @@ impl Battle {
     /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
     /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
+    /// Showdown's queue.willMove(battler) (sim/battle-queue.ts 324-332): the battler has an action still to come this turn (one sent in this turn has none).
+    pub fn will_move(&self, battler: usize) -> bool {
+        self.turn_order.get(self.action_number + 1..).is_some_and(|rest| rest.contains(&battler))
+            && self.double_turn.as_ref().is_none_or(|t| t.slots[battler].is_some())
+    }
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let power_trick = self.mons[side].power_trick;
         let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
@@ -4232,6 +4245,11 @@ impl Battle {
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
+        if power_trick {
+            // Baton Pass copies the volatile and its onCopy swaps the incoming Pokemon's stats (moves.ts powertrick).
+            new.stats.swap(1, 2);
+            new.power_trick = true;
+        }
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
@@ -4298,7 +4316,6 @@ impl Battle {
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
         self.truant[side] = false;
-        self.power_trick[side] = false;
         self.recharge_timer[side] = 0;
         self.sure_hit_by[side] = None;
         self.charge_timer[side] = 0;
@@ -5110,6 +5127,7 @@ impl Battle {
         let out = self.party_active[battler];
         if let Some(place) = self.party_order[side].get_mut(out) {
             *place = self.mons[battler].clone();
+            (place.stats, place.power_trick) = (place.unswapped_stats(), false);
         }
         self.say(line, Some("STRINGID_SWITCHINMON"));
         self.enter(battler, mon);

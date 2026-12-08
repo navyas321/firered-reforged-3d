@@ -5125,7 +5125,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // drawn: (Random() & 0xFF) x their number >> 8; none fails it (BattleScript_ButItFailedPpReduce). The
             // "used" line may be said again; the target is the foe (one battler a side).
             "assistattackselect" => {
-                const INVALID: [&str; 4] = ["MOVE_SLEEP_TALK", "MOVE_ASSIST", "MOVE_MIRROR_MOVE", "MOVE_METRONOME"];
+                const INVALID: [&str; 5] = ["MOVE_SLEEP_TALK", "MOVE_ASSIST", "MOVE_MIRROR_MOVE", "MOVE_METRONOME", "MOVE_COPYCAT"]; // COPYCAT: noassist (moves.ts)
                 const FORBIDDEN: [&str; 18] = FORBIDDEN_TO_COPY;
                 let pool: Vec<String> = b.party_order[battle::side_of(actor)]
                     .iter()
@@ -6290,7 +6290,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 for i in 0..4 {
                     let m = moves.get(i).map(String::as_str).unwrap_or("MOVE_NONE");
                     let invalid = m.is_empty()
-                        || matches!(m, "MOVE_NONE" | "MOVE_SLEEP_TALK" | "MOVE_ASSIST" | "MOVE_MIRROR_MOVE" | "MOVE_METRONOME" | "MOVE_FOCUS_PUNCH" | "MOVE_UPROAR");
+                        || matches!(m, "MOVE_NONE" | "MOVE_SLEEP_TALK" | "MOVE_ASSIST" | "MOVE_MIRROR_MOVE" | "MOVE_METRONOME" | "MOVE_COPYCAT" | "MOVE_FOCUS_PUNCH" | "MOVE_UPROAR");
                     if invalid || two_turn(m) || !may_take(b, data, m) || (i < moves.len() && b.is_limited(actor, i)) {
                         unusable |= 1 << i;
                     }
@@ -6510,14 +6510,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                         // powertrick: the user's ATTACK and DEFENSE swapped, and swapped back by a second use.
                         "power_trick" => {
-                            let s = &mut b.mons[user].stats;
-                            s.swap(1, 2);
-                            b.power_trick[user] = !b.power_trick[user];
+                            b.mons[user].stats.swap(1, 2);
+                            b.mons[user].power_trick = !b.mons[user].power_trick;
                             true
                         }
                         // afteryou and quash: only in a double battle, on a battler that has an action still to come; the turn moves it.
                         "after_you" | "quash" => {
-                            let pending = b.double && target != user && b.mons[target].hp != 0 && b.turn_order.get(b.action_number + 1..).is_some_and(|rest| rest.contains(&target));
+                            let pending = b.double && target != user && b.mons[target].hp != 0 && b.will_move(target);
                             if pending {
                                 b.reorder = Some((target, own == "after_you"));
                             }
@@ -9762,6 +9761,12 @@ mod tests {
         assert!(b.log.iter().any(|l| l.contains("switched its ATTACK and DEFENSE!")), "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!((b.mons[0].stats[1], b.mons[0].stats[2]), (atk, def), "a second use puts them back");
+        // Leaving the field (and the battle) puts the party Pokemon's own stats back (clearVolatile sets the species again); BATON PASS carries the swap.
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].left_field(&b.mons[0].clone()).stats[1..3], [atk, def], "switched out: its own stats");
+        let incoming = b.mons[1].clone();
+        b.enter_passing(0, incoming.clone());
+        assert!(b.mons[0].power_trick && (b.mons[0].stats[1], b.mons[0].stats[2]) == (incoming.stats[2], incoming.stats[1]), "passed on, swapped");
     }
 
     #[test]
