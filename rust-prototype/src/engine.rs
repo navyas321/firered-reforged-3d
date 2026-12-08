@@ -4736,11 +4736,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
-                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815), after the move's own onModifyMove: the accuracy times 6840/4096 (a sure hit stays one).
-                if b.gravity_turns != 0 && mv.accuracy != 0 {
-                    mv.accuracy = u16::try_from((u32::from(mv.accuracy) * 6840 + 2048 - 1) / 4096).expect("an accuracy of at most 100 x 6840 / 4096 fits in u16"); // modify(): rounded to nearest, 100 -> 167, 70 -> 117
-                }
-                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle) {
+                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
+                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
                     r.out.result |= MISSED;
                     // gBattleCommunication[MISS_TYPE] (battle_script_commands.c 1094-1100): in a double battle a miss of a move that hits
                     // both foes or all three others says B_MSG_AVOIDED_ATK, "X avoided the attack!" (its own roll for each target).
@@ -11197,6 +11194,26 @@ mod tests {
     fn gravity_raises_the_accuracy_by_6840_over_4096() {
         for (gravity, roll, hits) in [(5u8, 83u64, true), (5, 84, false), (0, 50, true), (0, 51, false)] {
             let (mut b, all) = own_battle(&["MOVE_DYNAMIC_PUNCH"], "Rattata");
+            b.gravity_turns = gravity;
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(roll))]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
+        }
+    }
+
+    /// GRAVITY joins the one ModifyAccuracy chain with the abilities (sim/battle-actions.ts 778-793; moves.ts 7813-7815, abilities.ts
+    /// 4007-4017): DYNAMIC PUNCH (50) at a SAND VEIL target in a sandstorm under the newest abilities. The chain is 6840 then 3277:
+    /// (4096 x 6840 + 2048) >> 12 = 6840, (6840 x 3277 + 2048) >> 12 = 5472; modify(50, 5472) = (50 x 5472 + 2047) / 4096 = 67, rounded once.
+    /// Without GRAVITY the chain is 3277 and modify(50, 3277) = 40. (Two roundings, 83 then x 3277, would give 66.)
+    #[test]
+    fn gravity_chains_with_sand_veil_rounded_once() {
+        for (gravity, roll, hits) in [(5u8, 67u64, true), (5, 68, false), (0, 40, true), (0, 41, false)] {
+            let (mut b, all) = own_battle(&["MOVE_DYNAMIC_PUNCH"], "Rattata");
+            b.modern_abilities = true;
+            b.weather = WEATHER_SANDSTORM;
+            b.mons[1].ability = 8; // SAND VEIL
             b.gravity_turns = gravity;
             battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(roll))]));
             run_move(&mut b, &all, 0, 0).unwrap();

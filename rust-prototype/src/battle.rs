@@ -1536,7 +1536,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false, false)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false, false, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -1566,7 +1566,7 @@ pub fn accuracy_roll_held(
     weather: u16,
     target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
-    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, false)
+    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, false, false)
 }
 /// `accuracy_roll_held` for a mover with HUSTLE using a physical move (`hustle`, which the caller works out under the rules'
 /// split): the chance 80 in 100 of itself, after the stages (battle_script_commands.c 1073-1074).
@@ -1582,7 +1582,7 @@ pub fn accuracy_roll_hustle(
     target_item: Option<&crate::engine_items::Held>,
     hustle: bool,
 ) -> bool {
-    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, hustle)
+    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, hustle, false)
 }
 /// `accuracy_roll_held` for a battle's ABILITIES row (AB-1) and a HUSTLE mover: with `today` the accuracy abilities are the newest
 /// games' (COMPOUND EYES 5325/4096, SAND VEIL 3277/4096, HUSTLE 3277/4096 on a physical move, chained in one modifier as the
@@ -1599,10 +1599,11 @@ pub fn accuracy_roll_for(
     target_item: Option<&crate::engine_items::Held>,
     today: bool,
     hustle: bool,
+    gravity: bool,
 ) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, today, hustle)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, today, hustle, gravity)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -1618,6 +1619,7 @@ fn accuracy_roll_with(
     target_item: Option<&crate::engine_items::Held>,
     today: bool,
     hustle: bool,
+    gravity: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -1642,13 +1644,17 @@ fn accuracy_roll_with(
             .clamp(0, 12) as usize;
         let (numerator, denominator) = RATIOS[combined];
         let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
-        let mut accuracy = move_accuracy * numerator / denominator;
+        let mut accuracy;
         if today && engine {
-            // AB-1, today's form (the simulator's ModifyAccuracy event, one chain for the attacker's and the target's
-            // handlers, then one modify at the end): COMPOUND EYES 5325/4096 (data/abilities.ts 666), SAND VEIL in a sandstorm
+            // AB-1, today's form (the simulator's ModifyAccuracy event, sim/battle-actions.ts 778: one chain for the field's, the
+            // attacker's and the target's handlers, one modify of the move's accuracy at the end, and only then the stages, 779-793):
+            // GRAVITY 6840/4096 (data/moves.ts 7813-7815), COMPOUND EYES 5325/4096 (data/abilities.ts 666), SAND VEIL in a sandstorm
             // 3277/4096 (4007-4017), SNOW CLOAK in hail the same (4371). FireRed floors each (x130 / 100, x80 / 100).
             let mut chain = 4096u32;
             let mut chained = |f: u32| chain = (chain * f + 2048) >> 12;
+            if gravity {
+                chained(6840);
+            }
             if attacker.ability == 14 {
                 chained(5325);
             }
@@ -1659,10 +1665,11 @@ fn accuracy_roll_with(
             if hustle {
                 chained(3277);
             }
-            if chain != 4096 {
-                accuracy = modern_modify(accuracy, chain, 4096);
-            }
+            accuracy = modern_modify(move_accuracy, chain, 4096) * numerator / denominator;
         } else {
+            // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
+            // FireRed's abilities: the field's one handler, so its chain is 6840 alone; FireRed's own ability lines follow the stages.
+            accuracy = if gravity { modern_modify(move_accuracy, 6840, 4096) } else { move_accuracy } * numerator / denominator;
             // COMPOUND EYES (battle_script_commands.c 1069-1070), the new engine's: today's rules are not patched.
             if engine && attacker.ability == 14 {
                 accuracy = accuracy * 130 / 100;
