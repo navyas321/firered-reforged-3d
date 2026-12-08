@@ -10181,10 +10181,14 @@ mod tests {
     /// PHANTOM FORCE (moves.ts phantomforce): the user vanishes for a turn (nothing reaches it) and strikes on the next.
     #[test]
     fn phantom_force_vanishes_then_strikes() {
-        let (d, all) = data();
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let d = d.with_modern_numbers().unwrap();
         assert!(runs_today(&all, "MOVE_PHANTOM_FORCE"), "{:?}", missing(&all, "MOVE_PHANTOM_FORCE", BUILT));
-        let _ = DATA.set(Some(all.clone()));
+        // The data is the thread's own (set_modern), never the process's first DATA.set: the tests share one process.
+        set_modern(true);
         let (mut b, d2) = engine_battle(&d, &all, 5, &["MOVE_PHANTOM_FORCE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.set_modern_rules(true);
         b.mons[1].types = [3, 3];
         b.mons[1].stats[0] = 999;
         b.mons[1].hp = 999;
