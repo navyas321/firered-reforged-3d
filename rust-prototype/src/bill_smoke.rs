@@ -14,11 +14,11 @@
 //! bill-6-ticket.png (the ticket's line) and bill-7-route5.png (the end line); the result to bill-smoke-result.json; exit 1 on failure.
 //!
 //! `--promo <dir>` (receipts 12-06 #21, design PROMO-start S1 to S3, one take): the same scene filmed for the showcase reel. PIKACHU is
-//! in the team and follows RED; RED walks on Route 25 to the cottage's door and in (S1, S2), then up to BILL the CLEFAIRY, to the computer
-//! and so on, each spot walked to by the game's own way-finding (route.rs) instead of being set down; the scene plays as above (S3). Every
+//! in the team and follows RED, Route 25's trainers are beaten (as a player who came along it has them); RED walks on Route 25 to the
+//! cottage's door and in (S1, S2), then up to BILL the CLEFAIRY, to the computer and so on, each spot walked to by the game's own way-finding (route.rs) instead of being set down; the scene plays as above (S3). Every
 //! frame from the first step on Route 25 to BILL the man standing in the room is saved as `<dir>/frame-NNNNN.png` (a frame the door's
-//! fade covers wholly is not: it is black). Run with `--fps 30` (each frame is 1/30 s of the game, whatever a frame costs to draw and
-//! save) and `--hour 13`; the window is 1920 x 1080 (main.rs). The run ends after BILL the man is pictured, once every frame asked for
+//! fade covers wholly is not: it is black). Run as `--bill-smoke --actor-scenes --promo <dir> --fps 30 --hour 13` (each frame is 1/30 s of
+//! the game, whatever a frame costs to draw and save); the window is PROMO_SIZE, 1920 x 1080 (main.rs). The run ends after BILL the man is pictured, once every frame asked for
 //! is on disk; a frame that could not be saved fails it.
 use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
@@ -91,6 +91,23 @@ pub(super) struct BillSmoke {
     approach: Option<(Cell, Cell)>,
 }
 
+/// `--promo <folder>`: the folder the take's frames go to, made here. The take is the bill smoke's and needs its scripts (`--actor-scenes`)
+/// and a fixed step of game time a frame (`--fps`): `--promo` without one of them, or without a folder after it, or a folder that cannot
+/// be made, is an error, named. None without `--promo`.
+pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
+    let Some(i) = args.iter().position(|a| a == "--promo") else { return Ok(None) };
+    let dir = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("no folder after it")?;
+    for (flag, why) in [("--bill-smoke", "the take is the bill smoke's"), ("--actor-scenes", "the cottage's scripts run only with it"), ("--fps", "each frame must be a fixed step of the game")] {
+        if !args.iter().any(|a| a == flag) {
+            return Err(format!("no {flag}: {why}"));
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+    Ok(Some(PathBuf::from(dir)))
+}
+
+/// The take's frames: 1920 x 1080 (the window main.rs opens for `--promo`, its scale factor held at 1), the reel's size.
+pub(super) const PROMO_SIZE: (u32, u32) = (1920, 1080);
 /// The take starts this many steps of the game's own way-finding from the cell below the door (about four seconds of walking).
 const PROMO_STEPS: usize = 12;
 /// The arrow keys, released every frame of the take before the one the walk wants is pressed.
@@ -103,8 +120,9 @@ const HIDE_NUGGET_BRIDGE_ROCKET: u16 = 0x031;
 const END_LINE: &str = "as far as the story goes";
 
 impl BillSmoke {
+    /// `promo` is `promo_dir`'s answer: only ever given with the smoke on.
     pub fn new(enabled: bool, result: PathBuf, promo: Option<PathBuf>) -> Self {
-        Self { result: enabled.then_some(result), promo: promo.filter(|_| enabled), ..default() }
+        Self { result: enabled.then_some(result), promo, ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -167,7 +185,9 @@ pub(super) fn drive(
     };
     if sm.t > STAGE_FRAMES {
         let stage = sm.stage;
-        sm.check("each part finishes in time", false, format!("stopped in {stage:?} on {} at {:?}: waiting {} {:?}", s.game.map, s.game.position, field.waiting_on(), sm.lines.last()));
+        // The take's frames too: one asked for and never captured holds the take's end (bevy drops a picture it does not take unseen).
+        let frames = if sm.promo.is_some() { format!("; the take's frames: {} asked, {} saved, {} not saved", sm.asked, sm.saved, sm.unsaved.len()) } else { String::new() };
+        sm.check("each part finishes in time", false, format!("stopped in {stage:?} on {} at {:?}: waiting {} {:?}{frames}", s.game.map, s.game.position, field.waiting_on(), sm.lines.last()));
         finish(sm, &path, &session, &mut exit);
         return;
     }
@@ -200,8 +220,7 @@ pub(super) fn drive(
         if let Some((spot, face)) = sm.approach {
             if s.game.position != spot {
                 match walk(&s, &prefs, MAP, Some(spot)) {
-                    Ok(Some(k)) => keys.press(k),
-                    Ok(None) => {}
+                    Ok(k) => keys.press(k),
                     Err(e) => {
                         sm.check("the take walks to each spot", false, e);
                         finish(sm, &path, &session, &mut exit);
@@ -213,7 +232,13 @@ pub(super) fn drive(
                 return;
             }
             if s.game.facing != face {
-                keys.press(super::story_smoke::arrow(face, &prefs));
+                match arrow(face, &prefs) {
+                    Ok(k) => keys.press(k),
+                    Err(e) => {
+                        sm.check("the take turns him at each spot", false, e);
+                        finish(sm, &path, &session, &mut exit);
+                    }
+                }
                 return;
             }
             sm.approach = None;
@@ -229,15 +254,36 @@ pub(super) fn drive(
                 for badge in 0..2 {
                     session.state.events.flag_set(super::trainer_card::FIRST_BADGE_FLAG + badge);
                 }
-                // The take: PIKACHU in the team, the one that follows him (follower.rs FP-2, as FOLLOW on its card chooses it).
+                // The take: PIKACHU in the team, the one that follows him (follower.rs FP-2, as FOLLOW on its card chooses it), and Route 25's
+                // trainers beaten, as a player who came along Route 25 to the cottage has them (the walk to the door crosses the LASS's sight).
                 if sm.promo.is_some() {
                     let persistence::Session { state, data, .. } = &mut *session;
-                    let species = data.ids["SPECIES_PIKACHU"];
-                    let pikachu = Pokemon::create(&*data, &mut state.rng, species, 20, 31, None, OtId::Player, state.trainer_id).expect("a PIKACHU");
-                    state.party.push(pikachu);
-                    let slot = state.party.len() - 1;
-                    let chosen = firered_native_prototype::follower::choose(&mut state.party, slot);
-                    assert_eq!(chosen, Some(firered_native_prototype::follower::Chosen::Follows), "the take's PIKACHU follows");
+                    let follows = data
+                        .ids
+                        .get("SPECIES_PIKACHU")
+                        .ok_or_else(|| "no SPECIES_PIKACHU in the data".to_string())
+                        .and_then(|&species| Pokemon::create(&*data, &mut state.rng, species, 20, 31, None, OtId::Player, state.trainer_id))
+                        .map(|pikachu| {
+                            state.party.push(pikachu);
+                            let slot = state.party.len() - 1;
+                            firered_native_prototype::follower::choose(&mut state.party, slot)
+                        });
+                    let follows = follows.and_then(|chosen| if chosen == Some(firered_native_prototype::follower::Chosen::Follows) { Ok(()) } else { Err(format!("FOLLOW gave {chosen:?}")) });
+                    let beaten = route25_trainers(&field.actor_data, &field.data).map(|flags| {
+                        for (_, flag) in flags {
+                            state.events.flag_set(flag);
+                        }
+                    });
+                    for (name, done) in [("the take's PIKACHU is in the team and follows him", follows), ("Route 25's trainers are beaten", beaten)] {
+                        match done {
+                            Ok(()) => sm.check(name, true, String::new()),
+                            Err(e) => {
+                                sm.check(name, false, e);
+                                finish(sm, &path, &session, &mut exit);
+                                return;
+                            }
+                        }
+                    }
                 }
             }
             if sm.promo.is_some() {
@@ -263,8 +309,7 @@ pub(super) fn drive(
                 }
                 if s.game.map != MAP {
                     match walk(&s, &prefs, MAP, None) {
-                        Ok(Some(k)) => keys.press(k),
-                        Ok(None) => {}
+                        Ok(k) => keys.press(k),
                         Err(e) => {
                             sm.check("the take walks to the cottage's door", false, e);
                             finish(sm, &path, &session, &mut exit);
@@ -498,14 +543,43 @@ fn bills_in_place(sm: &mut BillSmoke, field: &field_screen::Field, session: &per
     ok
 }
 
-/// The arrow the game's own way-finding (route.rs) takes first from where the player stands to `map` (to `cell`, or anywhere on it);
-/// None once he is there. No way at all is an error, named.
-fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell>) -> Result<Option<KeyCode>, String> {
+/// The arrow of the first step the game's own way-finding (route.rs) takes from where the player stands to `map` (to `cell`, or anywhere on
+/// it). It is asked only while he is not there yet: no way, or a way with no step, is an error, named.
+fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell>) -> Result<KeyCode, String> {
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
-    match route(&s.world, &at, map, cell) {
-        Some(way) => Ok(way.first().map(|d| super::story_smoke::arrow(*d, prefs))),
-        None => Err(format!("no way from {} {:?} to {map} {cell:?}", at.map, at.cell)),
-    }
+    let way = route(&s.world, &at, map, cell).ok_or_else(|| format!("no way from {} {:?} to {map} {cell:?}", at.map, at.cell))?;
+    let first = way.first().ok_or_else(|| format!("the way from {} {:?} to {map} {cell:?} has no step", at.map, at.cell))?;
+    arrow(*first, prefs)
+}
+
+/// The arrow key that walks the player one cell `d` under the camera he plays with (story_smoke::arrow's table, camera_direction): none
+/// is an error, named (story_smoke::arrow gives the up arrow then).
+fn arrow(d: Cell, prefs: &super::Preferences) -> Result<KeyCode, String> {
+    let angle = if prefs.third_person { prefs.angle } else { 0. };
+    [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
+        .into_iter()
+        .find(|(_, x, z)| firered_native_prototype::camera_direction(*x, *z, angle, false) == Some(d))
+        .map(|(k, _, _)| k)
+        .ok_or_else(|| format!("no arrow walks {d:?} at the camera's angle {angle}"))
+}
+
+/// TRAINER_FLAGS_START (include/constants/flags.h 1319: FLAG_0x4FF + 1): a trainer's flag is it plus the trainer's id, set once he is
+/// beaten (GetTrainerFlag; trainer_see.c CheckTrainer skips a trainer whose flag is set).
+const TRAINER_FLAGS_START: u16 = 0x500;
+
+/// Route 25's trainers, each by its local id and its beaten flag: the trainer its own script's `trainerbattle` names (Vm::peek_trainer,
+/// as the field's sight check reads it). A person with a trainer type whose script names no trainer is an error, named.
+fn route25_trainers(actors: &firered_native_prototype::actors::Data, data: &firered_native_prototype::field::Data) -> Result<Vec<(u16, u16)>, String> {
+    let map = actors.maps.get("route25").ok_or("no route25 in the people's data")?;
+    map.objects
+        .iter()
+        .filter(|o| o.trainer_type != 0)
+        .map(|o| {
+            let vm = firered_native_prototype::field::Vm::start(data, &o.script)?;
+            let id = vm.peek_trainer(data).ok_or_else(|| format!("the trainer {} ({}) names no trainer", o.local_id, o.script))?;
+            Ok((o.local_id, TRAINER_FLAGS_START + id))
+        })
+        .collect()
 }
 
 /// Where the take starts on Route 25, and the way he faces there: of the cells of Route 25 the game's own steps reach from below the door,
@@ -533,10 +607,16 @@ fn promo_start(world: &World) -> Result<(Cell, Cell), String> {
         .ok_or_else(|| format!("no cell of Route 25 is {PROMO_STEPS} steps from the cottage's door"))
 }
 
-/// Saves one frame of the take; a frame that cannot be saved is named and fails the run (bevy's own save_to_disk only logs it).
+/// Saves one frame of the take; a frame that cannot be saved, or is not PROMO_SIZE, is named and fails the run (bevy's own save_to_disk
+/// only logs it).
 fn save_frame(file: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, ResMut<BillSmoke>) {
     move |captured, mut sm| {
-        let saved = captured.image.clone().try_into_dynamic().map_err(|e| e.to_string()).and_then(|img| img.to_rgb8().save(&file).map_err(|e| e.to_string()));
+        let size = (captured.image.width(), captured.image.height());
+        let saved = if size == PROMO_SIZE {
+            captured.image.clone().try_into_dynamic().map_err(|e| e.to_string()).and_then(|img| img.to_rgb8().save(&file).map_err(|e| e.to_string()))
+        } else {
+            Err(format!("{} x {}, not {} x {}", size.0, size.1, PROMO_SIZE.0, PROMO_SIZE.1))
+        };
         match saved {
             Ok(()) => sm.saved += 1,
             Err(e) => sm.unsaved.push(format!("{}: {e}", file.display())),
@@ -564,5 +644,16 @@ mod tests {
         }
         assert_eq!(at.cell, BELOW_DOOR);
         assert_eq!(step(&world, &at, way[PROMO_STEPS]).unwrap().map, MAP, "the last step goes through the door");
+    }
+
+    /// The take begins with Route 25's trainers beaten: each of the nine (data/maps/Route25/map.json, local ids 1 to 9) gives the flag of the
+    /// trainer its script's `trainerbattle_single` names (data/scripts/trainers.inc), TRAINER_FLAGS_START plus his id.
+    #[test]
+    fn the_takes_route_25_trainers_are_the_nine_of_the_decomp() {
+        let core = firered_native_prototype::core::Data::source();
+        let trainers = route25_trainers(&firered_native_prototype::actors::Data::source(), &firered_native_prototype::field::Data::source()).unwrap();
+        let names = ["TRAINER_HIKER_FRANKLIN", "TRAINER_YOUNGSTER_JOEY", "TRAINER_HIKER_WAYNE", "TRAINER_YOUNGSTER_DAN", "TRAINER_PICNICKER_KELSEY", "TRAINER_HIKER_NOB", "TRAINER_CAMPER_FLINT", "TRAINER_YOUNGSTER_CHAD", "TRAINER_LASS_HALEY"];
+        let want: Vec<(u16, u16)> = names.iter().enumerate().map(|(i, name)| (i as u16 + 1, TRAINER_FLAGS_START + core.ids[*name])).collect();
+        assert_eq!(trainers, want);
     }
 }
