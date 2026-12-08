@@ -5686,8 +5686,11 @@ pub(super) fn update(
                         }
                         // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
                         // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerParty, LoadPlayerBag copy between FireRed's live party and bag
-                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
-                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerParty" | "LoadPlayerBag" => {}
+                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do. The wireless
+                        // monitor's screen (ShowWirelessCommunicationScreen, cable_club.inc 1076-1089) comes only after IsWirelessAdapterConnected
+                        // says TRUE, which it never does here.
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerParty" | "LoadPlayerBag"
+                        | "ShowWirelessCommunicationScreen" => {}
                         // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
                         "IsPokemonJumpSpeciesInParty" => {
                             let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
@@ -10575,13 +10578,17 @@ mod pc_back_out_tests {
     use super::super::team_screen::Team;
     use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
 
-    #[test]
-    fn b_backs_out_of_every_level_of_the_pc() {
+    /// The PC of the Viridian Center with one Pokemon on the team and `flags` set, its script (EventScript_PC) started, the screens
+    /// the PC opens running in main.rs's order.
+    fn pc_app(flags: &[u16]) -> App {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "viridian_center");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
+        for flag in flags {
+            session.state.events.flag_set(*flag);
+        }
         game.pending_script = Some(("EventScript_PC".into(), String::new()));
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
@@ -10628,6 +10635,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::ride_field::SelectPicker>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
+        .init_resource::<super::super::hand_back::HandBack>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()
@@ -10639,56 +10647,116 @@ mod pc_back_out_tests {
         .add_message::<bevy::window::CursorMoved>()
         .add_systems(
             Update,
-            (super::super::choice_screen::controls, super::super::boxes_screen::controls, update, super::super::input).chain(),
+            (super::super::hand_back::new_frame, super::super::choice_screen::controls, super::super::boxes_screen::controls, super::super::hall_of_fame_screen::controls, update, super::super::input).chain(),
         );
         app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
+        app
+    }
 
-        // One frame with `keys` pressed (and nothing else), or none.
-        fn frame(app: &mut App, keys: &[KeyCode]) {
-            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
-            {
-                let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                input.reset_all();
-                for k in keys {
-                    input.press(*k);
-                }
+
+    // One frame with `keys` pressed (and nothing else), or none.
+    fn frame(app: &mut App, keys: &[KeyCode]) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            for k in keys {
+                input.press(*k);
             }
-            app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
-            app.update();
         }
-        // The controller's button as the game's own context turns it into keys, for the screen that is up.
-        fn pad(app: &mut App, button: Gb) {
-            let keys = {
-                let w = app.world();
-                let ctx = super::super::gamepad::context(
-                    &w.resource::<Preferences>(),
-                    &w.resource::<Simulation>(),
-                    &w.resource::<super::super::battle_screen::Screen>(),
-                    &w.resource::<Field>(),
-                    &w.resource::<Session>(),
-                    &w.resource::<super::super::start_menu::StartMenu>(),
-                    &w.resource::<super::super::launcher::Launcher>(),
-                    &w.resource::<super::super::boxes_screen::BoxesScreen>(),
-                    false,
-                );
-                super::super::gamepad::button_keys(ctx, button)
-            };
-            assert!(!keys.is_empty(), "{button:?} does something on this screen");
-            frame(app, &keys);
+        app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+        app.update();
+    }
+    // The controller's button as the game's own context turns it into keys, for the screen that is up.
+    fn pad(app: &mut App, button: Gb) {
+        let keys = {
+            let w = app.world();
+            let ctx = super::super::gamepad::context(
+                &w.resource::<Preferences>(),
+                &w.resource::<Simulation>(),
+                &w.resource::<super::super::battle_screen::Screen>(),
+                &w.resource::<Field>(),
+                &w.resource::<Session>(),
+                &w.resource::<super::super::start_menu::StartMenu>(),
+                &w.resource::<super::super::launcher::Launcher>(),
+                &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                false,
+            );
+            super::super::gamepad::button_keys(ctx, button)
+        };
+        assert!(!keys.is_empty(), "{button:?} does something on this screen");
+        frame(app, &keys);
+        frame(app, &[]);
+    }
+    // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
+    fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
+        for _ in 0..3000 {
+            if done(app) {
+                return;
+            }
+            let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
+            frame(app, if reading { &[KeyCode::Space] } else { &[] });
             frame(app, &[]);
         }
-        // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
-        fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
-            for _ in 0..3000 {
-                if done(app) {
-                    return;
-                }
-                let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
-                frame(app, if reading { &[KeyCode::Space] } else { &[] });
-                frame(app, &[]);
-            }
-            panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+        panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+    }
+
+    /// The PC's HALL OF FAME row with no record, through the PC's own script (EventScript_PC, special HallOfFamePCBeginFade, hof_pc.c):
+    /// the screen fades to black and FireRed's corrupted-data screen opens (hall_of_fame.c 969-982, gText_HOFCorrupted from strings.c);
+    /// B, the D-pad and the other keys do nothing, A alone leaves (Task_HofPC_ExitOnButtonPress); then the PC's list is asked again under
+    /// Text_AccessWhichPC as the screen fades in from black (ReshowPCMenuAfterHallOfFamePC), and its B logs off.
+    #[test]
+    fn the_hall_of_fame_row_with_no_record_shows_the_corrupted_line_then_the_pc_list_again() {
+        const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+        let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
+        assert!(app.world().resource::<Session>().state.hall_of_fame.is_empty());
+        // SOMEONE'S PC, the player's PC, HALL OF FAME (the game is cleared), LOG OFF (pc_menu::rows).
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 4);
+        until(&mut app, "the PC's list", menu_up);
+        assert_eq!(app.world().resource::<Field>().choice().unwrap().rows[2].left, "HALL OF FAME");
+        for _ in 0..2 {
+            frame(&mut app, &[KeyCode::ArrowDown]);
+            frame(&mut app, &[]);
         }
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        let hof = |a: &App| {
+            let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
+            (s.open, s.corrupted, s.pc)
+        };
+        until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
+        assert_eq!(hof(&app), (true, true, true), "the PC's screen with no record: the corrupted-data line");
+        assert!(app.world().resource::<Field>().fade.is_held(), "the field stays black under the screen");
+        assert!(app.world().resource::<Field>().active(), "the script waits on the screen");
+        for k in [KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            frame(&mut app, &[k]);
+            frame(&mut app, &[]);
+            assert_eq!(hof(&app), (true, true, true), "{k:?} does not leave: A alone does");
+        }
+        // The line the screen shows is FireRed's own.
+        let strings = std::fs::read_to_string("reference/pokefirered/src/strings.c").expect("the decomp's strings.c");
+        let line = strings.lines().find(|l| l.contains("gText_HOFCorrupted[]")).expect("gText_HOFCorrupted");
+        let line = &line[line.find("_(\"").unwrap() + 3..line.rfind("\")").unwrap()];
+        assert_eq!(super::super::hall_of_fame_screen::CORRUPTED_LINE, line.replace("\\n", "\n"));
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        assert!(!hof(&app).0, "A leaves");
+        // ReshowPCMenuAfterHallOfFamePC: the list again, under the startup prompt, fading in from black.
+        assert!(menu_up(&app), "the PC's list is asked again");
+        let prompt = {
+            let field = app.world().resource::<Field>();
+            field.data.text(field.data.labels["Text_AccessWhichPC"]).unwrap().to_string()
+        };
+        assert_eq!(app.world().resource::<Simulation>().game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![prompt]));
+        assert!(app.world().resource::<Field>().fade.active(), "the screen fades in from black");
+        // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
+
+    #[test]
+    fn b_backs_out_of_every_level_of_the_pc() {
+        let mut app = pc_app(&[]);
         let boxes = |a: &App| a.world().resource::<super::super::boxes_screen::BoxesScreen>().open;
         let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 3);
 

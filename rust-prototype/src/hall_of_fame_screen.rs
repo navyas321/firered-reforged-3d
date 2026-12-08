@@ -64,7 +64,9 @@ pub(super) fn controls(
             screen.open = true;
             screen.pc = field.hof_pc;
             screen.corrupted = records == 0;
-            screen.index = records.saturating_sub(1);
+            if records > 0 {
+                screen.index = records - 1;
+            }
             field.hall_of_fame = 2;
         }
         return;
@@ -227,60 +229,4 @@ pub(super) fn draw(
         })
         .id();
     screen.root = Some(root);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The PC's HALL OF FAME row with no record (hof_pc.c, hall_of_fame.c 969-982): the screen fades to black and the script waits; when the
-    /// fade is over the screen opens with FireRed's corrupted-data line; B does nothing, A leaves, and the field's wait is over.
-    #[test]
-    fn with_no_record_the_pc_row_fades_and_shows_the_corrupted_line_until_a() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "viridian_center");
-        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
-        assert!(session.state.hall_of_fame.is_empty());
-        let mut field = field_screen::Field::new(0);
-        field.hof_pc = true;
-        field.hof_fade = true;
-        field.fade.start(super::super::script_music::FADE_TO_BLACK, 0);
-        let mut app = App::new();
-        app.insert_resource(session)
-            .init_resource::<HallOfFameScreen>()
-            .init_resource::<super::super::hand_back::HandBack>()
-            .insert_resource(ButtonInput::<KeyCode>::default());
-        // The fade runs: the script waits and no screen is asked for yet.
-        assert!(field_screen::hof_pc_waits(&mut field));
-        assert_eq!(field.hall_of_fame, 0);
-        while field.fade.active() {
-            field.fade.tick(1.);
-            assert!(field_screen::hof_pc_waits(&mut field));
-        }
-        assert!(field.fade.is_held(), "the screen stays black under the HALL OF FAME's screen");
-        assert_eq!((field.hall_of_fame, field.hof_fade), (1, false), "the fade over, the screen is asked for");
-        app.insert_resource(field);
-        app.add_systems(Update, (super::super::hand_back::new_frame, controls).chain());
-        fn key(app: &mut App, k: Option<KeyCode>) {
-            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            input.reset_all();
-            if let Some(k) = k {
-                input.press(k);
-            }
-            app.update();
-        }
-        key(&mut app, None);
-        let shown = |app: &App| {
-            let s = app.world().resource::<HallOfFameScreen>();
-            (s.open, s.corrupted, s.pc, app.world().resource::<field_screen::Field>().hall_of_fame)
-        };
-        assert_eq!(shown(&app), (true, true, true, 2), "the PC's screen with no record");
-        for k in [KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Backspace, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
-            key(&mut app, Some(k));
-            assert_eq!(shown(&app), (true, true, true, 2), "{k:?} does not leave: A alone does (Task_HofPC_ExitOnButtonPress)");
-        }
-        key(&mut app, Some(KeyCode::Space));
-        assert_eq!(shown(&app), (false, false, true, 0), "A leaves, and the script's waitstate is over");
-        assert_eq!(CORRUPTED_LINE, "The HALL OF FAME data is\ncorrupted.");
-    }
 }

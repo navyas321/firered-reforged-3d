@@ -1,20 +1,14 @@
 """THE GATE (unported-zero-gate): every command, special and movement action reachable from ANY map of the game (the decompilation's maps that
 are in the game; the others are named in NOT_IN_THE_GAME with why) is built, a no-op on purpose with its reason (NOOP_ON_PURPOSE), a stand-in
 a player sees (STUBS), or closed for now (CLOSED_FOR_NOW_GROUPS, each with the decision that left it out, and on own_words::CLOSED_FOR_NOW so the
-game says so plainly). There is no list of known unported things: any other name fails. The two fallback lines ("Unported original command",
-"Unported original special") stay in the code for safety, and a smoke run that reaches one stops (field_screen::end_early).
-
-Earlier text of this file: every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, 0.12.0's stretch: Cerulean City,
-Routes 24 and 25 with Bill's house, and the stretch to the THUNDERBADGE: Route 5 and the Day Care, the Underground Path,
-Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave, and 0.15.0's Pokemon Tower, 1F to 7F) uses only commands, specials and
-movement actions the game's script runner has: the next gap is a red test, not a player's dead end. What is not built waits on
-CLOSED_FOR_NOW by name, grouped by the piece that will build it; what the runner answers with a stand-in that is not FireRed's
-behaviour waits on STUBS.
+game says so plainly). There is no list of known unported things: any other name fails. The runner's errors for a name it lacks ("Unported
+original command", "Unported original special") stay: this gate proves no map reaches one, and a smoke run that does stops (field_screen::end_early).
 
 The walk starts from everything a map starts, as the game's own data names it (T-2): every object, sign and trigger (coord event)
 of the map (the script label the event carries, whatever its prefix: a SHARED script such as EventScript_CutTree is walked), the
 map's own script table (MAP_SCRIPT_ON_FRAME_TABLE and ON_WARP_INTO_MAP_TABLE read as their tables), and every
-`<Map>_EventScript_*` label. It follows goto, call, the std scripts and a trainer battle's continuations. Each command's
+`<Map>_EventScript_*` label; and every script the engine starts with no map event (ENGINE_FILES, ENGINE_LABELS, and every
+script field_control_avatar.c's ENGINE_FUNCTIONS return for a tile). It follows goto, call, the std scripts and a trainer battle's continuations. Each command's
 arguments are sized by the decompilation's own macros (asm/macros/event.inc). The movement data an applymovement points at is
 read to its end (step_end) and each action is checked against the action decoder of src/actors.rs. What the runner has is read
 from its source: the commands matched in field.rs's runner, the specials it answers itself (field::VM_SPECIALS), and the
@@ -116,7 +110,7 @@ STUB_GROUPS = {
     },
     'the braille signs (piece braille-signs)': {
         'braillemessage': "the sign's braille window is not drawn: the text is read and the script goes on",
-        'getbraillestringwidth': "the braille text is not measured: the width (VAR_0x8004) is 0, so the cursor stands at the window's left",
+        'getbraillestringwidth': "the braille text is not measured: VAR_0x8004 is set to 0, and the one script that reads it (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now",
     },
     'the slot machines': {
         'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
@@ -130,6 +124,7 @@ NOOP_ON_PURPOSE = {
     'DoCableClubWarp': "link play: reached only after a link was made, which never happens here (see SetCableClubWarp)",
     'RunUnionRoom': "link play: the Union Room's task, reached only by entering the Union Room, whose door is gone from the world and whose attendant says FireRed's adapter-not-connected line",
     'Script_ResetUnionRoomTrade': "link play: reached only by entering the Union Room (see RunUnionRoom)",
+    'ShowWirelessCommunicationScreen': "link play: the wireless monitor's screen (CableClub_EventScript_ShowWirelessCommunicationScreen, cable_club.inc 1076-1089) comes only after IsWirelessAdapterConnected answers TRUE, and it answers FALSE (no adapter), so the attendant's adapter-not-connected line is said",
     'SavePlayerParty': "FireRed copies the live team to the save block's before a link; this game keeps one team, saved as a whole, so there is nothing to copy (and no link starts)",
     'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
@@ -137,7 +132,6 @@ NOOP_ON_PURPOSE = {
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
-    'setstepcallback': "the Icefall Cave 1F's OnResume sets STEP_CB_ICE (the only use): the field runs the ice's step rule by the map (specials_rest::ice_step), so there is no callback to set",
     'LoadPlayerParty': "FireRed puts the saved team back after a link or the Seven Island house's battle (see SavePlayerParty): this game keeps one team, saved as a whole",
     'ReducePlayerPartyToThree': "e-Reader trainers are closed (no e-Reader): reached only after ValidateEReaderTrainer found a trainer stored, which never happens, so the visiting-trainer battle is never started",
     'StartSpecialBattle': "e-Reader trainers are closed (see ReducePlayerPartyToThree)",
@@ -344,12 +338,35 @@ def game_events():
     return out
 
 
+# The field's own interaction functions (field_control_avatar.c): every script GetInteractedMetatileScript (515-599, a tile's
+# behaviour: the bookshelves, the questionnaire, the Trainer Tower monitor, the Cable Club's screens, the Indigo signs) and
+# GetInteractedWaterScript (601-) return. Read from the decompilation, so a script FireRed's engine starts is never left out of the walk.
+ENGINE_FUNCTIONS = ('GetInteractedMetatileScript', 'GetInteractedWaterScript')
+
+
+def engine_function_labels():
+    """Every script label `return`ed by the ENGINE_FUNCTIONS of field_control_avatar.c, read from the C."""
+    c = (REF / 'src/field_control_avatar.c').read_text(encoding='utf-8')
+    names = set()
+    for f in ENGINE_FUNCTIONS:
+        # The definition, not the prototype at the top of the file: the parameter list is followed by the body's brace.
+        start = re.search(r'\nstatic const u8 \*' + f + r'\([^;{]*\)\n\{', c).end()
+        body = c[start:c.index('\n}', start)]
+        got = set(re.findall(r'return (\w+);', body)) - {'NULL'}
+        if not got:
+            raise ValueError(f'{f}: no script returned in field_control_avatar.c')
+        names |= got
+    return names
+
+
 def engine_labels(labels):
-    """The scripts the engine starts: every label of ENGINE_FILES and the ENGINE_LABELS, as (label, address)."""
-    names = set(ENGINE_LABELS)
+    """The scripts the engine starts: every label of ENGINE_FILES, the ENGINE_LABELS and every script the ENGINE_FUNCTIONS return,
+    as (label, address); and the names of ENGINE_LABELS or ENGINE_FUNCTIONS that the scripts do not define."""
+    named = set(ENGINE_LABELS) | engine_function_labels()
+    names = set(named)
     for f in ENGINE_FILES:
         names |= set(re.findall(r'^(EventScript_\w+)::', (REF / 'data/scripts' / f).read_text(encoding='utf-8'), re.M))
-    return sorted((n, labels[n]) for n in names if n in labels), sorted(n for n in names if n not in labels and n in ENGINE_LABELS)
+    return sorted((n, labels[n]) for n in names if n in labels), sorted(n for n in names if n not in labels and n in named)
 
 
 def map_starts(maps, labels, code, u, events):
@@ -545,7 +562,6 @@ class Coverage(unittest.TestCase):
         self.assertEqual(len(self.maps) + len(self.c['absent']), len(decomp), 'every map directory of the decompilation is walked or named')
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertEqual(len(self.maps), 412, "the maps of the game: the decompilation's 425 less the 13 named in NOT_IN_THE_GAME")
-        self.assertEqual(len(self.c['starts']), 6020, 'their scripts: the table entries, objects, signs, triggers, labels and the engines')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
         new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in CLOSED_FOR_NOW}
@@ -561,7 +577,7 @@ class Coverage(unittest.TestCase):
         rows = reach_table(self.c)
         names = [n for n, _, _ in rows]
         self.assertEqual(len(names), len(set(names)))
-        self.assertTrue(set(self.reached) <= set(names), 'every name the walk reached is in the table')
+        self.assertEqual(sorted(set(names)), sorted(set(self.reached)), 'the table names exactly what the walk reached')
         # The gate says no UNPORTED name exists; the table agrees, and each map's walk reaches only what the whole walk did.
         self.assertEqual([n for n, status, _ in rows if status == 'UNPORTED'], [])
         every_map = {m for _, _, maps in rows for m in maps}

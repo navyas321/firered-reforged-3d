@@ -1189,9 +1189,14 @@ impl Vm {
                 let _stat = self.byte(data)?;
             }
             // scrcmd.c ScrCmd_setstepcallback (705-709): ActivatePerStepCallback(ScriptReadByte). The one script that sets one is the Icefall
-            // Cave 1F's OnResume (STEP_CB_ICE, field_tasks.h 8); the field runs the ice's step rule by the map (`specials_rest::ice_step`).
+            // Cave 1F's OnResume (STEP_CB_ICE, include/constants/field_tasks.h 8); the field runs the ice's step rule by the map
+            // (`specials_rest::ice_step`). Any other callback is not built and stops the script by name.
             "setstepcallback" => {
-                let _callback = self.byte(data)?;
+                const STEP_CB_ICE: u8 = 4;
+                let callback = self.byte(data)?;
+                if callback != STEP_CB_ICE {
+                    return Err(format!("Unported step callback {callback} (setstepcallback; only STEP_CB_ICE is built)"));
+                }
             }
             // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
             "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
@@ -1811,7 +1816,8 @@ impl Vm {
                 return Ok(Some(Host::Message(address)));
             }
             // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
-            // built: the text is read and not drawn, and the width is 0 (VAR_0x8004), so FireRed's wait for the button goes on at once.
+            // built: the text is read and not drawn, and VAR_0x8004 is set to 0. No script reads that width: the one wait that would
+            // (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now (own_words::CLOSED_FOR_NOW).
             "braillemessage" => {
                 let _text = self.word(data)?;
             }

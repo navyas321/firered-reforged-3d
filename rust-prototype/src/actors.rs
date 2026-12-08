@@ -1351,10 +1351,11 @@ pub fn check(world: &World) -> Result<(), String> {
 /// DoJumpSpriteMovement's 16 for a hop in place (JUMP_DISTANCE_IN_PLACE: no shift, 9089-9120).
 pub const JUMP_Y_HIGH: [i8; 16] = [-4, -6, -8, -10, -11, -12, -12, -12, -11, -10, -9, -8, -6, -4, 0, 0];
 
-/// The lift of a hop in place `frame` frames into it (DoJumpSpriteMovement: y2 = sJumpY_High[sTimer], then sTimer++; at 16 y2 is 0), in
-/// tiles: a tile is 16 pixels.
+/// The lift of a hop in place `frame` frames into it (DoJumpSpriteMovement: y2 = sJumpY_High[sTimer], then sTimer++), in tiles: a tile is
+/// 16 pixels. The hop lasts the table's 16 frames (a task's `duration`), and the callers ask only while it runs, so `frame` is 0 to 15; any
+/// other frame is a fault and panics on the index.
 pub fn hop_lift(frame: u16) -> f32 {
-    JUMP_Y_HIGH.get(usize::from(frame)).map_or(0., |&y| -f32::from(y) / 16.)
+    -f32::from(JUMP_Y_HIGH[usize::from(frame)]) / 16.
 }
 
 #[cfg(test)]
@@ -1716,23 +1717,33 @@ mod tests {
     /// DoJumpSpriteMovement's 16 frames (event_object_movement.c 6878-6944, 9089-9120).
     #[test]
     fn a_jump_in_place_stays_on_its_cell_turned_and_lifted_for_16_frames() {
+        // JUMP_Y_HIGH is the decompilation's sJumpY_High, read from event_object_movement.c, entry for entry.
+        let c = std::fs::read_to_string("reference/pokefirered/src/event_object_movement.c").expect("the decomp's event_object_movement.c");
+        let table = &c[c.find("static const s8 sJumpY_High[] = {").expect("sJumpY_High")..];
+        let table = &table[table.find('{').unwrap() + 1..table.find('}').unwrap()];
+        let decomp: Vec<i8> = table.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| v.parse().unwrap()).collect();
+        assert_eq!(decomp, JUMP_Y_HIGH.to_vec());
+        // The lift the people (`hop_of`) and the player (`player_rise`) are drawn with on each frame of the real movement: sJumpY_High's
+        // entries in order, in tiles (16 pixels a tile).
+        let want: Vec<f32> = decomp.iter().map(|&y| -f32::from(y) / 16.).collect();
         let scripts = Scripts::source();
         for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
             let pc = scripts.labels[label];
             let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
             let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
-            let mut frames = 0;
+            let (mut frames, mut lifts) = (0, Vec::new());
             while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {
                 frames += 1;
-                assert!(frames < 100);
+                assert!(frames <= 1 + 16, "{label}: the hop runs past its 16 frames");
                 assert!(t.hop && !t.jump, "{label}: a hop, not a ledge's jump");
+                if t.remaining > 0 {
+                    lifts.push(hop_lift(t.duration - t.remaining));
+                }
             }
             assert_eq!((at, turned), (Cell(5, 5), face), "{label}");
             assert_eq!(frames, 1 + 16, "{label}: the hop's 16 frames after the step that starts it");
+            assert_eq!(lifts, want, "{label}: the lift on each of the hop's frames");
         }
-        // The lift, frame by frame, is sJumpY_High in tiles (16 pixels a tile), and 0 once its 16 frames are done.
-        let lifts: Vec<f32> = (0..18).map(hop_lift).collect();
-        assert_eq!(lifts, [0.25, 0.375, 0.5, 0.625, 0.6875, 0.75, 0.75, 0.75, 0.6875, 0.625, 0.5625, 0.5, 0.375, 0.25, 0., 0., 0., 0.]);
     }
 
     /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands
