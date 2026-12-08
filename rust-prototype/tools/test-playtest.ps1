@@ -50,7 +50,7 @@ if ($args -contains '--make-state') {
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
-    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') '{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1"}'
+    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
     Set-Content -Encoding ascii (Join-Path $dir 'story-state-leg.json') '{"state":{"map":"m1","position":[4,4]}}'
     $cut = [ordered]@{ passed = $true; picture_run = $false; leg = $true; beats = @('F1'); reached = @(); stopped_at = $null; pictures = @(); frames = 500; error = $null; log = @('cut'); commit = $commit; started = $started }
     (ConvertTo-Json -InputObject $cut -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -242,12 +242,19 @@ try {
     $k5c = @($t5.rows) | Where-Object { $_.id -eq 'K05' }
     $timeouts = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'beat-timeout' })
     Check ($k5c.state -eq 'partial' -and $timeouts.Count -eq 0) "a clock-cut leg whose game moved plays on (row $($k5c.state), $($timeouts.Count) beat-timeout records)"
+    $env:FR3D_TEST_CUT = 'label'
+    $env:FR3D_TEST_LABEL = 'L2'
+    $cutL = Run-Playtest @('-Round', '-Only', 'K05')
+    $t5L = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5L = @($t5L.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5L.state -eq 'partial') "a clock-cut leg whose map, cell and act stood still but whose script label advanced plays on (row $($k5L.state))"
     $env:FR3D_TEST_CUT = 'still'
     $cut2 = Run-Playtest @('-Round', '-Only', 'K05')
     $t5b = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d2 = @($t5b.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5d2.state -eq 'bug') "a clock-cut leg resumed at act 2 whose game made no step is the chain driver's stuck (row $($k5d2.state))"
     $env:FR3D_TEST_CUT = $null
+    $env:FR3D_TEST_LABEL = $null
 
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
