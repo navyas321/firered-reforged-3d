@@ -2629,6 +2629,17 @@ pub(super) fn update(
             }
             continue;
         }
+        // Off the mount: the usual clip is played again even when it is the one that was current before he got on (the bicycle row,
+        // 12-08 v0.18.6 install copy: RED stayed crouched on foot, the riding motion still playing, because Idle "had not changed").
+        // The riding motion is stopped here, not left to the transition: AnimationTransitions::play fades out only an old clip that is not
+        // paused (bevy_animation 0.17.3 transition.rs:78-100), and a world standing still (a menu, a line) pauses every clip, so a ride
+        // clip paused when he got off would play on under Idle forever.
+        let got_off = playback.riding.take().is_some();
+        if got_off {
+            for (_, node) in &playback.named {
+                player.stop(*node);
+            }
+        }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -2643,7 +2654,7 @@ pub(super) fn update(
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
         let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
-        if want != playback.current {
+        if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
             let field_clips = playback.current < 3 && want < 3;
@@ -2785,6 +2796,14 @@ pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &Global
     }
     let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
     Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, viewed, root: at.translation(), far, player })
+}
+/// The riding motions the player's model plays now, read from its AnimationPlayer (what is drawn, not what the Character asks for): none
+/// may play once he is off (the bicycle row, 12-08: on foot RED stayed crouched in the bicycle's riding motion).
+pub(super) fn player_ride_clips(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, players: &Query<(&AnimationPlayer, &Playback)>) -> Vec<String> {
+    players.iter()
+        .filter(|(_, pb)| roots.get(pb.owner).is_ok_and(|(_, r, _, _)| matches!(r.role, Role::Player)))
+        .flat_map(|(player, pb)| pb.named.iter().filter(|(_, node)| player.is_playing_animation(*node)).map(|(n, _)| n.clone()).collect::<Vec<_>>())
+        .collect()
 }
 /// A ride smoke's look at the ridden mount (FR3D_RIDE_SMOKE set): every two seconds of real time while a mount stands, one `[mount]` line for
 /// its root and one for each of its meshes: whether the mesh asset is loaded, may be seen, WAS seen by a camera last frame, its box, and its

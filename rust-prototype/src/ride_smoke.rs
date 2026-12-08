@@ -696,7 +696,7 @@ pub(super) fn drive(
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
     fame: Res<super::fame_screen::FameScreen>,
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
-    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1858,7 +1858,11 @@ pub(super) fn drive(
                     let at_red = state.is_some_and(|d| d.player.is_some_and(|p| d.root.distance(p) < 2.) && d.far < 3.);
                     (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes && d.viewed == d.meshes) && at_red, format!("{state:?}"))
                 }
-                "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                // Off it, and RED's model plays no riding motion any more (the bicycle row, 12-08: on foot he stayed crouched in it).
+                "off the bicycle" => {
+                    let riding = super::models::player_ride_clips(&drawn.0, &drawn.4);
+                    (s.game.mount.is_none() && riding.is_empty(), format!("{:?}, riding motions playing {riding:?}", s.game.mount))
+                }
                 // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
                 "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
