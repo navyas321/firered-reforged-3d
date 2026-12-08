@@ -2057,20 +2057,20 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
             return stopped_by(r, "BattleScript_MistProtected", true); // MIST
         }
         // Each records the ability when its line is shown (6721, 6736, 6749).
-        let shown = |b: &mut Battle, out: (bool, Then)| {
+        let with_record = |b: &mut Battle, out: (bool, Then)| {
             if matches!(out.1, Then::PushGoto(..)) {
                 record_ability(b, active, ability);
             }
             out
         };
         if matches!(ability, 29 | 73) && !certain && !curse {
-            return shown(b, stopped_by(r, "BattleScript_AbilityNoStatLoss", true)); // CLEAR BODY, WHITE SMOKE
+            return with_record(b, stopped_by(r, "BattleScript_AbilityNoStatLoss", true)); // CLEAR BODY, WHITE SMOKE
         }
         if keeps_accuracy(b, ability) && !certain && stat == 6 {
-            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE, today's ILLUMINATE
+            return with_record(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE, today's ILLUMINATE
         }
         if ability == 52 && !certain && stat == 1 {
-            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // HYPER CUTTER
+            return with_record(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // HYPER CUTTER
         }
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
