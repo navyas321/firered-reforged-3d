@@ -43,6 +43,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules  # noqa: E402
+import stand_in  # noqa: E402
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -2438,6 +2439,40 @@ def made_here(order, want):
     return [k for k in list(order) + list(HARBOURS) if not want or k in want]
 
 
+def make_sevii(mid, fm, models, out, log=print):
+    """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
+    (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
+    the walls as high as the donor's (stand_in.donor_looks). Returns the manifest entry."""
+    area, name = stand_in.donor(fm)
+    work = os.path.join(models.work, 'sevii')
+    os.makedirs(work, exist_ok=True)
+    donor_glb = os.path.join(work, '%s_%s.glb' % (area, name))
+    if not os.path.exists(donor_glb):
+        rec = models.get(area, name, (0.0, 0.0, SCALE))
+        gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
+    faces = stand_in.glb_faces(donor_glb)
+    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces])
+    pictures, rates = {}, {}
+    for kind in ('floor', 'wall'):
+        pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
+        rates[kind] = stand_in.picture_rate(faces, looks[kind])
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
+    ground = lambda x, z: terrain.sample(res, grid, x, z)
+    is_wall = lambda x, z: fm['tiles'][z][x] == 'X'
+    dst = os.path.join(out, '%s_0.glb' % mid)
+    stand_in.write_faces(dst, stand_in.made_faces(fm, ground, looks, is_wall), pictures, rates)
+    heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if is_wall(x, z) else 0.0 for x in range(w)] for z in range(h)],
+                   buildings=[], fill=[], trees=[], walked_ground=False)
+    json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
+    return dict(scenes=[dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                             sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())],
+                heights='letsgo/%s_height.json' % mid, cave=True, sevii=dict(donor='%s/%s' % (area, name), looks=looks),
+                fit=dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], standins=[], buildings=[], no_building=[]),
+                models=[])
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -2546,6 +2581,11 @@ def main(romfs, out, work, only=None, log=print):
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+    # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
+    for mid, fm in sorted(maps.items()):
+        if stand_in.is_sevii(fm) and not stand_in.has_sky(fm) and mid not in plan() and (want is None or mid in want):
+            manifest[mid] = make_sevii(mid, fm, models, out, log)
+            json.dump(manifest, open(path, 'w'), indent=1)
     for mid in HARBOURS:
         if want is None or mid in want:
             manifest[mid] = make_exterior(mid, models, out)
