@@ -2082,18 +2082,21 @@ mod tests {
 
     /// receipts-12-06-19 (the owner, 12-05: "Cerulean Centre odd wall"): every Pokemon Center's (1,0) is FireRed's metatile 0x2D3, open
     /// (no collision, no behaviour) with blocked cells all round it: the wall with the plant's leaves drawn over it. The plan draws it as
-    /// wall, not a floor notch in the back wall. Every sealed cell under the wall in a built room is no floor, exactly these 30; each
-    /// Center's (1,0) is a box of its back wall.
+    /// wall, not a floor notch in the back wall. In every room rooms.json lists, a sealed cell that is no floor is a box of the wall (never a
+    /// hole), and those are exactly these 30.
     #[test]
     fn a_sealed_open_cell_under_the_wall_is_wall_not_a_notch_of_floor() {
         let w = world();
         let mut got: Vec<(String, i32, i32)> = Vec::new();
-        for m in w.maps.iter().filter(|m| room(m).is_some()) {
+        // Every room rooms.json lists, built or not (Blaine's gym is listed with unclear cells: room() is None for it, its plan is made all the same).
+        for m in w.maps.iter().filter(|m| rooms().rooms.iter().any(|r| r.map == m.source) && !NOT_BUILDINGS.iter().any(|b| m.source.starts_with(b))) {
             let p = plan(m);
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
+                    // (a sealed cell under a piece, not the wall, stays floor: the Sea Cottage's (1,2) under its wall computer)
                     if sealed(m, c) && !p.floor.contains(&c) {
+                        assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(c)), "{} {c:?}: sealed, no floor and no wall: a hole", m.source);
                         got.push((m.source.clone(), x, z));
                     }
                 }
@@ -2140,7 +2143,6 @@ mod tests {
         assert_eq!(got, want, "the sealed open cells under a wall, drawn as wall");
         for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && room(m).is_some()) {
             assert_eq!(metatile(m, Cell(1, 0)).1, 0x2d3, "{}: the Center's plant-top metatile", m.source);
-            assert!(plan(m).walls.iter().any(|b| b.rect == Rect::of_cell(Cell(1, 0))), "{}: (1,0) is a wall box of the back wall", m.source);
         }
     }
 
@@ -2305,7 +2307,8 @@ mod tests {
                         continue;
                     }
                     // 0.19.0: an open cell no one can step on, under the wall, is that wall (`sealed`, every Center's (1,0)).
-                    if sealed(m, c) && !p.floor.contains(&c) {
+                    if sealed(m, c) && p.walls.iter().any(|b| b.rect == Rect::of_cell(c)) {
+                        assert!(!p.floor.contains(&c), "{} {:?}: sealed wall but floor", m.source, c);
                         continue;
                     }
                     if m.terrain_walkable(c) {
@@ -2705,7 +2708,7 @@ mod tests {
         for z in 0..m.height() as i32 {
             for xx in 0..m.width() as i32 {
                 let c = Cell(xx, z);
-                if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) && !sealed(m, c) {
+                if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) && !(sealed(m, c) && p.walls.iter().any(|b| b.rect == Rect::of_cell(c))) {
                     undrawn.push((xx, z));
                 }
             }
