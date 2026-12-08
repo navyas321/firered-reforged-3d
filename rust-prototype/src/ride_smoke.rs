@@ -1281,12 +1281,7 @@ pub(super) fn drive(
                 sm.tour_all = seen.clone();
                 let from = env_n("FR3D_TOUR_FROM").unwrap_or(0);
                 let count = env_n("FR3D_TOUR_COUNT").unwrap_or(usize::MAX);
-                // `FR3D_TOUR_MAPS` (a comma list of map ids) names the maps of a batch outright: the playtest's resume of a tour asks for the maps
-                // that have no sheet yet, whatever their place in the sorted list. A name that is not reachable is dropped, never invented.
-                sm.tour = match std::env::var("FR3D_TOUR_MAPS").ok().filter(|v| !v.trim().is_empty()) {
-                    Some(list) => list.split(',').map(str::trim).filter(|m| seen.iter().any(|x| x == m)).map(String::from).collect(),
-                    None => seen.into_iter().skip(from).take(count).collect(),
-                };
+                sm.tour = seen.into_iter().skip(from).take(count).collect();
                 p.third_person = true;
                 p.wild_encounters = false;
                 p.roaming = false;
