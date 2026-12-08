@@ -346,11 +346,6 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "A hazard taken off a side (the simulator's '-sideend' from DEFOG or a POISON send-in on TOXIC SPIKES), said as FireRed's sText_PkmnsXWoreOff says a side's REFLECT wearing off",
     ),
     (
-        "STRINGID_MODERN_HEAL_PULSE",
-        "{B_DEF_NAME_WITH_PREFIX}'s HP\\nwas restored!",
-        "HEAL PULSE (Modern's added moves, added-moves-rest)",
-    ),
-    (
         "STRINGID_MODERN_MAGNET_RISE",
         "{B_ATK_NAME_WITH_PREFIX} levitated with\\nelectromagnetism!",
         "MAGNET RISE (Modern's added moves, added-moves-rest)",
@@ -359,11 +354,6 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STRINGID_MODERN_MAGNET_RISE_ENDS",
         "{B_ATK_NAME_WITH_PREFIX}'s electromagnetism\\nwore off!",
         "MAGNET RISE ending (Modern's added moves, added-moves-rest)",
-    ),
-    (
-        "STRINGID_MODERN_HEALING_WISH",
-        "{B_ATK_NAME_WITH_PREFIX} sacrificed itself\\nfor the next Pokemon!",
-        "HEALING WISH (Modern's added moves, added-moves-rest)",
     ),
     (
         "STRINGID_MODERN_HP_RESTORED",
@@ -840,12 +830,14 @@ impl BattleData {
         // (A SPEED that won't go lower leaves MOVE_RESULT_MISSED, ChangeStatBuffs's; the poison's own result is read apart from it.)
         script(&mut out, "BattleScript_ModernToxicThreadPoison", &[
             ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
-            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ImmunityProtected"]),
+            // The simulator's trySetStatus (sim/pokemon.ts 1691-1693: setStatus(this.status || status)) then setStatus (1721-1741): the same status
+            // already, '-fail' with it ("is already poisoned"); any other status (BADLY POISONED too: 'tox' is not the move's 'psn'), '-fail' of the
+            // source ("But it failed!"); only then the type immunity (runStatusImmunity, '-immune') and the SetStatus event (IMMUNITY, SAFEGUARD).
             ("jumpifstatus", &["BS_TARGET", "STATUS1_POISON", "BattleScript_AlreadyPoisoned"]),
-            ("jumpifstatus", &["BS_TARGET", "STATUS1_TOXIC_POISON", "BattleScript_AlreadyPoisoned"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_ANY", "BattleScript_ButItFailed"]),
             ("jumpiftype", &["BS_TARGET", "TYPE_POISON", "BattleScript_NotAffected"]),
             ("jumpiftype", &["BS_TARGET", "TYPE_STEEL", "BattleScript_NotAffected"]),
-            ("jumpifstatus", &["BS_TARGET", "STATUS1_ANY", "BattleScript_ButItFailed"]),
+            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ImmunityProtected"]),
             ("jumpifsideaffecting", &["BS_TARGET", "SIDE_STATUS_SAFEGUARD", "BattleScript_SafeguardProtected"]),
             ("setmoveeffect", &["MOVE_EFFECT_POISON"]),
             ("seteffectprimary", &[]),

@@ -453,13 +453,13 @@ SPECIALS = [
     (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
     # added-moves-rest: the heals, the one-stage moves and the slot condition.
     (r"const randomStat = this\.sample\(stats\)", 'EFFECT_MODERN_ON_HIT', ('own', 'acupressure')),
-    (r"this\.modify\(target\.baseMaxhp, 0\.75\)", 'EFFECT_MODERN_OWN', (('own', 'heal_pulse'), ('line', 'STRINGID_MODERN_HEAL_PULSE'))),
+    (r"this\.modify\(target\.baseMaxhp, 0\.75\)", 'EFFECT_MODERN_ON_HIT', ('own', 'heal_pulse')),
     (r'name: "Life Dew"', 'EFFECT_MODERN_ON_HIT', ('own', 'life_dew')),
     (r"ally\.hasAbility\(\['plus', 'minus'\]\)", 'EFFECT_MODERN_ON_HIT', ('own', 'magnetic_flux')),
     (r"volatileStatus: 'magnetrise'", 'EFFECT_MODERN_OWN', (('own', 'magnet_rise'), ('line', 'STRINGID_MODERN_MAGNET_RISE'))),
     (r"target\.getStat\('atk', false, true\)", 'EFFECT_MODERN_ON_HIT', ('own', 'strength_sap')),
     (r"this\.boost\(\{ atk: -1, spa: -1, spe: -1 \}", 'EFFECT_MODERN_ON_HIT', ('own', 'venom_drench')),
-    (r"slotCondition: 'healingwish'", 'EFFECT_MODERN_OWN', (('own', 'healing_wish'), ('line', 'STRINGID_MODERN_HEALING_WISH'))),
+    (r"slotCondition: 'healingwish'", 'EFFECT_MODERN_ON_HIT', ('own', 'healing_wish')),
     (r'name: "Toxic Thread"', 'EFFECT_MODERN_TOXIC_THREAD', ('own', 'toxic_thread')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]

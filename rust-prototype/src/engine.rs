@@ -173,16 +173,6 @@ fn guard_line(b: &Battle, data: &BattleData, r: &Run) -> Option<&'static str> {
     }
 }
 
-/// A heal of `amount` HP (at most to the most HP): false when the battler is at full HP (or fainted), as the simulator's heal() returning 0.
-fn heal_hp(b: &mut Battle, i: usize, amount: u16) -> bool {
-    let (hp, max) = (b.mons[i].hp, b.mons[i].stats[0]);
-    if hp == 0 || hp >= max {
-        return false;
-    }
-    b.mons[i].hp = hp.saturating_add(amount).min(max);
-    b.show(ShowEvent::DataHpUpdate { side: i as u8, from: hp, to: b.mons[i].hp, max, substitute: false });
-    true
-}
 
 /// Showdown's boost from a move (sim/battle.ts 2036-2110) on one battler, `changes` in the boost's order (FireRed's stat ids, ATTACK 1 ... evasion 7),
 /// each through FireRed's ChangeStatBuffs with its line: a raise as the raised one's own (BattleScript_ModernBoostUp), a drop as the move's on its
@@ -7238,13 +7228,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
-                        // moves.ts healpulse onHit: half the target's most HP back, Math.ceil; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`, the
-                        // 4096-based rounding (battle.ts modify); fails at full HP.
-                        "heal_pulse" => {
-                            let max = b.mons[target].stats[0];
-                            let amount = if b.mons[user].ability == 178 { battle::modern_modify(u32::from(max), 3, 4) as u16 } else { max.div_ceil(2) };
-                            heal_hp(b, target, amount)
-                        }
                         // moves.ts magnetrise: five turns afloat; not while smacked down, rooted or already up.
                         "magnet_rise" => {
                             if b.smacked_down[user] || b.mons[user].status3 & STATUS3_ROOTED != 0 || b.magnet_rise[user] != 0 {
@@ -7254,8 +7237,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
-                        // moves.ts healingwish onTryHit: fails with nobody to send in (the user faints after the move, row_after).
-                        "healing_wish" => !b.reserve(battle::side_of(user)).is_empty(),
                         other => return Err(format!("{}: the part {other} is not built", r.move_id)),
                     };
                 if !works {
@@ -7418,6 +7399,26 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             fell || healed
                         }
                     }
+                    // moves.ts 8406-8432 healpulse onHit: half the target's most HP back, Math.ceil; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`,
+                    // the 4096-based rounding (battle.ts modify), with the simulator's '-heal' line ("[POKEMON] had its HP restored.", data/text/default.ts
+                    // 79). At full HP `this.add('-fail', target, 'heal')`, "[POKEMON]'s HP is full!" (default.ts 263), and NOT_FAIL: never "But it failed!".
+                    "heal_pulse" => {
+                        if !check && !blocked {
+                            let (hp, max) = (b.mons[target].hp, b.mons[target].stats[0]);
+                            if hp >= max {
+                                let mut s = script_run(data, "BattleScript_ModernHpFull", user, 0)?;
+                                (s.foe, s.move_id) = (target, r.move_id.clone());
+                                interpret(b, data, s, 0)?;
+                            } else {
+                                let amount = if b.mons[user].ability == 178 { battle::modern_modify(u32::from(max), 3, 4) } else { u32::from(max).div_ceil(2) };
+                                heal_said(b, data, &r, target, amount.min(u32::from(max - hp)))?;
+                            }
+                        }
+                        !blocked
+                    }
+                    // moves.ts 8354-8388 healingwish onTryHit: '-fail' of the user with nobody to send in; else nothing is said (the user faints after
+                    // the move, selfdestruct "ifHit", and the slot condition waits for the arrival).
+                    "healing_wish" => !b.reserve(battle::side_of(user)).is_empty(),
                     // moves.ts 20343-20363 venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED are lowered a stage in one boost; not poisoned,
                     // it fails; nothing fell, it fails (`!!this.boost`).
                     "venom_drench" => {
@@ -11290,24 +11291,38 @@ mod tests {
         let fell = "Foe RATTATA's SPEED fell!".to_string();
         assert_eq!(thread(&|_| {}), (5, 1 << 3, vec![used.clone(), fell.clone(), "Foe RATTATA was poisoned!".into()]));
         assert_eq!(thread(&|b| b.mons[1].types = [3, 3]), (5, 0, vec![used.clone(), fell.clone(), "It doesn't affect Foe RATTATA…".into()]));
-        assert_eq!(thread(&|b| b.mons[1].status = 1 << 3), (5, 1 << 3, vec![used, fell, "Foe RATTATA is already poisoned.".into()]));
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 3), (5, 1 << 3, vec![used.clone(), fell.clone(), "Foe RATTATA is already poisoned.".into()]));
+        // Another status (trySetStatus: setStatus(this.status || status), sim/pokemon.ts 1691-1693, 1721-1728): '-fail' of the source, before the
+        // type immunity. BADLY POISONED is another status ('tox' is not the move's 'psn'); a paralysed POISON type fails the same way.
+        let failed = vec![used, fell, "But it failed!".to_string()];
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 6), (5, 1 << 6, failed.clone()));
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 7), (5, 1 << 7, failed.clone()));
+        assert_eq!(thread(&|b| (b.mons[1].status, b.mons[1].types) = (1 << 6, [3, 3])), (5, 1 << 6, failed));
     }
 
-    /// HEAL PULSE (moves.ts healpulse): Math.ceil of half the target's most HP; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`, the
-    /// 4096-based rounding (a most HP of 5 gives 4); it fails at full HP. LIFE DEW (moves.ts 10293-10305, heal [1, 4]): Math.round of a quarter
+    /// HEAL PULSE (moves.ts 8406-8432): Math.ceil of half the target's most HP with the '-heal' line; from a MEGA LAUNCHER user
+    /// `this.modify(baseMaxhp, 0.75)`, the 4096-based rounding (a most HP of 5 gives 4); at full HP '-fail' target heal, "HP is full!", and the
+    /// move does not fail (NOT_FAIL). LIFE DEW (moves.ts 10293-10305, heal [1, 4]): Math.round of a quarter
     /// (a most HP of 402 gives 101) with the simulator's '-heal' line, "HP is full!" at full HP.
     #[test]
     fn heal_pulse_and_life_dew_heal() {
         let (mut b, all) = own_battle(&["MOVE_HEAL_PULSE"], "Rattata");
         assert!(runs_today(&all, "MOVE_HEAL_PULSE"), "{:?}", missing(&all, "MOVE_HEAL_PULSE", BUILT));
+        let used = "BULBASAUR used HEAL PULSE!".to_string();
         (b.mons[1].stats[0], b.mons[1].hp) = (401, 100);
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 301, "{:?}", b.log);
+        assert_eq!(said_since(&b, from), [used.clone(), "Foe RATTATA had its HP restored.".into()]);
         b.mons[0].ability = 178;
         (b.mons[1].stats[0], b.mons[1].hp) = (5, 1);
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 5, "{:?}", b.log);
-        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0, "full HP");
+        assert_eq!(said_since(&b, from), [used.clone(), "Foe RATTATA had its HP restored.".into()]);
+        let from = b.log.len();
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED == 0, "full HP is not a failed move: {:?}", b.log);
+        assert_eq!(said_since(&b, from), [used, "Foe RATTATA's HP is full!".into()]);
         let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
         (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
@@ -11340,18 +11355,30 @@ mod tests {
         assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNETIC FLUX!", "But it failed!"]);
     }
 
-    /// MAGNET RISE (moves.ts magnetrise): five turns afloat; GROUND moves do not affect the user, who is not grounded.
+    /// MAGNET RISE (moves.ts magnetrise): five turns afloat, with its line; a GROUND move does not affect the user ('-immune', "It doesn't
+    /// affect..."), who is not grounded; at the fifth turn's end the condition ends with its own line, said once.
     #[test]
     fn magnet_rise_floats_for_five_turns() {
         let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
         assert!(runs_today(&all, "MOVE_MAGNET_RISE"), "{:?}", missing(&all, "MOVE_MAGNET_RISE", BUILT));
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.magnet_rise[0] == 5 && !is_grounded(&b, 0), "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNET RISE!", "BULBASAUR levitated with electromagnetism!"]);
         b.mons[1].moves[0] = "MOVE_MUD_SHOT".into();
+        let from = b.log.len();
         run_move(&mut b, &all, 1, 0).unwrap();
         assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
-        for _ in 0..5 {
+        assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "It doesn't affect BULBASAUR…"]);
+        for turn in 1..=5 {
+            let from = b.log.len();
             end_of_turn_effects(&mut b, &all).unwrap();
+            let said = said_since(&b, from);
+            if turn < 5 {
+                assert!(said.is_empty() && b.magnet_rise[0] != 0, "turn {turn}: {said:?}");
+            } else {
+                assert_eq!(said, ["BULBASAUR's electromagnetism wore off!"]);
+            }
         }
         assert!(b.magnet_rise[0] == 0 && is_grounded(&b, 0), "{:?}", b.log);
     }
