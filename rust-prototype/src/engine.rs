@@ -173,7 +173,6 @@ fn guard_line(b: &Battle, data: &BattleData, r: &Run) -> Option<&'static str> {
     }
 }
 
-
 /// Showdown's boost from a move (sim/battle.ts 2036-2110) on one battler, `changes` in the boost's order (FireRed's stat ids, ATTACK 1 ... evasion 7),
 /// each through FireRed's ChangeStatBuffs with its line: a raise as the raised one's own (BattleScript_ModernBoostUp), a drop as the move's on its
 /// target (BattleScript_ModernBoostDown: MIST, CLEAR BODY and WHITE SMOKE stop it, their line once for the whole boost, as the simulator's
@@ -7405,7 +7404,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     "heal_pulse" => {
                         if !check && !blocked {
                             let (hp, max) = (b.mons[target].hp, b.mons[target].stats[0]);
-                            if hp >= max {
+                            // heal() refuses a battler with no HP as it refuses one at full HP (sim/battle.ts 2289-2291), and the onHit says the same.
+                            if hp == 0 || hp >= max {
                                 let mut s = script_run(data, "BattleScript_ModernHpFull", user, 0)?;
                                 (s.foe, s.move_id) = (target, r.move_id.clone());
                                 interpret(b, data, s, 0)?;
