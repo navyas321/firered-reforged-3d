@@ -345,6 +345,25 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    # -Preflight: a fault outside the game stops the round with its cause, exit 3, and writes nothing (no table, no record, no log).
+    $pfDir = Join-Path $top 'pf-playtest'
+    $pfWt = Join-Path $top 'pf-wt'; $pfAssets = Join-Path $top 'pf-assets'
+    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer'), (Join-Path $pfWt 'rust-prototype\data'), (Join-Path $pfAssets 'assets\grp') | Out-Null
+    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"x"}]}]}' | Set-Content -Encoding ascii (Join-Path $pfWt 'installer\recipes.json')
+    'x' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\data\world.json')
+    '[{"group":"g1","recipe":1,"rows":["r1"]}]' | Set-Content -Encoding ascii (Join-Path (Join-Path $pfAssets 'assets\grp') 'import.json')
+    $pfExe = Join-Path $top 'pf-game.exe'
+    [IO.File]::WriteAllBytes($pfExe, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$goodStamp] padding --make-state padding"))
+    $keepDir = $env:FR3D_PLAYTEST_DIR; $keepStand = $env:FR3D_PLAYTEST_STANDIN
+    $env:FR3D_PLAYTEST_DIR = $pfDir; $env:FR3D_PLAYTEST_STANDIN = $null
+    $shellPf = (Get-Command powershell.exe).Source
+    $pfOut1 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfCode1 = $LASTEXITCODE
+    Check ($pfCode1 -eq 3 -and $pfOut1 -match 'lacks r2' -and -not (Test-Path -LiteralPath $pfDir)) "a round on assets older than the exe's recipes stops with exit 3, names the cause and writes nothing (exit $pfCode1)"
+    '[{"group":"g1","recipe":1,"rows":["r1","r2"]}]' | Set-Content -Encoding ascii (Join-Path (Join-Path $pfAssets 'assets\grp') 'import.json')
+    $pfOut2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight: ok') "-Preflight passes on a clean exe with --make-state, current recipes and the game data ($($pfOut2.Trim()))"
+    $env:FR3D_PLAYTEST_DIR = $keepDir; $env:FR3D_PLAYTEST_STANDIN = $keepStand
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null

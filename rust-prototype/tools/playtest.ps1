@@ -38,6 +38,11 @@
 #   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
+#   -Preflight                   the checks every mode that plays a game runs first, on its own: the exe exists and its stamp is a clean commit; it carries
+#                                --make-state; the assets' recipes are the ones the exe expects (the worktree's installer\recipes.json: no row of it
+#                                is missing from an import's notes); the game data (rust-prototype\data of the worktree) is there. A miss prints the cause and
+#                                what to do and exits 3 before anything is written (table.json, the queue, the log): a fault outside the game is never
+#                                a result and never a bug record.
 #   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
 #                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
 #                                later with an open cause is folded the same way (see Get-CauseKey).
@@ -63,7 +68,7 @@
 # record and no result: the row goes back and the reason is said. No folder is ever removed by this tool.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
-    [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
+    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
     [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
@@ -738,6 +743,54 @@ function Get-RunOutcome($Job) {
         }
     }
     return [pscustomobject]$o
+}
+
+# ---------------------------------------------------------------- preflight
+
+# What stands between a round and a result that means something: every miss is a fault OUTSIDE the game, said with what to do. Reads the exe's own
+# bytes and files, runs nothing. The runner's own test plays a stand-in program with no exe to read: it checks nothing here.
+function Get-PreflightMisses {
+    $misses = @()
+    if ($env:FR3D_PLAYTEST_STANDIN) { return $misses }
+    $exePath = $null
+    try { $exePath = Get-ExePath } catch { $misses += "$($_.Exception.Message)"; return $misses }
+    $stamp = $null
+    try { $stamp = Get-ExeStamp $exePath } catch { $misses += "the exe is not readable: $($_.Exception.Message)"; return $misses }
+    if (-not $stamp) { $misses += "the exe $exePath carries no build stamp (built before FR3D-BUILD-STAMP): build it again from a clean commit" }
+    elseif ($stamp -notmatch '^[0-9a-f]{40}$') { $misses += "the exe's stamp is not a clean commit ($stamp): commit the worktree's changes and build again, so a result names a commit" }
+    if (-not (Test-ExeHas $exePath '--make-state')) { $misses += 'the exe has no --make-state (a build from before the state-maker): build the line again' }
+    $assetsRoot = Join-Path $(if ($Assets) { $Assets } else { $DefaultAssets }) 'assets'
+    if (-not (Test-Path -LiteralPath $assetsRoot -PathType Container)) { $misses += "the import is not at ${assetsRoot}: give -Assets <a full install copy>, never a part of one" }
+    else {
+        $table = Read-Json (Join-Path $Wt 'installer\recipes.json')
+        if (-not $table) { $misses += "no installer\recipes.json in ${Wt}: -Wt must be the worktree the exe was built from" }
+        else {
+            $seen = 0
+            foreach ($r in @($table.recipes)) {
+                $folder = "$($r.folder)" -replace '^assets/', ''
+                $imp = Join-Path (Join-Path $assetsRoot $folder) 'import.json'
+                $notes = Read-Json $imp
+                if ($null -eq $notes) { continue }
+                $note = @($notes) | Where-Object { "$($_.group)" -eq "$($r.group)" } | Select-Object -First 1
+                if (-not $note) { continue }
+                $seen++
+                $have = if ($note.PSObject.Properties['recipe'] -and $null -ne $note.recipe) { [int]$note.recipe } else { 0 }
+                $held = @($note.rows | ForEach-Object { "$_" })
+                $rows = @($r.rows)
+                $last = ($rows | ForEach-Object { if ($_.PSObject.Properties['was']) { [int]$_.was } else { 0 } } | Measure-Object -Maximum).Maximum
+                # The game's own rule (imports.rs still_missing_of): an import from a NEWER table is no miss.
+                if ($have -gt $last -or @($held | Where-Object { $id = $_; -not ($rows | Where-Object { "$($_.id)" -eq $id }) }).Count) { continue }
+                $lack = @($rows | Where-Object { -not (($_.PSObject.Properties['was'] -and [int]$_.was -le $have) -or ($held -contains "$($_.id)")) } | ForEach-Object { "$($_.id)" })
+                if ($lack.Count) { $misses += "the assets' $($r.group) import is older than the exe's recipes (it lacks $($lack -join ', ')): run Setup again on a full install copy, or give -Assets a newer copy" }
+            }
+            if (-not $seen) { $misses += "no import.json of any recipe group under ${assetsRoot}: it is not an install copy; give -Assets <a full install copy>" }
+        }
+    }
+    $data = Join-Path $Wt 'rust-prototype\data'
+    if (-not (Test-Path -LiteralPath $data -PathType Container) -or -not (Get-ChildItem -LiteralPath $data -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        $misses += "the game data is not at ${data}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)"
+    }
+    return $misses
 }
 
 # ---------------------------------------------------------------- jobs of a round
@@ -2148,10 +2201,20 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
+}
+# The checks of a build and its assets run before anything is written: a miss exits 3 with its cause and touches nothing.
+if ($Preflight -or $Check -or $Prove -or $Skip -or $Seeds -or $Tour -or $Census -or ($Round -and -not $NoLegs)) {
+    $miss = @(Get-PreflightMisses)
+    if ($miss.Count) {
+        Write-Host "preflight: $($miss.Count) fault(s) outside the game; no round was played and nothing was written:"
+        $miss | ForEach-Object { Write-Host "  - $_" }
+        exit 3
+    }
+    if ($Preflight) { Write-Host 'preflight: ok'; exit 0 }
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
 foreach ($f in $Folders) { $d = Join-Path $QueueDir $f; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
