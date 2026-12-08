@@ -6,14 +6,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.18.4
+### What's new in 0.18.5
 
-- A Pokemon caught with a full team can now be given a nickname, as in FireRed, and the line says which Box it went to.
-- Under Modern moves, ELECTRIC, GRASSY and MISTY TERRAIN now work for 5 turns, as in Showdown: boosted moves, Grassy healing, and no sleep or status on grounded Pokemon where the terrain blocks it.
-- The Elite Four's rooms (and every room with moving doors) keep their look when a door shuts behind you.
-- The Trainer Card's HALL OF FAME star reads the number of League wins, as FireRed does.
-- If the game ever leaves you stuck with no control for a minute, it now writes down where, and a problem report (F8) includes it.
-- The README now says what 0.18 added: Saffron City and Routes 19 and 20 in Let's Go's look, Vermilion's harbour, double-battle rules and the automatic play test, and its list of known problems is up to date.
-- The README shows the Trainer Card.
+- Moves whose power depends on the battle (Avalanche, Echoed Voice, Heavy Slam, Smack Down, Stomping Tantrum and more) now work as in the modern games
+- Throat Chop, Belch, Incinerate, Burn Up, Final Gambit, Metal Burst and Last Resort now work as in the modern games, and Sticky Hold and Shield Dust guard as they should.
+- 1.0.0 notes and a support page saying how to report a problem
+- README: the follower's HMs and the 3D box portraits lines are back
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.

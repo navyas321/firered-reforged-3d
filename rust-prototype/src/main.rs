@@ -113,6 +113,7 @@ mod darkness;
 mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
+mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
 mod persistence;
@@ -1390,6 +1391,8 @@ fn main() {
         .add_plugins(gpu_watch::PipelineLog)
         .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
+        .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
+        .add_systems(Last, flat_check::release_shots)
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
@@ -1700,6 +1703,7 @@ fn main() {
         .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
+        .init_resource::<letsgo_material::MipWork>()
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
