@@ -186,7 +186,18 @@ fn walking_in_from_the_lobby_and_east_along_the_row_starts_every_floors_battle()
             field.active() || field.sighting() || battle_on(a)
         });
         let mut said = Vec::new();
-        settle(&mut app, &mut said);
+        // The frames of the script, A on every fourth; a script that ended early is named, with what stopped it (Field::ended_because).
+        for n in 0..6000u32 {
+            frame(&mut app, n % 4 == 0);
+            let field = app.world().resource::<Field>();
+            if !field.ended_because.is_empty() {
+                failures.push(format!("{what} type {kind}: the script {} ended early: {}", field.script_label, field.ended_because));
+                break;
+            }
+            if battle_on(&app) || (n > 4 && idle(&app)) {
+                break;
+            }
+        }
         let (player, found) = trainers(&app);
         if !battle_on(&app) {
             failures.push(format!("{what} type {kind}: walking east along row 13 began no battle; the player stands at {player:?}, the trainers at {found:?}; said {said:?}; idle {}", idle(&app)));
