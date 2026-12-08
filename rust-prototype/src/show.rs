@@ -188,6 +188,13 @@ pub fn bar_value(max: u16, from: u16, to: u16, frames: u32) -> u16 {
     v.min(u32::from(max)) as u16
 }
 
+/// The party menu's HP pace (party_menu.c 1675-1693, Task_PartyMenuModifyHP): the HP moves exactly one a frame, whatever the maximum is,
+/// until it is `to`. The value after `frames` frames.
+pub fn party_bar_value(from: u16, to: u16, frames: u32) -> u16 {
+    let moved = u16::try_from(frames).unwrap_or(u16::MAX);
+    if to < from { from.saturating_sub(moved).max(to) } else { from.saturating_add(moved).min(to) }
+}
+
 /// The experience bar's fills for experience going from `before` to `after` (WS-7): one per level, each within its
 /// level's bounds (`table`: the growth curve's experience per level, from `level`); a fill that reaches the next level's
 /// experience ends full and marks a level gained (Task_GiveExpWithExpBar: currExp + gainedExp >= expOnNextLvl). Level
@@ -246,6 +253,16 @@ mod tests {
 
     /// WS-7: a gain within the level is one fill; one past the next level ends a fill full (a level gained) and starts
     /// the next from empty; level 100 takes none.
+    /// The party menu's bar moves one HP a frame, up or down, whatever the maximum, and stops on the target (party_menu.c 1678).
+    #[test]
+    fn the_party_menus_hp_moves_one_a_frame() {
+        assert_eq!(party_bar_value(10, 30, 0), 10);
+        assert_eq!(party_bar_value(10, 30, 7), 17);
+        assert_eq!(party_bar_value(10, 30, 500), 30);
+        assert_eq!(party_bar_value(30, 10, 7), 23);
+        assert_eq!(party_bar_value(30, 10, 500), 10);
+    }
+
     #[test]
     fn experience_fills_a_level_at_a_time() {
         let table: Vec<u32> = (0..=101).map(|l| l * 100).collect();
