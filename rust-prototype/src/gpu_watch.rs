@@ -5,7 +5,7 @@
 //!
 //! The cause is not shown yet (D-237). What a loss does:
 //! - a test run or a game in a hidden window, in its first ten seconds: it ends at once with the plain line and
-//!   exit code 3, which the runner reads (and starts the run once more);
+//!   exit code 3: run-smoke fails the run, named, and never starts it again (12-08: a loss is a fault with its evidence);
 //! - a player's game, or any loss later: it ends as it did in 0.7.2, after the lines above. The game does not
 //!   start itself again (0.7.3's restart, D-216, is taken out).
 //!
@@ -144,18 +144,26 @@ fn instance_name(pid: u32) -> String {
     format!("Local\\FireRedReforged3D-game-{pid}")
 }
 
+/// This game's own mark (`mark_instance`): the handle kept for the life of the process, or why the OS refused it.
+#[cfg(windows)]
+static MARK: OnceLock<Result<usize, String>> = OnceLock::new();
+
 /// Marks this process as a running game: a named object the OS removes when the process ends, so `instances` counts exactly the games
-/// that run (whatever their exe is called: an install's, a test run's game.exe, a build folder's).
+/// that run (whatever their exe is called: an install's, a test run's game.exe, a build folder's). A mark the OS refuses is said at once,
+/// and every count after it says it cannot be trusted (#754 review: a silent failure gave a wrong count with no sign).
 #[cfg(windows)]
 pub fn mark_instance() {
     use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
     use windows::core::HSTRING;
-    static MARK: OnceLock<usize> = OnceLock::new();
     MARK.get_or_init(|| {
         let name = HSTRING::from(instance_name(std::process::id()));
         // SAFETY: a one-byte mapping backed by the paging file; the handle is kept for the life of the process (never closed).
-        unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 1, &name) }.map_or(0, |h| h.0 as usize)
+        let mark = unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 1, &name) }.map(|h| h.0 as usize).map_err(|e| format!("CreateFileMappingW: {e}"));
+        if let Err(e) = &mark {
+            eprintln!("[gpu] this game's instance mark failed ({e}): the count of game instances leaves it out");
+        }
+        mark
     });
 }
 #[cfg(not(windows))]
@@ -168,6 +176,9 @@ fn instances() -> Result<usize, String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
     use windows::core::HSTRING;
+    if let Some(Err(e)) = MARK.get() {
+        return Err(format!("this game's own mark failed ({e})"));
+    }
     // SAFETY: a process snapshot walked with a correctly sized entry, and handles closed once looked at.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| format!("CreateToolhelp32Snapshot: {e}"))?;
@@ -368,5 +379,21 @@ mod tests {
         if ADAPTER.get().is_none() {
             assert!(line.starts_with("not read (no adapter yet)"), "{line}");
         }
+    }
+
+    /// gpu-device-lost-under-load: the numbers themselves. The machine's first DXGI adapter (a Windows CI runner always has one, WARP at
+    /// least), matched by its PCI ids as the game matches wgpu's adapter, gives this process's use and budget for both segment groups.
+    #[test]
+    #[cfg(windows)]
+    fn the_adapter_s_memory_is_read_by_its_ids() {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+        // SAFETY: plain DXGI calls on objects this test owns.
+        let desc = unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().expect("a DXGI factory");
+            factory.EnumAdapters1(0).expect("an adapter").GetDesc1().expect("its description")
+        };
+        let read = video_memory(desc.VendorId, desc.DeviceId);
+        assert!(read.is_ok(), "{read:?}");
+        assert!(video_memory(desc.VendorId ^ 0xffff, desc.DeviceId).is_err(), "no adapter has other ids");
     }
 }

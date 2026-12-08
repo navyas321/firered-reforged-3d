@@ -69,14 +69,9 @@ try {
         try {
             $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $do, '-Commit', $stamp)
             $out = & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -StampFrom (New-StampFile $stamp) -TimeoutSeconds 60 @quick
-            # BL-3081: a run started again after a lost device says so; an ordinary pass says it was not.
-            $again = [int]$out.device_lost_retries
-            if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
-            if ($case -eq 'pass' -and $again -ne 0) { throw "passed, but device_lost_retries is $again, not 0" }
-            # The result file carries the same number, and is still the game's own JSON around it.
-            if ($case -in 'pass', 'lost-once', 'lost-early') {
+            # The result file is still the game's own JSON around what the runner adds.
+            if ($case -eq 'pass') {
                 $inFile = Get-Content -Raw $out.result_file | ConvertFrom-Json
-                if ([string]$inFile.device_lost_retries -ne [string]$again) { throw "the result file says device_lost_retries '$($inFile.device_lost_retries)', the runner $again" }
                 if (-not $inFile.passed -or $inFile.commit -ne $stamp) { throw 'the result file lost the game''s own fields' }
                 # The build the exe said it was, in the object and in the file.
                 if ($out.build_stamp -ne $stamp -or $inFile.build_stamp -ne $stamp) { throw "build_stamp is '$($out.build_stamp)' / '$($inFile.build_stamp)', the exe said '$stamp'" }
@@ -89,9 +84,16 @@ try {
             $passed = $false
             $why = $_.Exception.Message
         }
-        $want = $case -in 'pass', 'dirty-quick', 'lost-once', 'lost-early'
+        # BL-3081 (lead, 12-08): a device lost at start fails the run, named, and the run is never started again (the stub's mark of its
+        # first start is still there: a second start would have taken it and passed).
+        $want = $case -in 'pass', 'dirty-quick'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
+        if ($case -in 'lost-once', 'lost-early') {
+            $mark = Join-Path $elsewhere 'lost-once.mark'
+            if ($why -notmatch 'device was lost at start \(BL-3081\)' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost start must fail, named, with no second start ($why)" }
+            Remove-Item $mark -ErrorAction SilentlyContinue
+        }
         Write-Output ('{0,-12} {1}' -f $case, $said)
         if ($case -eq 'abort' -and -not $passed -and (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB -ge 4) {
             if ($why -match 'OUT OF MEMORY' -or $why -notmatch 'team-smoke failed') { $wrong += "abort: exit -1073740791 with no allocation line and plenty of commit must be a failure, not out of memory ($why)" }
@@ -203,4 +205,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'
+Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start fails the run, named, and is never started again'

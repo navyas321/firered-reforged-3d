@@ -272,14 +272,11 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
-# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081: the
-# driver refuses a compute-shader launch; about one start in forty under load, none on an idle card; the cause
-# is not shown yet). A test run then ends at once with exit code 3 and the line "BL-3081: device lost at N ms;
-# ended (test run)". The runner starts that run again, once, keeps the first try's output, and says so in the result
-# (device_lost_retries). A second loss in the same run is a failure like any other.
-$deviceLostRetries = 0
+# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081). A test run then
+# ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ended (test run)". That run FAILS like any
+# other and is never started again here (lead, 12-08, gpu-device-lost-under-load: a loss is a fault with its evidence,
+# and nothing retries past it): its logs, with the game's memory lines, are the run's own, where the play test reads them.
 try {
-  for ($attempt = 1; $attempt -le 2; $attempt++) {
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $startTime = Get-Date
     $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
@@ -316,14 +313,6 @@ try {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
     }
-    $lost = $p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)
-    if (!$lost -or $attempt -eq 2) { break }
-    $deviceLostRetries = 1
-    $lostStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    foreach ($f in @("$Log.log", "$Log-errors.log") | Where-Object { Test-Path $_ }) {
-        Copy-Item -Force $f ([IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".device-lost-$lostStamp" + [IO.Path]::GetExtension($f)))) -ErrorAction SilentlyContinue
-    }
-  }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
     if (!$InPlace -and !$KeepAutoHdr -and $game) { try { Remove-AutoHdrOff $game } catch { } }
@@ -333,7 +322,7 @@ if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started wi
 $commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
-if ($deviceLostRetries -and $p.ExitCode -eq 3) { $fail += 'the graphics device was lost at start twice in a row (BL-3081)' }
+if ($p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)) { $fail += 'the graphics device was lost at start (BL-3081): a fault, not started again' }
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {
@@ -373,21 +362,20 @@ if ($r) {
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
     $r | Add-Member -NotePropertyName slot -NotePropertyValue $slotNumber
     $r | Add-Member -NotePropertyName slots -NotePropertyValue $slotCount
-    # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
-    $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
-    # The same numbers in the result file itself, so a later read of the file sees that a run was started
-    # again and which slot it had (the object above lives only as long as its caller). The game's own text is kept as it is.
+    # The same numbers in the result file itself, so a later read of the file sees which slot the run had (the object above
+    # lives only as long as its caller). The game's own text is kept as it is.
     try {
         $text = [IO.File]::ReadAllText($Result)
         $at = $text.LastIndexOf('}')
-        if ($at -gt 0 -and $text -notmatch '"device_lost_retries"') {
+        $parts = @()
+        # The slot taken and the slot count (a file that already has them keeps its own).
+        if ($text -notmatch '"slots"') { $parts += '"slot":' + $slotNumber; $parts += '"slots":' + $slotCount }
+        # And the build the exe said it was, so a result file names its build on its own.
+        if ($text -notmatch '"build_stamp"') { $parts += '"build_stamp":"' + $Commit + '"' }
+        if ($at -gt 0 -and $parts.Count) {
             $head = $text.Substring(0, $at).TrimEnd()
             $comma = if ($head.EndsWith('{')) { '' } else { ',' }
-            # The slot taken and the slot count go in the same way (a file that already has them keeps its own).
-            $more = if ($text -notmatch '"slots"') { ',"slot":' + $slotNumber + ',"slots":' + $slotCount } else { '' }
-            # And the build the exe said it was, so a result file names its build on its own.
-            $built = if ($text -notmatch '"build_stamp"') { ',"build_stamp":"' + $Commit + '"' } else { '' }
-            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + $more + $built + '}' + $text.Substring($at + 1))
+            [IO.File]::WriteAllText($Result, $head + $comma + ($parts -join ',') + '}' + $text.Substring($at + 1))
         }
     } catch { }
 }

@@ -242,6 +242,27 @@ try {
     # Like every bug, the leg's end is made (skip) so the legs after it play on.
     $lostTail = if ($lostRec.Count) { @($lostRec[0].log_tail) -join ' | ' } else { '' }
     Check ($g1 -notmatch 'NOT A RESULT' -and $k3g.state -eq 'bug' -and $k3g.end_made -eq $true -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and $lostTail -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and $lostTail -match 'game instances running 6') "a run whose graphics device was lost stops on one record of the loss with the game's memory lines ($($k3g.state), made end $($k3g.end_made), $(@($newRecs | ForEach-Object { $_.kind }) -join ','); text: $(if ($lostRec.Count) { $lostRec[0].text }); tail: $lostTail)"
+    # A second loss is a seen row with its own loss and memory lines; a loss after the record was closed brings it back open (review 754c).
+    $lostId = if ($lostRec.Count) { "$($lostRec[0].id)" } else { '' }
+    $again = @{}
+    foreach ($round in 'second', 'after-close') {
+        $tgr = Get-Content -Raw $tp | ConvertFrom-Json
+        (@($tgr.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
+        (ConvertTo-Json -InputObject $tgr -Depth 12) | Set-Content -Encoding ascii $tp
+        if ($round -eq 'after-close' -and $lostId) {
+            $closedDir = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\closed'
+            New-Item -ItemType Directory -Force -Path $closedDir | Out-Null
+            Move-Item -Force (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$lostId.json") (Join-Path $closedDir "$lostId.json")
+        }
+        $env:FR3D_TEST_GPU_LOST = 'yes'
+        [void](Run-Playtest @('-Round', '-Only', 'K03'))
+        $env:FR3D_TEST_GPU_LOST = $null
+        $p = Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$lostId.json"
+        $again[$round] = if ($lostId -and (Test-Path $p)) { Get-Content -Raw $p | ConvertFrom-Json } else { $null }
+    }
+    $s2 = if ($again['second']) { @($again['second'].seen)[-1] } else { $null }
+    Check ($s2 -and [int]$again['second'].count -eq 2 -and "$($s2.text)" -match 'device lost at 61234 ms' -and (@($s2.log_tail) -join ' ') -match 'memory at the loss, 61234 ms: own 2400 MiB') "a second loss is a seen row with its own loss and memory lines ($(if ($s2) { "$($s2.text)" } else { 'no record' }))"
+    Check ($again['after-close'] -and [int]$again['after-close'].count -eq 3 -and @($again['after-close'].came_back).Count -eq 1) "a loss after the device-lost record was closed brings it back open ($(if ($again['after-close']) { "count $($again['after-close'].count)" } else { 'not open' }))"
     # (K03 plays on in the blocks below: the record stays open, the row goes back.)
     $tg2 = Get-Content -Raw $tp | ConvertFrom-Json
     (@($tg2.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'

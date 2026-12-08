@@ -434,17 +434,24 @@ function Add-Fault($F, $Ctx) {
     $sig = Get-Signature $F
     # A death the clock stopped (a probe, or a game that ran out its time) lands on a different beat every time: one rule, no beat.
     if ($F.kind -eq 'game-died' -and "$($F.exit_class)" -eq 'timeout' -and -not ($F.PSObject.Properties['signature'] -and "$($F.signature)")) { $sig = "game-died|clock|$($Ctx.leg)" }
-    # A lost graphics device lands wherever the game was: one record for every loss, each a seen row with its run's memory lines.
-    if ($F.kind -eq 'device-lost') { $sig = 'device-lost|gpu' }
+    # A lost graphics device lands wherever the game was: one record for every loss, each a seen row with its run's own loss and memory lines.
+    $lostOne = ($F.kind -eq 'device-lost')
+    if ($lostOne) { $sig = 'device-lost|gpu' }
     $recId = Get-BugId $sig
     $now = Get-NowIso
     $seen = [pscustomobject]@{ leg = "$($Ctx.leg)"; commit = "$($Ctx.commit)"; at = $now; run_dir = "$($Ctx.run_dir)" }
+    if ($lostOne) {
+        Set-Prop $seen 'map' "$($F.map)"
+        Set-Prop $seen 'text' "$($F.text)"
+        Set-Prop $seen 'log_tail' @($F.log_tail | ForEach-Object { Get-Plain "$_" })
+    }
     $found = Find-Record $recId
     if ($found) {
         $rec = $found.Rec
         Set-Prop $rec 'seen' (@($rec.seen) + @($seen))
         Set-Prop $rec 'count' ([int]$rec.count + 1)
-        $came = ($found.Folder -eq 'fixed') -and (Test-HoldsFix $rec "$($Ctx.commit)")
+        # A loss after its record was closed is never hidden in the closed record: it comes back open.
+        $came = (($found.Folder -eq 'fixed') -and (Test-HoldsFix $rec "$($Ctx.commit)")) -or ($lostOne -and $found.Folder -eq 'closed')
         if ($came) { Set-Prop $rec 'came_back' (@($rec.came_back) + @($seen)) }
         Save-Json $found.Path $rec
         if ($came) { [void](Move-Record $found 'open') }
@@ -674,18 +681,28 @@ function Get-LogTail($Dir, $Result) {
     if (Test-Path -LiteralPath $p) { return @(Get-Content -LiteralPath $p -Tail 40 | ForEach-Object { Get-Plain $_ }) }
     return @()
 }
-# The lines in which the game's watch says the graphics device was lost (gpu_watch.rs), from the run's error log.
+# The run's error logs: what run-smoke kept of the game's error stream, <mode>-errors.log (a leg's story-smoke-errors.log, a check's
+# <mode>-errors.log, a tour batch's ride-smoke-errors.log), in the run's own folder.
+function Get-ErrorLogs($Dir) {
+    if (-not (Test-Path -LiteralPath $Dir)) { return @() }
+    return @(Get-ChildItem -LiteralPath $Dir -File -Filter '*-errors.log' | Sort-Object Name | ForEach-Object { $_.FullName })
+}
+# The lines in which the game's watch says the graphics device was lost (gpu_watch.rs), from the run's error logs.
 function Get-DeviceLost($Dir) {
-    $p = Join-Path $Dir 'story-smoke-errors.log'
-    if (-not (Test-Path -LiteralPath $p)) { return @() }
-    return @(Select-String -LiteralPath $p -Pattern '^\[gpu\] device lost at ' | ForEach-Object { Get-Oneline $_.Line 200 })
+    return @(Get-ErrorLogs $Dir | ForEach-Object { Select-String -LiteralPath $_ -Pattern '^\[gpu\] device lost at ' } | ForEach-Object { Get-Oneline $_.Line 200 })
 }
 # The game's graphics memory lines (gpu_watch.rs memory_line: its own use, its budget, the game instances running), once a minute and at a
-# loss, from the run's error log: the numbers a device-lost record carries.
+# loss, from the run's error logs: the numbers a device-lost record carries.
 function Get-MemoryLines($Dir) {
-    $p = Join-Path $Dir 'story-smoke-errors.log'
-    if (-not (Test-Path -LiteralPath $p)) { return @() }
-    return @(Select-String -LiteralPath $p -Pattern '^\[gpu\] memory at ' | ForEach-Object { Get-Oneline $_.Line 300 })
+    return @(Get-ErrorLogs $Dir | ForEach-Object { Select-String -LiteralPath $_ -Pattern '^\[gpu\] memory at ' } | ForEach-Object { Get-Oneline $_.Line 300 })
+}
+# A lost graphics device as a fault (a leg, a check or a tour batch alike): its text names the loss, its log tail holds the loss lines and the
+# game's last memory lines (gpu-device-lost-under-load), and what the game did after it (a panic on the swap chain) is not the fault.
+function New-LostFault($Dir, $Lost, [string]$Map, $Cell, [string]$Beat, [string]$Label, [string]$Act) {
+    $mem = @(Get-MemoryLines $Dir)
+    return [pscustomobject]@{ kind = 'device-lost'; text = "the graphics device was lost: $($Lost[0])"; map = $Map; cell = $Cell
+        label = $Label; beat = $Beat; act = $Act; picture = ''; state_at = ''; file = $null; line = $null
+        path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'device-lost'; log_tail = @($Lost) + @($mem | Select-Object -Last 6) }
 }
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
@@ -719,10 +736,7 @@ function Get-RunOutcome($Job) {
     # graphics memory (gpu-device-lost-under-load), and what the game did after it (a panic on the swap chain) is not the record.
     $lost = @(Get-DeviceLost $dir)
     if ($lost.Count) {
-        $mem = @(Get-MemoryLines $dir)
-        $o.ending = [pscustomobject]@{ kind = 'device-lost'; text = "the graphics device was lost: $($lost[0])"; map = "$(Pick $prog @('map') '')"; cell = Pick $prog @('cell')
-            label = "$(Pick $prog @('script_label', 'label') '')"; beat = "$(Pick $prog @('beat') $beatNow)"; act = (Get-ActWord $prog); picture = ''; state_at = ''; file = $null; line = $null
-            path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'device-lost'; log_tail = @($lost) + @($mem | Select-Object -Last 6) }
+        $o.ending = New-LostFault $dir $lost "$(Pick $prog @('map') '')" (Pick $prog @('cell')) "$(Pick $prog @('beat') $beatNow)" "$(Pick $prog @('script_label', 'label') '')" "$(Get-ActWord $prog)"
         return [pscustomobject]$o
     }
     if (-not $res -and -not $ending.Count -and $msg -match $outside) { $o.env_fault = $msg; return [pscustomobject]$o }
@@ -1599,6 +1613,8 @@ function Close-OlderRecords([string]$LegId, [string]$PassCommit) {
     if (-not $LegId -or -not $pass -or $pass -eq 'no-exe') { return }
     foreach ($h in @(Get-AllRecords | Where-Object { $_.Folder -eq 'open' -and "$($_.Rec.leg)" -eq $LegId })) {
         $rec = $h.Rec
+        # The lost graphics device is no fault of the leg it was first seen on (it lands wherever the game was): a leg passing says nothing of it.
+        if ("$($rec.kind)" -eq 'device-lost') { continue }
         $old = Get-CleanStamp "$($rec.commit)"
         if (-not $old -or $old -eq $pass) { continue }
         if (@($rec.seen | Where-Object { (Get-CleanStamp "$($_.commit)") -eq $pass }).Count) { continue }
@@ -1950,6 +1966,17 @@ function Invoke-TourBatchChild {
     catch { $message = "$($_.Exception.Message)" }
     finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
     $resultFile = Join-Path $dir 'tour-result.json'
+    # A lost graphics device: a device-lost record with its numbers, at the place the game last named, and the batch's result says so (it is a
+    # result, a bug, not a run to start again: lead 12-08, nothing retries past a loss).
+    $lost = @(Get-DeviceLost $dir)
+    if ($lost.Count) {
+        $at = Get-LastPlaced $dir
+        $r = Add-Fault (New-LostFault $dir $lost $at $null 'tour' '' '') @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+        Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = $false; game_message = (Get-Oneline "$($lost[0])" 300)
+            pictured = @(); failed = @($b.maps); warp_gaps = @(); sheets = 0; device_lost = "$($r.id)" }
+        Say "tour $($b.name): BUG $($r.id) (device-lost|gpu) at $(if ($at) { $at } else { 'no place named' }); the batch's result says so"
+        return
+    }
     if (-not (Test-Path -LiteralPath $resultFile)) {
         $at = Add-StuckPlaceFault $dir $message @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
         Say "tour $($b.name): the game ended no list ($(Get-Oneline $message 200)); last place it named: $(if ($at) { $at + ' (filed)' } else { 'none' }); no result is written, a new start makes it again"
@@ -2240,6 +2267,14 @@ function Invoke-OneCheck($Rr, $Build) {
     $res = Get-CheckResult $dir $mode
     if ($passed) { Save-CheckMedia $cid $dir ''; return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
     # A reason outside the game: no record (the leg rule).
+    # A lost graphics device is a fault with its numbers, before any other reading of the run (the leg rule, lead 12-08).
+    $lost = @(Get-DeviceLost $dir)
+    if ($lost.Count) {
+        $f = New-LostFault $dir $lost '' $null $cid '' ''
+        $r = Add-Fault $f $ctx
+        Save-CheckMedia $cid $dir "$($r.id)"
+        return @{ verdict = "${cid}: BUG $($r.id) (device-lost|gpu)$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+    }
     $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"
     $worldBad = ((Test-Path -LiteralPath $errLog) -and ((Get-Content -LiteralPath $errLog -Raw) -match 'World data error'))
