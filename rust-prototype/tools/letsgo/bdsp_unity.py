@@ -195,7 +195,7 @@ def _read_tex(B, mo, mt, slot):
         return None
     to = B.ref(mo, te['m_Texture'])
     if to is None:
-        return None
+        raise ValueError('%s: its picture (%s) is in a bundle that is not loaded' % (mt['m_Name'], slot))
     tex = to.read()
     if tex.m_Name.lower().startswith('dummy'):
         return None
@@ -209,7 +209,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
     material that is left out (a flame or smoke mask, depth only, no colour picture: BD-8)."""
     mo = B.ref(owner, ref)
     if mo is None:
-        return None
+        raise ValueError('%s: its material is in a bundle that is not loaded' % renderer)
     mt = B.typetree(mo)
     col = _tex_env(mt, '_Col0Tex')
     masks = [s for s in ('_Blend0Tex', '_Blend1Tex', '_LerpTex', '_Mask0Tex', '_Mask1Tex') if (_tex_env(mt, s) or {}).get('m_Texture', {}).get('m_PathID')]
@@ -232,14 +232,16 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
         e = notes.get(prop)
         if not e:
             return ey.rest_translate(None)
-        h, base = e
-        return ey.rest_translate(ctx['idle0'].get(h, {}).get('pos'), base)
+        h, base, own = e
+        return ey.rest_translate(ctx['idle0'].get(h, {}).get('pos', own), base)     # a node the idle clip does not move rests where its Transform puts it
     rt = rest('ColorUVTranslate')
     ct = ey.eye_translate((off[0] + rt[0], off[1] + rt[1]), cs, (flo.get('_ColorBaseU', 0.0), flo.get('_ColorBaseV', 0.0)),
                           ((min(raw_uv[v][0] for v in used), max(raw_uv[v][0] for v in used)), (min(raw_uv[v][1] for v in used), max(raw_uv[v][1] for v in used)))) if used else [off[0] + rt[0], off[1] + rt[1]]
     layer = None
     if flo.get('_Layer1Enable') and 'USE_LAYER1' in (mt.get('m_ShaderKeywords') or ''):
         layer = _read_tex(B, mo, mt, '_L1Col0Tex')
+        if layer is None:
+            raise ValueError('%s: the eye layer is switched on (_Layer1Enable, USE_LAYER1) but the material binds no picture for it' % name)
     key = (cab_of(mo.assets_file.name), mo.path_id, renderer, tuple(sorted(used)))
     if key in cache:
         return cache[key]
@@ -268,7 +270,11 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
             shade[prop] = (_png(extra[1]), _gl_wrap(extra[0]))
-    rec.update(shares, written=alpha, shading=sorted(shade))
+    queue = mt.get('m_CustomRenderQueue', -1)
+    theirs = ey.unity_alpha_mode(queue)
+    rec.update(shares, written=alpha, shading=sorted(shade), unity_render_queue=queue)
+    if theirs is not None and theirs != alpha:
+        rec['mode_differs'] = 'guessed %s, the material says %s (render queue %s)' % (alpha, theirs, queue)
     report.append(rec)
     out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback or double, alpha=alpha,
                shader='Standard', colours=colours, shade_pngs=shade)
@@ -291,7 +297,7 @@ def read_kind(romfs, row):
     # A female model (`pm0154_01_00`) has no shape, colour or clip bundle of its own: its prefab names the male's (`pm0154_00`...) as externals,
     # and the files holding them are found the same way, the clips' folders included, until nothing is missing that the kind's files hold.
     # The field prefab is only read for the bundles it names (the field clips: Run, Walk...), never for its meshes.
-    for _ in range(4):
+    while True:      # until a pass finds no file that holds a missing bundle (dependency_files never returns a loaded file, so it ends)
         probe = Bundles(files + [paths['field']]) if os.path.exists(paths['field']) else B
         more = dependency_files(base, row['MonsNo'], probe.missing_cabs(), files)
         if not more:
@@ -322,12 +328,12 @@ def read_kind(romfs, row):
                 bo = B.ref(o, prop['bone'])
                 if mo_ is None or bo is None or bo.path_id not in trs:
                     continue
-                cn.setdefault(mo_.path_id, {})[prop['propertyName']] = (bc.crc_path(br.tpath(trs, bo.path_id)), (prop['baseUV']['x'], prop['baseUV']['y']))
+                cn.setdefault(mo_.path_id, {})[prop['propertyName']] = (bc.crc_path(br.tpath(trs, bo.path_id)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[bo.path_id]['t'])
     vis = {}
     for pid in trs:
         path = br.tpath(trs, pid)
         if path.startswith('CusAnimVis_'):
-            vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', (None,))[0]
+            vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', trs[pid]['t'])[0]     # not moved by the idle: its own Transform's x
     hidden = ey.hidden_renderers(vis)
     ctx = dict(cn=cn, idle0=idle0)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[])

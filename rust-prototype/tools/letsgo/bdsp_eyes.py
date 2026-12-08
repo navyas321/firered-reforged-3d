@@ -145,6 +145,14 @@ def baked_uv(uv, covering):
 
 # ---- BD-24: hidden meshes ----
 
+def unity_alpha_mode(render_queue):
+    """The alpha mode a Unity material's own render queue says (custom queue; -1 = the shader's, which the material does not hold): Geometry (below
+    2450) OPAQUE, AlphaTest (2450 to 2999) MASK, Transparent (3000 and over) BLEND. None when the material holds no queue."""
+    if render_queue is None or render_queue < 0:
+        return None
+    return 'OPAQUE' if render_queue < 2450 else 'MASK' if render_queue < 3000 else 'BLEND'
+
+
 def hidden_renderers(vis_nodes):
     """vis_nodes: {renderer name: x of its CusAnimVis node at the idle's first frame} -> the set of renderers written hidden."""
     return {name for name, x in vis_nodes.items() if x is not None and x < HIDDEN_BELOW_X}

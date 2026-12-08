@@ -16,6 +16,15 @@ import bdsp_unity as bu
 import test_bdsp_reader as tr
 
 
+def timing(kind, sex=0, form=0, **hits):
+    """A MotionTimingData row with every attack column of the table (-1 = no hit), the given ones set."""
+    return dict({c: -1 for c in st.TIMING_MOTIONS}, MonsNo=kind, FormNo=form, Sex=sex, **hits)
+
+
+def info(r, **kw):
+    return dict(r, BattleScale=1, WalkSpeed=1, RunSpeed=2, **kw)
+
+
 def row(kind, form=0, sex=0, rare=0, bundle=None):
     return dict(MonsNo=kind, FormNo=form, Sex=sex, Rare=rare, AssetBundleName=bundle or 'pm%04d_%02d_%02d' % (kind, form, rare))
 
@@ -58,18 +67,48 @@ def test_the_games_numbers_are_read_by_name_and_a_missing_name_says_which_fields
 
 
 def test_hit_frames_are_the_nonnegative_numbers_of_the_attack_columns():
-    rows = [dict(MonsNo=152, FormNo=0, Sex=0, Buturi01=12, Tokusyu01=-1, Kick=20, BodyBlow=5, Cry=3, Name='x'), dict(MonsNo=153, FormNo=0, Sex=0, Other=1)]
+    rows = [dict(timing(152, Buturi01=12, Kick=20, BodyBlow=5), Cry=3, Name='x'), timing(153)]
     assert st.hit_frames(rows) == {(152, 0, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}
     with pytest.raises(st.TableError):
         st.hit_frames([dict(Kind=1)])
 
 
+def test_a_missing_attack_column_is_an_error_not_a_motion_without_a_hit():
+    r = timing(152, Kick=20)
+    del r['Peck']
+    with pytest.raises(st.TableError) as e:
+        st.hit_frames([r])
+    assert 'Peck' in str(e.value)
+
+
+def test_a_clip_speed_the_importer_could_not_measure_is_an_error():
+    v = st.choose_variants([row(152)])[0]
+    with pytest.raises(KeyError):
+        st.manifest_entry(v, {'normal': ('x', 'a')}, {'Idle': {}}, speed={'Idle': 0.0, 'Walk': 1.0})
+
+
+def test_what_the_table_lacks_of_what_was_asked_is_named():
+    cat = [row(152), row(201), row(351)] + [row(201, f) for f in range(1, 28)]
+    vs = st.choose_variants(cat)
+    problems = st.coverage_problems([152, 153, 201, 351], {152, 201, 351}, vs)
+    assert problems == ['kind 153 is not in the game table', 'kind 351 has 1 of its 4 forms in the table']
+    assert st.coverage_problems([152], {152}, st.choose_variants([row(152, 0, 0, 1)])) == ['kind 152 has no Rare 0 row, so no model can be made']
+    assert st.coverage_problems([152, 201], {152, 201}, vs) == []
+
+
+def test_a_look_the_table_holds_no_shiny_row_for_is_named():
+    v = st.choose_variants([row(152), row(152, 0, 1, 0, 'pm0152_01_00')])[0]
+    assert st.shiny_problems(v) == ['no Rare 1 row for the normal look', 'no Rare 1 row for the female look']
+    v = st.choose_variants([row(152), row(152, 0, 0, 1)])[0]
+    assert st.shiny_problems(v) == []
+
+
 def test_hit_frames_are_kept_per_sex_and_the_female_look_takes_the_female_row():
-    rows = [dict(MonsNo=152, FormNo=0, Sex=0, Kick=20), dict(MonsNo=152, FormNo=0, Sex=1, Kick=31)]
+    rows = [timing(152, 0, Kick=20), timing(152, 1, Kick=31)]
     hits = st.hit_frames(rows)
     assert hits[(152, 0, 0)] == {'kick': 20} and hits[(152, 0, 1)] == {'kick': 31}
     v = st.choose_variants([row(152, 0, 0, 0), row(152, 0, 1, 0, 'pm0152_01_00')])[0]
-    e = st.manifest_entry(v, {'normal': ('x', 'a'), 'female': ('y', 'b')}, {'Idle': {}}, hits=hits[(152, 0, 0)], female_hits=hits[(152, 0, 1)])
+    e = st.manifest_entry(v, {'normal': ('x', 'a'), 'female': ('y', 'b')}, {'Idle': {}}, hits=hits[(152, 0, 0)], female_hits=hits[(152, 0, 1)], speed=dict(Idle=0.0, Walk=1.0, Run=2.0))
     assert e['hit_frames'] == {'kick': 20} and e['female_hit_frames'] == {'kick': 31}
 
 
@@ -85,7 +124,7 @@ def made_up_bu(png_of):
         clip = bc.Clip(tr.walk_clip())
         chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
         return sk, [mesh], [mat], chosen, dict(missing_roles=['Faint'], materials=[], skipped_renderers=[])
-    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=k, FormNo=0, Sex=0, Buturi01=7) for k in (152, 153)])
+    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [timing(k, sex, Buturi01=7 + sex) for k in (152, 153) for sex in (0, 1)])
 
 
 def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_path):
@@ -118,7 +157,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
             raise ValueError('no battle prefab')
         return good(romfs, r)
     bu.read_kind = read_kind
-    cat = [dict(row(152), BattleScale=1, WalkSpeed=1, RunSpeed=2), dict(row(153), BattleScale=1, WalkSpeed=1, RunSpeed=2)]
+    cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153)), info(row(153, 0, 0, 1))]
     assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 1 and list(report['failed']) == ['bd0153']
@@ -140,10 +179,37 @@ def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path)
             raise AttributeError("'NoneType' object has no attribute 'read'")
         return good(romfs, r)
     bu.read_kind = read_kind
-    cat = [dict(row(152), BattleScale=1, WalkSpeed=1, RunSpeed=2), dict(row(152, 0, 1, 0, 'pm0152_01_00'), BattleScale=1, WalkSpeed=1, RunSpeed=2)]
+    cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(152, 0, 1, 0, 'pm0152_01_00')), info(row(152, 0, 1, 1, 'pm0152_01_01'))]
     assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert list(report['failed']) == ['bd0152'] and 'female' in report['failed']['bd0152'] and report['written'] == 0
+
+
+def female_cat():
+    return [info(row(152)), info(row(152, 0, 0, 1)), info(row(152, 0, 1, 0, 'pm0152_01_00')), info(row(152, 0, 1, 1, 'pm0152_01_01'))]
+
+
+def test_a_female_look_takes_the_female_hit_row_even_when_its_model_is_the_males(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())       # every look is the same picture: the female model is dropped as identical to the male
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 0
+    e = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())[0]
+    assert 'female_file' not in e and e['hit_frames'] == {'buturi01': 7} and e['female_hit_frames'] == {'buturi01': 8}
+
+
+def test_a_female_look_with_no_hit_row_of_its_own_fails_the_run(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    bu.read_motion_timing = lambda romfs: [timing(152, 0, Buturi01=7), timing(153, 0, Buturi01=7)]
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 1
+    report = json.loads((tmp_path / 'bdsp-report.json').read_text())
+    assert 'female look' in report['failed']['bd0152']
+
+
+def test_a_kind_asked_that_the_table_does_not_hold_fails_the_run_and_a_kind_with_no_shiny_row_fails_that_kind(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153))]
+    assert bi.finish('romfs', str(tmp_path), [152, 153, 154], cat, bu) == 1
+    failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
+    assert 'kind 154 is not in the game table' in failed['table'] and 'no Rare 1 row' in failed['bd0153'] and 'bd0152' not in failed
 
 
 def test_a_bundle_a_form_borrows_its_picture_from_is_found_among_the_kinds_own_files(tmp_path):

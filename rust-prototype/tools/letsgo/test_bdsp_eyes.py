@@ -99,3 +99,7 @@ def test_a_picture_writes_a_png_that_reads_back():
     idat = data.index(b'IDAT')
     ln = struct.unpack('>I', data[idat - 4:idat])[0]
     assert zlib.decompress(data[idat + 4:idat + 4 + ln]) == b'\x00' + bytes([1, 2, 3, 4, 5, 6, 7, 8]) and n == 13
+
+
+def test_the_alpha_mode_a_materials_own_render_queue_says():
+    assert [ey.unity_alpha_mode(q) for q in (None, -1, 2000, 2449, 2450, 2999, 3000, 3500)] == [None, None, 'OPAQUE', 'OPAQUE', 'MASK', 'MASK', 'BLEND', 'BLEND']

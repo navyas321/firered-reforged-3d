@@ -66,6 +66,33 @@ def choose_variants(catalog, kinds=None):
 LOOKS = (('normal', ''), ('shiny', '_shiny'), ('female', '_female'), ('female_shiny', '_female_shiny'))
 
 
+def coverage_problems(kinds, catalog_kinds, variants):
+    """What the table lacks of what was asked: a kind asked that the table does not hold, or that has no variant (no Rare 0 row), and a FORM_KINDS
+    kind with fewer forms than the game plays with. Returns a list of sentences (empty when nothing is missing)."""
+    problems = []
+    made = {}
+    for v in variants:
+        made.setdefault(v['kind'], set()).add(v['form'])
+    for k in sorted(kinds):
+        if k not in catalog_kinds:
+            problems.append('kind %d is not in the game table' % k)
+        elif k not in made:
+            problems.append('kind %d has no Rare 0 row, so no model can be made' % k)
+        elif k in FORM_KINDS and len(made[k]) < FORM_KINDS[k]:
+            problems.append('kind %d has %d of its %d forms in the table' % (k, len(made[k]), FORM_KINDS[k]))
+    return problems
+
+
+def shiny_problems(variant):
+    """A look the table asks for by its normal row but holds no row for: the shiny of every kind (and the female shiny of a female look) is a table row."""
+    out = []
+    if variant['shiny'] is None:
+        out.append('no Rare 1 row for the normal look')
+    if variant['female'] is not None and variant['female_shiny'] is None:
+        out.append('no Rare 1 row for the female look')
+    return out
+
+
 def files_of(variant):
     """[(look, row, file name)] of a variant that exist: 'bd0152.glb', 'bd0152_shiny.glb', 'bd0152_female.glb', ..."""
     return [(look, variant[look], variant['key'] + suffix + '.glb') for look, suffix in LOOKS if variant.get(look) is not None]
@@ -132,7 +159,7 @@ def kind_numbers(catalog):
 
 def hit_frames(rows):
     """{(kind, form, sex): {motion: frame}} from MotionTimingData rows (one row per sex, so the key holds it): each attack column (TIMING_MOTIONS) with a number (>= 0) is the frame the hit
-    lands on in that motion (keyed by the column name in lower case); a missing or negative value is no hit frame (the fixed fraction of the clip
+    lands on in that motion (keyed by the column name in lower case); a negative value is no hit frame (a column the row lacks is an error) (the fixed fraction of the clip
     is used instead)."""
     out = {}
     for r in rows:
@@ -141,7 +168,7 @@ def hit_frames(rows):
                 raise TableError('MotionTimingData: no %s (fields: %s)' % (name, ', '.join(sorted(r)[:40])))
         frames = {}
         for col in TIMING_MOTIONS:
-            v = r.get(col)
+            v = field(r, col, 'MotionTimingData')      # a renamed or absent column is an error, not a motion without a hit
             if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
                 frames[col.lower()] = int(v)
         if frames:
@@ -159,7 +186,7 @@ def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, fe
     envelope); the game's own fallbacks apply to those."""
     key = variant['key']
     e = dict(key=key, file='models/%s/%s.glb' % (key, key), sha256=kept['normal'][1], source='bdsp', dex=variant['kind'], form=variant['form'],
-             clips=sorted(clips), clip_speed=[round((speed or {}).get(r, 0.0), 4) for r in ('Idle', 'Walk', 'Run')],
+             clips=sorted(clips), clip_speed=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')],
              idle_s=clips.get('Idle', {}).get('seconds'), pokedex_m=dex_height_m)
     for look, field in (('shiny', 'shiny'), ('female', 'female'), ('female_shiny', 'female_shiny')):
         if look in kept:

@@ -60,10 +60,15 @@ def finish(romfs, out, kinds, catalog, bu):
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     entries, failed, t0 = [], {}, time.time()
+    for problem in st.coverage_problems(kinds, {int(r['MonsNo']) for r in catalog}, variants):     # a kind or form the table lacks fails the run, named
+        failed['table'] = (failed.get('table', '') + '; ' if 'table' in failed else '') + problem
+    alpha_differs = []
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     for v in variants:
         try:
             made, clips, speed, missing = {}, None, {}, []
+            if st.shiny_problems(v):
+                raise ValueError('; '.join(st.shiny_problems(v)))
             for look, row, _ in st.files_of(v):
                 try:
                     sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
@@ -78,6 +83,7 @@ def finish(romfs, out, kinds, catalog, bu):
                 except Exception as ex:
                     raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
                 made[look] = data
+                alpha_differs += ['%s %s: %s' % (v['key'], look, m['material']) for m in rep['materials'] if m.get('mode_differs')]
                 if look == 'normal':
                     clips, missing = report, rep['missing_roles']
                     speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
@@ -90,8 +96,10 @@ def finish(romfs, out, kinds, catalog, bu):
             key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
             if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
                 raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
-            e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'], int(v['normal']['Sex']))), speed,
-                                 female_hits=hits.get((v['kind'], v['form'], int(v['female']['Sex']))) if v['female'] and 'female' in kept else None)
+            key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
+            if key_f is not None and key_f not in hits:     # the female look takes the female row of the table: without it the run fails
+                raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
+            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None)
             e['missing_roles'] = missing
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal
@@ -100,7 +108,8 @@ def finish(romfs, out, kinds, catalog, bu):
     os.makedirs(models, exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
-    summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1))
+    summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
+                   alpha_mode_differs_from_the_material=alpha_differs)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
     print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))
