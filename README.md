@@ -72,7 +72,7 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 
 Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
-The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, Saffron City, Routes 19 to 21 and Cinnabar Island included. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
+The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto (not the Power Plant or the north and west of the Safari Zone). Saffron City's four gates are guarded as in FireRed: the guard says the road is closed until you hand over a TEA, which the woman in Celadon City's Condominiums gives you. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
 
 ## What's coming
 
