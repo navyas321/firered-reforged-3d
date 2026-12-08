@@ -1468,14 +1468,14 @@ def area_things(models, row):
 
 def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
     """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
-    lane (lane_fit.rail_cells: a blocked cell beside a walkable one, not a tree or a sign) has a kept fence piece on it, and every lane cell
-    (walkable, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
+    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a kept fence piece on it, and every lane cell
+    (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
     {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
     row = MAPS.get(mid, {})
     let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
-    lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if area_rules.walkable(fm, x, z)}
+    lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
     bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
     no_fence = sorted(set(rails) - set(rail_fenced) - set(let_fence))
     no_ground = sorted(bare - set(let_ground))
@@ -1519,7 +1519,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     lane = None
     if MAPS.get(mid, {}).get('lane'):
         lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
-        rails = lane_fit.rail_cells(fm, area_rules.walkable, keep_out=lambda x, z: area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
+        # R17: a rail is a cell FireRed blocks by its collision ('X', never water) beside a cell one rides on (lane_fit.rides: water by its
+        # behaviour is neither lane nor rail), and not a tree or a sign
+        rails = lane_fit.rail_cells(fm, lane_fit.rides, keep_out=lambda x, z: fm['tiles'][z][x] != 'X' or area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
         fm = dict(fm, rails=rails)
         log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, the road's ground {lane['ends'][0]} to {lane['ends'][1]} laid on rows -0.5 to "
             f"{len(fm['tiles']) - 0.5}, rails of {lane['beyond'][0]} row(s) of the map north and {lane['beyond'][1]} south, {len(rails)} rail cells")

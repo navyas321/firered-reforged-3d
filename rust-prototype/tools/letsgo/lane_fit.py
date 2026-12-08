@@ -11,6 +11,18 @@ import world_fit
 
 STRETCH = ('ground', 'rock', 'water')    # parts that move vertex by vertex; every other part moves whole
 
+# The behaviours FireRed lets one only surf on (pokefirered src/metatile_behavior.c sBehaviorSurfable: MB_POND_WATER, MB_FAST_WATER,
+# MB_DEEP_WATER, MB_WATERFALL, MB_OCEAN_WATER, MB_UNUSED_WATER, MB_CYCLING_ROAD_WATER, the four currents). Such a cell is water even where
+# its collision bits are clear: Route 17's MB_CYCLING_ROAD_WATER cells (collision 0, elevation 1) are never ridden on the bike.
+SURFABLE = frozenset((0x10, 0x11, 0x12, 0x13, 0x15, 0x1A, 0x1B, 0x50, 0x51, 0x52, 0x53))
+
+
+def rides(fm, x, z):
+    """A cell FireRed lets the player onto on foot or on the bike, by its collision and its behaviour: inside the map, not blocked ('X'),
+    not water ('W'), and not a behaviour one only surfs on (SURFABLE). A ledge ('L') is ridden over (jumped)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW' and fm['behaviors'][z * w + x] not in SURFABLE
+
 
 def model_lines(fences, ground):
     """The two x (a < b) the model's fence lines stand on: the two centres (the middle of a part's own x extent) that the most fence parts

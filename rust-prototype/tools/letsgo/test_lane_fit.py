@@ -43,6 +43,16 @@ def test_rail_cells_touch_the_lane():
     assert len(cells) == 14
 
 
+def test_water_by_its_behaviour_is_neither_lane_nor_rail():
+    # Route 17's MB_CYCLING_ROAD_WATER (0x1B) cells have clear collision bits ('.') but are only surfed on: not ridden, and a blocked cell
+    # that touches only them is no rail; the ocean ('W', MB_OCEAN_WATER 0x15) is never a rail either
+    rows = ['WX..X..', 'WX..X..']
+    fm = dict(tiles=rows, behaviors=[0x15, 0, 0xD0, 0xD0, 0, 0x1B, 0x1B] * 2)
+    assert lane_fit.rides(fm, 2, 0) and not lane_fit.rides(fm, 5, 0) and not lane_fit.rides(fm, 0, 0)
+    cells = lane_fit.rail_cells(fm, lane_fit.rides, keep_out=lambda x, z: rows[z][x] != 'X')
+    assert cells == {(1, 0), (1, 1), (4, 0), (4, 1)}
+
+
 def test_a_pocket_beside_the_lane_is_not_the_lane():
     rows = ['X.......X..', 'X.......X..', 'X.......X..', 'XX.....XX..']
     t = lane_fit.rail_table(lane_map(rows), area_rules.walkable)
