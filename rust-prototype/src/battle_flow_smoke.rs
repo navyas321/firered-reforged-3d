@@ -941,7 +941,19 @@ pub(super) fn drive(
             // Each case starts on the same tile: every step check walks one tile south, and twelve of
             // them in a row would end against the route's scenery.
             if case != Case::Dstage {
-                s.place("route1", Cell(10, 6), None);
+                // FR3D_FLOW_AT='map,x,z[,dx,dz]': where each case starts, and the way RED faces (a picture of a battle in a town).
+                let at = std::env::var("FR3D_FLOW_AT").ok().and_then(|v| {
+                    let p: Vec<&str> = v.split(',').collect();
+                    let face = match (p.get(3).and_then(|d| d.parse().ok()), p.get(4).and_then(|d| d.parse().ok())) {
+                        (Some(dx), Some(dz)) => Some(Cell(dx, dz)),
+                        _ => None,
+                    };
+                    Some((p.first()?.to_string(), Cell(p.get(1)?.parse().ok()?, p.get(2)?.parse().ok()?), face))
+                });
+                match at {
+                    Some((map, cell, face)) => s.place(&map, cell, face),
+                    None => s.place("route1", Cell(10, 6), None),
+                }
             }
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.then_run = false;
