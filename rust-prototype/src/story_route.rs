@@ -481,7 +481,8 @@ mod tests {
         }
         assert_eq!(sets.get("route4_center").map(String::as_str), Some("route4_center"), "Route4_PokemonCenter_1F/scripts.inc 10");
         assert_eq!(sets.get("one_island_center").map(String::as_str), Some("one_island_center"), "OneIsland_PokemonCenter_1F/scripts.inc 28");
-        assert_eq!(sets.values().filter(|m| m.ends_with("_center")).count(), 18, "the decomp's 18 Centers");
+        // FireRed's 19 Centers: the 9 towns from Viridian to Cinnabar, Route 4, Route 10, Indigo Plateau and One to Seven Island.
+        assert_eq!(sets.values().filter(|m| m.ends_with("_center")).count(), 19, "the decomp's 19 Centers");
         let chain = chain();
         let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
         let spans = route.spans(&names).unwrap_or_else(|e| panic!("{e}"));
