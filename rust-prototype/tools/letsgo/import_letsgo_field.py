@@ -556,7 +556,12 @@ def ledge_ground(fm, grid, res, log=print):
     LEDGE_STEP above the ground beyond where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
     draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run; no other cell changes. (The kit's own ridge
     reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at the jump edge and reads
-    its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)"""
+    its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)
+    #755 (review 12-08): a town's ledge cell is built only where Let's Go's model has no step of its own (`model_steps`: from where one
+    stands before the jump to where one lands, FireRed's two cells, the model's ground falls by LEDGE_MIN or more). Cerulean's model steps a
+    quarter cell inside the upper cell, before the game's reading points, and a ridge built there stood a second ledge past a trench. A
+    ridge that is built rises from no lower than the upper cell's ground, and a smaller fall of the model's own in the upper cell's front
+    half is filled up to that ground, so nothing dips between where one stands and the ridge."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     todo = []
     for z, row in enumerate(fm['tiles']):
@@ -571,24 +576,30 @@ def ledge_ground(fm, grid, res, log=print):
         def drop_at(cx, cz):
             b = fm['behaviors'][cz * w + cx] if 0 <= cx < w and 0 <= cz < hh and fm['tiles'][cz][cx] == 'L' else None
             return LEDGE_DROPS.get(b)
+        own = [(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
+        todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
         for x, z, d in todo:
+            high = terrain.sample(res, old, x - d[0], z - d[1])        # where one stands before the jump: the upper cell's centre
             a = (abs(d[1]), abs(d[0]))      # along the run
             open_lo, open_hi = drop_at(x - a[0], z - a[1]) != d, drop_at(x + a[0], z + a[1]) != d
-            for j in range(max(0, int(z * res)), min(hh * res - 1, int((z + 1.0) * res)) + 1):
+            for j in range(max(0, int((z - 1.5) * res)), min(hh * res - 1, int((z + 1.5) * res)) + 1):
                 pz = (j + 0.5) / res - 0.5
-                for i in range(max(0, int(x * res)), min(w * res - 1, int((x + 1.0) * res)) + 1):
+                for i in range(max(0, int((x - 1.5) * res)), min(w * res - 1, int((x + 1.5) * res)) + 1):
                     px = (i + 0.5) / res - 0.5
-                    if not (abs(px - x) < 0.5 and abs(pz - z) < 0.5):
-                        continue
                     along = (px - x) * d[0] + (pz - z) * d[1]
                     u = (px - x) * a[0] + (pz - z) * a[1]
-                    rise = min(1.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5))
+                    if not (abs(u) < 0.5 and -1.0 < along < 0.5):
+                        continue
+                    rise = min(1.0, max(0.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5)))
                     lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
                     hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
                     low = terrain.sample(res, old, px + d[0] * (1.0 - along), pz + d[1] * (1.0 - along))
-                    top = max(old[j][i], low + LEDGE_STEP)
-                    grid[j][i] = round(old[j][i] + (top - old[j][i]) * rise * max(0.0, min(lo, hi)), 3)
-        log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at are the kit's raised ledge (a town, D-740)")
+                    base = max(old[j][i], high)
+                    top = max(base, low + LEDGE_STEP)
+                    lift = base + (top - base) * rise - old[j][i]
+                    grid[j][i] = round(old[j][i] + lift * max(0.0, min(lo, hi)), 3)
+        log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at are the kit's raised ledge (a town, D-740); "
+            f"{len(own)} are the model's own step, left as it is (#755)")
         return len(todo)
     best = {}
     for x, z, d in todo:
@@ -909,6 +920,46 @@ def join_heights(models, res, w, h, rows=3):
                     v = wt * v + (1 - wt) * (other['grid'][j][i] + other['offset'])
             grid[j][i] = round(v, 3)
     return grid
+
+
+def model_steps(grid, res, x, z, d):
+    """#755: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d): from the centre of the upper cell, where one stands
+    before the jump, to the centre of the foot cell, where one lands (FireRed's two cells), it falls by LEDGE_MIN or more, wherever between
+    them the model puts its step."""
+    return terrain.sample(res, grid, x - d[0], z - d[1]) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_MIN
+
+
+def ledge_trenches(fm, grid, res):
+    """#755: the ledge cells where the ground dips and rises again before the jump edge: along every line of samples toward the drop, from the
+    upper cell's centre to the cell's jump edge, a sample standing LEDGE_MIN or more above the lowest one before it (a ledge's height,
+    after a fall). Returns [(x, z, depth)] (the deepest per cell); none on a good import."""
+    w, hh = len(fm['tiles'][0]), len(fm['tiles'])
+    rows, cols = len(grid), len(grid[0])
+    out = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
+            if not d:
+                continue
+            a = (abs(d[1]), abs(d[0]))
+            lines = {}
+            for j in range(max(0, int((z - 1.5) * res)), min(rows - 1, int((z + 1.5) * res)) + 1):
+                for i in range(max(0, int((x - 1.5) * res)), min(cols - 1, int((x + 1.5) * res)) + 1):
+                    px, pz = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    if abs(u) < 0.5 and -1.0 <= along <= 0.5:
+                        lines.setdefault(round(u, 6), []).append((along, grid[j][i]))
+            worst = 0.0
+            for samples in lines.values():
+                lowest = None
+                for _, g in sorted(samples):
+                    if lowest is not None:
+                        worst = max(worst, g - lowest)
+                    lowest = g if lowest is None else min(lowest, g)
+            if worst >= LEDGE_MIN:
+                out.append((x, z, round(worst, 3)))
+    return out
 
 
 def ledges_unstepped(fm, res, grid):

@@ -67,6 +67,70 @@ def test_d740_a_town_s_ledge_is_the_kit_s_raised_ledge_and_leaves_no_pit():
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
 
 
+def test_755_a_town_s_ledge_the_model_already_steps_at_is_left_as_it_is_and_has_no_trench():
+    # Cerulean's model (review-755.md: the gym ledge 35..37,20 is 0.5 at z 19.12 and 0 at z 19.38): the ground steps down a quarter cell inside
+    # the upper cell, before the points the game reads a ledge at (0.3 / 0.7 toward the drop find no drop). The ledge is the model's own:
+    # nothing is built (a ridge there stood a second ledge past a trench 0.5 deep), and the trench check finds none.
+    rows = ['.....', '.....', '.LLL.', '.....', '.....']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2, 3):
+        fm['behaviors'][10 + x] = 0x3b
+    res = 4
+    grid = [[0.5 if (j + 0.5) / res - 0.5 < 1.25 else 0.0 for _ in range(5 * res)] for j in range(5 * res)]
+    assert all(terrain.sample(res, grid, x, 2 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, x, 2 + imp.LEDGE_FOOT_AT) < imp.LEDGE_MIN for x in (1, 2, 3))
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
+    assert grid == before
+    assert imp.ledge_trenches(fm, grid, res) == []
+
+
+def test_755_the_trench_check_sees_a_second_ledge_stood_past_the_model_s_step():
+    # The 7ffee1a import of Cerulean: the model's step a quarter cell inside the upper cell, then a ridge from 0 up to 0.5 on the ledge cell.
+    rows = ['...', '.L.', '...']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    fm['behaviors'][4] = 0x3b
+    res = 4
+    grid = [[0.5 if (j + 0.5) / res - 0.5 < 0.25 else 0.0 for _ in range(3 * res)] for j in range(3 * res)]
+    for j in range(res, 2 * res):
+        for i in range(res, 2 * res):
+            grid[j][i] = round(0.5 * min(1.0, ((j + 0.5) / res - 0.5 - 1 + 0.5) / 0.8), 3)
+    assert [(x, z) for x, z, _ in imp.ledge_trenches(fm, grid, res)] == [(1, 1)]
+
+
+def test_755_a_ridge_rises_from_no_lower_than_the_upper_cell():
+    # A model with a small fall of its own (0.2, under LEDGE_MIN) just inside the upper cell: the ridge is built, and its back stands at the
+    # upper cell's ground, not at the low ground past the fall, so no trench.
+    rows = ['...', '.L.', '...', '...']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    fm['behaviors'][4] = 0x3b
+    res = 4
+    grid = [[0.2 if (j + 0.5) / res - 0.5 < 0.25 else 0.0 for _ in range(3 * res)] for j in range(4 * res)]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert terrain.sample(res, grid, 1, 1 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, 1, 1 + imp.LEDGE_FOOT_AT) >= imp.LEDGE_MIN
+    # (away from the run's open ends, which slope down to the ground over RIDGE_END)
+    mid = [i for i in range(res, 2 * res) if abs((i + 0.5) / res - 1.5) < 0.5 - imp.RIDGE_END]
+    assert mid and min(grid[j][i] for j in range(res, 2 * res) for i in mid) >= 0.2
+    assert imp.ledge_trenches(fm, grid, res) == []
+
+
+def test_755_no_town_s_imported_ledge_has_a_trench():
+    # Your own import (FIRERED_LETSGO_ASSETS: the folder that holds letsgo/<map>_height.json; skipped without it): every ledge cell of the
+    # six towns with ledges (installer/recipes.json town-ledges-raised) has no trench, on Let's Go's real ground.
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    if not assets:
+        return
+    import json
+    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
+    maps = {m['id']: m for m in json.load(open(world, encoding='utf-8'))['maps']}
+    found = {}
+    for t in ('viridian', 'pewter', 'cerulean', 'celadon', 'fuchsia', 'saffron'):
+        h = json.load(open(os.path.join(assets, 'letsgo', f'{t}_height.json'), encoding='utf-8'))
+        trenches = imp.ledge_trenches(maps[t], h['grid'], h['res'])
+        if trenches:
+            found[t] = trenches
+    assert not found, found
+
+
 def test_d740_a_town_keeps_its_model_s_ground_a_route_may_take_firered_s():
     assert imp.town(rows_map('t', ['.'], map_type='MAP_TYPE_TOWN'))
     assert not imp.town(rows_map('r', ['.'], map_type='MAP_TYPE_ROUTE'))
