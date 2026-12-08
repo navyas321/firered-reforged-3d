@@ -34,6 +34,9 @@ macro_rules! into {
     };
 }
 
+/// FLAG_FOUGHT_ZAPDOS (flags.h 730, 0x2BF): PowerPlant scripts.inc 57 and 62 set it only once the battle is over (not when the bird was run from).
+const FLAG_FOUGHT_ZAPDOS: u16 = 0x2BF;
+
 pub(super) const BEATS: &[Beat] = &[
     // ---- The TEA (Celadon City's Condominiums), the lead trained, and the gate of Route 7 that takes the TEA (the four gates open together).
     Beat {
@@ -116,7 +119,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| gone_both(w, "power_plant", "Electrode"),
         acts: &[Act::Meet("power_plant", "Electrode1"), Act::Meet("power_plant", "Electrode2")],
     },
-    Beat { name: "ZAPDOS at level 50", reached: |w| w.session.state.events.flag_get(0x2BF), acts: &[Act::Meet("power_plant", "Zapdos")] },
+    Beat { name: "ZAPDOS at level 50", reached: |w| w.session.state.events.flag_get(FLAG_FOUGHT_ZAPDOS), acts: &[Act::Meet("power_plant", "Zapdos")] },
 ];
 
 /// Both static battles of the map with scripts ending so were fought (their objects are gone, or the battle's lines were said).

@@ -56,7 +56,7 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P14: one Master Trainer (Route 4's, the first kind), beaten.
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
-        reached: |w| w.session.state.masters.count() > 0, // the Book takes a win (master_trainers.rs record_win), a loss is none
+        reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
         acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame.
