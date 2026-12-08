@@ -1233,7 +1233,7 @@ mod tests {
         for _ in 0..4096 {
             match vm.run(&field, data, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
                 Step::End => return (said, objects),
-                Step::Host(Host::Message(at)) => said.push(field.text(at).unwrap().replace('\n', " ")),
+                Step::Host(Host::Message(at)) => said.push(field.text(at).unwrap().replace('\n', " ").trim_end_matches('$').to_string()),
                 Step::Host(Host::Object { command, values, .. }) => objects.push((command, values)),
                 Step::Host(Host::Choice(_)) => {
                     let yes = answers.get(answered).copied().unwrap_or(1);
@@ -1278,8 +1278,8 @@ mod tests {
         let mut full = State::new(&data, 78, 2);
         egg_waits(&data, &mut full);
         while full.party.len() < 6 {
-            let lead = full.party[0].clone();
-            full.party.push(lead);
+            let m: Pokemon = mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            full.party.push(m);
         }
         let (said, _) = play_script(&data, &mut full, "FourIsland_EventScript_DaycareMan", &[1]);
         assert!(said.iter().any(|l| l.starts_with("You have no room for it")), "{said:?}");
@@ -1308,7 +1308,7 @@ mod tests {
         state.events.flag_set(FLAG_PENDING_DAYCARE_EGG);
         let (_, out) = play_script(&data, &mut state, "FourIsland_EventScript_TrySetDayCareManPos", &[]);
         let placed = out.iter().find(|(c, _)| c.contains("setobjectxyperm")).unwrap_or_else(|| panic!("{out:?}"));
-        assert_eq!(&placed.1[1..], &[16, 14], "{placed:?}");
+        assert_eq!(placed.1, vec![16, 14], "{placed:?}");
     }
 
     /// The Water Labyrinth's man gives the TOGEPI egg (giveegg, the flag, his words); it is an egg of level 5 that hatches through the same
@@ -1342,8 +1342,8 @@ mod tests {
         // Six in the team: the man gives nothing.
         let mut full = State::new(&data, 82, 2);
         while full.party.len() < 6 {
-            let lead = full.party[0].clone();
-            full.party.push(lead);
+            let m: Pokemon = mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            full.party.push(m);
         }
         let (said, _) = play_script(&data, &mut full, "FiveIsland_WaterLabyrinth_EventScript_TryGiveEgg", &[]);
         assert_eq!(full.party.len(), 6);
