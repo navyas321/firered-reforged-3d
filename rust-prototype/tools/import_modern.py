@@ -405,6 +405,12 @@ def fire_move_row(sid, row):
     # The pulse flag (WATER PULSE among FireRed's moves): MEGA LAUNCHER reads it under Modern.
     if 'pulse' in (field(row, 'flags') or ''):
         through['pulse'] = True
+    # The punch flag (FIRE PUNCH, MACH PUNCH, ... among FireRed's moves): IRON FIST reads it under Modern.
+    if 'punch' in (field(row, 'flags') or ''):
+        through['punch'] = True
+    # The sound flag (FireRed's SOUNDPROOF ten, and PERISH SONG, HEAL BELL, HOWL): THROAT CHOP reads it under Modern.
+    if re.search(r'\bsound: 1', field(row, 'flags') or ''):
+        through['sound'] = True
     return {
         **through,
         'showdown': sid,

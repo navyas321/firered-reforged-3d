@@ -131,3 +131,109 @@ impl SafariBattle {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// battle_main.c 2284-2287: the catch factor is the catch rate times 100 / 1275 and the flee factor the flee rate's, at least 2; the
+    /// ball's rate (battle_script_commands.c 9496-9501) is the factor times 1275 / 100, a u8: 20 gives 255 and 3 gives 38.
+    #[test]
+    fn the_factors_start_from_the_species_rows_as_firered_makes_them() {
+        for (catch_rate, flee_rate, catch, escape) in [(255u8, 0u8, 20u8, 2u8), (45, 0, 3, 2), (3, 30, 0, 2), (190, 25, 14, 2), (255, 255, 20, 20), (0, 130, 0, 10)] {
+            let sf = SafariBattle::new(flee_rate, catch_rate, 30);
+            assert_eq!((sf.catch, sf.escape, sf.species_catch), (catch, escape, catch), "catch {catch_rate} flee {flee_rate}");
+        }
+        assert_eq!((SafariBattle::new(0, 255, 30).throw_rate(), SafariBattle::new(0, 45, 30).throw_rate()), (255, 38));
+        assert_eq!(SafariBattle::new(0, 0, 30).throw_rate(), 0, "a catch rate of 0 can never catch");
+    }
+
+    /// HandleAction_ThrowBait and HandleAction_ThrowRock (battle_main.c 4383-4410): each adds Random() % 5 + 2 to its count (at most 6) and
+    /// clears the other's; bait halves the catch factor and never leaves 2 or less (it becomes 3), rock doubles it up to 20.
+    #[test]
+    fn bait_and_rock_change_the_counts_and_the_catch_factor_as_the_decomp_does() {
+        let mut sf = SafariBattle::new(0, 255, 30);
+        for want in [10u8, 5, 3, 3] {
+            sf.throw_bait(0);
+            assert_eq!(sf.catch, want);
+        }
+        assert_eq!((sf.bait, sf.rock), (6, 0), "2 + 2 + 2 = 6, and no more");
+        sf.throw_rock(4);
+        assert_eq!((sf.rock, sf.bait, sf.catch), (6, 0, 6), "4 % 5 + 2 = 6; the bait is cleared; 3 doubled");
+        for want in [12u8, 20, 20] {
+            sf.throw_rock(0);
+            assert_eq!(sf.catch, want);
+        }
+        sf.throw_bait(7);
+        assert_eq!((sf.bait, sf.rock, sf.catch), (4, 0, 10), "7 % 5 + 2 = 4");
+        // A roll of any size: the count adds roll % 5 + 2.
+        let mut sf = SafariBattle::new(0, 45, 30);
+        sf.throw_rock(65535);
+        assert_eq!(u32::from(sf.rock), 65535u32 % 5 + 2);
+    }
+
+    /// Cmd_if_random_safari_flee (battle_ai_script_commands.c 1713-1736): the flee percent is the factor times 5, doubled (at most 20 before
+    /// the 5) while rocks count, quartered (at least 1) while bait counts; the foe flees when Random() % 100 is under it.
+    #[test]
+    fn the_foe_flees_by_the_factor_with_rock_and_bait() {
+        let mut sf = SafariBattle::new(130, 255, 30);
+        assert_eq!((sf.escape, sf.flee_percent()), (10, 50));
+        assert!(sf.flees(49) && !sf.flees(50) && sf.flees(149) && !sf.flees(150), "a roll is taken % 100");
+        sf.throw_rock(0);
+        assert_eq!(sf.flee_percent(), 100, "doubled to 20, times 5");
+        assert!(sf.flees(99));
+        sf.throw_bait(0);
+        assert_eq!(sf.flee_percent(), 10, "10 / 4 = 2, times 5");
+        let mut slow = SafariBattle::new(0, 255, 30);
+        assert_eq!(slow.flee_percent(), 10, "the factor is at least 2");
+        slow.throw_bait(0);
+        assert_eq!(slow.flee_percent(), 5, "2 / 4 is 0, kept at 1 : 5");
+    }
+
+    /// HandleAction_WatchesCarefully (battle_main.c 4335-4366): a rock count runs down one a turn ("is angry!" while it lasts; at 0 the catch
+    /// factor goes back to the species' and the foe "is watching carefully!"); with none, a bait count does ("is eating!" while it lasts).
+    #[test]
+    fn the_foe_s_turn_runs_the_counts_down_and_restores_the_catch_factor() {
+        let mut sf = SafariBattle::new(0, 255, 30);
+        sf.throw_rock(0);
+        assert_eq!((sf.rock, sf.catch), (2, 20));
+        assert_eq!(sf.watch(), Watch::Angry);
+        assert_eq!(sf.watch(), Watch::Carefully);
+        assert_eq!((sf.rock, sf.catch), (0, 20), "back to the species' own 20");
+        let mut sf = SafariBattle::new(0, 45, 30);
+        sf.throw_rock(0);
+        assert_eq!(sf.catch, 6);
+        sf.watch();
+        sf.watch();
+        assert_eq!(sf.catch, 3, "the rock's doubling is undone with the count");
+        let mut sf = SafariBattle::new(0, 255, 30);
+        sf.throw_bait(1);
+        assert_eq!(sf.bait, 3);
+        assert_eq!((sf.watch(), sf.watch(), sf.watch()), (Watch::Eating, Watch::Eating, Watch::Carefully));
+        assert_eq!(sf.catch, 10, "the bait's halving stays for the rest of the battle");
+        assert_eq!(sf.watch(), Watch::Carefully, "no count: watching carefully");
+    }
+
+    /// safari_zone.c: 30 balls and 600 steps at the start; a step takes one and the last one ends the game; the count never goes below 0;
+    /// the start menu's window shows the counts as FireRed's gText_SafariStats.
+    #[test]
+    fn the_steps_run_out_with_the_time_up_and_the_window_shows_them() {
+        assert_eq!((START_BALLS, START_STEPS), (30, 600));
+        let mut steps = START_STEPS;
+        let mut taken = 0;
+        loop {
+            let (left, up) = take_step(steps);
+            steps = left;
+            taken += 1;
+            if up {
+                break;
+            }
+        }
+        assert_eq!((taken, steps), (600, 0), "the time is up at the 600th step");
+        assert_eq!(take_step(0), (0, true));
+        assert_eq!(stats_text(600, 30), "600/600
+BALLS  30");
+        assert_eq!(stats_text(7, 3), "  7/600
+BALLS   3");
+    }
+}
