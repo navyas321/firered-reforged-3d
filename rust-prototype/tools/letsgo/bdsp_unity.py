@@ -80,7 +80,7 @@ def dependency_files(base, mons_no, missing, loaded):
         return []
     wanted = [m.replace('cab-', '').encode() for m in missing]
     done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
-    found = []
+    found, rest = [], []
     for sub in ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations')):
         folder = os.path.join(base, sub)
         if not os.path.isdir(folder):
@@ -93,6 +93,15 @@ def dependency_files(base, mons_no, missing, loaded):
                 head = f.read(8192).lower()
             if any(w in head for w in wanted):
                 found.append(path)
+            else:
+                rest.append(path)
+    # A bundle whose header is compressed (the field animations of some kinds) does not show its CAB name in plain text: the files not told by their
+    # head are opened, for the CAB names the missing ones were not matched to, and told by the CABs they hold.
+    matched = {w for path in found for w in wanted if w in open(path, 'rb').read(8192).lower()}
+    left = {m for m, w in zip(missing, wanted) if w not in matched}
+    for path in rest if left else []:
+        if left & {cab for cab, _ in Bundles([path]).idx}:
+            found.append(path)
     return found
 
 
