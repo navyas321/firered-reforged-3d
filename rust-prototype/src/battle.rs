@@ -5515,7 +5515,7 @@ impl Battle {
             crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
         };
         // ALLY_OR_SELF: the user or the partner, the cursor starting on the user; with the partner's place absent, the user alone.
-        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp.get(slot).copied().unwrap_or(0) != 0 && !self.absent[b ^ 2] {
+        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp[slot] != 0 && !self.absent[b ^ 2] {
             let list: Vec<usize> = [0usize, 2, 3, 1].into_iter().filter(|&i| i < self.mons.len() && (i == b || i == b ^ 2)).collect();
             return Aim::Choose { cursor: b, list };
         }

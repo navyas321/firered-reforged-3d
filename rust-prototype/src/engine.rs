@@ -7262,18 +7262,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             }
                             true
                         }
-                        // moves.ts 7760-7848 gravity: five turns, it fails while up; whoever is in the air (FLY, BOUNCE) comes down with its move cancelled.
+                        // moves.ts 7760-7848 gravity: five turns, it fails while up; whoever is in the air (FLY, BOUNCE) comes down with its move cancelled,
+                        // and a MAGNET RISE ends (7802-7805, `delete pokemon.volatiles['magnetrise']`: no line of its own); each said once (7810).
                         "gravity" => {
                             if b.gravity_turns != 0 {
                                 false
                             } else {
                                 b.gravity_turns = 5;
                                 for i in 0..b.mons.len() {
+                                    let mut falls = false;
                                     if b.mons[i].status3 & (1 << 6) != 0 {
                                         b.mons[i].status3 &= !(1 << 6);
                                         cancel_multi(b, i);
                                         // queue.cancelMove (moves.ts 7787-7790): a flyer that has yet to move this turn does not strike.
                                         b.cancel_action[i] = true;
+                                        falls = true;
+                                    }
+                                    if b.magnet_rise[i] != 0 {
+                                        b.magnet_rise[i] = 0;
+                                        falls = true;
+                                    }
+                                    if falls {
                                         r.fell.push(i);
                                     }
                                 }
@@ -7458,15 +7467,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     "acupressure" => {
                         let open: Vec<u8> = [1u8, 2, 4, 5, 3, 6, 7].into_iter().filter(|&s| b.mons[target].stages[usize::from(s) - 1] < 12).collect();
                         if !check && !blocked && !open.is_empty() {
-                            let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().unwrap_or(0) as u16)) % open.len()];
+                            let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().expect("the told acupressure:sample roll is a whole number") as u16)) % open.len()];
                             boost(b, data, &r, target, &[(pick, 2)], false)?;
                         }
                         !blocked && !open.is_empty()
                     }
                     // moves.ts 10293-10305 lifedew, heal [1, 4] at "allies": each of the user's side, Math.round of a quarter of its most HP
-                    // (battle-actions.ts 1260-1269, generation 5 on), "HP is full!" for one at full HP. It never fails as a whole.
+                    // (battle-actions.ts 1260-1269, generation 5 on), "HP is full!" for one at full HP (its result false). With nobody healed every
+                    // target's result is false, so the move did nothing (trySpreadMoveHit, 667-685: no target left, moveResult false): FAILED,
+                    // with no "But it failed!" (the '-fail target heal' lines are all that is said).
                     "life_dew" => {
                         if !check {
+                            let mut healed = false;
                             for i in allies {
                                 let (hp, max) = (b.mons[i].hp, b.mons[i].stats[0]);
                                 if hp >= max {
@@ -7477,8 +7489,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                     let amount = (u32::from(max) + 2) / 4;
                                     if amount != 0 {
                                         heal_said(b, data, &r, i, amount.min(u32::from(max - hp)))?;
+                                        healed = true;
                                     }
                                 }
+                            }
+                            if !healed {
+                                r.out.result |= FAILED;
                             }
                         }
                         true
@@ -7505,7 +7521,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         if check || blocked || b.mons[target].stages[0] == 0 {
                             !blocked && b.mons[target].stages[0] != 0
                         } else {
-                            let atk = battle::stage(b.mons[target].stats[1], b.mons[target].stages[0]).max(1);
+                            let atk = battle::stage(b.mons[target].stats[1], b.mons[target].stages[0]);
                             let fell = boost(b, data, &r, target, &[(1, -1)], true)?;
                             let (hp, max) = (b.mons[user].hp, b.mons[user].stats[0]);
                             let healed = if b.mons[target].ability == 64 {
@@ -11533,13 +11549,17 @@ mod tests {
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
         (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
         let from = b.log.len();
-        run_move(&mut b, &all, 0, 0).unwrap();
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[0].hp, 201, "{:?}", b.log);
         assert_eq!(said_since(&b, from), ["BULBASAUR used LIFE DEW!", "BULBASAUR had its HP restored."]);
+        assert!(out.result & FAILED == 0 && b.move_this_result[0] == Some(true), "{out:?}");
+        // Nobody healed: every target's result is false, so the move did nothing (trySpreadMoveHit): FAILED for STOMPING TANTRUM, and no
+        // "But it failed!".
         let from = b.log.len();
         b.mons[0].hp = 402;
-        run_move(&mut b, &all, 0, 0).unwrap();
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(said_since(&b, from), ["BULBASAUR used LIFE DEW!", "BULBASAUR's HP is full!"]);
+        assert!(out.result & FAILED != 0 && b.move_this_result[0] == Some(false), "{out:?}");
     }
 
     /// MAGNETIC FLUX (moves.ts 10833-10859): DEFENSE and SP. DEF boosted for each of the user's side with PLUS or MINUS, as its own boost (isSelf: a
@@ -11581,8 +11601,12 @@ mod tests {
         assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "It doesn't affect BULBASAUR…"]);
         // Rooted by INGRAIN it is grounded again (isGrounded reads ingrain before magnetrise): MUD SHOT hits.
         b.mons[0].status3 |= STATUS3_ROOTED;
-        run_move(&mut b, &all, 1, 0).unwrap();
-        assert!(b.mons[0].hp < 999, "{:?}", b.log);
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high"))]));
+        let from = b.log.len();
+        let out = run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert!(out.damage != 0 && b.mons[0].hp == 999 - out.damage, "{out:?} {:?}", b.log);
+        assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "BULBASAUR's SPEED fell!"]);
         (b.mons[0].status3, b.mons[0].hp) = (b.mons[0].status3 & !STATUS3_ROOTED, 999);
         for turn in 1..=5 {
             let from = b.log.len();
@@ -11616,11 +11640,29 @@ mod tests {
         let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
         b.set_modern_rules(true);
         (b.spikes[0], b.magnet_rise[0]) = (1, 3);
+        let from = b.log.len();
         switch_in_effects(&mut b, &all, 0).unwrap();
         assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
+        assert!(said_since(&b, from).is_empty(), "{:?}", said_since(&b, from));
         b.magnet_rise[0] = 0;
+        let from = b.log.len();
         switch_in_effects(&mut b, &all, 0).unwrap();
-        assert!(b.mons[0].hp < 999, "{:?}", b.log);
+        assert_eq!(b.mons[0].hp, 999 - (b.mons[0].stats[0] / 8).max(1), "one layer: most HP / 8 {:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR is hurt by SPIKES!"]);
+        // GRAVITY (moves.ts 7802-7805) ends a MAGNET RISE: the user falls, said once, grounded; no "wore off" line comes after.
+        let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+        b.set_modern_rules(true);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        b.mons[1].moves[0] = "MOVE_GRAVITY".into();
+        let from = b.log.len();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.magnet_rise[0] == 0 && b.gravity_turns == 5 && is_grounded(&b, 0), "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["Foe RATTATA used GRAVITY!", "Gravity intensified!", "BULBASAUR fell from the sky due to the gravity!"]);
+        for _ in 0..5 {
+            let from = b.log.len();
+            end_of_turn_effects(&mut b, &all).unwrap();
+            assert!(!said_since(&b, from).iter().any(|l| l.contains("electromagnetism")), "{:?}", said_since(&b, from));
+        }
         // It fails rooted by INGRAIN or smacked down (onTry, moves.ts 10870-10872), and already afloat (its volatile is there): "But it failed!",
         // and the turns left are as they were.
         let cases: [(&str, fn(&mut Battle), u8); 3] = [
@@ -11748,7 +11790,7 @@ mod tests {
         let (hp, max, status, left, said) = wish(true, true);
         assert_eq!((hp, status, left), (max - (max / 8).max(1), 0, false), "{said:?}");
         assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
-        assert!(said[2].contains("hurt by SPIKES"), "{said:?}");
+        assert_eq!(said[2], "RATTATA is hurt by SPIKES!", "{said:?}");
     }
 
     /// THROAT CHOP is stopped by every sound move, FireRed's own (GROWL) too (moves.ts throatchop onBeforeMove); a second hit while it lasts leaves its
