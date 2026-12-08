@@ -788,8 +788,10 @@ impl BattleData {
             ("end3", &[]),
         ]);
         // LIQUID OOZE against a heal it turns round: the user's bar falls and BattleScript_AbsorbLiquidOoze's line (battle_scripts_1.s 350-358).
+        // The damage is the ability's (abilities.ts 2403-2411 liquidooze: `this.damage(damage)`), not the move's: passive, so it is not
+        // counted as a physical or special hit (STRENGTH SAP is a status move).
         script(&mut out, "BattleScript_ModernLiquidOoze", &[
-            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
             ("healthbarupdate", &["BS_ATTACKER"]),
             ("datahpupdate", &["BS_ATTACKER"]),
             ("setbyte", &["cMULTISTRING_CHOOSER", "B_MSG_ABSORB_OOZE"]),
