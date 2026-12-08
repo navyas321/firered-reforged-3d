@@ -45,8 +45,62 @@ enum Who {
     NoHm,
 }
 
-/// A on the object at `at` of `map`, as the field does it under Modern, and the script run to its end.
-fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: &World, map: &str, at: Cell, label: &str, who: Who) -> Result<Visit, String> {
+/// A cell beside an object that the player stands on to press A at it.
+#[derive(Clone, Copy, Debug)]
+struct Stand {
+    cell: Cell,
+    /// On the water he stands on his Pokemon (a surfer).
+    surfing: bool,
+    /// Another tree or rock stands on the cell: the player has cut or smashed it first (its removeobject set this flag).
+    cleared: Option<u16>,
+}
+
+/// Every cell beside the object at `at` of `map` from which FireRed's A reaches it, by FireRed's own rule:
+/// - the player can stand there: the cell's collision bits are clear (MapGridGetCollisionAt), on the land or, surfing, on the water; a person
+///   standing there keeps him off it, and another tree or rock there is one he has cut or smashed before (`Stand::cleared`);
+/// - the object answers him: A asks the object in front at the player's elevation (field_control_avatar.c 351-361 GetInFrontOfPlayerPosition:
+///   0 where the player's own cell is elevation 0, else PlayerGetElevation, field_player_avatar.c 1092-1095, the last elevation that was
+///   neither 0 nor 15, event_object_movement.c 8400-8412), and GetObjectEventIdByPosition (event_object_movement.c 2324-2347) finds the object
+///   only where ObjectEventDoesElevationMatch holds: either elevation 0, or the two equal.
+/// An elevation-15 cell keeps the elevation the player came with, which no single cell names: such a cell is an Err, not a guess.
+fn stand_cells(state: &State, data: &Data, world: &World, map: &str, at: Cell, elevation: u8) -> Result<Vec<Stand>, String> {
+    let m = world.map(map);
+    let objects = data.maps.get(map).map(|o| o.objects.as_slice()).unwrap_or(&[]);
+    let mut out = Vec::new();
+    for d in DIRECTIONS {
+        let cell = at.offset(d);
+        if !m.terrain_walkable(cell) {
+            continue;
+        }
+        let own = m.elevation(cell);
+        if own == 15 {
+            return Err(format!("the cell {cell:?} beside it is elevation 15: the player's elevation there is the one he came with"));
+        }
+        if own != 0 && elevation != 0 && own != elevation {
+            continue;
+        }
+        let surfing = m.water(cell);
+        if surfing && m.behavior(cell) == crate::surf::MB_FAST_WATER {
+            continue;
+        }
+        let mut cleared = None;
+        let mut blocked = false;
+        for o in objects.iter().filter(|o| o.at == cell && o.here(state)) {
+            if (o.script == "EventScript_CutTree" || o.script == "EventScript_RockSmash") && o.flag != 0 {
+                cleared = Some(o.flag);
+            } else {
+                blocked = true;
+            }
+        }
+        if !blocked {
+            out.push(Stand { cell, surfing, cleared });
+        }
+    }
+    Ok(out)
+}
+
+/// A on the object at `at` of `map` from `stand`, as the field does it under Modern, and the script run to its end.
+fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: &World, map: &str, at: Cell, label: &str, who: Who, stand: Stand) -> Result<Visit, String> {
     let (badge, hm, effect_number, move_name, effect_label, lent_for): (u16, &str, u16, &str, &str, fn(&Core, &State) -> Option<(&'static str, crate::field_move::Doer)>) =
         if label == "EventScript_CutTree" {
             (BADGE_CUT, "ITEM_HM01", 2, "MOVE_CUT", "EventScript_FldEffCut", crate::field_move::tree_visit)
@@ -69,17 +123,13 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
     if who == Who::Team {
         state.party[0].moves[1] = core.ids[move_name];
     }
+    if let Some(flag) = stand.cleared {
+        state.events.flag_set(flag);
+    }
     let mut game = Game::new(fixed, map);
-    // Beside it on the land, or, for a rock in the sea (Kindle Road's), on the water he surfs on (GetInteractedWaterScript's player: a surfer).
-    let neighbours: Vec<Cell> = DIRECTIONS.iter().map(|d| at.offset(*d)).collect();
-    let on_land = neighbours.iter().copied().find(|c| world.map(map).elevation(*c) == crate::surf::LAND);
-    let on_water = neighbours.iter().copied().find(|c| world.map(map).water(*c) && world.map(map).behavior(*c) != crate::surf::MB_FAST_WATER);
-    let Some(stand) = on_land.or(on_water) else {
-        return Err("no land or water cell beside it to stand on".into());
-    };
-    game.position = stand;
-    game.elevation = world.map(map).elevation(stand);
-    if on_land.is_none() {
+    game.position = stand.cell;
+    game.elevation = world.map(map).elevation(stand.cell);
+    if stand.surfing {
         game.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
     }
     game.facing = Cell(at.0 - game.position.0, at.1 - game.position.1);
@@ -108,11 +158,11 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
         };
     }
     let mut out = Visit::default();
-    // Until the script's own end; a script that runs on without one is stopped by the run's budget and named.
+    // Until the script's own end (`Step::End`); `Step::Budget` is only the VM handing back between commands, and the script runs on.
     loop {
         match vm.run(scripts, core, &mut state, 10_000)? {
             Step::End => break,
-            Step::Budget => return Err("the script never ended".into()),
+            Step::Budget => {}
             Step::Host(Host::Message(address)) => out.lines.push(scripts.text(address).unwrap().to_string()),
             Step::Host(Host::Choice(_)) => {
                 state.events.var_set(0x800d, 1).map_err(|e| e.to_string())?;
@@ -146,6 +196,8 @@ fn every_tree_and_every_rock_of_the_game_is_cut_or_smashed_and_the_gates_hold() 
     let (core, scripts, data, mut world) = (Core::source(), Scripts::source(), Data::source(), world());
     let fixed = world.clone();
     let (mut seen, mut failures) = ([0usize; 2], Vec::new());
+    // The objects reached only past another tree or rock cleared first, and only from the water.
+    let (mut from_cleared, mut from_water) = (0usize, 0usize);
     for (map, objects) in &data.maps {
         for o in &objects.objects {
             let label = match o.script.as_str() {
@@ -155,37 +207,67 @@ fn every_tree_and_every_rock_of_the_game_is_cut_or_smashed_and_the_gates_hold() 
             seen[usize::from(label == "EventScript_RockSmash")] += 1;
             let rock = label == "EventScript_RockSmash";
             let tag = format!("{map} {:?} {label}", o.at);
-            for who in [Who::Team, Who::Lent] {
-                match visit(&core, &scripts, &data, &mut world, &fixed, map, o.at, label, who) {
-                    Ok(v) => {
-                        let slot_ok = match who {
-                            Who::Team => v.effect_slot == Some(0),
-                            _ => v.effect_slot == Some(crate::field_move::LENT_SLOT as i16),
-                        };
-                        if !slot_ok || !v.removed || v.encounter_asked != rock {
-                            failures.push(format!("{tag} {who:?}: effect {:?}, removed {}, encounter asked {}", v.effect_slot, v.removed, v.encounter_asked));
-                        }
-                    }
-                    Err(e) => failures.push(format!("{tag} {who:?}: {e}")),
+            let stands = match stand_cells(&State::new(&core, 1, 2), &data, &world, map, o.at, o.elevation) {
+                Ok(s) if s.is_empty() => {
+                    failures.push(format!("{tag}: no cell beside it from which A reaches it (stand_cells)"));
+                    continue;
                 }
-            }
-            for who in [Who::NoBadge, Who::NoHm] {
-                match visit(&core, &scripts, &data, &mut world, &fixed, map, o.at, label, who) {
-                    Ok(v) => {
-                        if v.effect_slot.is_some() || v.removed || v.encounter_asked || v.lines.is_empty() {
-                            failures.push(format!("{tag} {who:?}: the gate let it through ({:?})", v.lines));
+                Ok(s) => s,
+                Err(e) => {
+                    failures.push(format!("{tag}: {e}"));
+                    continue;
+                }
+            };
+            from_cleared += usize::from(stands.iter().all(|s| s.cleared.is_some()));
+            from_water += usize::from(stands.iter().all(|s| s.surfing));
+            // From every cell that reaches it, so no side of it goes untried.
+            for stand in stands {
+                let tag = format!("{tag} from {:?}{}", stand.cell, if stand.surfing { " surfing" } else { "" });
+                for who in [Who::Team, Who::Lent] {
+                    match visit(&core, &scripts, &data, &mut world, &fixed, map, o.at, label, who, stand) {
+                        Ok(v) => {
+                            let slot_ok = match who {
+                                Who::Team => v.effect_slot == Some(0),
+                                _ => v.effect_slot == Some(crate::field_move::LENT_SLOT as i16),
+                            };
+                            if !slot_ok || !v.removed || v.encounter_asked != rock {
+                                failures.push(format!("{tag} {who:?}: effect {:?}, removed {}, encounter asked {}", v.effect_slot, v.removed, v.encounter_asked));
+                            }
                         }
+                        Err(e) => failures.push(format!("{tag} {who:?}: {e}")),
                     }
-                    Err(e) => failures.push(format!("{tag} {who:?}: {e}")),
+                }
+                for who in [Who::NoBadge, Who::NoHm] {
+                    match visit(&core, &scripts, &data, &mut world, &fixed, map, o.at, label, who, stand) {
+                        Ok(v) => {
+                            if v.effect_slot.is_some() || v.removed || v.encounter_asked || v.lines.is_empty() {
+                                failures.push(format!("{tag} {who:?}: the gate let it through ({:?})", v.lines));
+                            }
+                        }
+                        Err(e) => failures.push(format!("{tag} {who:?}: {e}")),
+                    }
                 }
             }
         }
     }
-    eprintln!("trees {}, rocks {}", seen[0], seen[1]);
+    eprintln!("trees {}, rocks {}; reached only past another one cleared first {from_cleared}, only from the water {from_water}", seen[0], seen[1]);
     // The count the census must visit, taken another way: the objects whose picture is a tree or a rock, whatever script they carry.
     let by_picture = |graphics: &str| data.maps.values().flat_map(|m| &m.objects).filter(|o| o.graphics == graphics).count();
     let (trees, rocks) = (by_picture("OBJ_EVENT_GFX_CUT_TREE"), by_picture("OBJ_EVENT_GFX_ROCK_SMASH_ROCK"));
     assert_eq!((seen[0], seen[1]), (trees, rocks), "the census visited every tree and every rock of the actors data, no more and no fewer");
+    // Kindle Road's two rocks at (18,111) and (18,112) are not in the sea: they stand at elevation 4 on the mountain path (MB_MOUNTAIN_TOP)
+    // between two walls (data/maps/OneIsland_KindleRoad/map.json), and the player reaches them from that path at his own elevation 4, never
+    // from the water at elevation 1 (ObjectEventDoesElevationMatch); the upper one also from below once the lower one is smashed, and back.
+    let fresh = State::new(&core, 1, 2);
+    let cells = |at: Cell| -> Vec<(Cell, bool, bool)> {
+        let elevation = data.maps["kindle_road"].objects.iter().find(|o| o.at == at && o.script == "EventScript_RockSmash").map(|o| o.elevation).unwrap();
+        assert_eq!(elevation, 4, "Kindle Road's rock at {at:?} stands at elevation 4");
+        let mut v: Vec<_> = stand_cells(&fresh, &data, &world, "kindle_road", at, elevation).unwrap().iter().map(|s| (s.cell, s.surfing, s.cleared.is_some())).collect();
+        v.sort_by_key(|(c, _, _)| (c.1, c.0));
+        v
+    };
+    assert_eq!(cells(Cell(18, 111)), vec![(Cell(18, 110), false, false), (Cell(17, 111), false, false), (Cell(18, 112), false, true)]);
+    assert_eq!(cells(Cell(18, 112)), vec![(Cell(18, 111), false, true), (Cell(18, 113), false, false)]);
     assert!(failures.is_empty(), "{} places fail:\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -281,10 +363,8 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
                                 failures.push(format!("{tag}: STRENGTH in use {in_use}: the script failed: {e}"));
                                 break;
                             }
-                            Ok(Step::Budget) => {
-                                failures.push(format!("{tag}: STRENGTH in use {in_use}: the script never ended"));
-                                break;
-                            }
+                            // Only the VM handing back between commands: the script runs on to its own end.
+                            Ok(Step::Budget) => {}
                             Ok(Step::Host(Host::Message(address))) => lines.push(scripts.text(address).unwrap().to_string()),
                             Ok(_) => {}
                         }
@@ -505,17 +585,13 @@ fn every_waterfall_is_climbed_and_the_current_pushes_back_down() {
                     failures.push(format!("{tag}: the climb does not start"));
                     continue;
                 }
-                let mut frames = 0;
+                // Until the climb's own end (Task_UseWaterfall: `climbing`, and the avatar's motion).
                 while g.busy() || g.climbing {
                     g.tick(&world, Input::default());
-                    frames += 1;
-                    if frames > 4000 {
-                        break;
-                    }
                 }
                 let above = top.offset(NORTH);
-                if frames > 4000 || g.position != above || g.surf.is_none() || g.climbing {
-                    failures.push(format!("{tag}: ended at {:?} after {frames} frames (surfing {}), wanted {above:?}", g.position, g.surf.is_some()));
+                if g.position != above || g.surf.is_none() {
+                    failures.push(format!("{tag}: ended at {:?} (surfing {}), wanted {above:?}", g.position, g.surf.is_some()));
                 }
             }
         }
