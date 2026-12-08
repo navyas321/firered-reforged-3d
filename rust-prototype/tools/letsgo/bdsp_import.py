@@ -67,6 +67,9 @@ def finish(romfs, out, kinds, catalog, bu):
             for look, row, _ in st.files_of(v):
                 try:
                     sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                    unloaded = [x for x in rep['skipped_renderers'] if 'not loaded' in x]
+                    if unloaded:
+                        raise ValueError('a bundle the model needs is not loaded: ' + '; '.join(unloaded))
                     lacking = [r for r in bc.REQUIRED if r not in chosen]
                     if lacking or not meshes:
                         raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
@@ -84,6 +87,9 @@ def finish(romfs, out, kinds, catalog, bu):
             for look, (data, _) in kept.items():
                 with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
                     f.write(data)
+            key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
+            if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
+                raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
             e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'], int(v['normal']['Sex']))), speed,
                                  female_hits=hits.get((v['kind'], v['form'], int(v['female']['Sex']))) if v['female'] and 'female' in kept else None)
             e['missing_roles'] = missing
