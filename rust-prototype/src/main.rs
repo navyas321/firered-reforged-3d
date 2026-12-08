@@ -1556,7 +1556,7 @@ fn main() {
         .init_resource::<weather_screen::Weather>()
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
-        .add_systems(Update, weather_screen::drive.after(field_screen::update))
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,

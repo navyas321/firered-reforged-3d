@@ -201,6 +201,9 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
+    /// The field's game frames so far: one for each pass of the update's TICK_HZ loop. The field's weather (Task_WeatherMain, a task of the
+    /// overworld's frame) runs on exactly these (`weather_screen::step`).
+    pub(super) game_frames: u64,
     pub(super) script_label: String,
     /// Why the last script ended early (end_early), for the tests that ask.
     pub(super) ended_because: String,
@@ -448,6 +451,7 @@ impl Field {
             before_game: None,
             before_actors: None,
             actor_time: 0.,
+            game_frames: 0,
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
@@ -3248,6 +3252,7 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            field.game_frames += 1;
             // The player's own effect at a warp: a frame a tick, his hands held until it is over.
             if field.warp_fx.is_some() {
                 let mut facing = simulation.game.facing;
@@ -10284,6 +10289,83 @@ mod songs_reach_the_music_tests {
         let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
         assert!(seen[fight].2 < 1., "the battle's song began to fade out after the battle: {seen:?}");
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The field's weather through the field's own update, one TICK_HZ game frame at a time (weather_screen::step and shade_plain after it,
+    /// as main.rs runs them):
+    /// - Viridian Forest (WEATHER_SHADE) is met in its shade at once (FadeInScreenWithWeather: gammaIndex 3): the world's factor takes off
+    ///   48/256 (the normal table's 208/256), the actors' nothing (the alt table); the kit's piece wears the field shader, another piece does not.
+    /// - `setweather 0` / `doweather` (what HO-OH's scene does on Navel Rock's summit) clears it by None_Init's delay 0, a step a frame:
+    ///   32/256, 16/256, 0; the kit's piece wears its own material again; the script's weather belongs to this map.
+    /// - The Pokemon Tower's fog floor is met in the full fog (FogHorizontal_InitAll: 12/16 over 8/16) and the script's weather of the map
+    ///   left is gone (SetSavedWeatherFromCurrMapHeader); the fog layer follows the player as he is drawn, a sixteenth of a cell a pixel; the
+    ///   next map without fog has none from its first frame.
+    #[test]
+    fn the_weather_runs_in_the_fields_frames_and_meets_each_map_as_firered_starts_it() {
+        use firered_native_prototype::weather as w;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let find = |weather: &str, name: &str| world.maps.iter().find(|m| m.weather == weather && m.id.contains(name)).unwrap_or_else(|| panic!("{name}")).id.clone();
+        let (forest, tower) = (find(w::SHADE, "viridian_forest"), find(w::FOG, "pokemon_tower"));
+        let dir = songs("weather", &[]);
+        let mut a = app(&world, &forest, world.map(&forest).spawn, Cell(0, 1), &dir, &[], false);
+        let kit = crate::weather_screen::tests::add(&mut a);
+        let other = a.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let piece = a.world_mut().spawn(MeshMaterial3d(kit.clone())).id();
+        let mark = a.world_mut().spawn(MeshMaterial3d(other)).id();
+        let step = |a: &mut App| {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ runs its loop once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            let before = a.world().resource::<Field>().game_frames;
+            frame(a, false);
+            assert_eq!(a.world().resource::<Field>().game_frames, before + 1);
+        };
+        let worn = |a: &App, e: Entity| a.world().get::<MeshMaterial3d<crate::letsgo_material::FieldMaterial>>(e).is_some();
+        step(&mut a);
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::new(48. / 256., 0., 0., 0.), "the forest is met in its shade");
+        assert!(worn(&a, piece) && !worn(&a, mark), "the kit's piece is in the field shader, the other piece is not");
+        for _ in 0..30 {
+            step(&mut a);
+        }
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "the shade holds");
+        // HO-OH's setweather 0 / doweather.
+        a.world_mut().resource_mut::<Session>().state.weather = Some(0);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            step(&mut a);
+            seen.push(crate::weather_screen::tests::shade(&a).x);
+        }
+        assert_eq!(seen, [32. / 256., 16. / 256., 0., 0.]);
+        step(&mut a);
+        assert!(!worn(&a, piece), "the kit's piece wears its own material again");
+        assert_eq!(a.world().get::<MeshMaterial3d<StandardMaterial>>(piece).map(|m| m.0.id()), Some(kit.id()));
+        assert_eq!(a.world().resource::<Session>().state.weather_map, forest, "the script's weather is this map's");
+        // The fog's floor.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = tower.clone();
+            s.game.position = world.map(&tower).spawn;
+        }
+        step(&mut a);
+        let state = &a.world().resource::<Session>().state;
+        assert_eq!((state.weather, state.weather_map.as_str()), (None, ""), "the map left takes its script's weather with it");
+        let fog = crate::weather_screen::tests::fog(&a);
+        assert!(fog.shown() && (fog.blend.eva, fog.blend.evb) == w::FOG_BLEND, "met in the full fog: {fog:?}");
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::ZERO);
+        let (look, place) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10., 0., 4.));
+        assert_eq!(look.truncate().truncate(), Vec2::new(12. / 16., 8. / 16.));
+        assert_eq!(place.y, w::fog_offset_y(-64.));
+        let (_, moved) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10. + 1. / 16., 0., 4.));
+        assert_eq!(w::fog_pos_x(place.x - 1., 0), moved.x, "a sixteenth of a cell to the right moves the fog a pixel to the left");
+        // And off the fog's floor: no fog from the first frame.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = forest.clone();
+            s.game.position = world.map(&forest).spawn;
+        }
+        step(&mut a);
+        assert!(!crate::weather_screen::tests::fog(&a).shown(), "the fog is gone with the map");
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "and the forest is met in its shade again");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

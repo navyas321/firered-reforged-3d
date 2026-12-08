@@ -243,6 +243,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("weather") {
+            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: 0, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
@@ -554,6 +557,17 @@ fn tour_script() -> Vec<Step> {
 /// (ride-look8-*.png): Route 22's west part with the League gate, Route 23 at four places along it, Victory Road's three floors, the Indigo
 /// Plateau and its Pokemon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame. The cells are open cells
 /// of the middle of each map; a place is a warp, so it is built as the game builds it.
+/// The field's weather (weather_screen.rs), pictures only: Viridian Forest in its shade (the kit's ground and the Let's Go world alike), the
+/// Pokemon Tower's third floor and the Lost Cave's first room in the fog, each met at its map's spawn as a player arrives there.
+fn weather_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
+    for (map, x, y, shot) in [("viridian_forest", 29, 61, "weather-1-forest-shade"), ("pokemon_tower_3f", 5, 10, "weather-2-tower-fog"), ("lost_cave_room1", 8, 3, "weather-3-lost-cave-fog")] {
+        v.extend([Step::Place(map, x, y, Cell(0, 1)), Step::Scenery, Step::Wait(90), Step::Shot(shot)]);
+    }
+    v.push(Step::Wait(20));
+    v
+}
+
 fn look8_script() -> Vec<Step> {
     const PLACES: [(&str, i32, i32, &str); 19] = [
         ("route22", 9, 8, "ride-look8-01-route-22-gate"),

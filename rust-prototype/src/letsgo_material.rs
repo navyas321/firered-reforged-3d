@@ -167,11 +167,11 @@ pub(super) struct FadeParams {
     /// 1 while a battle stands there (0: no clearing). The encounter grass is cleared above the ground along it.
     c: Vec4,
     d: Vec4,
-    /// The field's weather shade (field_weather.c ApplyGammaShift 442-475), written by `weather_screen::drive`, not by `fade`: x how much the
+    /// The field's weather shade (field_weather.c ApplyGammaShift 442-475), written by `weather_screen::step`, not by `fade`: x how much the
     /// normal gamma table takes off a colour (the world's palettes: ground, buildings, trees), y how much the alt table does (the object events'
     /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
     /// zeroed buffer is no shade.
-    pub(super) e: Vec4,
+    pub(super) shade: Vec4,
 }
 
 /// The buffer's bytes (a fixed 80: five vectors), the same layout the shader reads.
@@ -195,7 +195,7 @@ impl FromWorld for FadeBuffer {
     }
 }
 
-/// The fade's line as the main world last wrote it (`fade` writes a to d, `weather_screen::drive` the shade e): `clear_near_eye` reads it for the pieces drawn with a
+/// The fade's line as the main world last wrote it (`fade` writes a to d, `weather_screen::step` the shade): `clear_near_eye` reads it for the pieces drawn with a
 /// standard material, and a copy is extracted to the render world, where `upload_fade` writes it into the shared GPU buffer in place.
 #[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
 pub(super) struct FadeLine(pub FadeParams);
@@ -743,14 +743,23 @@ pub(super) fn fade(
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
-    // (The weather's shade, e, is `weather_screen::drive`'s: kept as it is.)
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e };
+    // (The weather's shade is `weather_screen::step`'s: kept as it is.)
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, shade: line.0.shade };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
     *last = Some(want);
     // (The line only: the GPU buffer is written in place from it in the render world; no asset and no material changes.)
     line.0 = want;
+}
+
+/// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
+/// the shared fade buffer as every world material does (the weather's shade, `FadeParams::shade`: `weather_screen::shade_plain`).
+pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer) -> FieldMaterial {
+    FieldMaterial {
+        base: base.clone(),
+        extension: LgExt { p: LgParams { light_ref: LIGHT_REF, tune: TUNE, ..Default::default() }, fade: fade.0.clone(), ..Default::default() },
+    }
 }
 
 /// The evolution scene's white (0 to 1): this material's lit colour mixed to white, the same for every kind of material.
@@ -1272,8 +1281,8 @@ mod tests {
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
             app.update();
         };
-        // The weather's shade (`e`, written by weather_screen::drive) is not the fade's to change: it survives the fade's frame.
-        app.world_mut().resource_mut::<super::FadeLine>().0.e = Vec4::new(0.1875, 0., 0., 0.);
+        // The weather's shade (written by weather_screen::step) is not the fade's to change: it survives the fade's frame.
+        app.world_mut().resource_mut::<super::FadeLine>().0.shade = Vec4::new(0.1875, 0., 0., 0.);
         frame(&mut app);
         // What the shader reads: the bytes `upload_fade` writes (a = eye and strength, b = head and radius), a fixed length.
         let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);

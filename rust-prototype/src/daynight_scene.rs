@@ -105,21 +105,7 @@ pub(super) fn gate(
 }
 
 /// TD-10: a room, a place under the ground and a cave (the same test as the sky's, letsgo_material::sky) keep the day's light.
-pub(super) fn where_am_i(
-    s: Res<Simulation>,
-    p: Res<Preferences>,
-    scenery: Option<Res<super::models::Scenery>>,
-    mut indoors: ResMut<Indoors>,
-    mut session: ResMut<persistence::Session>,
-    mut last: Local<String>,
-) {
-    // A script's weather (`setweather`) lasts until the player is on another map.
-    if *last != s.game.map {
-        *last = s.game.map.clone();
-        if session.state.weather.is_some() || session.state.weather_next.is_some() {
-            (session.state.weather, session.state.weather_next) = (None, None);
-        }
-    }
+pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>) {
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
     let now = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND" || cave;

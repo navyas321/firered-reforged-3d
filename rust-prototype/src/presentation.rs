@@ -71,12 +71,17 @@ impl Art {
         all.extend(self.textures.values().cloned());
         all
     }
+    /// A test's Art: only the kit's grass is one of the map's materials that is not a default handle.
+    #[cfg(test)]
+    pub(super) fn kit_only(grass: Handle<StandardMaterial>) -> Self {
+        Self { kit_grass: grass, ..Self::default() }
+    }
     /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
     pub(super) fn water(&self) -> Handle<StandardMaterial> {
         self.colors[WATER].clone()
     }
 }
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,

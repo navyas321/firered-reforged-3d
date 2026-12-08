@@ -1136,7 +1136,10 @@ impl Vm {
             // Navel Rock summit's HO-OH scene clears the summit's shade with it. `setweather` only says which weather (SetSavedWeather); `doweather`
             // puts it into force (SetNextWeather(GetSavedWeather())), and the light follows from there.
             "setweather" => {
-                state.weather_next = Some(self.value(data, state)?);
+                // SetSavedWeather's TranslateWeatherNum (weather.rs `translate`): a weather this game does not draw is the script's error.
+                let kind = self.value(data, state)?;
+                crate::weather::translate(kind).map_err(|e| format!("setweather: {e}"))?;
+                state.weather_next = Some(kind);
             }
             "doweather" => {
                 if state.weather_next.is_some() {

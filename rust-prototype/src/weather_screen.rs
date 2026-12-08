@@ -1,22 +1,31 @@
 //! The field's weather on the picture (field_weather.c, field_weather_effects.c; the numbers are weather.rs): the shade of the forests, the Mansion
 //! and Navel Rock's summit, and the horizontal fog of the Pokemon Tower's upper floors and the Lost Cave.
 //!
+//! The weather runs on the field's own game frames (`Field::game_frames`, one a pass of the field's TICK_HZ loop), as Task_WeatherMain is a
+//! task of the overworld's frame. `step` runs them; a map's arrival is the weather's start (ResumeMap: StartWeather, then the weather's init).
+//!
 //! - the SHADE is the gamma shift on the palettes (ApplyGammaShift, field_weather.c 442-475), so it is done per palette, which here is per
-//!   material (orchestrator call 12-07: per-material = per-palette): the world's materials (the field and Let's Go material: ground, buildings,
-//!   trees, water) take the normal table, each channel times `(256 - 16 * index) / 256` (index 3: 208/256); the actors' materials (the player,
-//!   NPCs, following Pokemon, the special NPC: the GAMMA_ALT slots of sBasePaletteGammaTypes 93-125) take the alt table, which is the channel
-//!   itself for the first three entries (285-296), so they are not shaded at index 3 (this game draws no reflections). The index
-//!   steps toward the map's weather every 20 frames (`weather::Gamma`); `drive` writes both factors into the one buffer every field
-//!   material reads (`letsgo_material::FadeParams::e`), and the field shader applies the one that is its own. No full-screen pass shades.
+//!   material (orchestrator call 12-07: per-material = per-palette), in the field shader's last step, on the colour as the display shows it:
+//!   the world's materials (ground, buildings, trees, water) take the normal table, each channel times `(256 - 16 * index) / 256` (index 3:
+//!   208/256); the actors' materials (the player, NPCs, following Pokemon, the special NPC: the GAMMA_ALT slots of sBasePaletteGammaTypes
+//!   93-125) take the alt table, which is the channel itself for the first three entries (285-296), so they are not shaded at index 3. The
+//!   index steps toward the map's weather every 20 frames (`weather::Gamma`); `step` writes both factors into the one buffer every field
+//!   material reads (`letsgo_material::FadeParams::shade`). The tile kit's own pieces (standard materials: the kit's ground, cliffs, stone,
+//!   colours and water) are the map's palettes too: while the map is shaded each wears its material in the field shader (`shade_plain`,
+//!   `letsgo_material::plain`, the same PBR lighting), so the same last step shades it; afterwards the standard material is put back.
+//!   No full-screen pass shades.
 //! The scene is one image shown full-window behind the HUD (presentation.rs), as for the poison's mosaic (mosaic.rs): the fog is one
 //! full-window node over that picture that reads it and draws it again, in the display's own colours, as FireRed's weather does:
-//! - the FOG is BLDALPHA's blend of the fog sprites (OBJ alpha blend): `fog * eva/16 + behind * evb/16`, clipped per channel, eva and evb fading
-//!   from (0, 16) to (12, 8) by Weather_UpdateBlend (`weather::FogBlend`), over the lattice the 20 sprites make (`weather::fog_texel`), scrolling one pixel
-//!   every 4 frames and moving with the camera. The fog's picture is made from the player's file by Setup (import_battle_art.py weather_fog_art);
-//!   a missing one is an import fault and stops here.
+//! - the FOG is BLDALPHA's blend of the fog sprites (OBJ alpha blend): `fog * eva/16 + behind * evb/16`, clipped per channel, over the
+//!   lattice the 20 sprites make (`weather::fog_texel`). A fog map is arrived at in the full fog and a map left is left without it
+//!   (`weather::Fog::entered`); on the map a script's weather fades it by Weather_UpdateBlend. It scrolls one pixel every 4 frames and moves
+//!   with the camera's sprite offset, which follows the player as he is drawn, pixel by pixel (`layer`). The fog's picture is made from the
+//!   player's file by Setup (import_battle_art.py weather_fog_art); a missing one is an import fault and stops here.
 //! The HUD and every menu are above it: FireRed's text palettes are not shifted.
 use super::battle_screen;
 use super::display::SceneTarget;
+use super::field_screen::Field;
+use super::letsgo_material::{self, FadeBuffer, FadeLine, FieldMaterial};
 use super::persistence;
 use super::Simulation;
 use bevy::asset::uuid_handle;
@@ -24,18 +33,19 @@ use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::{Shader, ShaderRef};
 use firered_native_prototype::weather as w;
+use std::collections::{HashMap, HashSet};
 
 const SHADER: Handle<Shader> = uuid_handle!("a27e9b04-3c18-4d65-b0f2-5e8d71c3a96b");
 const FILE: &str = "battle/weather_fog_horizontal.png";
 /// A cell of the map is 16 pixels on FireRed's screen.
-const CELL_PX: i32 = 16;
+const CELL_PX: f32 = 16.;
 
 const WGSL: &str = r#"
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
-// the fog's eva and evb (sixteenths as fractions), and whether the fog is there (1) or not (0)
+// the fog's eva and evb (sixteenths as fractions)
 @group(1) @binding(0) var<uniform> look: vec4<f32>;
-// the fog layer's place: pos_x and the camera's y offset, in FireRed's pixels
+// the fog layer's place: pos_x and the camera's y offset (taken to a byte), in FireRed's pixels
 @group(1) @binding(1) var<uniform> place: vec4<f32>;
 @group(1) @binding(2) var scene: texture_2d<f32>;
 @group(1) @binding(3) var scene_sampler: sampler;
@@ -48,18 +58,18 @@ fn to_display(c: vec3<f32>) -> vec3<f32> {
 fn to_linear(d: vec3<f32>) -> vec3<f32> {
     return select(pow((d + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), d / 12.92, d <= vec3<f32>(0.04045));
 }
+// The texel (0 to 63) of a 64-pixel copy of the fog picture at `v` pixels past the lattice's start (weather::fog_texel).
+fn wrap64(v: f32) -> i32 {
+    return i32(floor(v - 64.0 * floor(v / 64.0)));
+}
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     var d = to_display(textureSampleLevel(scene, scene_sampler, in.uv, 0.0).rgb);
-    if (look.z > 0.5) {
-        let p = vec2<i32>(floor(in.uv * vec2<f32>(240.0, 160.0)));
-        let tx = ((p.x - i32(place.x)) % 64 + 64) % 64;
-        let ty = ((p.y - (i32(place.y) & 255)) % 64 + 64) % 64;
-        let f = textureLoad(fog, vec2<i32>(tx, ty), 0);
-        if (f.a > 0.5) {
-            d = min(vec3<f32>(1.0), to_display(f.rgb) * look.x + d * look.y);
-        }
+    let p = floor(in.uv * vec2<f32>(240.0, 160.0));
+    let f = textureLoad(fog, vec2<i32>(wrap64(p.x - place.x), wrap64(p.y - place.y)), 0);
+    if (f.a > 0.5) {
+        d = min(vec3<f32>(1.0), to_display(f.rgb) * look.x + d * look.y);
     }
     return vec4<f32>(to_linear(d), 1.0);
 }
@@ -89,114 +99,156 @@ pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "weather.wgsl"));
 }
 
-/// The weather's own clock and state: FireRed's frames, the shade's gamma index, the fog's blend and scroll, and the node showing them.
+/// The weather's state: the map it started on, the field frame it has run to, the shade's gamma index, the fog, and the node showing it.
 #[derive(Resource, Default)]
 pub(super) struct Weather {
     map: String,
-    frames: f64,
+    /// The field's game frame the weather has run to (`Field::game_frames`).
+    frame: u64,
     gamma: w::Gamma,
-    fog: w::FogBlend,
-    /// `fogHScrollOffset`: one more every 4 frames.
-    scroll: i32,
-    scroll_counter: u32,
+    fog: w::Fog,
     node: Option<(Entity, Handle<WeatherMaterial>)>,
     /// The fog's picture, loaded the first time a fog is shown.
     picture: Option<Handle<Image>>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn drive(
-    mut c: Commands,
+/// The weather's frames, run on the field's own: once after the field's update, the weather runs every game frame the field ran.
+/// - A map's arrival (SetSavedWeatherFromCurrMapHeader, then ResumeMap's StartWeather and the weather's init): the map's header is the
+///   weather again, unless a script's weather was put in force on this very map (a save loaded there: ResumePausedWeather, the script's
+///   weather being in the save); the shade is there at once (FadeInScreenWithWeather: gammaIndex = 3) and so is the fog (FogHorizontal_InitAll).
+/// - The map a script's `doweather` put its weather in force on is the map the field is on when the update that ran it is over.
+/// - The shade's two factors go into the buffer every field material reads (no shade in a battle: its scene is not the field's palettes).
+pub(super) fn step(
     s: Res<Simulation>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
+    field: Res<Field>,
     battle: Res<battle_screen::Screen>,
-    time: Res<Time<Real>>,
-    scene: Res<SceneTarget>,
-    server: Res<AssetServer>,
     mut weather: ResMut<Weather>,
-    mut materials: ResMut<Assets<WeatherMaterial>>,
-    mut line: ResMut<super::letsgo_material::FadeLine>,
-    (art, mut standard, mut originals, mut tinted): (
-        Option<Res<super::presentation::Art>>,
-        ResMut<Assets<StandardMaterial>>,
-        Local<std::collections::HashMap<AssetId<StandardMaterial>, Color>>,
-        Local<f32>,
-    ),
+    mut line: ResMut<FadeLine>,
 ) {
-    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
-    // A map is entered with its own shade already on (FadeInScreenWithWeather: gammaIndex = 3); a fog fades in from clear.
+    let state = &mut session.state;
     if weather.map != s.game.map {
+        if state.weather_map != s.game.map {
+            (state.weather, state.weather_next, state.weather_map) = (None, None, String::new());
+        }
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let weather = &mut *weather;
         weather.map = s.game.map.clone();
+        weather.frame = field.game_frames;
         weather.gamma = w::Gamma::entered(shaded);
+        weather.fog = w::Fog::entered(foggy);
+    } else if state.weather.is_some() && state.weather_map.is_empty() {
+        state.weather_map = s.game.map.clone();
     }
-    weather.frames += f64::from(time.delta_secs()) * firered_native_prototype::TICK_HZ;
-    while weather.frames >= 1. {
-        weather.frames -= 1.;
+    let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+    while weather.frame < field.game_frames {
+        weather.frame += 1;
         weather.gamma.frame(shaded);
         weather.fog.frame(foggy);
-        weather.scroll_counter += 1;
-        if weather.scroll_counter > 3 {
-            weather.scroll_counter = 0;
-            weather.scroll += 1;
-        }
     }
-    // The shade goes into the world's and the actors' materials (a battle is not the field's palettes: no shade there).
     let (world, actor) = if battle.active {
         (0., 0.)
     } else {
         (1. - weather.gamma.factor_of(w::Palette::World), 1. - weather.gamma.factor_of(w::Palette::Actor))
     };
-    if line.0.e.x != world || line.0.e.y != actor {
-        line.0.e = Vec4::new(world, actor, 0., 0.);
+    if line.0.shade.x != world || line.0.shade.y != actor {
+        line.0.shade = Vec4::new(world, actor, 0., 0.);
     }
-    // The kit's own materials (standard materials: the tile kit's ground, cliffs, stone, colours, water) are the same palettes without the Let's
-    // Go shader: each is tinted by the normal table's factor in the display's colours (a white tint of that display value, in linear).
-    if let Some(art) = art {
-        let keep = 1. - world;
-        if *tinted != keep {
-            *tinted = keep;
-            let linear = if keep <= 0.04045 { keep / 12.92 } else { ((keep + 0.055) / 1.055).powf(2.4) };
-            for handle in art.world_materials() {
-                if let Some(m) = standard.get_mut(&handle) {
-                    let base = *originals.entry(handle.id()).or_insert(m.base_color);
-                    let c = base.to_linear();
-                    m.base_color = Color::LinearRgba(LinearRgba { red: c.red * linear, green: c.green * linear, blue: c.blue * linear, alpha: c.alpha });
+}
+
+/// A piece of the tile kit wearing its material in the field shader while the map is shaded: what it wore, to put back.
+#[derive(Component)]
+pub(super) struct ShadePlain(Handle<StandardMaterial>);
+
+/// The tile kit's own pieces (the map's palettes drawn with standard materials: `presentation::Art::world_materials`) take the shade in the
+/// field shader's last step, as every other world material does: while the gamma index is above 0 each such piece wears its material in the
+/// field shader (`letsgo_material::plain`, kind 0: the normal table); a change to the standard material (the water's moving texture) is
+/// copied into the one it wears; once the index is back at 0 the standard material is put back.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shade_plain(
+    mut c: Commands,
+    weather: Res<Weather>,
+    art: Option<Res<super::presentation::Art>>,
+    fade: Option<Res<FadeBuffer>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut wrapped: ResMut<Assets<FieldMaterial>>,
+    mut changed: MessageReader<AssetEvent<StandardMaterial>>,
+    (pieces, worn): (Query<(Entity, &MeshMaterial3d<StandardMaterial>), Without<ShadePlain>>, Query<(Entity, &ShadePlain)>),
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
+) {
+    if weather.gamma.index > 0 {
+        let (Some(art), Some(fade)) = (art, fade) else { return };
+        for event in changed.read() {
+            if let AssetEvent::Modified { id } = event {
+                if let (Some(h), Some(base)) = (cache.get(id), standard.get(*id)) {
+                    if let Some(m) = wrapped.get_mut(h) {
+                        m.base = base.clone();
+                    }
                 }
             }
         }
+        let world: HashSet<AssetId<StandardMaterial>> = art.world_materials().iter().map(Handle::id).collect();
+        for (e, m) in &pieces {
+            if !world.contains(&m.0.id()) {
+                continue;
+            }
+            let Some(base) = standard.get(&m.0) else { continue };
+            let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(letsgo_material::plain(base, &fade))).clone();
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ShadePlain(m.0.clone())));
+        }
+    } else {
+        changed.clear();
+        if !worn.is_empty() {
+            for (e, kept) in &worn {
+                c.entity(e).remove::<(MeshMaterial3d<FieldMaterial>, ShadePlain)>().insert(MeshMaterial3d(kept.0.clone()));
+            }
+            cache.clear();
+        }
     }
-    let on = weather.fog.shown() && !battle.active;
-    if !on {
+}
+
+/// The fog layer's two values for the shader: `look` (eva, evb as fractions) and `place` (`fogHScrollPosX`, and the camera's y offset taken
+/// to a byte, in FireRed's pixels). The camera's sprite offset is the player as he is drawn (`displayed`, in cells: 16 pixels each), so the
+/// fog moves pixel by pixel as he walks (field_weather_effects.c 1332: `fogHScrollPosX = (gSpriteCoordOffsetX - fogHScrollOffset) & 0xFF`;
+/// FogHorizontalSpriteCallback's `y2 = (u8)gSpriteCoordOffsetY`).
+fn layer(fog: &w::Fog, displayed: Vec3) -> (Vec4, Vec4) {
+    let look = Vec4::new(f32::from(fog.blend.eva) / 16., f32::from(fog.blend.evb) / 16., 0., 0.);
+    let place = Vec4::new(w::fog_pos_x(-displayed.x * CELL_PX, fog.scroll), w::fog_offset_y(-displayed.z * CELL_PX), 0., 0.);
+    (look, place)
+}
+
+/// The fog's node over the scene's picture: there exactly while the fog's sprites are (not in a battle, whose scene is its own).
+pub(super) fn fog_layer(
+    mut c: Commands,
+    s: Res<Simulation>,
+    battle: Res<battle_screen::Screen>,
+    scene: Res<SceneTarget>,
+    server: Res<AssetServer>,
+    mut weather: ResMut<Weather>,
+    mut materials: ResMut<Assets<WeatherMaterial>>,
+) {
+    if !weather.fog.shown() || battle.active {
         if let Some((node, _)) = weather.node.take() {
             c.entity(node).despawn();
         }
         return;
     }
-    let picture = if weather.fog.shown() {
-        let picture = weather.picture.get_or_insert_with(|| {
+    let picture = weather
+        .picture
+        .get_or_insert_with(|| {
             assert!(
                 super::models::asset_root().join(FILE).is_file(),
                 "the fog's {FILE} is not in the player's file: Setup makes it from the ROM, so this is an import fault"
             );
             server.load(FILE)
-        });
-        picture.clone()
-    } else {
-        Handle::default()
-    };
-    let at = s.game.position;
-    let pos_x = w::fog_pos_x(-at.0 * CELL_PX, weather.scroll);
-    let (eva, evb) = (f32::from(weather.fog.eva) / 16., f32::from(weather.fog.evb) / 16.);
-    let look = Vec4::new(eva, evb, if weather.fog.shown() { 1. } else { 0. }, 0.);
-    let place = Vec4::new(pos_x as f32, (-at.1 * CELL_PX) as f32, 0., 0.);
+        })
+        .clone();
+    let (look, place) = layer(&weather.fog, s.displayed);
     match weather.node.as_ref() {
         Some((_, handle)) => {
             if let Some(m) = materials.get_mut(handle) {
                 m.look = look;
                 m.place = place;
-                if weather.fog.shown() && m.fog != picture {
-                    m.fog = picture;
-                }
             }
         }
         None => {
@@ -211,5 +263,39 @@ pub(super) fn drive(
                 .id();
             weather.node = Some((node, material));
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// The test app's part: the weather's resources and its two systems after the field's update, as main.rs has them; the kit's one
+    /// material (`Art::world_materials`) is returned.
+    pub(in crate) fn add(app: &mut App) -> Handle<StandardMaterial> {
+        let mut standard = Assets::<StandardMaterial>::default();
+        let kit = standard.add(StandardMaterial::default());
+        app.insert_resource(standard)
+            .init_resource::<Assets<FieldMaterial>>()
+            .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+            .add_message::<AssetEvent<StandardMaterial>>()
+            .init_resource::<FadeLine>()
+            .init_resource::<Weather>()
+            .insert_resource(super::super::presentation::Art::kit_only(kit))
+            .add_systems(Update, (step, shade_plain).chain().after(super::super::field_screen::update));
+        app.init_resource::<FadeBuffer>();
+        kit
+    }
+
+    pub(in crate) fn shade(app: &App) -> Vec4 {
+        app.world().resource::<FadeLine>().0.shade
+    }
+
+    pub(in crate) fn fog(app: &App) -> w::Fog {
+        app.world().resource::<Weather>().fog
+    }
+
+    pub(in crate) fn layer_of(app: &App, displayed: Vec3) -> (Vec4, Vec4) {
+        layer(&app.world().resource::<Weather>().fog, displayed)
     }
 }

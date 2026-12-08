@@ -151,43 +151,43 @@ impl Gamma {
     }
 }
 
-/// The fog's blend: Weather_SetBlendCoeffs / Weather_SetTargetBlendCoeffs / Weather_UpdateBlend (field_weather.c 967-1020): BLDALPHA's `eva` (the
+/// The fog's blend: Weather_SetBlendCoeffs / Weather_SetTargetBlendCoeffs / Weather_UpdateBlend (field_weather.c 966-1013): BLDALPHA's `eva` (the
 /// fog) and `evb` (what is behind it), in sixteenths, stepping toward the target on alternate updates, one update every `delay + 1` frames.
-/// A fog layer starts at (0, 16) and fades in to `FOG_BLEND` (FogHorizontal_Main, delay 3); when the weather ends it fades to (0, 16)
-/// (FogHorizontal_Finish) and the layer is gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FogBlend {
     pub eva: u8,
     pub evb: u8,
     target: (u8, u8),
+    delay: u32,
     frame_counter: u32,
     update_counter: u32,
 }
 
 impl Default for FogBlend {
     fn default() -> Self {
-        Self { eva: 0, evb: 16, target: (0, 16), frame_counter: 0, update_counter: 0 }
+        Self { eva: 0, evb: 16, target: (0, 16), delay: 0, frame_counter: 0, update_counter: 0 }
     }
 }
 
 impl FogBlend {
-    /// The delay both fades use.
+    /// The delay both of the fog's fades use (FogHorizontal_Main and FogHorizontal_Finish: 3).
     pub const DELAY: u32 = 3;
-    fn aim(&mut self, target: (u8, u8)) {
-        if self.target != target {
-            self.target = target;
-            self.frame_counter = 0;
-            self.update_counter = 0;
-        }
+    /// Weather_SetBlendCoeffs (966-973): the blend is this at once, and its target too.
+    pub fn set(&mut self, eva: u8, evb: u8) {
+        (self.eva, self.evb, self.target) = (eva, evb, (eva, evb));
     }
-    /// One frame of Weather_UpdateBlend, the target being the fog's (`foggy`) or the clear sky's.
-    pub fn frame(&mut self, foggy: bool) {
-        self.aim(if foggy { FOG_BLEND } else { (0, 16) });
+    /// Weather_SetTargetBlendCoeffs (975-982): the blend goes toward `target`, its counters from 0.
+    pub fn aim(&mut self, target: (u8, u8), delay: u32) {
+        (self.target, self.delay, self.frame_counter, self.update_counter) = (target, delay, 0, 0);
+    }
+    /// Weather_UpdateBlend (984-1013), one call: a step toward the target when its frame comes (eva on the odd updates, evb on the even
+    /// ones); true once the blend is at its target.
+    pub fn update(&mut self) -> bool {
         if (self.eva, self.evb) == self.target {
-            return;
+            return true;
         }
         self.frame_counter += 1;
-        if self.frame_counter > Self::DELAY {
+        if self.frame_counter > self.delay {
             self.frame_counter = 0;
             self.update_counter += 1;
             let (value, goal) = if self.update_counter & 1 == 1 { (&mut self.eva, self.target.0) } else { (&mut self.evb, self.target.1) };
@@ -197,10 +197,124 @@ impl FogBlend {
                 *value -= 1;
             }
         }
+        (self.eva, self.evb) == self.target
     }
-    /// The layer is drawn: the fog is on its way or there (the clear blend is nothing to draw).
+}
+
+/// The horizontal fog's part of the weather task (field_weather.c 222-243 Task_WeatherMain; field_weather_effects.c 1308-1384), one game frame
+/// at a time:
+/// - on a map's arrival (`entered`: StartWeather leaves no fog sprites, then ResumeMap's weather init runs `FogHorizontal_InitAll`) the fog is
+///   made on the spot: InitVars, then FogHorizontal_Main over and over in the one frame until its blend is in, so the player arrives in the
+///   full fog (12/16 over 8/16), the scroll moved on by those calls; a map without fog has no layer. Leaving a map is a new arrival: the fog
+///   is gone with the old map, no fade.
+/// - on the map, a script's `doweather` changes the weather asked for (SetNextWeather): from the fog, FogHorizontal_Finish fades it out
+///   frame by frame and takes the sprites away; to the fog, its InitVars, then FogHorizontal_Main fades it in.
+/// `fogHScrollOffset` goes on by one every 4 of these calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fog {
+    pub blend: FogBlend,
+    /// `fogHScrollOffset`.
+    pub scroll: i32,
+    scroll_counter: u32,
+    /// `currWeather` and `nextWeather` are the fog.
+    curr: bool,
+    next: bool,
+    init_step: u8,
+    finish_step: u8,
+    /// `fogHSpritesCreated`: the layer is there to draw.
+    sprites: bool,
+}
+
+impl Fog {
+    /// A map's arrival in `foggy` weather or not (FogHorizontal_InitAll, field_weather_effects.c 1323-1328, while `weatherGfxLoaded` is not set).
+    pub fn entered(foggy: bool) -> Self {
+        let mut f = Self { curr: foggy, next: foggy, ..Self::default() };
+        if foggy {
+            f.init_vars();
+            while f.init_step < 2 {
+                f.main();
+            }
+        }
+        f
+    }
+    /// One frame of Task_WeatherMain for the fog, the weather asked for being the fog (`foggy`) or not.
+    pub fn frame(&mut self, foggy: bool) {
+        if foggy != self.next {
+            // SetNextWeather (field_weather.c 174-188): the fog asked for again while it is still leaving starts its InitVars again.
+            if foggy && self.curr {
+                self.init_vars();
+            }
+            self.next = foggy;
+            self.finish_step = 0;
+        }
+        if self.curr != self.next {
+            // The weather in force finishes first (None_Finish, Shade_Finish and Sunny_Finish end at once), then the next one's InitVars.
+            if !(self.curr && self.finish()) {
+                if self.next {
+                    self.init_vars();
+                }
+                self.curr = self.next;
+            }
+        } else if self.curr {
+            self.main();
+        }
+    }
+    /// The layer is drawn.
     pub fn shown(&self) -> bool {
-        (self.eva, self.evb) != (0, 16) || self.target != (0, 16)
+        self.sprites
+    }
+    fn scroll_on(&mut self) {
+        self.scroll_counter += 1;
+        if self.scroll_counter > 3 {
+            self.scroll_counter = 0;
+            self.scroll += 1;
+        }
+    }
+    /// FogHorizontal_InitVars (1308-1321).
+    fn init_vars(&mut self) {
+        self.init_step = 0;
+        if !self.sprites {
+            (self.scroll, self.scroll_counter) = (0, 0);
+            self.blend.set(0, 16);
+        }
+    }
+    /// FogHorizontal_Main (1330-1356).
+    fn main(&mut self) {
+        self.scroll_on();
+        match self.init_step {
+            0 => {
+                self.sprites = true;
+                self.blend.aim(FOG_BLEND, FogBlend::DELAY);
+                self.init_step = 1;
+            }
+            1 => {
+                if self.blend.update() {
+                    self.init_step = 2;
+                }
+            }
+            _ => {}
+        }
+    }
+    /// FogHorizontal_Finish (1358-1384): true while it is still going.
+    fn finish(&mut self) -> bool {
+        self.scroll_on();
+        match self.finish_step {
+            0 => {
+                self.blend.aim((0, 16), FogBlend::DELAY);
+                self.finish_step = 1;
+            }
+            1 => {
+                if self.blend.update() {
+                    self.finish_step = 2;
+                }
+            }
+            2 => {
+                self.sprites = false;
+                self.finish_step = 3;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -229,9 +343,15 @@ pub fn fog_left(pos_x: i32, column: usize) -> i32 {
     centre - 32
 }
 
-/// The layer's `fogHScrollPosX`: the camera's sprite offset less the scroll, kept to a byte.
-pub fn fog_pos_x(sprite_offset_x: i32, scroll: i32) -> i32 {
-    (sprite_offset_x - scroll) & 0xFF
+/// The layer's `fogHScrollPosX`: the camera's sprite offset less the scroll, kept to a byte (`& 0xFF`). The offset is the player as he is
+/// drawn, so between two of FireRed's pixels it is a part of one: the byte is kept the same way (a remainder of 256, never negative).
+pub fn fog_pos_x(sprite_offset_x: f32, scroll: i32) -> f32 {
+    (sprite_offset_x - scroll as f32).rem_euclid(256.)
+}
+
+/// The camera's y offset as FogHorizontalSpriteCallback takes it (`y2 = (u8)gSpriteCoordOffsetY`): kept to a byte as `fog_pos_x` is.
+pub fn fog_offset_y(sprite_offset_y: f32) -> f32 {
+    sprite_offset_y.rem_euclid(256.)
 }
 
 /// The top edge of the fog sprite in `row`, for the camera's sprite offset y (`y2 = (u8)gSpriteCoordOffsetY`): the OAM wraps at 256, so a sprite
@@ -245,11 +365,25 @@ pub fn fog_top(sprite_offset_y: i32, row: usize) -> i32 {
     }
 }
 
-/// The weather the map is in now: the header's, unless a script has set another (`weather_set`, `setweather`'s kind: 0 is WEATHER_NONE).
+/// TranslateWeatherNum (field_weather_util.c 68-91) for the kinds this game has (include/constants/weather.h: 0 NONE, 2 SUNNY, 6 FOG_HORIZONTAL,
+/// 11 SHADE; the census above: no map and no script uses another). Any other number is a weather this game does not draw: an error that names
+/// it, never a quiet WEATHER_NONE (FireRed's `default:`), so a script that asks for one is seen at once.
+pub fn translate(kind: u16) -> Result<&'static str, String> {
+    match kind {
+        0 => Ok(NONE),
+        2 => Ok(SUNNY),
+        6 => Ok(FOG),
+        11 => Ok(SHADE),
+        k => Err(format!("weather {k} is not one this game draws (it has 0 NONE, 2 SUNNY, 6 FOG_HORIZONTAL, 11 SHADE)")),
+    }
+}
+
+/// The weather the map is in now: the header's, unless a script has set another (`weather_set`, `setweather`'s kind, checked by `translate`
+/// when it was set: one that does not translate stops here).
 pub fn current(header: &str, weather_set: Option<u16>) -> &str {
     match weather_set {
-        Some(0) => NONE,
-        _ => header,
+        Some(k) => translate(k).unwrap_or_else(|e| panic!("the script weather in force: {e}")),
+        None => header,
     }
 }
 
@@ -357,30 +491,60 @@ mod tests {
         }
     }
 
-    /// The fog's own fade: from (0, 16) to (12, 8) one coefficient per 4 frames, eva on the odd updates and evb on the even ones; back the same way;
-    /// and the layer is shown from the first frame to the last.
+    /// A map's arrival: a fog map is entered in the full fog (FogHorizontal_InitAll runs FogHorizontal_Main in the one frame until its blend is
+    /// in: one call to make the sprites, then 23 updates of 4 calls, eva on the odd ones (12 steps) and evb on the even ones (8 steps), so the
+    /// scroll is 93 calls on: 23 and one); any other map has no layer, whatever the map before had.
     #[test]
-    fn the_fog_fades_in_and_out_by_weather_updateblend() {
-        let mut b = FogBlend::default();
-        assert!(!b.shown());
-        b.frame(true);
-        assert!(b.shown());
-        let mut frames = 1;
-        while (b.eva, b.evb) != FOG_BLEND {
-            b.frame(true);
+    fn a_fog_map_is_entered_in_the_full_fog_and_left_at_once() {
+        let f = Fog::entered(true);
+        assert!(f.shown());
+        assert_eq!(((f.blend.eva, f.blend.evb), f.scroll, f.scroll_counter), (FOG_BLEND, 23, 1));
+        let mut on = f;
+        on.frame(true);
+        assert_eq!((on.blend.eva, on.blend.evb), FOG_BLEND, "it stays as it is on the map");
+        assert!(!Fog::entered(false).shown());
+        assert_eq!(Fog::entered(false), Fog::default());
+    }
+
+    /// On the map, `doweather` fades the fog: out by FogHorizontal_Finish (the target set in its first frame, then the 23 updates back, then the
+    /// sprites taken away), in by InitVars then FogHorizontal_Main (the sprites and the target in the first frame, then the 23 updates).
+    #[test]
+    fn a_script_weather_fades_the_fog_out_and_in_on_the_map() {
+        let mut f = Fog::entered(true);
+        let mut frames = 0;
+        while f.shown() {
+            f.frame(false);
             frames += 1;
             assert!(frames < 500);
         }
-        // eva takes the odd updates (12 steps, the 23rd update) and evb the even ones (8 steps, done by the 16th): 4 frames an update.
-        assert_eq!(frames, 23 * 4);
-        let mut out = 0;
-        while b.shown() {
-            b.frame(false);
-            out += 1;
-            assert!(out < 500);
+        assert_eq!(frames, 1 + 23 * 4 + 1);
+        assert_eq!((f.blend.eva, f.blend.evb), (0, 16));
+        f.frame(false);
+        assert!(!f.shown());
+        // To the fog: the frame the weather changes is the old weather's finish and the fog's InitVars; then Main makes the sprites.
+        f.frame(true);
+        assert!(!f.shown());
+        f.frame(true);
+        assert!(f.shown() && (f.blend.eva, f.blend.evb) == (0, 16));
+        let mut frames = 0;
+        while (f.blend.eva, f.blend.evb) != FOG_BLEND {
+            f.frame(true);
+            frames += 1;
+            assert!(frames < 500);
         }
-        assert_eq!(out, 23 * 4, "the same updates back");
-        assert_eq!((b.eva, b.evb), (0, 16));
+        assert_eq!(frames, 23 * 4);
+    }
+
+    /// TranslateWeatherNum for the four kinds the game has; any other number is an error naming it, and a script weather in force that is
+    /// not one of them stops the game rather than showing the header's.
+    #[test]
+    fn a_weather_number_is_one_of_the_four_or_an_error() {
+        assert_eq!([0, 2, 6, 11].map(|k| translate(k).unwrap()), [NONE, SUNNY, FOG, SHADE]);
+        for k in [1, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15, 20, 21, 255] {
+            assert!(translate(k).unwrap_err().contains(&k.to_string()));
+        }
+        assert_eq!(current(SHADE, Some(6)), FOG);
+        assert!(std::panic::catch_unwind(|| current(SHADE, Some(3)).len()).is_err());
     }
 
     /// The shader's lattice is the 20 sprites: for every screen pixel, the texel of the sprite that covers it (placed by the callback) is
@@ -411,8 +575,11 @@ mod tests {
     fn the_fog_sprites_wrap_as_the_callback_puts_them() {
         assert_eq!((0..FOG_COLUMNS).map(|c| fog_left(0, c)).collect::<Vec<_>>(), [0, 64, 128, 192, -64]);
         assert_eq!((0..FOG_COLUMNS).map(|c| fog_left(100, c)).collect::<Vec<_>>(), [100, 164, 228, -28, 36]);
-        assert_eq!(fog_pos_x(-5, 3), 248);
-        assert_eq!(fog_pos_x(10, 20), 246);
+        assert_eq!(fog_pos_x(-5., 3), 248.);
+        assert_eq!(fog_pos_x(10., 20), 246.);
+        // Between two pixels as the player is drawn mid-step: the same byte, the part kept.
+        assert_eq!(fog_pos_x(-5.5, 3), 247.5);
+        assert_eq!((fog_offset_y(-16.25), fog_offset_y(300.)), (239.75, 44.));
         assert_eq!((0..FOG_ROWS).map(|r| fog_top(0, r)).collect::<Vec<_>>(), [0, 64, 128, -64]);
         assert_eq!((0..FOG_ROWS).map(|r| fog_top(32, r)).collect::<Vec<_>>(), [32, 96, 160, -32]);
         assert_eq!(FOG_BLEND, (12, 8));
