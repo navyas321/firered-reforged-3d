@@ -111,7 +111,6 @@ STUB_GROUPS = {
     },
     'the PCs in the field': {
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
-        'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}

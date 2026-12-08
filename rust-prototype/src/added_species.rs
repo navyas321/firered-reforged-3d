@@ -95,6 +95,13 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
     Ok(())
 }
 
+/// The weight (in hectograms) Showdown's pokedex gives one of the two kinds past the 386, by its kind key ("meltan"): MELTAN 8.0 kg, MELMETAL 800 kg.
+/// None for any other kind.
+pub fn weight_hg(kind_key: &str) -> Option<u64> {
+    let table = crate::battle::modern_table()["added_species"].as_object()?;
+    table.get(&format!("SPECIES_{}", kind_key.to_uppercase()))?["weight_hg"].as_u64()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -209,6 +209,36 @@ mod tests {
         assert_eq!((state.hall_of_fame[0].play_seconds, state.hall_of_fame[49].play_seconds), (10, 59));
     }
 
+    /// The League's own Hall of Fame script (PokemonLeague_HallOfFame_EventScript_EnterRoom) records the team on a first win and on every later
+    /// one: the script's `special EnterHallOfFame` is its only way in, and nothing in it is skipped the second time (the map's VAR_TEMP_1 starts
+    /// at 0 on each entry). The record keeps the time played, the count keeps going, and the Trainer Card's star reads that count.
+    #[test]
+    fn every_win_at_the_league_enters_the_hall_of_fame() {
+        use crate::field::{Data as Field, Host, Step, Vm};
+        let (core, field) = (crate::core::Data::source(), Field::source());
+        let mut state = crate::core::State::new(&core, 5, 2);
+        assert_eq!(state.hall_of_fame_entries(), 0);
+        for (win, seconds) in [(1usize, 3_600u64), (2, 7_200)] {
+            state.play_seconds = seconds;
+            let mut vm = Vm::start(&field, "PokemonLeague_HallOfFame_EventScript_EnterRoom").unwrap();
+            let mut entered = 0;
+            for _ in 0..4096 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Special { name, .. }) if name == "EnterHallOfFame" => {
+                        entered += 1;
+                        state.enter_hall_of_fame();
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(entered, 1, "win {win}: the script enters the Hall of Fame once");
+            assert_eq!(state.hall_of_fame.len(), win);
+            assert_eq!(state.hall_of_fame.last().map(|r| r.play_seconds), Some(seconds));
+            assert_eq!(state.hall_of_fame_entries(), win as u32);
+        }
+    }
+
     #[test]
     fn lance_draws_one_of_three_and_never_the_last_one_twice() {
         for last in 0..=3u16 {

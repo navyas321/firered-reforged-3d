@@ -38,9 +38,30 @@
 #   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
+#   -Preflight                   the checks every mode runs first on each build it plays a game on, here on their own: the exe exists and its stamp is
+#                                a clean commit; it carries --make-state; the assets are an install copy (an import.json of a recipe group) and lack
+#                                nothing the exe's own recipes add (the table at the exe's commit, by the game's rule, imports.rs still_missing_of);
+#                                the world.json the runner reads (FR3D_GAME_DATA's, else the worktree's) is there. A miss prints the cause and what to
+#                                do and exits 3 before anything is written (table.json, the queue, the log): a fault outside the game is never a result
+#                                and never a bug record. A check of the test set and a round with no -Exe play no build of their own; a waiting
+#                                proof's own build is checked when the round picks it, and a miss refuses that proof only.
+#   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
+#                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
+#                                later with an open cause is folded the same way (see Get-CauseKey).
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
 #   the name) and listed in playtest-media\index.json {leg, beat, map, run, record, path}; nothing removes them.
+#   -Tour [-TourBatch 12]       the map tour as a list of batches (tools\tour-plan.ps1): FB\playtest\tour\<build>\plan.json lists the maps and
+#                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
+#                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
+#                                picture waits for the scenery to report loaded, with no cap.
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
+#   -Publish [-Out file]         the play test's result as a fact in the repo: <wt>\rust-prototype\playtest-results.json (or -Out), one row per
+#                                leg and check of the table: id, kind, state (reached, bug, owes, not-run), the commit of the exe and the date
+#                                of the run that gave the state, made_start for a leg, and for a bug its record id and one line of its cause
+#                                (for owes, what it still owes). No path of this PC is written: a path in a cause is cut to its file name, and
+#                                run-smoke's own notes on this PC (its free memory, where it kept a failed run) are left out. A state that is no
+#                                result (held, partial, running, skipped-over, not-written) is not-run. tests/readme_facts.rs reads the file:
+#                                after a publish, run it with FR3D_WRITE_FACTS=1 so the README says what the play test reached.
 #
 # Formats this tool reads from the other pieces (the design fixes them; a name that differs is read by its alias):
 #   rust-prototype\playtest-route.json   {"legs":[{"id","start","after","end","proofs","makes"}], "checks":[...]} (a bare
@@ -48,7 +69,7 @@
 #   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn}
 #   story-fault.json     {kind, text, map, cell, script_label, beat, act, picture, state_at, ...} or {"faults":[...]}
 #       with kind one of panic, script-error, stuck, battle-endless, warp-unwalkable, flag-not-set, beat-timeout, spike.
-#   The game gets FR3D_STORY_FROM, _AFTER, _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
+#   The game gets FR3D_STORY_FROM, _AFTER, _ACT (the act a cut leg plays on at), _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
 #
 # The machine: one heavy hold per round (tools\pc-lock.ps1), at most two games in it, none over 20 minutes
 # (run-smoke -TimeoutSeconds 1140 with the game's own clock at 840 s); every game goes through tools\run-smoke.ps1.
@@ -56,8 +77,8 @@
 # record and no result: the row goes back and the reason is said. No folder is ever removed by this tool.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
-    [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 100, [int]$TourFrom = 0, [switch]$RunOne, [switch]$Check,
+    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -85,6 +106,7 @@ $DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
+. (Join-Path $Tools 'tour-plan.ps1')
 
 # ---------------------------------------------------------------- small helpers
 
@@ -339,6 +361,48 @@ function Get-Signature($F) {
         default { return "$k|$(Get-Dash $map)|$(Get-Dash $label)" }
     }
 }
+# ONE RECORD PER CAUSE. A cause key is the signature with the map names and the numbers taken out, so the same fault met on
+# 216 maps (a ground texture the game does not have, one per map) is one record that lists the maps. The map names are the
+# ids of the game under test's world.json (FR3D_GAME_DATA first, else the checked-in one): missing or unreadable stops with the file named.
+# The world.json of the game under test, the one file every mode reads and the preflight checks: FR3D_GAME_DATA's when it is set, else the
+# worktree's checked-in data\world.json.
+function Get-WorldFile([string]$WtPath) {
+    if ($env:FR3D_GAME_DATA) { return (Join-Path $env:FR3D_GAME_DATA 'world.json') }
+    return (Join-Path $WtPath 'rust-prototype\data\world.json')
+}
+function Get-MapIds {
+    if ($script:MapIds) { return $script:MapIds }
+    $file = Get-WorldFile $Wt
+    $world = Read-Json $file
+    if (-not $world) { throw "the map names for the cause key are missing or unreadable: $file" }
+    $script:MapIds = @(@($world.maps) | ForEach-Object { "$($_.id)" } | Where-Object { $_ } | Sort-Object { $_.Length } -Descending)
+    return $script:MapIds
+}
+function Get-CauseKey([string]$Signature) {
+    if ($Signature -like 'spike|*') { return $Signature }  # a spike's cause is its map (each map's load is its own work): the map stays in the key
+    $key = $Signature
+    foreach ($id in (Get-MapIds)) {
+        $key = [regex]::Replace($key, '(?<![A-Za-z0-9])' + [regex]::Escape($id) + '(?![A-Za-z0-9])', '<map>', 'IgnoreCase')
+    }
+    # Whole numbers (a cell, a count, a line) go; a name that holds a number (C18, b4f) stays.
+    return [regex]::Replace($key, '(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])', '#')
+}
+function Get-RecCause($Rec) {
+    if ($Rec.PSObject.Properties['cause'] -and "$($Rec.cause)") { return "$($Rec.cause)" }
+    return Get-CauseKey "$($Rec.signature)"
+}
+# One row of a record's seen list: where this fault was met (the signature holds the asset or the map).
+function New-SeenRow($Rec, [string]$When) {
+    [pscustomobject]@{ leg = "$($Rec.leg)"; commit = "$($Rec.commit)"; at = $When; run_dir = "$($Rec.run_dir)"; signature = "$($Rec.signature)"; map = "$($Rec.map)" }
+}
+function Find-OpenCause([string]$Cause) {
+    $d = Join-Path $QueueDir 'open'
+    foreach ($file in Get-ChildItem -LiteralPath $d -Filter 'BUG-*.json' -File | Sort-Object Name) {
+        $r = Read-Json $file.FullName
+        if ($r -and (Get-RecCause $r) -eq $Cause) { return [pscustomobject]@{ Folder = 'open'; Path = $file.FullName; Rec = $r } }
+    }
+    return $null
+}
 function Save-Picture([string]$Png, [string]$Dest) {
     Copy-Item -LiteralPath $Png -Destination $Dest -Force
     try {
@@ -391,6 +455,18 @@ function Add-Fault($F, $Ctx) {
         if ($came) { [void](Move-Record $found 'open') }
         return [pscustomobject]@{ id = $recId; is_new = $false; folder = $(if ($came) { 'open' } else { $found.Folder }); came_back = $came; signature = $sig }
     }
+    $cause = Get-CauseKey $sig
+    $same = Find-OpenCause $cause
+    if ($same) {
+        # The same cause as an open record (another map, the same fault): no new record; the record gains a seen row and a count.
+        $rec = $same.Rec
+        $row = [pscustomobject]@{ leg = "$($Ctx.leg)"; commit = "$($Ctx.commit)"; at = $now; run_dir = "$($Ctx.run_dir)"; signature = $sig; map = "$($F.map)" }
+        Set-Prop $rec 'seen' (@($rec.seen) + @($row))
+        Set-Prop $rec 'count' ([int]$rec.count + 1)
+        Set-Prop $rec 'cause' $cause
+        Save-Json $same.Path $rec
+        return [pscustomobject]@{ id = "$($rec.id)"; is_new = $false; folder = 'open'; came_back = $false; signature = $sig }
+    }
     $files = Join-Path (Join-Path $QueueDir 'files') $recId
     New-Item -ItemType Directory -Force -Path $files | Out-Null
     $before = $Ctx.state_before
@@ -418,11 +494,47 @@ function Add-Fault($F, $Ctx) {
         state_before = $before; state_at = $at; start_made = [bool]$Ctx.start_made
         log_tail = @($F.log_tail | ForEach-Object { Get-Plain "$_" }); picture = $pic
         commit = "$($Ctx.commit)"; run_dir = "$($Ctx.run_dir)"; replay = "playtest.ps1 -Prove $recId"
-        seen = @($seen); count = 1; source = $(if ($Ctx.source) { "$($Ctx.source)" } else { 'play' }); created = $now
+        seen = @($seen); count = 1; cause = $cause; source = $(if ($Ctx.source) { "$($Ctx.source)" } else { 'play' }); created = $now
     })
     if ($Ctx.probe) { Set-Prop $rec 'replay_timeout_seconds' ([int]$Ctx.probe); Set-Prop $rec 'probe' $true }
     Save-Json (Join-Path (Join-Path $QueueDir 'open') "$recId.json") $rec
     return [pscustomobject]@{ id = $recId; is_new = $true; folder = 'open'; came_back = $false; signature = $sig }
+}
+# -Dedup: folds the open queue once. Records of one cause become the oldest of them, with every one's seen rows (each naming its
+# signature, so the maps are listed) and the sum of the counts; the others move to queue\folded\ whole (nothing is removed).
+function Invoke-Dedup {
+    $open = Join-Path $QueueDir 'open'
+    $recs = @(Get-ChildItem -LiteralPath $open -Filter 'BUG-*.json' -File | ForEach-Object { $r = Read-Json $_.FullName; if ($r) { [pscustomobject]@{ Path = $_.FullName; Rec = $r; Cause = (Get-RecCause $r) } } })
+    $before = $recs.Count
+    $folded = 0
+    $dest = Join-Path $QueueDir 'folded'
+    foreach ($g in ($recs | Group-Object Cause)) {
+        $members = @($g.Group | Sort-Object { "$($_.Rec.created)" }, { $_.Rec.id })
+        if ($members.Count -lt 2) { continue }
+        $keep = $members[0]
+        $rec = $keep.Rec
+        $rows = @()
+        foreach ($m in $members) {
+            $r = $m.Rec
+            $mine = @($r.seen)
+            if ($mine.Count -eq 0) { $mine = @(New-SeenRow $r "$($r.created)") }
+            foreach ($row in $mine) {
+                if (-not $row.PSObject.Properties['signature']) { Set-Prop $row 'signature' "$($r.signature)" }
+                $rows += $row
+            }
+        }
+        $total = 0
+        foreach ($m in $members) { $total += [Math]::Max(1, [int]$m.Rec.count) }
+        Set-Prop $rec 'seen' $rows
+        Set-Prop $rec 'count' $total
+        Set-Prop $rec 'cause' $g.Name
+        Set-Prop $rec 'folded' @($members | Select-Object -Skip 1 | ForEach-Object { "$($_.Rec.id)" })
+        Save-Json $keep.Path $rec
+        if (-not (Test-Path -LiteralPath $dest)) { New-Item -ItemType Directory -Force -Path $dest | Out-Null }
+        foreach ($m in ($members | Select-Object -Skip 1)) { Move-Item -LiteralPath $m.Path -Destination (Join-Path $dest (Split-Path $m.Path -Leaf)); $folded++ }
+    }
+    $after = @(Get-ChildItem -LiteralPath $open -Filter 'BUG-*.json' -File).Count
+    Say "dedup: $before open records folded to $after ($folded moved to queue\folded)"
 }
 Function Invoke-AddRead {
     if (-not $File) { $File = Join-Path $Wt 'rust-prototype\playtest-read-faults.json' }  # the committed read list
@@ -648,6 +760,106 @@ function Get-RunOutcome($Job) {
     return [pscustomobject]$o
 }
 
+# ---------------------------------------------------------------- preflight
+
+# The recipes table the exe carries (imports.rs: RECIPES = include_str!("../../installer/recipes.json")): a clean stamp is a commit, so the
+# table is that commit's installer\recipes.json, read from the worktree's repository at the stamp (never the worktree's file as it is now).
+function Get-ExeRecipes([string]$WtPath, [string]$Stamp) {
+    $keep = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+    try { $text = (& git -C $WtPath show "${Stamp}:installer/recipes.json" 2>$null | Out-String); $ok = ($LASTEXITCODE -eq 0) }
+    finally { [Console]::OutputEncoding = $keep }
+    if (-not $ok -or -not $text.Trim()) { return $null }
+    try { return (ConvertFrom-Json $text) } catch { return $null }
+}
+# The gains the game itself would say the import lacks: imports.rs still_missing_of, line for line. A group with no import.json, or a note
+# from a newer table (a recipe number past the last `was`, or a row this table does not list), says nothing; a row the import does not hold
+# counts only when it has `gains`.
+# serde_json's as_u64: a whole number at or above 0 (a JSON integer), else nothing.
+function Get-U64($V) { if (($V -is [int] -or $V -is [long]) -and $V -ge 0) { return [long]$V }; return $null }
+function Get-StillMissing($Table, [string]$AssetsRoot) {
+    $gains = @()
+    foreach ($r in @($Table.recipes)) {
+        if (-not $r.group -or -not $r.folder -or $null -eq $r.rows) { continue }
+        $folder = "$($r.folder)" -replace '^assets/', ''
+        $notes = Read-Json (Join-Path (Join-Path $AssetsRoot $folder) 'import.json')
+        if ($null -eq $notes) { continue }
+        $note = @($notes) | Where-Object { "$($_.group)" -eq "$($r.group)" } | Select-Object -First 1
+        if (-not $note) { continue }
+        $have = if ($note.PSObject.Properties['recipe'] -and $null -ne (Get-U64 $note.recipe)) { Get-U64 $note.recipe } else { 0 }
+        $held = @($note.rows | Where-Object { $_ -is [string] })
+        $rows = @($r.rows)
+        $was = @($rows | Where-Object { $_.PSObject.Properties['was'] -and $null -ne (Get-U64 $_.was) } | ForEach-Object { Get-U64 $_.was })
+        $last = if ($was.Count) { ($was | Measure-Object -Maximum).Maximum } else { 0 }
+        if ($have -gt $last -or @($held | Where-Object { $heldId = $_; -not @($rows | Where-Object { "$($_.id)" -eq $heldId }).Count }).Count) { continue }
+        foreach ($row in $rows) {
+            $holds = ($row.PSObject.Properties['was'] -and $null -ne (Get-U64 $row.was) -and (Get-U64 $row.was) -le $have) -or ($row.id -is [string] -and $held -contains $row.id)
+            if (-not $holds -and $row.PSObject.Properties['gains'] -and $row.gains -is [string] -and $gains -notcontains $row.gains) { $gains += $row.gains }
+        }
+    }
+    return $gains
+}
+# What stands between ONE build's game and a result that means something: every miss is a fault OUTSIDE the game, said with what to do.
+# Reads the exe's bytes, its commit and files; runs nothing. The runner's own test plays a stand-in program with no exe: nothing to check.
+function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, [string]$Who) {
+    if ($env:FR3D_PLAYTEST_STANDIN) { return @() }
+    if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return @("${Who}: no exe at '$ExePath': give -Exe <the build> (or write its path into FB\playtest\exe.txt)") }
+    $misses = @()
+    $stamp = $null
+    try { $stamp = Get-ExeStamp $ExePath } catch { return @("${Who}: the exe $ExePath is not readable: $($_.Exception.Message)") }
+    $clean = $false
+    if (-not $stamp) { $misses += "${Who}: the exe $ExePath carries no build stamp (built before FR3D-BUILD-STAMP): build it again from a clean commit" }
+    elseif ($stamp -notmatch '^[0-9a-f]{40}$') { $misses += "${Who}: the exe's stamp is not a clean commit ($stamp): commit the worktree's changes and build again, so a result names a commit" }
+    else { $clean = $true }
+    if (-not (Test-ExeHas $ExePath '--make-state')) { $misses += "${Who}: the exe has no --make-state (a build from before the state-maker): build the line again" }
+    $assetsRoot = Join-Path $AssetsDir 'assets'
+    if (-not (Test-Path -LiteralPath $assetsRoot -PathType Container)) { $misses += "${Who}: the import is not at ${assetsRoot}: give -Assets <a full install copy>, never a part of one" }
+    elseif ($clean) {
+        $table = Get-ExeRecipes $WtPath $stamp
+        if (-not $table) { $misses += "${Who}: the exe's commit $stamp (its installer\recipes.json) is not in the repository of ${WtPath}: -Wt must be the worktree the exe was built from" }
+        else {
+            $groups = @(@($table.recipes) | Where-Object { $_.folder -and (Test-Path -LiteralPath (Join-Path (Join-Path $assetsRoot ("$($_.folder)" -replace '^assets/', '')) 'import.json')) })
+            if (-not $groups.Count) { $misses += "${Who}: no import.json of any recipe group under ${assetsRoot}: it is not an install copy; give -Assets <a full install copy>" }
+            $lack = @(Get-StillMissing $table $assetsRoot)
+            if ($lack.Count) { $misses += "${Who}: the assets lack what the exe's recipes add ($($lack -join '; ')): run Setup again on a full install copy, or give -Assets a newer copy" }
+        }
+    }
+    # The map data every mode reads (Get-WorldFile: the tour's and the census's lists, the cause keys) and the game reads.
+    $world = Get-WorldFile $WtPath
+    $w = Read-Json $world
+    if (-not $w -or -not $w.PSObject.Properties['maps']) { $misses += "${Who}: the game data is missing or unreadable at ${world}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)" }
+    return $misses
+}
+# The builds this command plays a game on, each read before anything is written: (exe, worktree, assets, who). A command that plays no game
+# (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
+# when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
+function Get-PreflightBuilds {
+    $assetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
+    $buildExe = ''; $why = ''
+    try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
+    $own = [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = $assetsDir; who = 'the build'; why = $why }
+    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @($own) }
+    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; $own.who = "the round's build"; return @($own) }
+    if ($Check -or $Prove) {
+        $route = @(Get-Route)
+        $f = $null
+        $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
+        $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
+        if ($Prove -and $f -and -not $checks.Count) { $own.who = "the proof of $Id"; return @($own) }
+        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @($own) }
+    }
+    return @()
+}
+$script:BuildChecked = @{}
+# One build's misses, once per (exe, worktree, assets) in a run.
+function Get-BuildMissesOnce($B) {
+    if ($B.why) { return @("$($B.who): $($B.why)") }
+    $key = "$($B.exe)|$($B.wt)|$($B.assets)"
+    if (-not $script:BuildChecked.ContainsKey($key)) { $script:BuildChecked[$key] = @(Get-BuildMisses "$($B.exe)" "$($B.wt)" "$($B.assets)" "$($B.who)") }
+    return @($script:BuildChecked[$key])
+}
+
 # ---------------------------------------------------------------- jobs of a round
 
 function Get-ExePath {
@@ -696,6 +908,7 @@ function Get-JobEnv($Job) {
     if ($Job.start_state) { $e['FR3D_STORY_FROM'] = "$($Job.start_state)" } else { $e['FR3D_STORY_FROM'] = '' }
     if ($Job.start_state -and $Job.after) { $e['FR3D_STORY_AFTER'] = "$($Job.after)" } else { $e['FR3D_STORY_AFTER'] = '' }
     $e['FR3D_STORY_STOP_AFTER'] = "$($Job.end)"
+    if ($Job.start_state -and $Job.PSObject.Properties['start_act'] -and "$($Job.start_act)" -ne '') { $e['FR3D_STORY_ACT'] = "$($Job.start_act)" } else { $e['FR3D_STORY_ACT'] = '' }
     if ($Job.probe_seconds) { $e['FR3D_PLAYTEST_PROBE'] = '1' }
     return $e
 }
@@ -740,7 +953,9 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if (-not $rr.written) { continue }
             $start = ''
             $after = ''
-            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
+            $startAct = ''
+            # A leg the clock cut plays on at the act it was cut in (the `act` of the progress the cut left): a cut mid-Train does not redo the Heal trip.
+            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if ($r.PSObject.Properties['resume_progress'] -and $r.resume_progress) { $startAct = "$($r.resume_progress.act)" }; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
             elseif ($r.start_leg) {
                 if (-not $r.start_state -or -not (Test-Path -LiteralPath $r.start_state)) { continue }
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
@@ -748,7 +963,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 if (-not $after) { Say "$($r.id): its start state names no beat it stands after; not played"; continue }
             }
             $n = [int]$r.runs + 1
-            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; after = $after; end = $rr.end
+            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
                 start_made = [bool]$r.start_made; next_beat = ''; probe_seconds = 0; wait_file = ''; reached_before = @(); pr = '' })
         }
     }
@@ -1033,6 +1248,7 @@ function Apply-Run($Oc) {
     }
     Use-Table { param($t); $r = Get-Row $t $job.leg; Apply-LegRow $t $r $Oc $job $endId }
     $row = Get-Row (Read-Table) $job.leg
+    if ($row.state -eq 'reached' -and $Oc.reached_end -and -not $Oc.ending) { Close-OlderRecords "$($job.leg)" "$($Oc.commit)" }
     switch ($row.state) {
         'reached' { $verdict = "$($job.run_id): reached ""$($job.end)""$(if ($row.end_made) { ' (made start)' })" }
         'partial' { $verdict = "$($job.run_id): cut by the clock after $(@($Oc.reached).Count) beats; plays on from its saved state" }
@@ -1047,6 +1263,12 @@ function Copy-Resume($Oc, $Job) {
     New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
     Copy-Item -LiteralPath $Oc.resume_state -Destination $dest -Force
     return $dest
+}
+# The map and cell a game save begins on (its state's own `map` and `position`): what a run's end is compared with to know whether it made a step.
+function Get-StartPosition([string]$Path) {
+    $doc = Read-Json $Path
+    if ($null -eq $doc -or $null -eq $doc.state -or -not "$($doc.state.map)" -or $null -eq $doc.state.position) { throw "the start state $Path has no map and position to compare a run's end with" }
+    return [pscustomobject]@{ map = "$($doc.state.map)"; cell = (Get-CellText @($doc.state.position)) }
 }
 function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'owner_pid' 0
@@ -1074,7 +1296,17 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     if ($Oc.leg_cut) {
         $copy = Copy-Resume $Oc $Job
         $last = if ($Oc.reached.Count) { "$($Oc.reached[-1])" } else { "$($Job.after)" }
-        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg') {
+        # A beat longer than the clock (the Viridian Forest walk) is cut part-way and plays on from its saved state. A run is the chain driver's STUCK
+        # only when its game made no step: map, cell, act AND script label at the cut are all what they were when the run began. A run begins at
+        # the progress the cut before it left (resume_progress), or, from a saved state of a leg's start, on that state's own map and cell at act 0
+        # with no script.
+        $startProg = $null
+        if ($Row.PSObject.Properties['resume_progress'] -and $Row.resume_progress -and "$($Job.start_state)" -eq "$($Row.resume_state)") { $startProg = $Row.resume_progress }
+        else { $sp = Get-StartPosition $Job.start_state; $startProg = [pscustomobject]@{ map = $sp.map; cell = $sp.cell; act = '0'; label = '' } }
+        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
+        Set-Prop $Row 'resume_progress' $endProg
+        $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
@@ -1183,6 +1415,9 @@ function Invoke-Round {
             # One job's trouble is that job's own: it is refused with its reason and the others go on; the wait below is always reached.
             try {
                 if (Test-Dirty "$($j.commit)") { $refused += [pscustomobject]@{ job = $j; why = "the build $($j.commit) has uncommitted changes; commit and build again" }; continue }
+                # A waiting proof plays its own build (its exe, worktree and assets): that build is checked here, and a miss refuses this job only.
+                $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
+                if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
                 if ($i -gt 0) {
                     Start-Sleep -Seconds 8
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
@@ -1335,6 +1570,28 @@ function Invoke-Release {
     [void](Move-Record $f 'open')
     Say "$Id back in open"
 }
+# A leg or check that passes on a build closes the open records of the same leg or check that were filed on an OLDER build of the
+# same line (the record's commit is an ancestor of the passing commit), naming the passing commit. A record that this very pass saw
+# again (a seen row at the passing commit) is live and stays; so does one with no commit (found by reading) or one on another line.
+function Close-OlderRecords([string]$LegId, [string]$PassCommit) {
+    $pass = Get-CleanStamp "$PassCommit"
+    if (-not $LegId -or -not $pass -or $pass -eq 'no-exe') { return }
+    foreach ($h in @(Get-AllRecords | Where-Object { $_.Folder -eq 'open' -and "$($_.Rec.leg)" -eq $LegId })) {
+        $rec = $h.Rec
+        $old = Get-CleanStamp "$($rec.commit)"
+        if (-not $old -or $old -eq $pass) { continue }
+        if (@($rec.seen | Where-Object { (Get-CleanStamp "$($_.commit)") -eq $pass }).Count) { continue }
+        $oldErr = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $null = & git -C $Wt merge-base --is-ancestor $old $pass 2>&1; $isOlder = ($LASTEXITCODE -eq 0) } catch { $isOlder = $false } finally { $ErrorActionPreference = $oldErr }
+        if (-not $isOlder) { continue }
+        Set-Prop $rec 'closed_reason' "$LegId passed on the newer build $pass; this record was filed on the older build $old"
+        Set-Prop $rec 'closed_at' (Get-NowIso)
+        Save-Json $h.Path $rec
+        [void](Move-Record $h 'closed')
+        Say "$($rec.id) closed: $LegId passed on the newer build $pass (filed on $old)"
+    }
+}
 function Invoke-Close {
     $f = Find-Record $Id
     if (-not $f) { throw "no record $Id" }
@@ -1426,6 +1683,89 @@ function Invoke-Notes {
     $text = $L -join "`r`n"
     if ($Out) { [IO.File]::WriteAllText($Out, $text + "`r`n", (Get-Utf8)); Say "notes written: $Out" } else { Write-Output $text }
 }
+# A record's cause as one line with nothing of this PC in it: run-smoke's notes on the machine ("[free commit at its end: N GB]",
+# "(kept: *.failed-x.* in <folder>)") are left out and every path that is left is cut to its last part.
+function Get-PublicCause([string]$Text) {
+    $t = Get-Plain $Text
+    $t = $t -replace '\s*\[free commit at its end: [^\]]*\]', ''
+    $t = $t -replace '\s*\(kept: [^)]*\)', ''
+    $t = [regex]::Replace($t, '(?i)(?<![\w/\\])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|/[a-z]/)[^\s"''<>|;,()\[\]]*', {
+        param($m)
+        $parts = @($m.Value -split '[\\/]' | Where-Object { $_ -ne '' })
+        if ($parts.Count -gt 0) { return $parts[$parts.Count - 1] }
+        return ''
+    })
+    return (Get-Oneline $t 160)
+}
+function Find-RecordAnywhere([string]$RecId) {
+    $f = Find-Record $RecId
+    if ($f) { return $f }
+    $p = Join-Path (Join-Path $QueueDir 'folded') "$RecId.json"
+    if (Test-Path -LiteralPath $p) { return [pscustomobject]@{ Folder = 'folded'; Path = $p; Rec = (Read-Json $p) } }
+    return $null
+}
+function Get-PublicDate($At) {
+    if ($null -eq $At -or "$At" -eq '') { return $null }
+    if ($At -is [datetime]) { return $At.ToUniversalTime().ToString('yyyy-MM-dd') }
+    return ([DateTime]::Parse("$At", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)).ToString('yyyy-MM-dd')
+}
+$RouteAt = @{}
+function Get-RouteAt([string]$Commit) {
+    if (-not $RouteAt.ContainsKey($Commit)) {
+        $keep = [Console]::OutputEncoding
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        try { $text = (& git -C $Wt show "${Commit}:rust-prototype/playtest-route.json" | Out-String); $ok = ($LASTEXITCODE -eq 0) }
+        finally { [Console]::OutputEncoding = $keep }
+        if (-not $ok) { throw "-Publish: the route at $Commit cannot be read (git show in $Wt)" }
+        $RouteAt[$Commit] = (ConvertFrom-Json $text)
+    }
+    return $RouteAt[$Commit]
+}
+function Invoke-Publish {
+    $t = Read-Table
+    if (@($t.rows).Count -eq 0) { throw "-Publish: the table has no rows ($(Get-TablePath)); run -Init first" }
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($r in @($t.rows)) {
+        $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
+        $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
+        $commit = "$($r.commit)"
+        if ($state -eq 'not-run') {
+            # A row with no result carries no run facts.
+            $o['commit'] = $null
+            $o['date'] = $null
+        } else {
+            if ($commit -notmatch '^[0-9a-f]{40}$') { throw "-Publish: row $($r.id) is $state and names no commit ($commit)" }
+            if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
+            $o['commit'] = $commit
+            $o['date'] = Get-PublicDate $r.at
+            if ($null -eq $o['date']) { throw "-Publish: row $($r.id) is $state and names no day it was run" }
+            if ($r.kind -eq 'leg') {
+                # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
+                # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
+                $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
+                if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
+                $o['proofs'] = @($ran[0].proofs)
+            }
+        }
+        if ($state -eq 'bug') {
+            $found = Find-RecordAnywhere "$($r.bug)"
+            if (-not $found -or -not $found.Rec) { throw "-Publish: row $($r.id) ends in bug $($r.bug), and that record is in no folder of $QueueDir" }
+            $o['bug'] = "$($found.Rec.id)"
+            $o['cause'] = Get-PublicCause "$($found.Rec.text)"
+        }
+        if ($state -eq 'owes') { $o['owes'] = Get-PublicCause "$($r.note)" }
+        [void]$rows.Add([pscustomobject]$o)
+    }
+    $doc = [ordered]@{
+        about = 'The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.'
+        published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+        rows = $rows.ToArray()
+    }
+    $dest = if ($Out) { $Out } else { Join-Path $Wt 'rust-prototype\playtest-results.json' }
+    Save-Json $dest ([pscustomobject]$doc)
+    $n = @($rows | Where-Object { $_.state -eq 'reached' }).Count
+    Say "published: $n of $($rows.Count) rows reached -> $dest"
+}
 function Invoke-Status {
     $t = Read-Table
     foreach ($r in @($t.rows)) { Write-Output ("{0,-5} {1,-7} {2,-34} runs {3}  {4}" -f $r.id, $r.kind, (Get-StateText $r), $r.runs, $r.note) }
@@ -1493,8 +1833,20 @@ function Invoke-SeedsCommand {
 # Every map reachable from the map data: the bedroom, the places FLY and a whiteout reach, and the ferry's ports, then every map a warp or a
 # connection of one of them leads into (nothing is listed by hand). The same rule as the tour smoke's own.
 function Get-ReachableMaps {
-    $world = Read-Json (Join-Path $Wt 'rust-prototype\data\world.json')
-    if (-not $world) { throw 'the map data (data\world.json) is not there' }
+    # The map list of the GAME UNDER TEST: the data folder the build was made with (FR3D_GAME_DATA), not the checked-in data\world.json, which holds the maps
+    # of an older import (396 of the 412 the game reaches on 12-08: the tour cut its batches from one list and the game from the other, so every batch
+    # after the first that differed was 'another list of maps than the plan' and made no result).
+    # With a game data folder named, its world.json is the list and nothing else: missing or unreadable stops here and names the file (no quiet
+    # read of the checked-in one). Without one (a dev checkout that runs on its own data folder) the checked-in data\world.json is the game's list.
+    if ($env:FR3D_GAME_DATA) {
+        $file = Join-Path $env:FR3D_GAME_DATA 'world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map list of the game under test is missing or unreadable: $file" }
+    } else {
+        $file = Join-Path $Wt 'rust-prototype\data\world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map data is missing or unreadable: $file" }
+    }
     $byId = @{}
     foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
     $seen = New-Object System.Collections.Generic.List[string]
@@ -1508,7 +1860,10 @@ function Get-ReachableMaps {
         $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
         foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
     }
-    return @($seen | Sort-Object)
+    # The game cuts its own list (ride_smoke.rs: seen.sort(), byte order) by index: the plan must hold the same order, not the culture's.
+    $sorted = [string[]]$seen.ToArray()
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
 }
 # One contact sheet of a map's five pictures (n, e, s, w, top) and its name: three columns, two rows (the sixth tile names the map).
 function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
@@ -1535,66 +1890,157 @@ function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
     $g.Dispose(); $bmp.Dispose()
     return $true
 }
+# The last place the game named in its log before it ended ("ride-smoke placed: <map>"): the place a stuck run was in.
+function Get-LastPlaced([string]$Dir) {
+    $log = Join-Path $Dir 'ride-smoke.log'
+    if (-not (Test-Path -LiteralPath $log)) { return '' }
+    $m = @(Select-String -LiteralPath $log -Pattern '^ride-smoke placed: (\S+)' | Select-Object -Last 1)
+    if ($m.Count) { return $m[0].Matches[0].Groups[1].Value }
+    return ''
+}
+# A run that ended with no list (the clock, a death) files the place it was in, so one stuck map is a record and not a silent loss.
+function Add-StuckPlaceFault([string]$Dir, [string]$Why, $Ctx) {
+    $at = Get-LastPlaced $Dir
+    if (-not $at) { return '' }
+    $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$at|stuck"; beat = ''; act = ''; map = $at; cell = $null
+        text = "The run ended while the game was at $at (the last place it named): its scenery did not report loaded, or the game died there. $(Get-Oneline $Why 200)"
+        log_tail = @(); picture = ''; state_at = $null }
+    [void](Add-Fault $f $Ctx)
+    return $at
+}
+function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get-StampFolder $Stamp) }
+# The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
 function Invoke-TourCommand {
     Invoke-Init
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $exe = Get-ExePath
-    $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
     $stamp = Get-BuildStamp $exe
-    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $planDir = Get-TourPlanDir $stamp
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
-    Say "tour: $($reachable.Count) maps reachable from the map data, in batches of $TourBatch"
-    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = '' }
+    $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    $todo = @(Get-MissingTourBatches $planDir $plan)
+    Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
+    $self = $PSCommandPath
+    # A tour that ends says why (it stopped at batch 13 of 33 on 12-07 and said nothing: the line's 20-minute job limit of that day killed the process,
+    # and nothing wrote a line). The line below is written however this function is left; a kill of the whole process leaves "tour: started" with no
+    # "tour: ended" after it, which is itself the sign.
+    Say "tour: started (pid $PID, $(@($todo).Count) batches to make)"
     # No lock held across the tour: each batch's run-smoke takes the heavy slot itself and gives it back, so other jobs run between batches.
-    try {
-        $from = $TourFrom; $n = [int][Math]::Floor($TourFrom / $TourBatch); $script:tourOk = 0
-        while ($from -lt $reachable.Count) {
-            $name = 'tour-{0:D3}' -f $n
-            $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$from"; $env:FR3D_TOUR_COUNT = "$TourBatch"
-            try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name $name -TimeoutSeconds 1200 | Out-Null; $script:tourOk++ }
-            catch { Say "tour batch ${n}: $(Get-Oneline "$($_.Exception.Message)" 200)" }
-            finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
-            # Sheets from whatever pictures the batch left (a game that died mid-batch still gives the maps it did).
-            $dir = Join-Path $buildDir $name
-            foreach ($mname in @($reachable | Select-Object -Skip $from -First $TourBatch)) {
-                $out = Join-Path $tourDir "$mname.jpg"
-                try { [void](New-TourSheet $dir $mname $out) } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
+    $left = @(Invoke-TourBatches $planDir $plan {
+        param($b)
+        Say "tour: making $($b.name) ($(@($b.maps).Count) maps from #$($b.from))"
+        $job = Start-Job -ScriptBlock { param($self, $exe, $assets, $wt, $planDir, $n) & $self -TourBatchRun -Exe $exe -Assets $assets -Wt $wt -PlanDir $planDir -BatchNo $n } -ArgumentList $self, $exe, $script:AssetsDir, $Wt, $planDir, $b.n
+        [void](Wait-Job $job)
+        Receive-Job $job -ErrorAction Continue | ForEach-Object { Write-Host $_ }
+        Remove-Job $job -Force
+        return $null
+    })
+    # Coverage is this build's own: every result of this plan is read, and a map is covered only when a result of this plan says it was pictured.
+    $pictured = New-Object System.Collections.Generic.HashSet[string]
+    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+    $bad = @()
+    foreach ($b in @($plan.batches)) {
+        $rf = Get-TourResultPath $planDir $b
+        if (-not (Test-Path -LiteralPath $rf)) { continue }
+        $r = Read-Json $rf
+        if (-not $r -or "$($r.plan_id)" -ne "$($plan.plan_id)") { continue }
+        foreach ($m in @($r.pictured)) { [void]$pictured.Add("$m") }
+        $failed = @($r.failed | Where-Object { $_ })
+        if ($r.game_passed -ne $true -or $failed.Count) {
+            $bad += "$($b.name) ($(if ($failed.Count) { "$($failed.Count) map(s) failed: " + ((@($failed | ForEach-Object { "$($_.map)" })) -join ', ') } else { "the game said: $($r.game_message)" }))"
+            foreach ($x in $failed) {
+                $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$($x.map)|failed"; beat = ''; act = ''; map = "$($x.map)"; cell = $null
+                    text = "The map tour could not picture $($x.map): $($x.why)"; log_tail = @(); picture = ''; state_at = $null }
+                [void](Add-Fault $f $ctx)
             }
-            # D-563 (the owner, 2026-12-07: "the warp point missing door ... make sure the playtest catches it"): the warps of this batch's maps
-            # with no door or marker drawn (the same rule as the rooms.rs census test), one world-look record each, the map's sheet as its picture.
-            $resultFile = Join-Path $dir 'tour-result.json'
-            if (Test-Path -LiteralPath $resultFile) {
-                try {
-                    $tr = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                    foreach ($g in @($tr.warp_gaps)) {
-                        if (-not $g.map) { continue }
-                        $pic = Join-Path $tourDir "$($g.map).jpg"
-                        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'tour warp marker'; act = ''; map = "$($g.map)"; cell = @([int]$g.x, [int]$g.z)
-                            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
-                            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
-                        $c = @{} + $ctx; $c.source = 'tour'
-                        [void](Add-Fault $f $c)
-                    }
-                } catch { Say "tour: warp gaps of batch $n not read: $($_.Exception.Message)" }
+            if (-not $failed.Count) {
+                $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$($b.name)|game-failed"; beat = ''; act = ''; map = ''; cell = $null
+                    text = "The tour's batch $($b.name) ended its list but the game's own checks failed: $($r.game_message)"; log_tail = @(); picture = ''; state_at = $null }
+                [void](Add-Fault $f $ctx)
             }
-            $from += $TourBatch; $n++
         }
-    } finally { }
-    # A tour whose every batch was refused (a dirty build, a stale stamp) says nothing about the maps: no record is filed.
-    if ($script:tourOk -eq 0 -and -not (Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File -ErrorAction SilentlyContinue)) { Say 'tour: NOT A RESULT, no batch ran (see the lines above); no no-sheet record is filed'; return }
-    $have = @(Get-ChildItem -LiteralPath $tourDir -Filter '*.jpg' -File | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
-    $missing = @($reachable | Where-Object { $have -notcontains $_ })
-    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps have a sheet"
+    }
+    $missing = @($reachable | Where-Object { -not $pictured.Contains("$_") })
+    if ($bad.Count) { Say "tour: $($bad.Count) batch(es) ended with a failure: $($bad -join '; ')" }
+    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
+    # A map is a fault only when every batch has had its say; with batches still missing the tour is not finished, and starting it again makes them.
+    if ($left.Count) {
+        Say "tour: NOT FINISHED, no result yet for: $((@($left | ForEach-Object { $_.name })) -join ', '); start -Tour again to make only those; no no-sheet record is filed"
+        return
+    }
     foreach ($m in $missing) {
         $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$m|no-sheet"; beat = ''; act = ''; map = $m; cell = $null
-            text = "The map tour got no sheet of $m (it is reachable from the map data): the map did not load or the run died before it. A missing map is a fault."
+            text = "The map tour got no picture of $m (it is reachable from the map data) in any result of this build: the map did not load. A missing map is a fault."
             log_tail = @(); picture = ''; state_at = $null }
         $c = @{} + $ctx; $c.source = 'tour'
         [void](Add-Fault $f $c)
         if ($missing.IndexOf($m) -lt 25) { Say "  no sheet: $m" }
     }
+    Say "tour: ended, every batch has had its say; $($missing.Count) maps have no sheet"
+}
+# One batch, in its own process (started by Invoke-TourCommand): the game's tour of the batch's maps, the sheets, the warp-marker
+# faults; the batch's result is written LAST, whole, and only when the game itself ended its list (it wrote tour-result.json).
+function Invoke-TourBatchChild {
+    $plan = Read-Json (Join-Path $PlanDir 'plan.json')
+    $b = @($plan.batches) | Where-Object { [int]$_.n -eq $BatchNo } | Select-Object -First 1
+    if (-not $b) { throw "tour: no batch $BatchNo in $PlanDir\plan.json" }
+    # Two -Tour starts at once: a batch that already has its result is not made again.
+    if (-not @(Get-MissingTourBatches $PlanDir $plan | Where-Object { [int]$_.n -eq $BatchNo }).Count) { Say "tour $($b.name): it has a result already; nothing to do"; return }
+    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $exe = Get-ExePath
+    $stamp = Get-BuildStamp $exe
+    $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
+    $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
+    $tourDir = Join-Path $MediaDir 'tour'
+    $dir = Join-Path $buildDir "$($b.name)"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # Nothing an earlier try of this batch left is read as this run's: the game's list file and its pictures go first.
+    Remove-Item -LiteralPath (Join-Path $dir 'tour-result.json') -Force -ErrorAction SilentlyContinue
+    # A fresh log for every start of the batch: a run refused before the game starts must not be read through an earlier try's "placed: <map>" line
+    # (Get-LastPlaced would file that map as stuck). The earlier try's files are kept under another name, not deleted.
+    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in 'ride-smoke.log', 'ride-smoke-errors.log', 'ride-smoke-result.json') {
+        $old = Join-Path $dir $f
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($f) + ".before-$oldStamp" + [IO.Path]::GetExtension($f))) -Force -ErrorAction SilentlyContinue }
+    }
+    Get-ChildItem -LiteralPath $dir -Filter 'tour-*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $message = ''
+    $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$($b.from)"; $env:FR3D_TOUR_COUNT = "$($plan.batch_size)"
+    try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds 21600 | Out-Null }   # D-707: no time limit on a job; one stuck map is bounded by the game's own per-map frame cap and named, a hung game by this six-hour backstop, which says so in $message
+    catch { $message = "$($_.Exception.Message)" }
+    finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
+    $resultFile = Join-Path $dir 'tour-result.json'
+    if (-not (Test-Path -LiteralPath $resultFile)) {
+        $at = Add-StuckPlaceFault $dir $message @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+        Say "tour $($b.name): the game ended no list ($(Get-Oneline $message 200)); last place it named: $(if ($at) { $at + ' (filed)' } else { 'none' }); no result is written, a new start makes it again"
+        return
+    }
+    $tr = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    # The game must have toured exactly the batch's maps (the plan and the game cut the list the same way); another list is no result.
+    if (((@($tr.visited) | ForEach-Object { "$_" }) -join ',') -ne ((@($b.maps) | ForEach-Object { "$_" }) -join ',')) {
+        Say "tour $($b.name): the game visited another list of maps than the plan's batch (game $(@($tr.visited).Count), plan $(@($b.maps).Count)); no result is written"
+        return
+    }
+    $made = 0
+    foreach ($mname in @($b.maps)) {
+        try { if (New-TourSheet $dir "$mname" (Join-Path $tourDir "$mname.jpg")) { $made++ } } catch { Say "tour: sheet of $mname not made: $($_.Exception.Message)" }
+    }
+    # D-563 (the owner, 2026-12-07: "the warp point missing door ... make sure the playtest catches it"): the warps of this batch's maps
+    # with no door or marker drawn (the same rule as the rooms.rs census test), one world-look record each, the map's sheet as its picture.
+    $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+    foreach ($g in @($tr.warp_gaps)) {
+        if (-not $g.map) { continue }
+        $pic = Join-Path $tourDir "$($g.map).jpg"
+        $f = [pscustomobject]@{ kind = 'world-look'; signature = "world-look|$($g.map)|warp|$($g.x),$($g.z)"; beat = 'tour warp marker'; act = ''; map = "$($g.map)"; cell = @([int]$g.x, [int]$g.z)
+            text = "Warp marker missing on $($g.map) at ($($g.x), $($g.z)): the warp to $($g.to) has no door, mat, stairs, ladder, hole or opening drawn on it."
+            log_tail = @(); picture = $(if (Test-Path -LiteralPath $pic) { $pic } else { '' }); state_at = $null }
+        [void](Add-Fault $f $ctx)
+    }
+    Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = ($message -eq ''); game_message = (Get-Oneline $message 300)
+        pictured = @($tr.reached); failed = @($tr.failed); warp_gaps = @($tr.warp_gaps); sheets = $made }
+    Say "tour $($b.name): result written ($(@($tr.reached).Count) of $(@($b.maps).Count) maps pictured, $made sheets$(if ($message) { '; the game reported a failure' }))"
 }
 # The census of the world (tools/world_gaps_report.py, once after the import): one world-look record per (map, class, group of touching
 # cells), each with its first cell and a hidden capture there. Classes: A walkable under water, D FireRed water drawn as land, E water under
@@ -1609,7 +2055,8 @@ function Invoke-CensusCommand {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $py = Join-Path $Wt 'rust-prototype\tools\world_gaps_report.py'
     $json = Join-Path $dir 'world-gaps.json'
-    $world = Join-Path $Wt 'rust-prototype\data\world.json'
+    # The same world.json the preflight checked (Get-WorldFile), never the checked-in one behind FR3D_GAME_DATA's back.
+    $world = Get-WorldFile $Wt
     $pyOut = ''
     try { $pyOut = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String } catch { $pyOut = "$($_.Exception.Message)" }
     $rep = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
@@ -1634,7 +2081,7 @@ function Invoke-CensusCommand {
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -TimeoutSeconds 1200 | Out-Null; $captured = $true }
-            catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
+            catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $buildDir 'census-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "census captures: stuck at $stuck (filed)" } }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
     }
@@ -1681,7 +2128,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -TimeoutSeconds 1200 | Out-Null }
-            catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)" }
+            catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $BuildDir 'warp-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "warp captures: stuck at $stuck (filed)" } }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
     }
@@ -1901,16 +2348,28 @@ function Invoke-Check {
             if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
             else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }
         }
+        if (-not $o.env_fault -and $o.passed) { Close-OlderRecords "$cid" "$($build.commit)" }
         Say $o.verdict
     }
 }
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Tour, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
+}
+# The checks of each build this command plays a game on run before anything is written: a miss exits 3 with its cause and touches nothing.
+if ($Preflight -or $Check -or $Prove -or $Skip -or $Seeds -or $Tour -or $Census -or $Round) {
+    $miss = @()
+    try { foreach ($b in @(Get-PreflightBuilds)) { $miss += @(Get-BuildMissesOnce $b) } } catch { $miss += "the preflight could not read what it checks: $($_.Exception.Message)" }
+    if ($miss.Count) {
+        Write-Host "preflight: $($miss.Count) fault(s) outside the game; no round was played and nothing was written:"
+        $miss | ForEach-Object { Write-Host "  - $_" }
+        exit 3
+    }
+    if ($Preflight) { Write-Host 'preflight: ok'; exit 0 }
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
 foreach ($f in $Folders) { $d = Join-Path $QueueDir $f; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
@@ -1925,10 +2384,13 @@ elseif ($Close) { Invoke-Close }
 elseif ($Prove) { Invoke-Prove }
 elseif ($Skip) { Invoke-SkipCommand }
 elseif ($Notes) { Invoke-Notes }
+elseif ($Publish) { Invoke-Publish }
 elseif ($AddRead) { Invoke-AddRead }
+elseif ($Dedup) { Invoke-Dedup }
 elseif ($Seed) { Invoke-Seed }
 elseif ($Seeds) { Invoke-SeedsCommand }
 elseif ($Tour) { Invoke-TourCommand }
+elseif ($TourBatchRun) { Invoke-TourBatchChild }
 elseif ($Census) { Invoke-CensusCommand }
 elseif ($Check) { Invoke-Check }
 if ($Round -or $Check -or $Prove -or $Skip -or $Notes -or $Tour) { try { Write-ReadList } catch { Say "read-list not written: $($_.Exception.Message)" } }

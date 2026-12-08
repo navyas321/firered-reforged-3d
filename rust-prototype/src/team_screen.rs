@@ -148,6 +148,13 @@ pub(super) struct Team {
     /// A move tutor's lesson (`special ChooseMonForMoveTutor`): the tutor number (0 MEGA PUNCH ... 14 SUBSTITUTE). The screen is then
     /// the item flow's with `TUTOR_ITEM` as its item: the same chooser, the same "Forget which move?", no item used up.
     pub tutor: Option<usize>,
+    /// SOFTBOILED or MILK DRINK chosen on this card (the party slot of the user): the screen is the item flow's chooser with `SOFTBOILED_ITEM`;
+    /// a fifth of the user's maximum HP goes to the Pokemon chosen (item_flow.rs `softboiled`).
+    pub softboiled: Option<usize>,
+    /// The last SOFTBOILED made (item_flow.rs `softboiled`): its number (counts up with each use), the giver's slot and the taker's, and
+    /// the HP each had before. The screen's bars play it in FireRed's order (fldeff_softboiled.c 53-60): the giver's runs down with
+    /// SE_USE_ITEM, then the taker's runs up with SE_USE_ITEM again, and only then is the line said.
+    pub soft_run: Option<(u32, usize, usize, u16, u16)>,
     /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
     /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
     pub auto_pick: bool,
@@ -311,6 +318,8 @@ pub(super) fn answer_relearn(state: &mut firered_native_prototype::core::State, 
 
 /// The item a move tutor's lesson stands in for in the item flow (no item has this number).
 pub(super) const TUTOR_ITEM: u16 = u16::MAX;
+/// The item SOFTBOILED and MILK DRINK stand in for in the item flow: the same chooser ("Use on which POKeMON?"), no item used up.
+pub(super) const SOFTBOILED_ITEM: u16 = u16::MAX - 1;
 
 /// What a script's chooser answers when nothing is chosen: SLOT_CANCEL (party_menu.c 87) = PARTY_SIZE + 1, which
 /// HandleChooseMonCancel (1252) puts in gSpecialVar_0x8004; the scripts test it with `goto_if_ge VAR_0x8004, PARTY_SIZE`.
@@ -337,6 +346,17 @@ pub(super) fn answer_deleter(state: &mut firered_native_prototype::core::State, 
 
 impl Team {
     /// Opens on slot 1: from the start menu with the actions (`order` false), or into party order.
+    pub fn begin_softboiled(&mut self, user: usize) {
+        self.item = Some(SOFTBOILED_ITEM);
+        self.softboiled = Some(user);
+        self.mode = Mode::UseItem;
+        self.from_party = true;
+        self.cursor = user;
+        self.note = None;
+        self.pages.clear();
+        self.waiting.clear();
+        self.evolve = None;
+    }
     pub fn open_at(&mut self, order: bool) {
         self.open = true;
         self.cursor = 0;
@@ -417,6 +437,7 @@ impl Team {
     }
     fn close(&mut self) {
         self.open = false;
+        self.softboiled = None;
         self.picked = None;
         self.mode = Mode::List;
         self.deleter = false;
@@ -627,6 +648,26 @@ impl Team {
     }
 }
 
+/// ChangeBoxPokemonNickname's start (field_specials.c 1629): the Pokemon at box `b`, place `p` takes the party's place for the naming
+/// screen (the party is kept in `lend`, nothing is written while it is). False when that place is empty.
+pub(super) fn begin_box_naming(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>, b: usize, p: usize) -> bool {
+    let Some(boxed) = state.storage.boxes.get(b).and_then(|bx| bx.get(p)).cloned().flatten() else { return false };
+    let Ok(mon) = boxed.into_pokemon(data) else { return false };
+    *lend = Some((std::mem::replace(&mut state.party, vec![mon]), b, p));
+    true
+}
+
+/// The naming screen of a boxed Pokemon closed (ChangeBoxPokemonNickname_CB, SetBoxMonNickAt): the party is back and the boxed
+/// Pokemon keeps the name given (or its own name). Returns whether a naming was open.
+pub(super) fn end_box_naming(state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>) -> bool {
+    let Some((party, b, p)) = lend.take() else { return false };
+    let named = std::mem::replace(&mut state.party, party);
+    if let (Some(m), Some(Some(boxed))) = (named.first(), state.storage.boxes.get_mut(b).and_then(|bx| bx.get_mut(p))) {
+        boxed.nickname = m.nickname.clone();
+    }
+    true
+}
+
 /// The name kept on the team's Pokemon in `slot`: what was typed, or, left empty (or the kind's own name typed back),
 /// no nickname, so its own name stays (naming_screen.c: an empty name is the species' name).
 pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, slot: usize, name: Option<String>) {
@@ -727,12 +768,16 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
+    (catalog, mut ride, bars): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>, Option<Res<super::pokemon_screen::PokemonScreen>>),
     hits: Query<(&Interaction, &Hit), Changed<Interaction>>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
+    // FireRed takes no input while SOFTBOILED's two HP bars run (fldeff_softboiled.c 53-60: the tasks hold the menu): the line comes after them.
+    if team.open && bars.as_ref().is_some_and(|b| b.bars_running(&team)) {
+        return;
+    }
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() && !boxes.viewing() {
         return;
@@ -811,6 +856,10 @@ pub(super) fn controls(
         // A script's name entry closes the screen when it ends: the key that ended it must not also act on the field.
         team.just_closed = !team.open;
         if was_open && !team.open {
+            let persistence::Session { state, box_naming, party_lent, .. } = &mut *session;
+            if end_box_naming(state, box_naming) {
+                *party_lent = false;
+            }
             hand.by_key();
         }
         return;
@@ -1186,8 +1235,46 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
             }
             _ => line(fm::CANT_USE_HERE),
         }
+    } else if k == fm::TELEPORT {
+        // SetUpFieldMove_Teleport (fldeff_teleport.c): on a route, in a town or a city; the card closes, the Pokemon's scene plays and he is
+        // taken to the healing spot last used (field_screen.rs `teleport_drive`: he spins up out and spins down, field_effect.c's own teleport). Indoors and in a cave: FireRed's "Can't use that here."
+        match (firered_native_prototype::escape::teleport(&s.world, &s.game, &session.state), session.state.party.get(team.cursor)) {
+            (Ok(dest), Some(m)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.teleport_use = Some((dest, s.game.facing, false));
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
+    } else if k == fm::SOFT_BOILED || k == fm::MILK_DRINK {
+        // SetUpFieldMove_SoftBoiled (fldeff_softboiled.c 15-24): the user needs more than a fifth of its HP, else "Not enough HP...";
+        // then the team is the chooser, "Use on which POKeMON?" (ChooseMonForSoftboiled; item_flow.rs `softboiled`).
+        match session.state.party.get(team.cursor) {
+            Some(m) if m.hp > m.stats[0] / 5 => {
+                team.begin_softboiled(team.cursor);
+                None
+            }
+            _ => line(&firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, "gText_NotEnoughHp"), "", "")),
+        }
+    } else if k == fm::SWEET_SCENT {
+        // SetUpFieldMove_SweetScent (fldeff_sweetscent.c): always set up; the card closes, the Pokemon's scene plays, and after the scent's
+        // wait (64 frames) the map's wild Pokemon answer at once or "Looks like there's nothing here..." (field_screen.rs `sweet_scent_drive`).
+        match session.state.party.get(team.cursor) {
+            Some(m) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(team.cursor, m.species, fm::move_id(&session.data, k), target));
+                field.sweet_use = Some(firered_native_prototype::field_move::Scent::default());
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            None => line(fm::CANT_USE_HERE),
+        }
     } else {
-        line(fm::NOT_BUILT)
+        line(fm::CANT_USE_HERE)
     };
 }
 
@@ -2122,5 +2209,31 @@ mod tests {
         let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
         rename(&data, &mut state, slot, name);
         assert_eq!(state.party[0].nickname, None, "empty: the kind's own name");
+    }
+
+    /// ChangeBoxPokemonNickname: a boxed Pokemon is named through the party's place and keeps the name in its box; the party comes back.
+    #[test]
+    fn a_boxed_pokemon_is_named_in_its_box() {
+        use firered_native_prototype::core::{Data, State};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        for _ in 0..7 {
+            let mon = firered_native_prototype::core::Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_CATERPIE"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id);
+            state.give_mon(&data, mon.unwrap()).unwrap();
+        }
+        assert_eq!(state.party.len(), 6, "six in the team, the seventh went to the box");
+        let (b, p) = (usize::from(state.events.var_get(0x8010).unwrap()), usize::from(state.events.var_get(0x8011).unwrap()));
+        let mut lend = None;
+        assert!(begin_box_naming(&data, &mut state, &mut lend, b, p) && state.party.len() == 1);
+        let mut t = Team::default();
+        t.open_for_nickname(0);
+        for c in "BOXY".chars() {
+            t.name_press(name_entry::Press::Type(c));
+        }
+        let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
+        rename(&data, &mut state, slot, name);
+        assert!(end_box_naming(&mut state, &mut lend) && state.party.len() == 6);
+        assert_eq!(state.storage.boxes[b][p].as_ref().unwrap().nickname.as_deref(), Some("BOXY"), "the name is in the Box");
+        assert!(!begin_box_naming(&data, &mut state, &mut lend, b, p + 1), "an empty place is not named");
     }
 }

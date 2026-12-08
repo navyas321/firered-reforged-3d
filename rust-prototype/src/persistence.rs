@@ -109,6 +109,9 @@ pub(super) struct Session {
     /// The party is lent to a screen (the boxes' Summary of a boxed Pokémon shows it in the party's place): nothing is written
     /// while it is, so a save never holds the lent party. `boxes_screen` sets it and clears it with the party back.
     pub(super) party_lent: bool,
+    /// ChangeBoxPokemonNickname (field_specials.c 1629): the party kept aside (and the box and place) while the naming screen has the boxed
+    /// Pokemon in the party's place; `team_screen::end_box_naming` puts it back and the name on the boxed one.
+    pub(super) box_naming: Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>,
 }
 
 /// Quitting does not ask FireRed's save question when the game was saved this recently.
@@ -422,6 +425,7 @@ impl Session {
             saved: None,
             save_failed: false,
             party_lent: false,
+            box_naming: None,
         };
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
