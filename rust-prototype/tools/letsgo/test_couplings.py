@@ -225,7 +225,8 @@ def test_no_process_state_is_left_between_maps():
     src = inspect.getsource(imp)
     for gone in ('kept_by_model', 'FR3D_FIELD_KEPT', 'FR3D_FIELD_LATER', 'FR3D_FIELD_PLAN', 'pickle'):
         assert gone not in src, gone
-    assert list(inspect.signature(imp.import_map).parameters) == ['mid', 'rows', 'maps', 'models', 'out', 'made', 'log', 'later']
+    # `donor` (SV-B) is the map's own stand-in model, an argument of the map and not of the process: a Sevii island map with no row of its own.
+    assert list(inspect.signature(imp.import_map).parameters) == ['mid', 'rows', 'maps', 'models', 'out', 'made', 'log', 'later', 'donor']
 
 
 if __name__ == '__main__':
