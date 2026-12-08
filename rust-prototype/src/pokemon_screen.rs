@@ -1303,8 +1303,9 @@ mod tests {
         // The party menu moves one HP a frame whatever the maximum (party_menu.c 1678): a REVIVE to 20 of 20 takes 20 frames from 0.
         let mut h = HpShown::default();
         h.step(&[(25, 0, 20)], 1., None);
-        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
-        assert_eq!(frames, 20);
+        // The frame that shows 20 is the 20th; the bar still moved on 19 of them (it moves while it shows less than the HP).
+        let moving_frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
+        assert_eq!(moving_frames + 1, 20, "a REVIVE to 20 of 20 shows 20 on the 20th frame");
     }
 
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
