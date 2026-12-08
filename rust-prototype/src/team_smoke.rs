@@ -37,6 +37,8 @@ pub(super) struct TeamSmoke {
     /// The AREA tab's pictures (steps 2000 to 2002): a picture's name and the kind it is of, and which one is next.
     area_targets: Vec<(&'static str, u16)>,
     area_next: usize,
+    /// The AREA cursor before the last Up or Down: each key must move it.
+    area_cursor: Option<usize>,
     /// The Down hold of step 12 (BL-3111): the cursor as last seen, and how many times the game moved it.
     cursor_seen: usize,
     cursor_moves: u32,
@@ -674,29 +676,30 @@ pub(super) fn drive(
             let national = st.enable_national_pokedex();
             let roamer = firered_native_prototype::roamer::init(data, st);
             sm.check("the National POKeDEX, then the roamer set loose (InitRoamer)", national.is_ok() && roamer.is_ok(), format!("{national:?} {roamer:?}"));
+            // Islands One to Three (FLAG_WORLD_MAP_ONE/TWO/THREE_ISLAND): their windows are drawn, Four to Seven are not.
             for flag in &firered_native_prototype::pokedex_area::ISLAND_FLAGS[..3] {
                 st.events.flag_set(*flag);
             }
             let starter = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON);
             sm.check("VAR_STARTER_MON is read", starter.is_ok(), format!("{starter:?}"));
-            let paired = starter.map(firered_native_prototype::roamer::species_for_starter).unwrap_or_default();
-            let id_of = |name: &str| data.ids.get(&format!("SPECIES_{name}")).copied().unwrap_or(0);
-            let know = |unlocked: u8| firered_native_prototype::pokedex_area::Know { unlocked, ..Default::default() };
-            let list = pokedex_screen::dex_list(data, st.national_pokedex_enabled());
-            let sevii = list.iter().map(|(_, id)| *id).find(|id| {
-                let name = data.species_id_name(*id);
-                let on = |u: u8| firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &name, know(u)).markers.len();
-                on(0) == 0 && on(0b111) > 0
-            });
-            let mut targets = vec![("area-pidgey", id_of("PIDGEY")), ("area-roamer", id_of(paired)), ("area-unknown", id_of("SNORLAX"))];
-            if let Some(id) = sevii {
-                targets.insert(2, ("area-sevii", id));
-            }
-            sm.check("the AREA stills have their kinds: PIDGEY, the roamer, a Sevii-only kind and one found nowhere", targets.len() == 4 && targets.iter().all(|(_, id)| *id != 0), format!("{targets:?}"));
-            for (_, id) in &targets {
-                let _ = st.pokedex.set_seen(*id, 1);
+            let Ok(starter) = starter else {
+                sm.step = 97;
+                sm.wait = 10;
+                return;
+            };
+            let paired = firered_native_prototype::roamer::species_for_starter(starter);
+            let id_of = |name: &str| data.ids.get(&format!("SPECIES_{name}")).copied();
+            // PERSIAN: FireRed's tables have it on islands One to Three only (Kindle Road, Treasure Beach, Cape Brink, Bond Bridge).
+            let named = [("area-pidgey", "PIDGEY"), ("area-roamer", paired), ("area-sevii", "PERSIAN"), ("area-unknown", "SNORLAX")];
+            let targets: Vec<(&'static str, Option<u16>)> = named.iter().map(|(pic, kind)| (*pic, id_of(*kind))).collect();
+            sm.check("the AREA stills have their kinds: PIDGEY, the roamer, PERSIAN (islands One to Three only) and SNORLAX (found nowhere)", targets.iter().all(|(_, id)| id.is_some()), format!("{targets:?}"));
+            let targets: Vec<(&'static str, u16)> = targets.into_iter().filter_map(|(pic, id)| Some((pic, id?))).collect();
+            for (pic, id) in &targets {
+                let seen = st.pokedex.set_seen(*id, 1);
+                sm.check(&format!("{pic}: its kind is set seen"), seen.is_ok(), format!("kind {id}: {seen:?}"));
             }
             sm.area_targets = targets;
+            sm.area_cursor = None;
             sm.area_next = 0;
             sm.step_frames = 0;
             keys.press(KeyCode::KeyE);
@@ -723,27 +726,61 @@ pub(super) fn drive(
                 sm.wait = 10;
                 return;
             }
+            if sm.area_cursor == Some(dex.cursor) {
+                sm.check(&format!("{name}: Up or Down moves the AREA cursor"), false, format!("the cursor stayed at {}", dex.cursor));
+                sm.step = 97;
+                sm.wait = 10;
+                return;
+            }
             if dex.cursor == at {
+                sm.area_cursor = None;
                 sm.step = 2002;
                 sm.wait = 30;
             } else {
                 let forward = (at + list.len() - dex.cursor % list.len()) % list.len() <= list.len() / 2;
                 keys.press(if forward { KeyCode::ArrowDown } else { KeyCode::ArrowUp });
+                sm.area_cursor = Some(dex.cursor);
                 sm.wait = 2;
             }
         }
         2002 => {
+            // The page the screen drew (Shown::area_page), against the areas FireRed's tables give each kind (decomp wild_encounters.json, map
+            // sections, sDexAreas; FireRed's tables, islands One to Three unlocked).
+            use firered_native_prototype::pokedex_area as pa;
             let (name, id) = sm.area_targets[sm.area_next];
-            let page = firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &session.data.species_id_name(id), firered_native_prototype::pokedex_area::Know {
-                unlocked: firered_native_prototype::pokedex_area::unlocked_islands(|f| session.state.events.flag_get(f)),
-                roamer: session.state.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON).ok().map(firered_native_prototype::roamer::species_for_starter).and_then(|p| session.state.roamers.area_of(p).map(|m| (p, m))),
-                ..Default::default()
-            });
-            let ok = match name {
-                "area-unknown" => page.unknown(),
-                _ => !page.unknown(),
+            let want: Result<Vec<&str>, String> = match name {
+                "area-pidgey" => Ok(vec![
+                    "DEX_AREA_ROUTE_1", "DEX_AREA_ROUTE_2", "DEX_AREA_ROUTE_3", "DEX_AREA_ROUTE_5", "DEX_AREA_ROUTE_6", "DEX_AREA_ROUTE_7", "DEX_AREA_ROUTE_8",
+                    "DEX_AREA_ROUTE_12", "DEX_AREA_ROUTE_13", "DEX_AREA_ROUTE_14", "DEX_AREA_ROUTE_15", "DEX_AREA_ROUTE_24", "DEX_AREA_ROUTE_25",
+                    "DEX_AREA_BERRY_FOREST", "DEX_AREA_BOND_BRIDGE",
+                ]),
+                "area-sevii" => Ok(vec!["DEX_AREA_KINDLE_ROAD", "DEX_AREA_TREASURE_BEACH", "DEX_AREA_CAPE_BRINK", "DEX_AREA_BOND_BRIDGE"]),
+                "area-unknown" => Ok(vec![]),
+                // GetRoamerPokedexAreaMarkers: one marker, the Kanto area of the section the roamer is in now.
+                _ => {
+                    let kind = session.data.species_id_name(id);
+                    let map = session.state.roamers.area_of(&kind).map(str::to_string);
+                    let section = map.as_deref().and_then(|m| s.world.maps.iter().find(|w| w.id == m)).map(|w| w.region_section.clone());
+                    match section.as_deref().and_then(|sec| pa::DEX_AREAS_KANTO.iter().find(|(at, _)| *at == sec)) {
+                        Some((_, area)) => Ok(vec![*area]),
+                        None => Err(format!("the roamer {kind} is on {map:?} (section {section:?}), which has no Kanto area")),
+                    }
+                }
             };
-            sm.check(&format!("{name}: the page has {} markers", page.markers.len()), ok, format!("{page:?}"));
+            let key = |mut v: Vec<(u8, i16, i16)>| {
+                v.sort();
+                v
+            };
+            let want = want
+                .and_then(|areas| areas.iter().map(|a| pa::marker_of(a).map(|m| (m.shape, m.x, m.y)).ok_or_else(|| format!("{a} has no marker"))).collect::<Result<Vec<_>, String>>())
+                .map(key);
+            match (&dex.shown.area_page, &want) {
+                (Some((_, Ok(page))), Ok(want)) => {
+                    let got = key(page.markers.iter().map(|m| (m.shape, m.x, m.y)).collect());
+                    sm.check(&format!("{name}: the page's markers are FireRed's areas for the kind, islands One to Three drawn"), &got == want && page.unlocked == 0b111, format!("got {got:?}, unlocked {:#b}; want {want:?}", page.unlocked));
+                }
+                (shown, want) => sm.check(&format!("{name}: the screen drew the AREA page"), false, format!("shown {shown:?}, want {want:?}")),
+            }
             shot(sm, &mut c, name);
             sm.area_next += 1;
             sm.step = 2001;

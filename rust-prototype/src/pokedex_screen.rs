@@ -43,9 +43,9 @@ pub(super) struct Shown {
     /// RM-8: where the player's roamer is now, when the kind highlighted is the roamer and it has been seen: FireRed's area page marks the
     /// map section of its current place (wild_pokemon_area.c, GetRoamerLocationMapSectionId). The line, "AREA  ROUTE 5".
     pub area: Option<String>,
-    /// The AREA tab: the highlighted kind's name and its page (the markers of FireRed's area map, the islands unlocked);
-    /// `None` on the other tabs.
-    pub area_page: Option<(String, firered_native_prototype::pokedex_area::AreaPage)>,
+    /// The AREA tab: the highlighted kind's name and its page (the markers of FireRed's area map, the islands unlocked), or the named error that
+    /// stopped it; `None` on the other tabs.
+    pub area_page: Option<(String, Result<firered_native_prototype::pokedex_area::AreaPage, String>)>,
 }
 
 /// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
@@ -329,20 +329,31 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
 /// player has unlocked) with a red marker on every area the kind is wild in, or the ellipse "AREA UNKNOWN" for none. The pictures are the ones
 /// Setup made from the ROM; an install that has not run Setup since the recipe row `pokedex-area-page` was added has the game's own start-up line
 /// (`imports::still_missing`), and this page says the same plainly instead of drawing a made-up map.
-fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &firered_native_prototype::pokedex_area::AreaPage) {
+fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &Result<firered_native_prototype::pokedex_area::AreaPage, String>) {
     use firered_native_prototype::pokedex_area as pa;
     const SCALE: f32 = 3.;
-    let pictures = area_pictures();
-    let picture = pictures.as_ref().ok().map(|p| pa::compose(p, page));
-    let Some(picture) = picture else {
-        let why = pictures.err().unwrap_or_default();
+    // The page says plainly what stopped it: no pictures (Setup not run since the recipe row), or the named error of the kind's areas.
+    let mut stopped = |line: String, why: String| {
         root.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_DEX_ROWS), padding: UiRect::top(px(t::SCREEN_TOP_GAP)), ..default() })
             .with_children(|col| {
                 col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
-                col.spawn(kit.text(t::CHIP, "The AREA map is not in this install yet: run Setup again to add it.".to_string(), t::INK));
-                eprintln!("[pokedex] the AREA page has no pictures: {why}");
+                col.spawn(kit.text(t::CHIP, line, t::INK));
             });
-        return;
+        eprintln!("[pokedex] {why}");
+    };
+    let page = match page {
+        Ok(page) => page,
+        Err(e) => {
+            stopped(format!("The AREA page stopped: {e}"), format!("the AREA page stopped: {e}"));
+            return;
+        }
+    };
+    let picture = match area_pictures() {
+        Ok(pictures) => pa::compose(&pictures, page),
+        Err(why) => {
+            stopped("The AREA map is not in this install yet: run Setup again to add it.".to_string(), format!("the AREA page has no pictures: {why}"));
+            return;
+        }
     };
     let handle = images.add(Image::new(
         bevy::render::render_resource::Extent3d { width: picture.w as u32, height: picture.h as u32, depth_or_array_layers: 1 },
@@ -364,7 +375,8 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
         let (w, h, pad) = (pa::AREA_W as f32, pa::AREA_H as f32, pa::AREA_PAD as f32);
         let mut map = col.spawn((
             ImageNode::new(handle),
-            Node { width: px(w * SCALE), height: px((h + 2. * pad) * SCALE), margin: UiRect::top(px((page.kanto_voff() as f32 * 8. - pad) * SCALE)), ..default() },
+            // kantoMapVoff is inside the picture (pa::compose): the area's top row stands where the screen's would, the pad above it.
+            Node { width: px(w * SCALE), height: px((h + 2. * pad) * SCALE), margin: UiRect::top(px(-pad * SCALE)), ..default() },
         ));
         if page.unknown() {
             // DexScreen_DrawMonAreaPage prints gText_AreaUnknown on the ellipse, centred in the Kanto window (96 - width) / 2, at y 29.
@@ -373,7 +385,7 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
                     .spawn(Node {
                         position_type: PositionType::Absolute,
                         left: px((pa::KANTO_AT.0 + pa::UNKNOWN_AT.0) as f32 * SCALE),
-                        top: px((pa::KANTO_AT.1 + pa::UNKNOWN_AT.1 + pa::AREA_PAD as i32) as f32 * SCALE),
+                        top: px((pa::KANTO_AT.1 + pa::UNKNOWN_AT.1 + pa::AREA_PAD as i32 + page.kanto_voff() * 8) as f32 * SCALE),
                         width: px(88. * SCALE),
                         height: px(16. * SCALE),
                         justify_content: JustifyContent::Center,
@@ -462,10 +474,13 @@ pub(super) fn draw(
     // The AREA tab: where the highlighted kind lives (FireRed shows it for a kind seen or caught; the others read AREA UNKNOWN).
     if shown.tab == 2 {
         let known = highlighted.filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
-        let page = known.map_or_else(Default::default, |id| {
+        let page = known.map_or_else(|| Ok(Default::default()), |id| {
             let name = session.data.species_id_name(id);
             let st = &session.state;
-            let roamer = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON).ok().map(firered_native_prototype::roamer::species_for_starter).and_then(|paired| st.roamers.area_of(paired).map(|map| (paired, map)));
+            // GetStarterSpecies: the roamer that counts is the one paired with the starter.
+            let starter = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON).map_err(|e| format!("VAR_STARTER_MON is not read: {e}"))?;
+            let paired = firered_native_prototype::roamer::species_for_starter(starter);
+            let roamer = st.roamers.area_of(paired).map(|map| (paired, map));
             let know = firered_native_prototype::pokedex_area::Know { unlocked: firered_native_prototype::pokedex_area::unlocked_islands(|f| st.events.flag_get(f)), variant, both: st.rules().beyond_kanto(), roamer };
             firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &name, know)
         });
