@@ -1266,7 +1266,8 @@ function Apply-Run($Oc) {
             }
             $verdict = "PROVE $($job.record): NOT DECIDED YET, the clock cut the run; it plays on in the next hold"
         } else {
-            $verdict = "PROVE $($job.record): NOT DECIDED, the run ended elsewhere ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat), $endId" } else { 'no end beat' })); the record stays"
+            $verdict = if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') { "PROVE $($job.record): NOT DECIDED, the graphics device was lost ($endId, open); not a result, the record stays" }
+                       else { "PROVE $($job.record): NOT DECIDED, the run ended elsewhere ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat), $endId" } else { 'no end beat' })); the record stays" }
             if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.undecided') -Force }
         }
         # The leg's row follows only when this record is the row's own bug.
@@ -1274,16 +1275,21 @@ function Apply-Run($Oc) {
             param($t)
             $r = Get-Row $t $job.leg
             if (-not $r) { return }
-            if ($r.state -eq 'bug' -and $r.bug -eq $job.record) {
+            if ($r.state -eq 'bug' -and $r.bug -eq $job.record -and -not ($Oc.ending -and $Oc.ending.kind -eq 'device-lost')) {
                 Apply-LegRow $t $r $Oc $job $endId
             }
         }
-        if ($Oc.ending -and $endId -and $endId -ne $job.record) { $skipLeg = $job.leg; $skipBug = $endId }
+        if ($Oc.ending -and $Oc.ending.kind -ne 'device-lost' -and $endId -and $endId -ne $job.record) { $skipLeg = $job.leg; $skipBug = $endId }
         return [pscustomobject]@{ verdict = $verdict; skip_leg = $skipLeg; skip_bug = $skipBug }
     }
     Use-Table { param($t); $r = Get-Row $t $job.leg; Apply-LegRow $t $r $Oc $job $endId }
     $row = Get-Row (Read-Table) $job.leg
     if ($row.state -eq 'reached' -and $Oc.reached_end -and -not $Oc.ending) { Close-OlderRecords "$($job.leg)" "$($Oc.commit)" }
+    if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
+        # Lead 12-08: a device-lost leg is never a pass and never a bug end. It is not a result: its record stays open, the leg plays again, and
+        # the legs after it play on from the made state after it (nothing waits on it; nothing is counted past the loss).
+        return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, the graphics device was lost ($endId, device-lost|gpu, open); the leg plays again, the legs after it play on from a made state"; skip_leg = $job.leg; skip_bug = $endId }
+    }
     switch ($row.state) {
         'reached' { $verdict = "$($job.run_id): reached ""$($job.end)""$(if ($row.end_made) { ' (made start)' })" }
         'partial' { $verdict = "$($job.run_id): cut by the clock after $(@($Oc.reached).Count) beats; plays on from its saved state" }
@@ -1313,6 +1319,12 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'run_dir' $Job.dir
     Set-Prop $Row 'last_error' ''
     Set-Prop $Row 'outside_count' 0
+    if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
+        # Not a result (lead 12-08): the beats of the lost run are not counted, the row is not a bug, and it plays again from where it stood.
+        Set-Prop $Row 'state' $(if ($Row.resume_state) { 'partial' } else { 'not-run' }); Set-Prop $Row 'bug' $null
+        Set-Prop $Row 'note' "the graphics device was lost in $($Job.run_id) ($EndId, open): not a result, plays again"
+        return
+    }
     Set-Prop $Row 'reached_beats' (@($Row.reached_beats) + @($Oc.reached))
     if ($Oc.ending) {
         Set-Prop $Row 'state' 'bug'; Set-Prop $Row 'bug' $EndId
@@ -2292,7 +2304,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $f = New-LostFault $dir $lost '' $null $cid '' ''
         $r = Add-Fault $f $ctx
         Save-CheckMedia $cid $dir "$($r.id)"
-        return @{ verdict = "${cid}: BUG $($r.id) (device-lost|gpu)$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false; lost = $true }
+        return @{ verdict = "${cid}: NOT A RESULT, the graphics device was lost ($($r.id), device-lost|gpu, open$(if (-not $r.is_new) { ', seen again' })); the check plays again"; record = $r.id; passed = $false; env_fault = $false; lost = $true }
     }
     $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"
@@ -2336,6 +2348,7 @@ function Invoke-Check {
             Set-Prop $r 'commit' "$($build.commit)"
             if ($o.env_fault) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'last_error' "$($o.verdict)"; return }
             Set-Prop $r 'runs' ([int]$r.runs + 1)
+            if ($o.lost) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'bug' $null; Set-Prop $r 'note' "the graphics device was lost ($($o.record), open): not a result, plays again"; return }
             $owed = "$(Pick $rr.raw @('owed') '')"
             if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
             else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }
