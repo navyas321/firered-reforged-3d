@@ -4834,10 +4834,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
-                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one). A
-                // one-hit KO move never runs ModifyAccuracy (sim/battle-actions.ts 762-777: its accuracy is 30 plus the level gap), so not under GRAVITY.
-                let gravity = b.gravity_turns != 0 && mv.effect != "EFFECT_OHKO";
-                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, gravity) {
+                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
+                if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
                     r.out.result |= MISSED;
                     // gBattleCommunication[MISS_TYPE] (battle_script_commands.c 1094-1100): in a double battle a miss of a move that hits
                     // both foes or all three others says B_MSG_AVOIDED_ATK, "X avoided the attack!" (its own roll for each target).
@@ -11834,14 +11832,23 @@ mod tests {
             assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
         }
-        // A one-hit KO move skips ModifyAccuracy (sim/battle-actions.ts 762-777): HORN DRILL's 30 stays 30 under GRAVITY, so a roll of 31 misses
-        // (GRAVITY's chain would make it modify(30, 6840) = 50).
-        let (mut b, all) = own_battle(&["MOVE_HORN_DRILL"], "Rattata");
-        b.gravity_turns = 5;
-        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(31))]));
-        run_move(&mut b, &all, 0, 0).unwrap();
-        let _ = battle::untell();
-        assert!(b.mons[1].hp == 999 && b.log.iter().any(|l| l.contains("attack missed")), "{:?}", b.log);
+        // A one-hit KO move skips ModifyAccuracy (sim/battle-actions.ts 762-777: 30 plus the level gap); in FireRed its accuracycheck is
+        // NO_ACC_CALC_CHECK_LOCK_ON (data/battle_scripts_1.s 765) and Cmd_tryKO draws against accuracy + the level gap alone. So GRAVITY
+        // changes nothing: HORN DRILL on the same seed KOs or misses alike with and without it, on every seed, and both outcomes occur.
+        let horn_drill = |seed: u32, gravity: u8| {
+            let (mut b, all) = own_battle(&["MOVE_HORN_DRILL"], "Rattata");
+            b.rng = battle::Rng { state: seed, calls: 0 };
+            b.gravity_turns = gravity;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (b.mons[1].hp, b.log.last().cloned())
+        };
+        let mut kos = 0;
+        for seed in 1..300 {
+            let without = horn_drill(seed, 0);
+            assert_eq!(horn_drill(seed, 5), without, "seed {seed}");
+            kos += usize::from(without.0 == 0);
+        }
+        assert!(kos > 0 && kos < 299, "{kos}");
     }
 
     /// GRAVITY through the player's turns (Battle::play): a foe in the air from FLY comes down and its strike is taken off the turn (moves.ts
@@ -18908,7 +18915,9 @@ mod tests {
     }
 
     /// AB-1, AB-5, AB-9: COMPOUND EYES takes accuracy to 5325/4096 today (data/abilities.ts 666), to 130 percent rounded down in FireRed's
-    /// form (battle_script_commands.c 1069). ZAP CANNON (50) at -3 accuracy is 25 first: 32 in FireRed's form, 33 today.
+    /// form (battle_script_commands.c 1069). ZAP CANNON (50) at +1 accuracy: FireRed takes the stage first (1056-1067), 50 x 133 / 100 = 66,
+    /// then 66 x 130 / 100 = 85; today the ModifyAccuracy chain comes before the stages (sim/battle-actions.ts 778-793), modify(50, 5325) = 65,
+    /// then 65 x 133 / 100 = 86 (the simulator's 65 x 4 / 3 is 86 too).
     #[test]
     fn compound_eyes_accuracy_by_form() {
         let (d, all) = data();
@@ -18918,7 +18927,7 @@ mod tests {
             b.modern_abilities = modern;
             b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_ZAP_CANNON"], &all);
             b.mons[0].ability = 14;
-            b.mons[0].stages[5] = 3;
+            b.mons[0].stages[5] = 7;
             b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
             b.mons[1].ability = 0;
             b.mons[1].stats[0] = 999;
@@ -18926,8 +18935,8 @@ mod tests {
             told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
             b.mons[1].hp != 999
         };
-        assert_eq!([hit(false, 32), hit(false, 33), hit(false, 34)], [true, false, false], "FireRed's form: 32");
-        assert_eq!([hit(true, 32), hit(true, 33), hit(true, 34)], [true, true, false], "today: 33");
+        assert_eq!([hit(false, 85), hit(false, 86), hit(false, 87)], [true, false, false], "FireRed's form: 85");
+        assert_eq!([hit(true, 85), hit(true, 86), hit(true, 87)], [true, true, false], "today: 86");
     }
 
     /// AB-1, AB-5, AB-9: SHED SKIN cures at one time in three in FireRed's form (Random() % 3, battle_util.c 1835) and at 33 in 100 today
