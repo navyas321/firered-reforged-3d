@@ -1534,6 +1534,21 @@ fn imprisoned(b: &Battle, side: usize, move_id: &str) -> bool {
     })
 }
 
+/// TryMove (sim/battle-actions.ts 554, after BeforeMove's sleep, paralysis and the rest at 312, and after the FireRed obedience check): ECHOED VOICE's
+/// onTryMove (moves.ts echoedvoice, addPseudoWeather) starts the condition at 1 for two turns; used again with a turn gone it is back to two turns and
+/// a step higher (at most 5); used twice in a turn it stays as it is. ROUND's onTry (battle.rs) asks b.try_move_passed.
+fn try_move_steps(b: &mut Battle, data: &BattleData, r: &Run) {
+    b.try_move_passed = true;
+    if data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("echoed_voice") {
+        if b.echoed_duration == 0 {
+            (b.echoed_multiplier, b.echoed_duration) = (1, 2);
+        } else if b.echoed_duration != 2 {
+            b.echoed_duration = 2;
+            b.echoed_multiplier = (b.echoed_multiplier + 1).min(5);
+        }
+    }
+}
+
 /// IsMonDisobedient (battle_util.c 3143-3252), called from Cmd_attackcanceler: a traded Pokemon of the player's (its original trainer is not
 /// the player), never once the EARTHBADGE is held, disobeys above the level its badges allow: 10, 30 with the CASCADEBADGE, 50 with the
 /// RAINBOWBADGE, 70 with the MARSHBADGE. The draws are FireRed's own, in its order (Random() & 255 for the first and the second roll, then
@@ -4148,18 +4163,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                     continue;
                 }
-                // TryMove (sim/battle-actions.ts 554, after BeforeMove's sleep, paralysis and the rest at 312): ECHOED VOICE's onTryMove (moves.ts echoedvoice,
-                // addPseudoWeather) starts the condition at 1 for two turns; used again with a turn gone it is back to two turns and a step higher (at most 5);
-                // used twice in a turn it stays as it is. ROUND's onTry (battle.rs) asks b.try_move_passed.
-                b.try_move_passed = true;
-                if data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("echoed_voice") {
-                    if b.echoed_duration == 0 {
-                        (b.echoed_multiplier, b.echoed_duration) = (1, 2);
-                    } else if b.echoed_duration != 2 {
-                        b.echoed_duration = 2;
-                        b.echoed_multiplier = (b.echoed_multiplier + 1).min(5);
-                    }
-                }
                 // AbilityBattleEffects(ABILITYEFFECT_MOVES_BLOCK) on the target, the step after the canceller
                 // (battle_script_commands.c 836; battle_util.c 1874-1890): SOUNDPROOF stops a sound move, and a locked
                 // move's PP is not taken (STATUS2_MULTIPLETURNS: HITMARKER_NO_PPDEDUCT).
@@ -4168,6 +4171,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if b.mons[actor].status2 & (1 << 12) != 0 {
                         r.hit_marker |= hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0);
                     }
+                    // (a move SOUNDPROOF stops has passed BeforeMove, so its TryMove ran: sim/battle-actions.ts 554 comes before the hit step's block)
+                    try_move_steps(b, data, &r);
                     record_ability(b, r.foe, 43);
                     then(&mut r, Then::Goto("BattleScript_SoundproofProtected"))?;
                     continue;
@@ -4195,6 +4200,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
                 r.obeys = true;
+                try_move_steps(b, data, &r);
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
                 if data.moves.get(&r.move_id).and_then(|m| m.test.as_deref()) == Some("target_attacking") {
