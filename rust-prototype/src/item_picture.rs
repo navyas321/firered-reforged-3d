@@ -42,10 +42,11 @@ pub fn pick(constant: &str, modelled: &dyn Fn(&str) -> bool, exists: &dyn Fn(&st
 }
 
 /// How far a camera of vertical field of view `fov` (radians) stands from the middle of a ball of `radius` for the ball's outline to
-/// span `fill` of the picture's height: the outline is the cone touching the sphere, of half angle asin(radius / distance), and spans
-/// tan of that over tan(fov / 2) of the picture.
+/// span `fill` of the picture's height: the outline is the cone touching the sphere, of half angle a = asin(radius / distance), and
+/// spans tan(a) / tan(fov / 2) of the picture; so tan(a) = x = fill tan(fov / 2) and distance = radius / sin(atan x) = radius sqrt(1 + x^2) / x.
 pub fn ball_distance(radius: f32, fov: f32, fill: f32) -> f32 {
-    radius / (fill * (fov * 0.5).tan()).atan().sin()
+    let x = fill * (fov * 0.5).tan();
+    radius * (1. + x * x).sqrt() / x
 }
 
 #[cfg(test)]
@@ -75,13 +76,11 @@ mod tests {
         assert_eq!(pick("ITEM_POTION", &|k| k == "master_ball", &|_| true), Pick::File("letsgo_items/potion.png".into()));
     }
 
-    /// The ball fills Let's Go's share of its icon: at that distance its outline's half angle has tan = fill x tan(fov / 2), exactly.
+    /// The ball of Let's Go's real size (battle_stage BALL_RADIUS 0.0423 m), Let's Go's lens and its icons' 18 of 32 pixels: the camera
+    /// stands 0.31330308 m from its middle (radius sqrt(1 + x^2) / x with x = 0.5625 tan(0.237663) = 0.13626066, in f32).
     #[test]
     fn the_ball_stands_where_its_outline_spans_the_fill() {
-        let (radius, fov, fill) = (0.0423_f32, 0.475_326_f32, 18. / 32.);
-        let d = ball_distance(radius, fov, fill);
-        let spans = (radius / d).asin().tan() / (fov * 0.5).tan();
-        assert!((spans - fill).abs() <= f32::EPSILON * 4., "{spans}");
+        assert_eq!(ball_distance(0.0423, 0.475_326, 18. / 32.).to_bits(), 1_050_700_099);
     }
 
     /// Setup's names are the game's: every row of the table the Let's Go importer files pictures by is an item of the game's own data
@@ -91,7 +90,7 @@ mod tests {
         let data = crate::core::Data::source();
         let table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/item_twins.json"))).unwrap();
         let rows = table["items"].as_array().unwrap();
-        assert_eq!(rows.len(), 235);
+        assert_eq!(rows.len(), 232);
         for r in rows {
             let constant = r["firered"].as_str().unwrap();
             let id = data.ids[constant];

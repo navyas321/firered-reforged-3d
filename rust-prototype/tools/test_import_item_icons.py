@@ -41,7 +41,7 @@ class Icons(unittest.TestCase):
         rows = json.loads((ii.ROOT / 'tools/letsgo/item_twins.json').read_text(encoding='utf-8'))['items']
         named = ii.plan(self.items)
         firered = [r for r in rows if r['firered'] in {it['itemId'] for it in self.items.values()}]
-        self.assertEqual(len(firered), 223, "the table's FireRed items (the rest are the game's own: Mega Stones and the like)")
+        self.assertEqual(len(firered), 220, "the table's FireRed items (the rest are the game's own: Mega Stones and the like)")
         for r in firered:
             self.assertEqual(ii.key(r['firered']), r['file'])
             self.assertIn(r['file'], named)

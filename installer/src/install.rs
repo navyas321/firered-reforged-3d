@@ -979,7 +979,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if made("letsgo_effects") {
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
-        // The item pictures (D-592): their own folder, read from the RomFS and the balls' models.
+        // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
         if made("letsgo_items") {
             replace_dir(&assets.join("letsgo_items"), &dir.join("assets/letsgo_items"))?;
         }

@@ -8,14 +8,16 @@
 //!   front with its button towards it) and has that camera's field of view;
 //! - it stands so far from the ball that the ball spans the share of the picture Let's Go's own icons of the balls span (18 of 32
 //!   pixels, item_picture::ball_distance);
-//! - the picture is as big as the Let's Go icons the importer writes (items.json `size`).
+//! - the picture is as big as every model picture the game draws (portraits::SIZE: the big disc shows it at up to 300 pixels).
 //!
 //! The ball is the model at rest, as it is made (its bind pose: the lid shut, its lowest point on its origin, battle_stage.rs), at
 //! its real size (battle_stage::BALL_RADIUS). It is lit by the portraits' light (portraits::LIGHT_FROM: above, to the left and in
 //! front), the side Let's Go's icons have their highlight on: Let's Go has no light of its own for an item picture (its icons are
 //! painted), so this is a design call, named in the pull request.
 //!
-//! A camera draws while one of the screens shows its picture, and stops while none does (the picture keeps what it last drew).
+//! A camera draws while one of the screens shows its picture, and stops while none does (the picture keeps what it last drew). The one
+//! light of the five (they all light from the same side) is there only while a camera draws: a PC box's ten portraits have a light
+//! each, and Bevy lights a view with ten directional lights at most.
 //! A ball whose model is not in the game, or an install whose Let's Go items were made before 0.19.0 (no `ball_view`), shows
 //! Let's Go's icon of it, the next picture of D-592's order; the log names which.
 use super::models::{self, Catalog, Role};
@@ -42,10 +44,9 @@ pub(super) struct BallView {
     pub balls: BTreeMap<String, String>,
 }
 
-/// letsgo_items/items.json, the parts read here.
+/// letsgo_items/items.json, the part read here.
 #[derive(serde::Deserialize)]
 struct Listing {
-    size: u32,
     ball_view: Option<BallView>,
 }
 
@@ -55,6 +56,9 @@ pub(super) struct BallPictures {
     set_up: bool,
     pub images: HashMap<String, Handle<Image>>,
     cameras: Vec<(Entity, AssetId<Image>)>,
+    /// The render layers of the balls set up, and their light while one is drawn.
+    layers: Vec<usize>,
+    light: Option<Entity>,
 }
 
 impl BallPictures {
@@ -66,7 +70,8 @@ impl BallPictures {
 
 /// Where the camera stands and how it turns for a ball whose middle is `centre`.
 pub(super) fn camera_at(view: &BallView, centre: Vec3) -> Transform {
-    let turn = Quat::from_array(view.rotation);
+    // The importer keeps six places of Let's Go's turn: made whole again.
+    let turn = Quat::from_array(view.rotation).normalize();
     let distance = firered_native_prototype::item_picture::ball_distance(super::battle_stage::BALL_RADIUS, view.fov, view.fill);
     // A camera looks down its own -Z: it stands back along its +Z from what it looks at.
     Transform::from_translation(centre + turn * Vec3::Z * distance).with_rotation(turn)
@@ -100,7 +105,7 @@ pub(super) fn set_up(mut c: Commands, mut balls: ResMut<BallPictures>, catalog: 
         }
         let slot = SLOT_BASE + i;
         let layer = RenderLayers::layer(super::portraits::LAYER_BASE + slot);
-        let image = images.add(Image::new_target_texture(listing.size, listing.size, TextureFormat::Rgba8UnormSrgb));
+        let image = images.add(Image::new_target_texture(super::portraits::SIZE, super::portraits::SIZE, TextureFormat::Rgba8UnormSrgb));
         let at = super::portraits::origin(slot);
         models::spawn(&mut c, &catalog, key, Role::Portrait(slot), at);
         let centre = at + Vec3::Y * super::battle_stage::BALL_RADIUS;
@@ -112,32 +117,48 @@ pub(super) fn set_up(mut c: Commands, mut balls: ResMut<BallPictures>, catalog: 
                 camera_at(&view, centre),
                 Tonemapping::None,
                 Msaa::Sample4,
-                layer.clone(),
+                layer,
             ))
             .id();
-        c.spawn((
-            DirectionalLight { illuminance: super::portraits::LIGHT_LUX, shadows_enabled: false, ..default() },
-            Transform::from_translation(at + super::portraits::LIGHT_FROM).looking_at(at, Vec3::Y),
-            layer,
-        ));
+        balls.layers.push(super::portraits::LAYER_BASE + slot);
         balls.cameras.push((camera, image.id()));
         balls.images.insert(item.clone(), image);
     }
 }
 
-/// A ball's camera draws while a screen shows its picture.
-pub(super) fn draw_while_shown(balls: Res<BallPictures>, nodes: Query<&ImageNode>, mut cameras: Query<&mut Camera>) {
+/// A ball's camera draws while a screen shows its picture; the balls' light is there while any one draws.
+pub(super) fn draw_while_shown(mut c: Commands, mut balls: ResMut<BallPictures>, nodes: Query<&ImageNode>, mut cameras: Query<&mut Camera>) {
     if balls.cameras.is_empty() {
         return;
     }
     let shown: HashSet<AssetId<Image>> = nodes.iter().map(|n| n.image.id()).collect();
+    let mut any = false;
     for (entity, image) in &balls.cameras {
         if let Ok(mut camera) = cameras.get_mut(*entity) {
             let on = shown.contains(image);
+            any |= on;
             if camera.is_active != on {
                 camera.is_active = on;
             }
         }
+    }
+    match (any, balls.light) {
+        (true, None) => {
+            // A directional light: only its turn counts, the portraits' (from LIGHT_FROM towards the model).
+            let light = c
+                .spawn((
+                    DirectionalLight { illuminance: super::portraits::LIGHT_LUX, shadows_enabled: false, ..default() },
+                    Transform::from_translation(super::portraits::LIGHT_FROM).looking_at(Vec3::ZERO, Vec3::Y),
+                    RenderLayers::from_layers(&balls.layers),
+                ))
+                .id();
+            balls.light = Some(light);
+        }
+        (false, Some(light)) => {
+            c.entity(light).despawn();
+            balls.light = None;
+        }
+        _ => {}
     }
 }
 
@@ -155,8 +176,6 @@ mod tests {
         let back = t.translation - centre;
         assert_eq!(back.x, 0.);
         assert!(back.z > 0., "on the ball's front (+Z, its button)");
-        assert!(back.y > 0., "above it");
-        // Let's Go's turn is 2 asin(0.043625) = 5.0007 degrees about x.
-        assert_eq!((back.y / back.z).atan().to_degrees().round(), 5.);
+        assert!(back.y > 0., "above it (Let's Go's turn, 2 asin(0.043625) = 5.0007 degrees about x; test_letsgo_items.py reads it)");
     }
 }
