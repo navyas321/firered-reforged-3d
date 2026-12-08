@@ -419,6 +419,7 @@ class OwnScriptsDecide(unittest.TestCase):
 
     def test_a_splat_only_move_with_steps_lists_them(self):
         self.assertIn('gHorizontalLungeSpriteTemplate', O1['MOVE_TACKLE']['steps'])
+        self.assertTrue(O1['MOVE_ROCK_CLIMB']['steps'], 'an added move plays the steps of its pair')
         self.assertEqual(O1['MOVE_POUND']['steps'], [])
 
 

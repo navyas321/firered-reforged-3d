@@ -476,10 +476,9 @@ STEPS = {}             # a move's id -> the steps of its own body its script (or
 
 
 def steps_of(mid, fact):
-    """The steps of the bodies a move's script runs: the lunges, dips, fades and turns (tools/move_tasks.py's tables), by name."""
+    """The steps of the bodies a move's script runs: the lunges, dips, fades and turns (tools/move_tasks.py's tables), by name. An added move
+    plays the tasks of the FireRed move it is paired with (data/move-screen-tasks.json), so it counts that move's steps."""
     import move_tasks as mt
-    if mid in ADDED:
-        return []          # the game plays no body step for a move FireRed has no script for: nothing to count
     names = [t for t, _ in fact['templates'] if t in mt.BODY_TEMPLATES or t in mt.BALL_TEMPLATES]
     names += [t for t, _ in fact['tasks'] if t in mt.BODY_TASKS or t in mt.HIDE_TASKS]
     return sorted(set(names))
@@ -520,9 +519,9 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
     hit_fr = max(splats) if splats else last
     plain = all(key[0] == 'splat' for key in order) or order == [('glow', '')]
     if mid in ADDED:
-        names = ADDED[mid]['forms'] or ['splat']
+        names = ADDED[mid]['forms']          # a move whose Showdown animation draws no sprite keeps its pair's rows (the splat)
     elif plain:
-        names = [TAGS[t] for t in fact.get('tags', []) if t in TAGS]
+        names = [TAGS[t] for t in fact['tags'] if t in TAGS]
     else:
         names = []
     if names:
@@ -775,9 +774,9 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     LAST_BIG.update(doc)
     form_row, forms = parts_table['templates'], parts_table['forms']
     TAGS.clear()
-    TAGS.update(parts_table.get('tags', {}))
+    TAGS.update(parts_table['tags'])
     ADDED.clear()
-    ADDED.update(parts_table.get('added', {}))
+    ADDED.update(parts_table['added'])
     STEPS.clear()
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
     # MO-6: the 182 added moves take the parts of the FireRed move nearest to them (`like`, the pairing of the sounds), in their own type's

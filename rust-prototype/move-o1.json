@@ -5110,7 +5110,11 @@
     "glow",
     "fist"
    ],
-   "steps": [],
+   "steps": [
+    "AnimTask_TranslateMonEllipticalRespectSide",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
    "settled_at": 1,
    "signature": "e4d536e0f887",
    "like": "MOVE_ROLLING_KICK"
@@ -5702,7 +5706,11 @@
    "forms": [
     "fist"
    ],
-   "steps": [],
+   "steps": [
+    "AnimTask_TranslateMonEllipticalRespectSide",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
    "settled_at": 1,
    "signature": "fe544e921c5f",
    "like": "MOVE_ROLLING_KICK"
@@ -6231,7 +6239,11 @@
    "forms": [
     "foot"
    ],
-   "steps": [],
+   "steps": [
+    "AnimTask_TranslateMonEllipticalRespectSide",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
    "settled_at": 1,
    "signature": "37baed819ad9",
    "like": "MOVE_ROLLING_KICK"
@@ -6477,7 +6489,9 @@
     "hearts",
     "mist"
    ],
-   "steps": [],
+   "steps": [
+    "gFlyBallAttackSpriteTemplate"
+   ],
    "settled_at": 1,
    "signature": "de4bac9a3618",
    "like": "MOVE_FLY"
@@ -6756,7 +6770,11 @@
    "forms": [
     "splat"
    ],
-   "steps": [],
+   "steps": [
+    "AnimTask_WindUpLunge",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
    "settled_at": 7,
    "signature": "2ee4199aebd9",
    "like": "MOVE_TAKE_DOWN"
