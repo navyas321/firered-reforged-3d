@@ -167,8 +167,14 @@ def form_of(name):
 
 
 def row_of(template):
+    """A sprite named `template/anim` (tools/move_facts.py: its callback draws the anim an argument picks) takes the form of that
+    picture when a rule names it (gFistFootSpriteTemplate/sAnim_Fist is a fist, /sAnim_FootWide a foot), else its template's; the
+    size, life and path are its template's."""
+    template, _, anim = template.partition('/')
     name = clean(template)
-    form, why = form_of(name)
+    form, why = form_of(re.sub(r'^s(Anim_)?', '', anim)) if anim else (DEFAULT, None)
+    if why is None:
+        form, why = form_of(name)
     spec = dict(FORMS[form])
     row = {'form': form}
     if spec['kind'] in ('stage', 'body'):

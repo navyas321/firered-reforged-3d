@@ -895,13 +895,12 @@ mod tests {
     }
 
     /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
-    /// look when it is a signature move of move-big.json or its forms (move-o1.json) are not the plain hit alone and no other move has
-    /// exactly that list; it SHARES a family look when another move has the same forms; it falls to the GENERIC hit when its only form
-    /// is `splat`, the plain hit, or `glow`, the stand-in a script that draws no picture of ours gets, its script runs no step of the
-    /// bodies and move-big has no look for it. A FireRed move whose script draws only the splat but runs steps (HorizontalLunge,
-    /// VerticalDip, AttackerFadeToInvisible, WindUpLunge, TranslateMonElliptical...) has its OWN look: its steps (move-o1.json `steps`,
-    /// read from the script by tools/gen_move_o1.py). The lists are exact: a move that changes class (gains a look, loses one, or moves
-    /// between own and family) fails the test until the lists here are changed with it.
+    /// look when it is a signature move of move-big.json, or when no other move has exactly its look: its forms (move-o1.json `forms`)
+    /// where they are more than the plain hit, its forms and its steps (move-o1.json `steps`: the lunges, dips, fades and turns its script
+    /// runs, read by tools/gen_move_o1.py) where its only form is `splat`, the plain hit, or `glow`, the stand-in a script that draws no
+    /// picture of ours gets. A move another has the same look as SHARES a family look; a plain-hit move whose script runs no step of the
+    /// bodies and move-big has no look for falls to the GENERIC hit. The lists are exact: a move that changes class (gains a look, loses
+    /// one, or moves between own and family) fails the test until the lists here are changed with it.
     #[test]
     fn the_census_of_move_looks_is_exact() {
         use std::collections::HashMap;
@@ -909,24 +908,28 @@ mod tests {
         let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
         let moves = o1["moves"].as_object().unwrap();
         assert_eq!(moves.len(), 536);
-        let forms = |m: &serde_json::Value| -> Vec<String> { m["forms"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect() };
-        let mut by_forms: HashMap<Vec<String>, usize> = HashMap::new();
+        let words = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect() };
+        let look = |m: &serde_json::Value| -> (Vec<String>, Vec<String>) { (words(&m["forms"]), words(&m["steps"])) };
+        let (mut by_forms, mut by_look): (HashMap<Vec<String>, usize>, HashMap<(Vec<String>, Vec<String>), usize>) = (HashMap::new(), HashMap::new());
         for m in moves.values() {
-            *by_forms.entry(forms(m)).or_default() += 1;
+            *by_forms.entry(words(&m["forms"])).or_default() += 1;
+            *by_look.entry(look(m)).or_default() += 1;
         }
         let (mut own, mut family, mut generic) = (Vec::new(), Vec::new(), Vec::new());
         for (id, m) in moves {
             let name = id.strip_prefix("MOVE_").unwrap().to_string();
-            let f = forms(m);
+            let (forms, steps) = look(m);
             if big["moves"].get(id).is_some() {
                 own.push(name);
-            } else if f == ["splat"] || f == ["glow"] {
-                if m["steps"].as_array().is_some_and(|s| !s.is_empty()) {
+            } else if forms == ["splat"] || forms == ["glow"] {
+                if steps.is_empty() {
+                    generic.push(name);
+                } else if by_look[&(forms, steps)] == 1 {
                     own.push(name);
                 } else {
-                    generic.push(name);
+                    family.push(name);
                 }
-            } else if by_forms[&f] == 1 {
+            } else if by_forms[&forms] == 1 {
                 own.push(name);
             } else {
                 family.push(name);
@@ -942,32 +945,29 @@ mod tests {
         // as generic, not hidden as family). Every move not in these two lists shares a family look.
         let generic_today = [
             "ASSIST", "AUTOTOMIZE", "BARRAGE", "BATON_PASS", "BLOCK", "BULLDOZE", "CONVERSION", "CONVERSION_2", "DEFOG", "DESTINY_BOND",
-            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "EXTREME_SPEED", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL",
-            "HARDEN", "HAZE", "ICE_BALL", "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NATURE_POWER",
-            "NIGHTMARE", "NIGHT_SHADE", "POUND", "PURSUIT", "RAIN_DANCE", "RETURN", "ROLE_PLAY", "SILVER_WIND", "SKILL_SWAP", "SPITE",
-            "SURF", "WATER_SPORT",
+            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL", "HARDEN", "HAZE",
+            "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NIGHTMARE", "NIGHT_SHADE", "POUND",
+            "PURSUIT", "RAIN_DANCE", "RETURN", "ROLE_PLAY", "SKILL_SWAP", "SPITE", "SURF", "WATER_SPORT",
         ];
         let own_today = [
-            "ACID_ARMOR", "AEROBLAST", "AGILITY", "ALLY_SWITCH", "AROMATHERAPY", "BELCH", "BIDE", "BIND", "BLAST_BURN", "BLIZZARD",
-            "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT",
-            "COIL", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE", "DIZZY_PUNCH", "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR",
-            "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION",
-            "EXPLOSION", "EXTRASENSORY", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE",
-            "FLAIL", "FLARE_BLITZ", "FLASH_CANNON", "FLY", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT", "FURY_ATTACK", "FUTURE_SIGHT",
-            "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
-            "HORN_ATTACK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN",
-            "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN",
-            "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "NEEDLE_ARM", "ODOR_SLEUTH",
-            "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES",
-            "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "REVERSAL",
-            "ROCK_CLIMB", "ROCK_SMASH", "SACRED_FIRE", "SELF_DESTRUCT", "SHEER_COLD", "SKULL_BASH", "SKY_ATTACK", "SKY_UPPERCUT",
-            "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STORED_POWER", "STRENGTH", "SUBMISSION",
-            "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TACKLE", "TAIL_WHIP", "TAKE_DOWN", "TAUNT", "TELEPORT",
-            "THIEF", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT",
+            "AEROBLAST", "AROMATHERAPY", "BELCH", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
+            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE",
+            "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH",
+            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
+            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT",
+            "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
+            "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_TAIL",
+            "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN", "MEGA_KICK",
+            "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "NEEDLE_ARM", "ODOR_SLEUTH", "ORIGIN_PULSE",
+            "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT",
+            "PSYCHO_BOOST", "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SELF_DESTRUCT",
+            "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH",
+            "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH",
+            "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL",
             "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (152, 342, 42));
+        assert_eq!((own.len(), family.len(), generic.len()), (130, 368, 38));
     }
 }
