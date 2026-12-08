@@ -244,6 +244,8 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
     if key in cache:
         return cache[key]
     rec = dict(renderer=renderer, material=name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs), uv_offset=list(ct))
+    # A Unity material stores only what differs from its shader's own default: _CullMode 2 (back faces culled), _Layer1OverLerpValue 1, _ColorBase 0, a
+    # white _L1ConstantColor0 are those defaults, so a property that is absent is read as the shader reads it, not as a stand-in for missing data.
     cullback = flo.get('_CullMode', 2.0) == 0.0
     shade = {}
     if layer is not None and used:
@@ -260,7 +262,7 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
     else:
         png, wrap = _png(img), _gl_wrap(tex)
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
-        pic = _pic(tex, img) if img.getchannel('A').getextrema()[0] < 250 else ey.Pic(tex.m_Name, 1, 1, [(255, 255, 255, 255)])
+        pic = _pic(tex, img) if img.getchannel('A').getextrema()[0] < ey.OPAQUE_ALPHA else ey.Pic(tex.m_Name, 1, 1, [(255, 255, 255, 255)])
     alpha, double, shares = ey.clearness(pic, wrap, uvs, tris)
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)

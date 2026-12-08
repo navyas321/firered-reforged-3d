@@ -98,19 +98,28 @@ def eye_translate(rest, scale, color_base, raw_uv_range):
 
 # ---- BD-23: the bake ----
 
+# Output-encoding choices of the glTF the importer writes. The game's data holds no value for any of them (a picture's size on screen, how much
+# of the surround a baked eye keeps, which glTF alpha mode a picture is written with are decisions about the file, not facts of the game), so each
+# is named once here with what it does; none changes what a Pokemon looks like beyond the file's size and the alpha mode.
+BAKE_MARGIN = 0.02         # the share of the used UV box kept around it, so a bilinear read at the box's edge stays inside the baked picture
+BAKE_MIN_PX, BAKE_MAX_PX = 32, 256       # the baked picture's side: never a smear below 32, never more than the eye's own picture needs
+HIDDEN_BELOW_X = -0.005    # a visibility node (CusAnimVis_*) the idle moves left of the origin by more than rounding noise hides its renderer
+OPAQUE_ALPHA = 250         # a picture whose smallest alpha is this high (of 255) is written OPAQUE
+CLEAR_BELOW, PARTLY_BETWEEN, BLEND_SHARE = 0.5, (0.02, 0.98), 0.5   # the alpha mode follows what the triangles read: mostly in-between = BLEND, any clear = MASK
+
 def bake_layer(colour, layer, scale, translate, layer_scale, layer_translate, uvs, switch_priority, over=1.0, tint=(1.0, 1.0, 1.0)):
     """The one picture an eye (or any USE_LAYER1 material) is written as. colour, layer: Pic. uvs: the raw (u, v) of the vertices the material's
     triangles use. Returns (Pic baked, covering (u0, du, v1, dv)): a vertex's new UV is ((u - u0) / du, (v1 - v) / dv), clamp-wrapped."""
     us, vs = [u for u, _ in uvs], [v for _, v in uvs]
     u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
     du, dv = (u1 - u0) or 1e-3, (v1 - v0) or 1e-3
-    u0 -= du * 0.02
-    u1 += du * 0.02
-    v0 -= dv * 0.02
-    v1 += dv * 0.02
+    u0 -= du * BAKE_MARGIN
+    u1 += du * BAKE_MARGIN
+    v0 -= dv * BAKE_MARGIN
+    v1 += dv * BAKE_MARGIN
     du, dv = u1 - u0, v1 - v0
-    wo = max(32, min(256, int(math.ceil(du * abs(scale[0]) * colour.W))))
-    ho = max(32, min(256, int(math.ceil(dv * abs(scale[1]) * colour.H))))
+    wo = max(BAKE_MIN_PX, min(BAKE_MAX_PX, int(math.ceil(du * abs(scale[0]) * colour.W))))
+    ho = max(BAKE_MIN_PX, min(BAKE_MAX_PX, int(math.ceil(dv * abs(scale[1]) * colour.H))))
     out = []
     for y in range(ho):
         rv = v1 - (y + 0.5) / ho * dv
@@ -138,7 +147,7 @@ def baked_uv(uv, covering):
 
 def hidden_renderers(vis_nodes):
     """vis_nodes: {renderer name: x of its CusAnimVis node at the idle's first frame} -> the set of renderers written hidden."""
-    return {name for name, x in vis_nodes.items() if x is not None and x < -0.005}
+    return {name for name, x in vis_nodes.items() if x is not None and x < HIDDEN_BELOW_X}
 
 
 # ---- BD-9': clearness ----
@@ -156,14 +165,14 @@ def sample_points(uvs, tris):
 def clearness(pic, wrap, uvs, tris):
     """(alpha mode, double-sided, shares) for a picture and the glTF UVs (v down) of the triangles that read it. A picture whose every texel is
     at least 250 alpha is OPAQUE without a look at the triangles."""
-    if pic.min_alpha() >= 250:
+    if pic.min_alpha() >= OPAQUE_ALPHA:
         return 'OPAQUE', False, dict(clear=0.0, partly=0.0)
     al = [gl_sample(pic, u, v, wrap[0], wrap[1])[3] / 255.0 for u, v in sample_points(uvs, tris)]
     n = max(1, len(al))
-    clear = sum(1 for a in al if a < 0.5) / n
-    partly = sum(1 for a in al if 0.02 < a < 0.98) / n
+    clear = sum(1 for a in al if a < CLEAR_BELOW) / n
+    partly = sum(1 for a in al if PARTLY_BETWEEN[0] < a < PARTLY_BETWEEN[1]) / n
     shares = dict(clear=round(clear, 4), partly=round(partly, 4))
-    if partly >= 0.5:
+    if partly >= BLEND_SHARE:
         return 'BLEND', False, shares
     if clear > 0:
         return 'MASK', True, shares

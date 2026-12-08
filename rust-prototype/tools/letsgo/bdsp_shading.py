@@ -15,6 +15,7 @@ import os
 
 KIND_CHAR = 8
 SLOT_PROPS = ('_Col0Tex', '_ColSdw0Tex', '_AmbientTex', '_LightTblTex')
+# The shader's own colours for a property a material does not store (Unity stores only what differs from the shader's default).
 DEFAULT_SHADOW, DEFAULT_RIM, DEFAULT_DEEP = (0.5, 0.5, 0.5), (1.0, 1.0, 1.0), (0.49, 0.52, 0.7)
 RIM_GAINS = [0.55, 1.0, 0.35]       # Let's Go's own (char_extras)
 
