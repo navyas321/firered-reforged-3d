@@ -728,14 +728,17 @@ def main(argv=None):
         order = [i for i in order if i in a.maps.split(',')]
     lg = [i for i in order if i in scenery]
     report = dict(letsgo_areas=lg, kit_maps=[i for i in order if i not in scenery], maps={})
-    tris_of, heights_of, boxes_of, mats_of = {}, {}, {}, {}
+    tris_of, heights_of, boxes_of, body_of, mats_of = {}, {}, {}, {}, {}
     for i in lg:
         heights_of[i] = Heights(json.load(open(os.path.join(a.assets, scenery[i]['heights']), encoding='utf-8'))) if scenery[i].get('heights') else None
         per_scene = [world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True) for s in scenery[i]['scenes']]
         mats = [t for scene in per_scene for t in scene]
         mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
         tris_of[i] = [(p, t) for p, _, t in mats]
-        boxes_of[i] = world_fit.body_boxes(list(zip(scenery[i]['scenes'], per_scene)))      # CM-1: a cave mouth is no building's body
+        # The importer's heights['buildings'] (what the game's bush_spot keeps clear of) holds every building box, a cave mouth's too;
+        # the cells a building covers are its body's only (CM-1: a cave mouth is no building's body), as the importer reads them.
+        boxes_of[i] = world_fit.building_boxes(mats)
+        body_of[i] = world_fit.body_boxes(list(zip(scenery[i]['scenes'], per_scene)))
     bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
     for i in order:
         if heights_of.get(i) is None:
@@ -762,7 +765,7 @@ def main(argv=None):
         if i in lg:
             area = area_cover(tris_of[i], heights_of[i])
             open_samples |= area_cover(tris_of[i], heights_of[i], overhead=True)
-            lines = world_fit.line_pieces(m, tris_of[i]) | world_fit.building_cells(m, boxes_of[i])
+            lines = world_fit.line_pieces(m, tris_of[i]) | world_fit.building_cells(m, body_of[i])
             for x, z in lines:
                 area |= rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
             share = share_by_tile(area)

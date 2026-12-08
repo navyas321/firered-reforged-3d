@@ -101,8 +101,7 @@ MB_LADDER = 0x61        # include/constants/metatile_behaviors.h
 
 def is_ladder_cell(fm, x, z):
     """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
-    w, behaviours = len(fm['tiles'][0]), fm.get('behaviors') or []
-    return 0 <= x < w and 0 <= z * w + x < len(behaviours) and behaviours[z * w + x] == MB_LADDER
+    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
 
 
 def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
