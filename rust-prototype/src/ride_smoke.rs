@@ -637,21 +637,27 @@ pub(super) fn growth_log(
         let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
         (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
     });
-    let gpu_images: usize = images.iter().map(|(_, i)| {
+    // Each mip level in whole texel blocks (wgpu's own sizes: `block_dimensions` and `block_copy_size`, so a block-compressed level is
+    // ceil(w / 4) x ceil(h / 4) blocks of 8 or 16 bytes, not w x h of them); a 3D texture's depth halves per level, an array's layers do not.
+    // A format with no copy size (a combined depth-stencil or Depth24Plus) is counted apart by number, never given a size it does not have.
+    let (gpu_images, gpu_uncounted) = images.iter().fold((0usize, 0usize), |(sum, uncounted), (_, i)| {
         let d = &i.texture_descriptor;
-        let block = d.format.block_copy_size(None).unwrap_or(4) as usize;
+        let Some(block) = d.format.block_copy_size(None) else { return (sum, uncounted + 1) };
+        let (bw, bh) = d.format.block_dimensions();
         let mut total = 0usize;
         for level in 0..d.mip_level_count.max(1) {
-            let (w, h) = ((d.size.width >> level).max(1) as usize, (d.size.height >> level).max(1) as usize);
-            total += w * h * d.size.depth_or_array_layers as usize * block;
+            let (w, h) = ((d.size.width >> level).max(1), (d.size.height >> level).max(1));
+            let layers = if d.dimension == bevy::render::render_resource::TextureDimension::D3 { (d.size.depth_or_array_layers >> level).max(1) } else { d.size.depth_or_array_layers };
+            total += w.div_ceil(bw) as usize * h.div_ceil(bh) as usize * layers as usize * block as usize;
         }
-        total
-    }).sum();
+        (sum + total, uncounted)
+    });
     println!(
-        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {} released {} released_mb {}",
+        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {} gpu_image_uncounted {} released {} released_mb {}",
         mesh_all / 1_048_576,
         mesh_main / 1_048_576,
         gpu_images / 1_048_576,
+        gpu_uncounted,
         kept.released,
         kept.released_bytes / 1_048_576
     );

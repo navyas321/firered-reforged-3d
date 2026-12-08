@@ -154,13 +154,17 @@ mod tests {
         render.add_schedule(Schedule::new(ExtractSchedule));
         app.insert_sub_app(RenderApp, render);
         app.add_plugins(RenderAssetPlugin::<RenderMesh>::default());
-        // What `RenderPlugin`'s extract does: the main world goes into the render world as `MainWorld` and the extract schedule runs.
+        // What `RenderPlugin`'s extract does (bevy_render 0.17.3 lib.rs 457-469): the main world goes into the render world as `MainWorld`,
+        // the extract schedule runs, and the world comes back. `MainWorld`'s field is private, so the world is swapped in through its DerefMut.
         let extract = |app: &mut App| {
-            let main = std::mem::take(app.world_mut());
+            let mut main = std::mem::take(app.world_mut());
             let render = app.sub_app_mut(RenderApp);
-            render.world_mut().insert_resource(MainWorld(main));
+            let mut slot = MainWorld::default();
+            std::mem::swap(&mut *slot, &mut main);
+            render.world_mut().insert_resource(slot);
             render.world_mut().run_schedule(ExtractSchedule);
-            let MainWorld(main) = render.world_mut().remove_resource::<MainWorld>().unwrap();
+            let mut slot = render.world_mut().remove_resource::<MainWorld>().expect("the extract leaves MainWorld in the render world");
+            std::mem::swap(&mut *slot, &mut main);
             *app.world_mut() = main;
         };
         let taken = |app: &mut App| -> Vec<(AssetId<Mesh>, usize)> {
@@ -182,4 +186,5 @@ mod tests {
         assert!(app.world().resource::<Assets<Mesh>>().get(&scenery).is_none(), "the main world let the bytes go");
         let second = app.sub_app(RenderApp).world().resource::<ExtractedAssets<RenderMesh>>();
         assert!(second.extracted.is_empty() && second.removed.is_empty(), "the release is no removal for the render world: {:?}", second.removed);
-    }}
+    }
+}
