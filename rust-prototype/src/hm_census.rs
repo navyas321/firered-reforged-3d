@@ -70,10 +70,18 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
         state.party[0].moves[1] = core.ids[move_name];
     }
     let mut game = Game::new(fixed, map);
-    let Some(stand) = DIRECTIONS.iter().map(|d| at.offset(*d)).find(|c| world.map(map).elevation(*c) == crate::surf::LAND) else {
-        return Err("no land cell beside it to stand on".into());
+    // Beside it on the land, or, for a rock in the sea (Kindle Road's), on the water he surfs on (GetInteractedWaterScript's player: a surfer).
+    let neighbours: Vec<Cell> = DIRECTIONS.iter().map(|d| at.offset(*d)).collect();
+    let on_land = neighbours.iter().copied().find(|c| world.map(map).elevation(*c) == crate::surf::LAND);
+    let on_water = neighbours.iter().copied().find(|c| world.map(map).water(*c) && world.map(map).behavior(*c) != crate::surf::MB_FAST_WATER);
+    let Some(stand) = on_land.or(on_water) else {
+        return Err("no land or water cell beside it to stand on".into());
     };
     game.position = stand;
+    game.elevation = world.map(map).elevation(stand);
+    if on_land.is_none() {
+        game.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+    }
     game.facing = Cell(at.0 - game.position.0, at.1 - game.position.1);
     game.field_scripts = true;
     let mut actors = Actors::default();
@@ -338,7 +346,8 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                 }
                 for d in DIRECTIONS {
                     let shore = Cell(water.0 - d.0, water.1 - d.1);
-                    if !m.in_bounds(shore) || m.water(shore) || m.elevation(shore) != crate::surf::LAND {
+                    // A shore is any cell at the land's height, a bridge over the water too (CanStopSurfing asks the height and the people only).
+                    if !m.in_bounds(shore) || m.elevation(shore) != crate::surf::LAND {
                         continue;
                     }
                     let key = (m.id.clone(), shore, water);
@@ -351,7 +360,7 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                     // a dock's edge at the land's height is none).
                     let standable = DIRECTIONS.iter().any(|d2| {
                         let from = Cell(shore.0 - d2.0, shore.1 - d2.1);
-                        m.in_bounds(from) && from != water && !m.water(from) && m.elevation(from) == crate::surf::LAND && crate::collision(&world, &m.id, from, crate::surf::LAND, *d2) == crate::Collision::None
+                        m.in_bounds(from) && from != water && m.elevation(from) == crate::surf::LAND && crate::collision(&world, &m.id, from, crate::surf::LAND, *d2) == crate::Collision::None
                     });
                     if !standable {
                         named.insert(key);
