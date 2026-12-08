@@ -689,10 +689,16 @@ pub(super) fn controls(
                 break;
             }
         }
-        // GIVE from a card's ITEM menu: the BAG only picks (PARTY_GIVE). B goes back to the card; A on an item gives it at once.
+        // GIVE from the boxes' ITEM menu (Task_ItemContext_PcBoxGive, item_menu.c 1743-1770): the BAG only picks. B goes back to the boxes;
+        // A on an item the Pokémon can hold gives it at once.
         if let Some(at) = bag.pc_give {
             if matches!(bag.mode, Mode::Message(_)) {
-                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+                // Task_WaitAButtonAndCloseContextMenu (item_menu.c 1639-1644): only A closes a refusal (its SE_SELECT is menu_sounds'), and
+                // the list is back; the pick goes on.
+                if press == Press::Confirm {
+                    bag.mode = Mode::List;
+                }
+                break;
             } else if press == Press::Back && !in_pouch(bag.pocket) {
                 bag.open = false;
                 bag.pc_give = None;
@@ -728,12 +734,12 @@ pub(super) fn controls(
                             }
                             hand.by_key();
                         }
+                        // Task_PrintItemCantBeHeld and gText_CantWriteMailHere (item_menu.c 1632-1636, 1705, 1749): said with no sound of
+                        // their own (DisplayItemMessageInBag 1018-1025; the list's A made SE_SELECT).
                         firered_native_prototype::held_items::Offer::CantBeHeld => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
                         }
                         firered_native_prototype::held_items::Offer::Mail => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
                         }
                     }
@@ -743,9 +749,15 @@ pub(super) fn controls(
                 break;
             }
         }
+        // GIVE from a card's ITEM menu: the BAG only picks (PARTY_GIVE). B goes back to the card; A on an item gives it at once.
         if let Some(slot) = bag.give {
             if matches!(bag.mode, Mode::Message(_)) {
-                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+                // Task_WaitAButtonAndCloseContextMenu (item_menu.c 1639-1644): only A closes a refusal (its SE_SELECT is menu_sounds'), and
+                // the list is back; the pick goes on.
+                if press == Press::Confirm {
+                    bag.mode = Mode::List;
+                }
+                break;
             } else if press == Press::Back && !in_pouch(bag.pocket) {
                 bag.open = false;
                 bag.give = None;
@@ -772,12 +784,12 @@ pub(super) fn controls(
                             super::item_flow::give_chosen(&mut team, state, data, id, slot);
                             hand.by_key();
                         }
+                        // Task_PrintItemCantBeHeld and gText_CantWriteMailHere (item_menu.c 1632-1636, 1705, 1749): said with no sound of
+                        // their own (DisplayItemMessageInBag 1018-1025; the list's A made SE_SELECT).
                         firered_native_prototype::held_items::Offer::CantBeHeld => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
                         }
                         firered_native_prototype::held_items::Offer::Mail => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
                         }
                     }

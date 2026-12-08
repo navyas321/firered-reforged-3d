@@ -98,14 +98,6 @@ pub(super) fn item_words(data: &Data, state: &State, at: At) -> Vec<&'static str
     }
 }
 
-/// The name of the Pokémon at `at`, as the screen says it.
-pub(super) fn name_of_at(data: &Data, state: &State, at: At) -> String {
-    match at {
-        At::Party(i) => state.party.get(i).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(),
-        At::Box(b, k) => state.storage.boxes[b][k].as_ref().map(|m| boxed_name(data, m)).unwrap_or_default(),
-    }
-}
-
 /// TAKE (Task_ItemToBag, pokemon_storage_system_tasks.c 1480-1520): the item goes into the BAG with SE_SELECT and "Placed item in the BAG.",
 /// or SE_FAILURE and "The BAG is full."; either line closes on A, B or the D-pad. The menu offers TAKE only to a holder, so a Pokémon holding
 /// nothing here is an error, not a line.
@@ -422,7 +414,13 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
     if let Some(sel) = screen.item_menu {
         let at = item_at(screen.box_id, screen.cursor);
         let words = item_words(&session.data, &session.state, at);
-        let n = words.len().max(1);
+        if words.is_empty() {
+            // The menu opens only for a Pokémon that is not an EGG (`item_words`): one open with no words is a broken rule.
+            screen.item_menu = None;
+            session.error = format!("The boxes' ITEM menu was open at {at:?} with no words: it opens only for a Pokémon that is not an EGG.");
+            return;
+        }
+        let n = words.len();
         if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
             screen.item_menu = Some((sel + n - 1) % n);
         } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
@@ -450,7 +448,8 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
                         *error = e;
                     }
                 }
-                _ => {}
+                Some("CANCEL") => {}
+                other => session.error = format!("The boxes' ITEM menu answered {other:?} at {at:?}: its words are {words:?}."),
             }
         }
         return;
