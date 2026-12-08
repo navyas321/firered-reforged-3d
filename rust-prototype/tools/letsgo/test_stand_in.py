@@ -54,6 +54,23 @@ def test_each_warp_is_drawn_by_its_behaviour():
     assert stand_in.warp_looks(outside)[(3, 0)] == ('mouth', None)    # under the sky it is a cave mouth
 
 
+def test_the_donor_gives_its_floor_and_wall_materials_and_its_wall_height_from_its_own_faces():
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z - .5), (x + .5, y, z + .5)), ((x - .5, y, z - .5), (x + .5, y, z + .5), (x - .5, y, z + .5))]
+    wall = lambda x, z, h: [((x - .5, 0, z), (x + .5, 0, z), (x + .5, h, z)), ((x - .5, 0, z), (x + .5, h, z), (x - .5, h, z))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('moss', t) for t in flat(9, 0, 0.0)]
+    tris += [('cliff', t) for x, h in ((0, 2.0), (1, 2.0), (2, 3.0)) for t in wall(x, 3, h)] + [('trim', t) for t in wall(7, 3, 0.5)]
+    looks = stand_in.donor_looks(tris)
+    assert looks['floor'] == 'rockfloor' and looks['wall'] == 'cliff'
+    assert looks['wall_height'] == 2.0               # the median of the walls' heights (2, 2, 3 and the trim's 0.5)
+
+
+def test_a_wall_shows_its_top_and_the_sides_that_meet_what_one_walks_on():
+    fm = made(['XX.', 'XXX'], 'secondary/cave')
+    faces = stand_in.wall_runs(fm, lambda x, z: fm['tiles'][z][x] == 'X')
+    assert (1, 0, (1, 0)) in faces and (2, 1, (0, -1)) in faces       # the two sides that meet the open cell (2, 0)
+    assert sum(1 for f in faces if f[2] is None) == 5 and len(faces) == 7
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):

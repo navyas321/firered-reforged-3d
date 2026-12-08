@@ -3,6 +3,8 @@ from a Let's Go donor model chosen by FireRed's own data. This module decides, f
 Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how each of its warp cells is drawn (SV-6).
 Pure Python: no game file is read here.
 """
+import math
+import statistics
 
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c, sSeviiMapsecs: the three Sevii region
 # maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
@@ -95,4 +97,60 @@ def warp_looks(fm):
             out[(x, z)] = ('mouth' if has_sky(fm) else 'opening', None)
         else:
             out[(x, z)] = ('entry', None)
+    return out
+
+
+# SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
+# as the importer calls a floor face (terrain/scenery_kinds FLOOR_NORMAL), and wall when it points up less than its complement.
+FLOOR_NORMAL = 0.65
+
+
+def _area(t):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    return 0.5 * math.sqrt((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2)
+
+
+def _normal_y(t):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    n = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return abs(ny) / n if n else 0.0
+
+
+def donor_looks(mat_tris):
+    """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
+    up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
+    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed."""
+    floor, wall, cells = {}, {}, {}
+    for mat, t in mat_tris:
+        ny, a = _normal_y(t), _area(t)
+        if ny >= FLOOR_NORMAL:
+            floor[mat] = floor.get(mat, 0.0) + a
+        elif ny < 1.0 - FLOOR_NORMAL:
+            wall[mat] = wall.get(mat, 0.0) + a
+            c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
+            lo, hi = cells.get(c, (math.inf, -math.inf))
+            cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
+    if not floor or not wall:
+        raise SeviiError(f"the donor has no {'floor' if not floor else 'wall'} faces")
+    return dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
+                wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+
+
+def wall_runs(fm, is_wall):
+    """SV-4: the faces of FireRed's walls: for each cell `is_wall(x, z)` names, its top, and each side that meets a cell it does
+    not (a cell one stands on, water, or the map's edge): [(x, z, side)] with side None for the top, else (dx, dz)."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    out = []
+    for z in range(h):
+        for x in range(w):
+            if not is_wall(x, z):
+                continue
+            out.append((x, z, None))
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, nz = x + d[0], z + d[1]
+                if 0 <= nx < w and 0 <= nz < h and not is_wall(nx, nz):
+                    out.append((x, z, d))
     return out
