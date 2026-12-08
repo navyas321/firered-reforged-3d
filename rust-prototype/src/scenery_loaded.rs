@@ -45,6 +45,11 @@ impl SceneryLoaded {
     }
 }
 
+/// The pictures a standard material draws with.
+fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -61,6 +66,13 @@ pub(super) fn track(
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
+    drawn_assets: (
+        Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
+        Res<Assets<Mesh>>,
+        Res<Assets<StandardMaterial>>,
+        Option<Res<Assets<letsgo_material::FieldMaterial>>>,
+        Res<Assets<Image>>,
+    ),
 ) {
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
@@ -87,6 +99,36 @@ pub(super) fn track(
     }
     if field.in_transition() {
         waiting.push("the field is still taking the map in".to_string());
+    }
+    // What is drawn must be there: a mesh whose asset has not landed, or whose material or picture has not, is counted in view by its visibility
+    // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
+    let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
+    let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
+    for (mesh, plain, lg) in &meshes {
+        if mesh_assets.get(&mesh.0).is_none() {
+            no_mesh += 1;
+        }
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => no_material += 1,
+                Some(m) => no_picture += standard_pictures(m).filter(|h| images.get(*h).is_none()).count().min(1),
+            }
+        }
+        if let Some(m) = lg {
+            match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
+                None => no_material += 1,
+                Some(m) => no_picture += standard_pictures(&m.base).chain(m.extension.pictures()).filter(|h| images.get(*h).is_none()).count().min(1),
+            }
+        }
+    }
+    if no_mesh > 0 {
+        waiting.push(format!("{no_mesh} meshes not loaded"));
+    }
+    if no_material > 0 {
+        waiting.push(format!("{no_material} materials not loaded"));
+    }
+    if no_picture > 0 {
+        waiting.push(format!("{no_picture} materials with a picture not loaded"));
     }
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
@@ -265,6 +307,8 @@ mod tests {
             );
         let server = app.world().resource::<AssetServer>().clone();
         app.insert_resource(models::Catalog::empty(server));
+        // The fixture scenes' parts draw with the default mesh handle: its asset is there once, from the first frame.
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(Handle::<Mesh>::default().id(), Mesh::from(Cuboid::default())).unwrap();
         app.update();
         for (what, map) in places {
             let spawn = app.world().resource::<Simulation>().world.map(&map).spawn;
@@ -343,5 +387,26 @@ mod tests {
         app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
         settle(&mut app);
         assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        // A mesh in the place whose asset has not landed, a material that has not, and a material whose picture has not: each keeps the signal false
+        // (every piece is in the world and shown, yet nothing of it is drawn), and the signal is true again once they are there.
+        let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        let (loaded_material, no_material) = (materials.add(StandardMaterial::default()), Handle::<StandardMaterial>::default());
+        let pictureless = materials.add(StandardMaterial { base_color_texture: Some(Handle::default()), ..default() });
+        let probe = app.world_mut().spawn((Mesh3d(Handle::default()), MeshMaterial3d(loaded_material.clone()))).id();
+        settle(&mut app);
+        assert!(app.world().resource::<SceneryLoaded>().is(route), "false for a mesh and a material that are both there: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        app.world_mut().entity_mut(probe).insert(MeshMaterial3d(no_material));
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a material has not landed");
+        app.world_mut().entity_mut(probe).insert(MeshMaterial3d(pictureless));
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a material's picture has not landed");
+        app.world_mut().entity_mut(probe).insert(MeshMaterial3d(loaded_material));
+        app.world_mut().resource_mut::<Assets<Mesh>>().remove(Handle::<Mesh>::default().id());
+        settle(&mut app);
+        assert!(!app.world().resource::<SceneryLoaded>().is(route), "true while a mesh has not landed");
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(Handle::<Mesh>::default().id(), Mesh::from(Cuboid::default())).unwrap();
+        settle(&mut app);
+        assert!(app.world().resource::<SceneryLoaded>().is(route), "never true once the mesh, material and picture are there: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 }
