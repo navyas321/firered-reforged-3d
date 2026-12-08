@@ -1,0 +1,1164 @@
+{
+ "abilityshield": {
+  "power": 30
+ },
+ "absorbbulb": {
+  "power": 30
+ },
+ "adamantorb": {
+  "power": 60
+ },
+ "adrenalineorb": {
+  "power": 30
+ },
+ "aguavberry": {
+  "berry": true,
+  "power": 10
+ },
+ "airballoon": {
+  "power": 10
+ },
+ "apicotberry": {
+  "berry": true,
+  "power": 10
+ },
+ "armorfossil": {
+  "power": 100
+ },
+ "aspearberry": {
+  "berry": true,
+  "power": 10
+ },
+ "assaultvest": {
+  "power": 80
+ },
+ "auspiciousarmor": {
+  "power": 30
+ },
+ "babiriberry": {
+  "berry": true,
+  "power": 10
+ },
+ "belueberry": {
+  "berry": true,
+  "power": 10
+ },
+ "berry": {
+  "berry": true,
+  "power": 10
+ },
+ "berryjuice": {
+  "power": 30
+ },
+ "berrysweet": {
+  "power": 10
+ },
+ "bignugget": {
+  "power": 130
+ },
+ "bigroot": {
+  "power": 10
+ },
+ "bindingband": {
+  "power": 30
+ },
+ "bitterberry": {
+  "berry": true,
+  "power": 10
+ },
+ "blackbelt": {
+  "power": 30
+ },
+ "blackglasses": {
+  "power": 30
+ },
+ "blacksludge": {
+  "power": 30
+ },
+ "blukberry": {
+  "berry": true,
+  "power": 10
+ },
+ "blunderpolicy": {
+  "power": 80
+ },
+ "boosterenergy": {
+  "power": 30
+ },
+ "bottlecap": {
+  "power": 30
+ },
+ "brightpowder": {
+  "power": 10
+ },
+ "burntberry": {
+  "berry": true,
+  "power": 10
+ },
+ "cellbattery": {
+  "power": 30
+ },
+ "charcoal": {
+  "power": 30
+ },
+ "chartiberry": {
+  "berry": true,
+  "power": 10
+ },
+ "cheriberry": {
+  "berry": true,
+  "power": 10
+ },
+ "chestoberry": {
+  "berry": true,
+  "power": 10
+ },
+ "chilanberry": {
+  "berry": true,
+  "power": 10
+ },
+ "chippedpot": {
+  "power": 80
+ },
+ "choiceband": {
+  "power": 10
+ },
+ "choicescarf": {
+  "power": 10
+ },
+ "choicespecs": {
+  "power": 10
+ },
+ "chopleberry": {
+  "berry": true,
+  "power": 10
+ },
+ "clawfossil": {
+  "power": 100
+ },
+ "clearamulet": {
+  "power": 30
+ },
+ "cloversweet": {
+  "power": 10
+ },
+ "cobaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "colburberry": {
+  "berry": true,
+  "power": 10
+ },
+ "cornerstonemask": {
+  "power": 60
+ },
+ "cornnberry": {
+  "berry": true,
+  "power": 10
+ },
+ "coverfossil": {
+  "power": 100
+ },
+ "covertcloak": {
+  "power": 30
+ },
+ "crackedpot": {
+  "power": 80
+ },
+ "custapberry": {
+  "berry": true,
+  "power": 10
+ },
+ "damprock": {
+  "power": 60
+ },
+ "dawnstone": {
+  "power": 80
+ },
+ "deepseascale": {
+  "power": 30
+ },
+ "deepseatooth": {
+  "power": 90
+ },
+ "destinyknot": {
+  "power": 10
+ },
+ "domefossil": {
+  "power": 100
+ },
+ "dragonfang": {
+  "power": 70
+ },
+ "dragonscale": {
+  "power": 30
+ },
+ "dubiousdisc": {
+  "power": 50
+ },
+ "durinberry": {
+  "berry": true,
+  "power": 10
+ },
+ "duskstone": {
+  "power": 80
+ },
+ "ejectbutton": {
+  "power": 30
+ },
+ "ejectpack": {
+  "power": 50
+ },
+ "electirizer": {
+  "power": 80
+ },
+ "electricseed": {
+  "power": 10
+ },
+ "enigmaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "eviolite": {
+  "power": 40
+ },
+ "expertbelt": {
+  "power": 10
+ },
+ "fairyfeather": {
+  "power": 10
+ },
+ "figyberry": {
+  "berry": true,
+  "power": 10
+ },
+ "firestone": {
+  "power": 30
+ },
+ "flameorb": {
+  "power": 30,
+  "status": "brn"
+ },
+ "floatstone": {
+  "power": 30
+ },
+ "flowersweet": {
+  "power": 0
+ },
+ "focusband": {
+  "power": 10
+ },
+ "focussash": {
+  "power": 10
+ },
+ "fossilizedbird": {
+  "power": 100
+ },
+ "fossilizeddino": {
+  "power": 100
+ },
+ "fossilizeddrake": {
+  "power": 100
+ },
+ "fossilizedfish": {
+  "power": 100
+ },
+ "fullincense": {
+  "power": 10
+ },
+ "galaricacuff": {
+  "power": 30
+ },
+ "galaricawreath": {
+  "power": 30
+ },
+ "ganlonberry": {
+  "berry": true,
+  "power": 10
+ },
+ "goldberry": {
+  "berry": true,
+  "power": 10
+ },
+ "goldbottlecap": {
+  "power": 30
+ },
+ "grassyseed": {
+  "power": 10
+ },
+ "grepaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "gripclaw": {
+  "power": 90
+ },
+ "griseousorb": {
+  "power": 60
+ },
+ "habanberry": {
+  "berry": true,
+  "power": 10
+ },
+ "hardstone": {
+  "power": 100
+ },
+ "hearthflamemask": {
+  "power": 60
+ },
+ "heatrock": {
+  "power": 60
+ },
+ "heavydutyboots": {
+  "power": 80
+ },
+ "helixfossil": {
+  "power": 100
+ },
+ "hondewberry": {
+  "berry": true,
+  "power": 10
+ },
+ "iapapaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "iceberry": {
+  "berry": true,
+  "power": 10
+ },
+ "icestone": {
+  "power": 30
+ },
+ "icyrock": {
+  "power": 40
+ },
+ "ironball": {
+  "power": 130
+ },
+ "jabocaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "jawfossil": {
+  "power": 100
+ },
+ "kasibberry": {
+  "berry": true,
+  "power": 10
+ },
+ "kebiaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "keeberry": {
+  "berry": true,
+  "power": 10
+ },
+ "kelpsyberry": {
+  "berry": true,
+  "power": 10
+ },
+ "kingsrock": {
+  "flinch": true,
+  "power": 30
+ },
+ "laggingtail": {
+  "power": 10
+ },
+ "lansatberry": {
+  "berry": true,
+  "power": 10
+ },
+ "laxincense": {
+  "power": 10
+ },
+ "leafstone": {
+  "power": 30
+ },
+ "leek": {
+  "power": 60
+ },
+ "leftovers": {
+  "power": 10
+ },
+ "leppaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "liechiberry": {
+  "berry": true,
+  "power": 10
+ },
+ "lifeorb": {
+  "power": 30
+ },
+ "lightball": {
+  "power": 30,
+  "status": "par"
+ },
+ "lightclay": {
+  "power": 30
+ },
+ "loadeddice": {
+  "power": 30
+ },
+ "lovesweet": {
+  "power": 10
+ },
+ "luckypunch": {
+  "power": 40
+ },
+ "lumberry": {
+  "berry": true,
+  "power": 10
+ },
+ "luminousmoss": {
+  "power": 30
+ },
+ "lustrousorb": {
+  "power": 60
+ },
+ "machobrace": {
+  "power": 60
+ },
+ "magmarizer": {
+  "power": 80
+ },
+ "magnet": {
+  "power": 30
+ },
+ "magoberry": {
+  "berry": true,
+  "power": 10
+ },
+ "magostberry": {
+  "berry": true,
+  "power": 10
+ },
+ "maliciousarmor": {
+  "power": 30
+ },
+ "marangaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "masterpieceteacup": {
+  "power": 80
+ },
+ "mentalherb": {
+  "effect": "mentalherb",
+  "power": 10
+ },
+ "metalcoat": {
+  "power": 30
+ },
+ "metalpowder": {
+  "power": 10
+ },
+ "metronome": {
+  "power": 30
+ },
+ "micleberry": {
+  "berry": true,
+  "power": 10
+ },
+ "mintberry": {
+  "berry": true,
+  "power": 10
+ },
+ "miracleberry": {
+  "berry": true,
+  "power": 10
+ },
+ "miracleseed": {
+  "power": 30
+ },
+ "mirrorherb": {
+  "power": 30
+ },
+ "mistyseed": {
+  "power": 10
+ },
+ "moonstone": {
+  "power": 30
+ },
+ "muscleband": {
+  "power": 10
+ },
+ "mysteryberry": {
+  "berry": true,
+  "power": 10
+ },
+ "mysticwater": {
+  "power": 30
+ },
+ "nanabberry": {
+  "berry": true,
+  "power": 10
+ },
+ "nevermeltice": {
+  "power": 30
+ },
+ "nomelberry": {
+  "berry": true,
+  "power": 10
+ },
+ "occaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "oddincense": {
+  "power": 10
+ },
+ "oldamber": {
+  "power": 100
+ },
+ "oranberry": {
+  "berry": true,
+  "power": 10
+ },
+ "ovalstone": {
+  "power": 80
+ },
+ "pamtreberry": {
+  "berry": true,
+  "power": 10
+ },
+ "passhoberry": {
+  "berry": true,
+  "power": 10
+ },
+ "payapaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "pechaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "persimberry": {
+  "berry": true,
+  "power": 10
+ },
+ "petayaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "pinapberry": {
+  "berry": true,
+  "power": 10
+ },
+ "plumefossil": {
+  "power": 100
+ },
+ "poisonbarb": {
+  "power": 70,
+  "status": "psn"
+ },
+ "pomegberry": {
+  "berry": true,
+  "power": 10
+ },
+ "poweranklet": {
+  "power": 70
+ },
+ "powerband": {
+  "power": 70
+ },
+ "powerbelt": {
+  "power": 70
+ },
+ "powerbracer": {
+  "power": 70
+ },
+ "powerherb": {
+  "power": 10
+ },
+ "powerlens": {
+  "power": 70
+ },
+ "powerweight": {
+  "power": 70
+ },
+ "prettyfeather": {
+  "power": 20
+ },
+ "prismscale": {
+  "power": 30
+ },
+ "protectivepads": {
+  "power": 30
+ },
+ "protector": {
+  "power": 80
+ },
+ "przcureberry": {
+  "berry": true,
+  "power": 10
+ },
+ "psncureberry": {
+  "berry": true,
+  "power": 10
+ },
+ "psychicseed": {
+  "power": 10
+ },
+ "punchingglove": {
+  "power": 30
+ },
+ "qualotberry": {
+  "berry": true,
+  "power": 10
+ },
+ "quickclaw": {
+  "power": 80
+ },
+ "quickpowder": {
+  "power": 10
+ },
+ "rabutaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "rarebone": {
+  "power": 100
+ },
+ "rawstberry": {
+  "berry": true,
+  "power": 10
+ },
+ "razorclaw": {
+  "power": 80
+ },
+ "razorfang": {
+  "flinch": true,
+  "power": 30
+ },
+ "razzberry": {
+  "berry": true,
+  "power": 10
+ },
+ "reapercloth": {
+  "power": 10
+ },
+ "redcard": {
+  "power": 10
+ },
+ "ribbonsweet": {
+  "power": 10
+ },
+ "rindoberry": {
+  "berry": true,
+  "power": 10
+ },
+ "ringtarget": {
+  "power": 10
+ },
+ "rockincense": {
+  "power": 10
+ },
+ "rockyhelmet": {
+  "power": 60
+ },
+ "roomservice": {
+  "power": 100
+ },
+ "rootfossil": {
+  "power": 100
+ },
+ "roseincense": {
+  "power": 10
+ },
+ "roseliberry": {
+  "berry": true,
+  "power": 10
+ },
+ "rowapberry": {
+  "berry": true,
+  "power": 10
+ },
+ "sachet": {
+  "power": 80
+ },
+ "safetygoggles": {
+  "power": 80
+ },
+ "sailfossil": {
+  "power": 100
+ },
+ "salacberry": {
+  "berry": true,
+  "power": 10
+ },
+ "scopelens": {
+  "power": 30
+ },
+ "seaincense": {
+  "power": 10
+ },
+ "sharpbeak": {
+  "power": 50
+ },
+ "shedshell": {
+  "power": 10
+ },
+ "shellbell": {
+  "power": 30
+ },
+ "shinystone": {
+  "power": 80
+ },
+ "shucaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "silkscarf": {
+  "power": 10
+ },
+ "silverpowder": {
+  "power": 10
+ },
+ "sitrusberry": {
+  "berry": true,
+  "power": 10
+ },
+ "skullfossil": {
+  "power": 100
+ },
+ "smoothrock": {
+  "power": 10
+ },
+ "snowball": {
+  "power": 30
+ },
+ "softsand": {
+  "power": 10
+ },
+ "souldew": {
+  "power": 30
+ },
+ "spelltag": {
+  "power": 30
+ },
+ "spelonberry": {
+  "berry": true,
+  "power": 10
+ },
+ "starfberry": {
+  "berry": true,
+  "power": 10
+ },
+ "starsweet": {
+  "power": 10
+ },
+ "stick": {
+  "power": 60
+ },
+ "stickybarb": {
+  "power": 80
+ },
+ "strawberrysweet": {
+  "power": 10
+ },
+ "sunstone": {
+  "power": 30
+ },
+ "sweetapple": {
+  "power": 30
+ },
+ "syrupyapple": {
+  "power": 30
+ },
+ "tamatoberry": {
+  "berry": true,
+  "power": 10
+ },
+ "tangaberry": {
+  "berry": true,
+  "power": 10
+ },
+ "tartapple": {
+  "power": 30
+ },
+ "terrainextender": {
+  "power": 60
+ },
+ "thickclub": {
+  "power": 90
+ },
+ "throatspray": {
+  "power": 30
+ },
+ "thunderstone": {
+  "power": 30
+ },
+ "toxicorb": {
+  "power": 30,
+  "status": "tox"
+ },
+ "tr00": {
+  "power": 10
+ },
+ "tr01": {
+  "power": 85
+ },
+ "tr02": {
+  "power": 90
+ },
+ "tr03": {
+  "power": 110
+ },
+ "tr04": {
+  "power": 90
+ },
+ "tr05": {
+  "power": 90
+ },
+ "tr06": {
+  "power": 110
+ },
+ "tr07": {
+  "power": 10
+ },
+ "tr08": {
+  "power": 90
+ },
+ "tr09": {
+  "power": 110
+ },
+ "tr10": {
+  "power": 100
+ },
+ "tr11": {
+  "power": 90
+ },
+ "tr12": {
+  "power": 10
+ },
+ "tr13": {
+  "power": 10
+ },
+ "tr14": {
+  "power": 10
+ },
+ "tr15": {
+  "power": 110
+ },
+ "tr16": {
+  "power": 80
+ },
+ "tr17": {
+  "power": 10
+ },
+ "tr18": {
+  "power": 80
+ },
+ "tr19": {
+  "power": 80
+ },
+ "tr20": {
+  "power": 10
+ },
+ "tr21": {
+  "power": 10
+ },
+ "tr22": {
+  "power": 90
+ },
+ "tr23": {
+  "power": 10
+ },
+ "tr24": {
+  "power": 120
+ },
+ "tr25": {
+  "power": 80
+ },
+ "tr26": {
+  "power": 10
+ },
+ "tr27": {
+  "power": 10
+ },
+ "tr28": {
+  "power": 120
+ },
+ "tr29": {
+  "power": 10
+ },
+ "tr30": {
+  "power": 10
+ },
+ "tr31": {
+  "power": 100
+ },
+ "tr32": {
+  "power": 80
+ },
+ "tr33": {
+  "power": 80
+ },
+ "tr34": {
+  "power": 120
+ },
+ "tr35": {
+  "power": 90
+ },
+ "tr36": {
+  "power": 95
+ },
+ "tr37": {
+  "power": 10
+ },
+ "tr38": {
+  "power": 10
+ },
+ "tr39": {
+  "power": 120
+ },
+ "tr40": {
+  "power": 10
+ },
+ "tr41": {
+  "power": 85
+ },
+ "tr42": {
+  "power": 90
+ },
+ "tr43": {
+  "power": 130
+ },
+ "tr44": {
+  "power": 10
+ },
+ "tr45": {
+  "power": 90
+ },
+ "tr46": {
+  "power": 10
+ },
+ "tr47": {
+  "power": 80
+ },
+ "tr48": {
+  "power": 10
+ },
+ "tr49": {
+  "power": 10
+ },
+ "tr50": {
+  "power": 90
+ },
+ "tr51": {
+  "power": 10
+ },
+ "tr52": {
+  "power": 10
+ },
+ "tr53": {
+  "power": 120
+ },
+ "tr54": {
+  "power": 10
+ },
+ "tr55": {
+  "power": 120
+ },
+ "tr56": {
+  "power": 80
+ },
+ "tr57": {
+  "power": 80
+ },
+ "tr58": {
+  "power": 80
+ },
+ "tr59": {
+  "power": 80
+ },
+ "tr60": {
+  "power": 80
+ },
+ "tr61": {
+  "power": 90
+ },
+ "tr62": {
+  "power": 85
+ },
+ "tr63": {
+  "power": 80
+ },
+ "tr64": {
+  "power": 120
+ },
+ "tr65": {
+  "power": 90
+ },
+ "tr66": {
+  "power": 120
+ },
+ "tr67": {
+  "power": 90
+ },
+ "tr68": {
+  "power": 10
+ },
+ "tr69": {
+  "power": 80
+ },
+ "tr70": {
+  "power": 80
+ },
+ "tr71": {
+  "power": 130
+ },
+ "tr72": {
+  "power": 120
+ },
+ "tr73": {
+  "power": 120
+ },
+ "tr74": {
+  "power": 80
+ },
+ "tr75": {
+  "power": 100
+ },
+ "tr76": {
+  "power": 10
+ },
+ "tr77": {
+  "power": 10
+ },
+ "tr78": {
+  "power": 95
+ },
+ "tr79": {
+  "power": 10
+ },
+ "tr80": {
+  "power": 10
+ },
+ "tr81": {
+  "power": 95
+ },
+ "tr82": {
+  "power": 20
+ },
+ "tr83": {
+  "power": 10
+ },
+ "tr84": {
+  "power": 80
+ },
+ "tr85": {
+  "power": 10
+ },
+ "tr86": {
+  "power": 90
+ },
+ "tr87": {
+  "power": 80
+ },
+ "tr88": {
+  "power": 10
+ },
+ "tr89": {
+  "power": 110
+ },
+ "tr90": {
+  "power": 90
+ },
+ "tr91": {
+  "power": 10
+ },
+ "tr92": {
+  "power": 80
+ },
+ "tr93": {
+  "power": 85
+ },
+ "tr94": {
+  "power": 95
+ },
+ "tr95": {
+  "power": 80
+ },
+ "tr96": {
+  "power": 90
+ },
+ "tr97": {
+  "power": 85
+ },
+ "tr98": {
+  "power": 85
+ },
+ "tr99": {
+  "power": 80
+ },
+ "twistedspoon": {
+  "power": 30
+ },
+ "unremarkableteacup": {
+  "power": 80
+ },
+ "upgrade": {
+  "power": 30
+ },
+ "utilityumbrella": {
+  "power": 60
+ },
+ "vilevial": {
+  "power": 60
+ },
+ "wacanberry": {
+  "berry": true,
+  "power": 10
+ },
+ "waterstone": {
+  "power": 30
+ },
+ "watmelberry": {
+  "berry": true,
+  "power": 10
+ },
+ "waveincense": {
+  "power": 10
+ },
+ "weaknesspolicy": {
+  "power": 80
+ },
+ "wellspringmask": {
+  "power": 60
+ },
+ "wepearberry": {
+  "berry": true,
+  "power": 10
+ },
+ "whippeddream": {
+  "power": 80
+ },
+ "whiteherb": {
+  "effect": "whiteherb",
+  "power": 10
+ },
+ "widelens": {
+  "power": 10
+ },
+ "wikiberry": {
+  "berry": true,
+  "power": 10
+ },
+ "wiseglasses": {
+  "power": 10
+ },
+ "yacheberry": {
+  "berry": true,
+  "power": 10
+ },
+ "zoomlens": {
+  "power": 10
+ }
+}
