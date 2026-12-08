@@ -470,7 +470,7 @@ fn look19_script() -> Vec<Step> {
         ("route24", 11, 17, "ride-look19-r24-4-bridge"),
     ];
     // Every picture waits for the game's scenery signal (`Step::Scenery`), and nothing else: no frame count decides it.
-    let mut v = vec![Step::Wait(40)];
+    let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
