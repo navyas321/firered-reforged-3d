@@ -2869,8 +2869,24 @@ fn run_called_move(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize,
     // D-374: the called move's own pass through a SUBSTITUTE (METRONOME or MIRROR MOVE calling a sound move).
     r.bypass_sub = data.moves.get(called).is_some_and(|m| m.bypass_substitute);
     r.foe = called_move_target(b, data, actor, called)?;
+    if gravity_stops_called(b, data, r, actor, called)? {
+        return Ok(());
+    }
     r.pc = pc;
     Ok(())
+}
+
+/// GRAVITY's onModifyMove (moves.ts 7832-7837): a called move never passes atk_canceller's onBeforeMove step again, so a move flagged
+/// `gravity` that METRONOME, MIRROR MOVE, COPYCAT (run_called_move), ASSIST or SLEEP TALK (jumptocalledmove) calls stops there, after its
+/// target is picked (useMoveInner picks the target before ModifyMove), with "can't use X because of gravity!" naming the called move
+/// (gCurrentMove is already the called move). True when it stopped: r.pc is then the line's script.
+fn gravity_stops_called(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize, called: &str) -> Result<bool, String> {
+    if b.gravity_turns == 0 || !GRAVITY_BANNED.contains(&called) {
+        return Ok(false);
+    }
+    b.unable[actor] = true;
+    r.pc = *data.labels.get("BattleScript_ModernMoveUsedGravity").ok_or("no label BattleScript_ModernMoveUsedGravity")?;
+    Ok(true)
 }
 
 /// gCurrentTurnActionNumber != gBattlersCount - 1: the move is not the last action of the turn (SNATCH, MAGIC COAT, PROTECT). A single battle's
@@ -5763,8 +5779,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if arg(0) != "TRUE" {
                     r.chosen = called.clone();
                 }
-                r.move_id = called;
-                r.pc = pc;
+                r.move_id = called.clone();
+                if !gravity_stops_called(b, data, &mut r, actor, &called)? {
+                    r.pc = pc;
+                }
             }
             // Cmd_trysetfutureattack (battle_script_commands.c, FUTURE SIGHT and DOOM DESIRE): one already coming to the
             // target fails it; else the move, its user and 3 turns are kept for the target with the damage worked out
@@ -10988,6 +11006,9 @@ mod tests {
         assert_eq!(get_move_target_double(&mut b, &all, 3, "MOVE_TACKLE").unwrap(), 2);
         b.mons[3].held_item = Some("ITEM_SAFETY_GOGGLES".into());
         assert_eq!(b.drawn_by_follow_me(3), None);
+        // In MAGIC ROOM the SAFETY GOGGLES do nothing (ignoringItem, sim/pokemon.ts 903): RATTATA's TACKLE is drawn again.
+        b.magic_room_turns = 5;
+        assert_eq!(get_move_target_double(&mut b, &all, 3, "MOVE_TACKLE").unwrap(), 2);
         // A single battle: it fails.
         let (mut b, all) = own_battle(&["MOVE_RAGE_POWDER"], "Rattata");
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.follow_me[0].is_none(), "{:?}", b.log);
@@ -11870,6 +11891,26 @@ mod tests {
         assert!(!b.log.iter().any(|l| l.contains("used FLY") || l.contains("because of gravity")), "its strike is gone, unsaid: {:?}", b.log);
         assert_eq!((b.mons[0].hp, b.mons[1].status3 & (1 << 6), b.gravity_turns), (hp, 0, 4), "{:?}", b.log);
         assert_eq!(b.play(&d2, 0), Err("BULBASAUR can't use SPLASH because of gravity!".to_string()));
+    }
+
+    /// GRAVITY's onModifyMove (moves.ts 7832-7837): a move METRONOME calls is stopped as the user's own would be. METRONOME draws FLY:
+    /// with no GRAVITY BULBASAUR flies up; under GRAVITY it can't use FLY, stays down and the foe is untouched.
+    #[test]
+    fn gravity_stops_a_move_metronome_calls() {
+        let called_fly = |gravity: u8| {
+            let (mut b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+            b.gravity_turns = gravity;
+            battle::tell(serde_json::Map::from_iter([("metronome:move".to_string(), serde_json::json!("MOVE_FLY"))]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let used = battle::untell().used;
+            assert!(used.iter().any(|u| *u == "metronome:move"), "{used:?}");
+            b
+        };
+        let b = called_fly(0);
+        assert!(b.mons[0].status3 & (1 << 6) != 0, "no GRAVITY: FLY flies up: {:?}", b.log);
+        let b = called_fly(5);
+        assert_eq!(b.log.last().map(String::as_str), Some("BULBASAUR can't use FLY because of gravity!"), "{:?}", b.log);
+        assert_eq!((b.mons[0].status3 & (1 << 6), b.mons[1].hp), (0, 999), "{:?}", b.log);
     }
 
     /// MAGIC ROOM (moves.ts 10761-10804): the held items have no effect for five turns; used again it ends.

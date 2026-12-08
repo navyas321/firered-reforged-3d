@@ -5552,14 +5552,15 @@ impl Battle {
     /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
     /// A FOLLOW ME on the other side draws `actor`'s move: RAGE POWDER's draw (moves.ts 14622-14630 onFoeRedirectTarget) passes over an attacker
     /// that `runStatusImmunity('powder')` (sim/pokemon.ts, outside the in-tree pin) lets off: the typechart's powder immunity (GRASS, while the
-    /// newest types are on, MB-7), and the Immunity event's OVERCOAT (abilities.ts 3111, Showdown's number 142) and SAFETY GOGGLES (items.ts 5489).
+    /// newest types are on, MB-7), and the Immunity event's OVERCOAT (abilities.ts 3111, Showdown's number 142) and SAFETY GOGGLES (items.ts 5489),
+    /// which MAGIC ROOM turns off as it turns off every held item (ignoringItem, sim/pokemon.ts 903).
     pub(crate) fn drawn_by_follow_me(&self, actor: usize) -> Option<usize> {
         let foes = side_of(actor) ^ 1;
         let t = self.follow_me[foes].filter(|&t| self.mons[t].hp != 0)?;
         let a = &self.mons[actor];
         let powder_immune = (self.modern_types && a.types.contains(&12))
             || (self.modern_abilities && a.ability == 142)
-            || a.held_item.as_deref() == Some("ITEM_SAFETY_GOGGLES");
+            || (self.magic_room_turns == 0 && a.held_item.as_deref() == Some("ITEM_SAFETY_GOGGLES"));
         (!(self.rage_powder[foes] && powder_immune)).then_some(t)
     }
 
