@@ -15,17 +15,49 @@ fn flag(w: &Seen, n: u16) -> bool {
     w.session.state.events.flag_get(n)
 }
 
+/// The player stands on the island or its harbour (the Seagallop lands at the harbour, seagallop.rs arrival_script).
+fn landed(w: &Seen, island: &str) -> bool {
+    w.s.game.map == island || w.s.game.map.strip_suffix("_harbor") == Some(island)
+}
+
+/// One touch of Birth Island's triangle of stones (BirthIsland_Exterior_EventScript_Triangle, legend.rs touch): the stones move on to
+/// the next place of legend::COORDS at each touch; the touch after the tenth move wakes DEOXYS, whose battle the script then starts.
+const TRIANGLE: Act = Act::Talk("birth_island_exterior", "Triangle");
+
 pub(super) const BEATS: &[Beat] = &[
-    // ---- P09: Cerulean Cave's three floors, MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
-    Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Go("cerulean_cave_1f", None)] },
-    Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Go("cerulean_cave_2f", None)] },
-    Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Go("cerulean_cave_b1f", None)] },
+    // ---- P09: the Seagallop home from One Island, Cerulean City, then Cerulean Cave's three floors (the cave's mouth and its floors are
+    // across water: SURF), MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
+    Beat {
+        name: "The ferry from One Island to Vermilion City after CELIO",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
+    Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Sail("cerulean_cave_1f", None)] },
+    Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Sail("cerulean_cave_2f", None)] },
+    Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Sail("cerulean_cave_b1f", None)] },
     Beat {
         name: "MEWTWO fought (Cerulean Cave's three floors)",
         reached: |w| flag(w, 0x2BC),
-        acts: &[Act::Talk("cerulean_cave_b1f", "Mewtwo")],
+        acts: &[Act::Sail("cerulean_cave_b1f", Some("Mewtwo")), Act::Talk("cerulean_cave_b1f", "Mewtwo")],
     },
-    // ---- P10: the League again; its second teams (the Elite Four's and the Champion's levels are higher), then the Hall of Fame.
+    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
+    // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
+    // and the Champion's levels are higher), then the Hall of Fame.
+    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Go("viridian", None)] },
+    Beat {
+        name: "The Indigo Plateau again, through Victory Road",
+        reached: |w| w.s.game.map == "indigo_plateau" || w.s.game.map == "indigo_center",
+        acts: &[
+            Act::Sail("victory_road_1f", None),
+            Act::Push("victory_road_1f"),
+            Act::Go("victory_road_2f", None),
+            Act::Push("victory_road_2f"),
+            Act::Go("victory_road_3f", None),
+            Act::Push("victory_road_3f"),
+            Act::Go("indigo_plateau", None),
+        ],
+    },
     Beat {
         name: "The lead trained for the League's second teams",
         reached: |w| w.s.game.map == "indigo_center" && healthy(w.session) && w.session.state.party.first().is_some_and(|m| m.level >= SECOND_LEAGUE_LEVEL),
@@ -37,33 +69,83 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
     Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
     Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
-    // ---- P11: the Trainer Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
+    // ---- P11: the Seagallop from Vermilion City to Seven Island (the tickets' list first, then the islands' other page), the Trainer
+    // Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
+    Beat {
+        name: "The ferry from Vermilion City to Seven Island",
+        reached: |w| landed(w, "seven_island"),
+        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
+    },
     Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
     Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
-    // ---- P12: ARTICUNO (the witness is the flag the first visit also sets; a state that has it passes at once).
+    // ---- P12: the Seagallop home, Fuchsia City, ARTICUNO by SURF (the witness is the flag the first visit also sets; a state that has
+    // it passes at once).
+    Beat {
+        name: "The ferry from Seven Island to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Go("fuchsia", None)] },
     Beat {
         name: "ARTICUNO fought in the Seafoam Islands",
         reached: |w| flag(w, 0x2BE),
         acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
-    // ---- P13: Navel Rock and Birth Island (the tickets as the game gives them).
-    Beat { name: "Navel Rock's summit, LUGIA fought", reached: |w| flag(w, 0x2F2) || flag(w, 0x2F3), acts: &[Act::Go("navel_rock_summit_path_3f", None)] },
+    // ---- P13: Navel Rock (the MYSTIC TICKET's boat from Vermilion City: HO-OH at the summit's trigger, NavelRock_Summit map.json 9,12;
+    // LUGIA at the base) and Birth Island (the AURORA TICKET's boat: the triangle of stones touched until DEOXYS wakes). The tickets
+    // are the Hall of Fame's (added_items.rs); Vermilion's sailor shows their list once the RAINBOW PASS is held (VermilionCity 79-89).
+    Beat { name: "Fuchsia City again, out of the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Sail("fuchsia", None)] },
+    Beat {
+        name: "The ferry from Vermilion City to Navel Rock",
+        reached: |w| landed(w, "navel_rock"),
+        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
+    },
+    Beat { name: "HO-OH fought on Navel Rock's summit", reached: |w| flag(w, 0x2F3), acts: &[Act::Go("navel_rock_summit", Some((9, 12)))] },
+    Beat {
+        name: "LUGIA fought at Navel Rock's base",
+        reached: |w| flag(w, 0x2F2),
+        acts: &[Act::Go("navel_rock_base", None), Act::Talk("navel_rock_base", "Lugia")],
+    },
+    Beat {
+        name: "The ferry from Navel Rock to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("navel_rock_harbor", None), Act::Ferry("navel_rock_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
     Beat {
         name: "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
         reached: |w| flag(w, 0x2E4),
-        acts: &[Act::Sail("birth_island_exterior", None), Act::Talk("birth_island", "Deoxys")],
+        acts: &[
+            Act::Go("birth_island_exterior", None),
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+            TRIANGLE,
+        ],
     },
-    // ---- P14: one Master Trainer (Route 4's, the first kind), beaten.
+    // ---- P14: the Seagallop home from Birth Island, one Master Trainer (Route 4's, the first kind), beaten.
+    Beat {
+        name: "The ferry from Birth Island to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("birth_island_harbor", None), Act::Ferry("birth_island_harbor", "Sailor", "Vermilion")],
+    },
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
         acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
-    // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame.
+    // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
         name: "MELTAN met (PR #458)",
         reached: |w| w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Go("power_plant", None), Act::Take("PowerPlantMeltan")],
+        acts: &[Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
     },
 ];
 

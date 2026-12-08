@@ -700,7 +700,9 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"}
+          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
+          {"name": "FLAG_WORLD_MAP_ONE_ISLAND", "number": "0x89B"},
+          {"name": "FLAG_WORLD_MAP_TWO_ISLAND", "number": "0x89C"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 1}
@@ -734,7 +736,8 @@
       "makes": {
         "flags": [
           {"name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
-          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
+          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"},
+          {"name": "FLAG_WORLD_MAP_THREE_ISLAND", "number": "0x89D"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},

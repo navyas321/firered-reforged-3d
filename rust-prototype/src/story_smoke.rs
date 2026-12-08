@@ -420,6 +420,8 @@ pub(super) struct StorySmoke {
     talk_spot: Option<(Cell, Cell)>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
     pick: Option<&'static str>,
+    /// How many times a list was turned to more rows (MORE_ROWS) for the row `pick` names.
+    turns: u8,
     reached: Vec<serde_json::Value>,
     stopped_at: Option<String>,
     log: Vec<String>,
@@ -716,6 +718,39 @@ fn side(name: &str) -> Option<Cell> {
 fn key_to_row(rows: &[&str], cursor: usize, want: &str) -> Option<KeyCode> {
     let row = rows.iter().position(|r| r.trim().eq_ignore_ascii_case(want.trim()))?;
     Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
+}
+
+/// The rows of the Seagallop's lists that open more rows: OTHER turns the RAINBOW PASS's list to its other page (seagallop.rs
+/// destination_rows), SEVII ISLANDS opens the islands' list from a ticket holder's first one (script_menu.c sMultichoiceList_SeviiNavel,
+/// _SeviiBirth, _SeviiNavelBirth).
+const MORE_ROWS: [&str; 2] = ["OTHER", "SEVII ISLANDS"];
+/// The turns that show every row a ferry offers: from the tickets' list to the islands' (one), and the islands' other page (one).
+const MORE_TURNS: u8 = 2;
+
+/// What a key pressed at a list the act names a row of is for (`key_for_row`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toward {
+    /// The row named.
+    Row,
+    /// A row of MORE_ROWS: the row named is not on this list, and a player looks on the next.
+    More,
+    /// EXIT: no list of the ferry showed the row (MORE_TURNS turns taken); the smoke writes it down.
+    Exit,
+}
+
+/// `key_to_row` for a list that may not show the row on its first page, as a player looks for it: the row named when the list has it,
+/// else a row of MORE_ROWS while turns are left, else the list's EXIT (a list of places that does not offer the row is left, never
+/// answered with another place). None for a list with none of them (some other question, answered by the default).
+fn key_for_row(rows: &[&str], cursor: usize, want: &str, turns: u8) -> Option<(KeyCode, Toward)> {
+    if let Some(k) = key_to_row(rows, cursor, want) {
+        return Some((k, Toward::Row));
+    }
+    if turns < MORE_TURNS {
+        if let Some(k) = MORE_ROWS.iter().find_map(|m| key_to_row(rows, cursor, m)) {
+            return Some((k, Toward::More));
+        }
+    }
+    key_to_row(rows, cursor, "EXIT").map(|k| (k, Toward::Exit))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1063,7 +1098,7 @@ pub(super) fn drive(
         sm.sprint_from = None;
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
-        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick) = (0, 0, 0, None, None, None, None);
+        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick, sm.turns) = (0, 0, 0, None, None, None, None, 0);
         sm.no_way = None;
         if sm.beat == sm.beats.len() {
             // A few frames more, so the last beat's picture is saved before the run ends.
@@ -1150,7 +1185,14 @@ pub(super) fn drive(
             // A list the beat names a row of (the lift's floors): the cursor goes to that row, and A.
             if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
                 let rows: Vec<&str> = list.rows.iter().map(|r| r.left.as_str()).collect();
-                if let Some(k) = key_to_row(&rows, list.cursor(), want) {
+                if let Some((k, toward)) = key_for_row(&rows, list.cursor(), want, sm.turns) {
+                    if k == KeyCode::Space {
+                        match toward {
+                            Toward::Row => {}
+                            Toward::More => sm.turns += 1,
+                            Toward::Exit => sm.note(format!("the list offers no row \"{want}\" on any of its pages ({rows:?}): EXIT")),
+                        }
+                    }
                     keys.press(k);
                     return;
                 }
@@ -1202,6 +1244,7 @@ pub(super) fn drive(
         sm.act_t = 0;
         sm.no_way = None;
         sm.pick = None;
+        sm.turns = 0;
         sm.talk_spot = None;
         sm.goal_level = None;
         sm.take_map = None;
@@ -1926,6 +1969,52 @@ mod tests {
             }
         }
         assert_eq!(key_to_row(&rows, 0, "B3F"), None);
+    }
+
+    /// The ferry's lists as FireRed shows them (seagallop.rs destination_rows; a ticket holder's first list, script_menu.c
+    /// sMultichoiceList_SeviiNavelBirth): from every harbour of the RAINBOW PASS, every place is found by the keys (SEVII ISLANDS, then
+    /// OTHER where the place is on the other page), within MORE_TURNS; a place no list offers ends at EXIT, never at another place.
+    #[test]
+    fn a_ferry_s_place_is_found_on_its_page_or_left_by_exit() {
+        use firered_native_prototype::seagallop::{SEVEN_ISLAND, VERMILION_CITY, destination_rows};
+        const NAMES: [&str; 8] = ["VERMILION", "ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND", "FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND"];
+        let tickets: Vec<String> = ["SEVII ISLANDS", "NAVEL ROCK", "BIRTH ISLAND", "EXIT"].map(String::from).to_vec();
+        // The keys pressed on the lists one after another, as the game turns them: the row chosen and the turns taken.
+        let sail = |origin: u16, want: &str| -> (String, u8) {
+            // The page of the islands' list on screen; None for the tickets' list, which Vermilion's sailor shows first.
+            let mut page: Option<u16> = if origin == VERMILION_CITY { None } else { Some(0) };
+            let (mut list, mut cursor, mut turns) = (if origin == VERMILION_CITY { tickets.clone() } else { destination_rows(origin, 0).0 }, 0, 0);
+            for _ in 0..64 {
+                let key = {
+                    let rows: Vec<&str> = list.iter().map(String::as_str).collect();
+                    key_for_row(&rows, cursor, want, turns).expect("a list of places is answered")
+                };
+                match key {
+                    (KeyCode::ArrowDown, _) => cursor += 1,
+                    (KeyCode::ArrowUp, _) => cursor -= 1,
+                    (KeyCode::Space, Toward::More) => {
+                        turns += 1;
+                        let next = page.map_or(0, |p| 1 - p);
+                        (list, page, cursor) = (destination_rows(origin, next).0, Some(next), 0);
+                    }
+                    (KeyCode::Space, _) => return (list[cursor].clone(), turns),
+                    k => panic!("{k:?}"),
+                }
+            }
+            panic!("{want} from {origin}: no answer in 64 keys");
+        };
+        for origin in VERMILION_CITY..=SEVEN_ISLAND {
+            for (place, name) in NAMES.iter().enumerate() {
+                if place as u16 == origin {
+                    continue;
+                }
+                let (row, turns) = sail(origin, &name.to_lowercase());
+                assert_eq!(row, *name, "from {origin}");
+                assert!(turns <= MORE_TURNS, "{name} from {origin}: {turns} turns");
+            }
+            assert_eq!(sail(origin, "Navel Rock").0, if origin == VERMILION_CITY { "NAVEL ROCK" } else { "EXIT" }, "from {origin}");
+        }
+        assert_eq!(sail(VERMILION_CITY, "Cinnabar").0, "EXIT", "a place no list offers");
     }
 
     use super::*;

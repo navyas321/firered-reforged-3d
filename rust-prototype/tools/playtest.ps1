@@ -290,6 +290,24 @@ function Invoke-Init {
         $have = @($t.rows | ForEach-Object { $_.id })
         $rows = @($t.rows)
         foreach ($r in $route) { if ($have -notcontains $r.id) { $rows += (New-Row $r) } }
+        # The route file is the truth for a leg's place in the chain: a row made from an older file takes its start leg and its after and
+        # end beats again, and a leg given the old end beat as its start beat takes the new one and is played again (12-08: P01's row kept
+        # its end from before the chain was written, its made state gave P02 that name, and P02 was held for naming no beat).
+        foreach ($r in $route) {
+            $row = $rows | Where-Object { $_.id -eq $r.id } | Select-Object -First 1
+            if (-not $row) { continue }
+            $oldEnd = "$($row.end)"
+            if ($oldEnd -ne "$($r.end)") {
+                foreach ($o in $rows) {
+                    if ($o.kind -eq 'leg' -and "$($o.start_after)" -eq $oldEnd -and "$($o.start_leg)" -eq "$($r.id)") {
+                        Set-Prop $o 'start_after' "$($r.end)"
+                        if ($o.state -in 'skipped-over', 'held') { Set-Prop $o 'state' 'not-run'; Set-Prop $o 'outside_count' 0 }
+                        Say "table: $($o.id) starts after ""$($r.end)"" ($($r.id)'s end in the route file; the table had ""$oldEnd"")"
+                    }
+                }
+            }
+            Set-Prop $row 'start_leg' "$($r.start)"; Set-Prop $row 'after' "$($r.after)"; Set-Prop $row 'end' "$($r.end)"
+        }
         $t.rows = $rows
         Update-Starts $t
     }
