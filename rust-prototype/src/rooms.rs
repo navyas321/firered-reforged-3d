@@ -1391,12 +1391,12 @@ mod tests {
         World::load(&crate::game_data("world.json")).unwrap()
     }
 
-    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. All 25
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and checked exactly. All 25
     /// released rooms are in the game's import since 0.10.0's map import brought the last five (Pewter Museum 2F, the
     /// Pokemon Centers' upper floors, the Route 22 gate). A room counts as built when its picture, from the player's
     /// view and from above, shows every planned fixture in place and nothing wrong by the rulings (a doubtful room is
     /// not built); the others are named by rooms.json's status with the reason.
-    const RELEASED_NOT_BUILT: usize = 5;
+    const RELEASED_NOT_BUILT: usize = 0;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     const FIXTURE_CELLS_NOT_BUILT: usize = 9_730;
@@ -1745,7 +1745,7 @@ mod tests {
             println!("rooms: {} not built: {}", r.map, r.status);
         }
         println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
-        assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
+        assert_eq!(not_built, RELEASED_NOT_BUILT, "released rooms not built");
         assert_eq!(cells, FIXTURE_CELLS_NOT_BUILT, "fixture cells in rooms not built");
     }
 
