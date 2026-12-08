@@ -1428,7 +1428,7 @@
     },
     {
       "id": "C18",
-      "title": "The BICYCLE is visible, run against a copy of the owner's install assets",
+      "title": "The BICYCLE is visible, run on a full install copy's assets",
       "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
       "written": true,
       "mode": "ride-smoke",
@@ -1439,8 +1439,7 @@
       "env": {
         "FR3D_RIDE_SMOKE": "bicycle"
       },
-      "assets_copy_of": "C:/Users/navya/AppData/Local/Programs/FireRed Reforged 3D",
-      "covers": "the bicycle smoke on a copy of the installed assets (the install itself is never run or written), with its stills"
+      "covers": "the bicycle smoke, with its stills, on the assets of a full install copy (-Assets: a fresh install of the published Setup made from this PC's own game files, the same files as a player's install; a player's own install is never read)"
     }
   ]
 }
