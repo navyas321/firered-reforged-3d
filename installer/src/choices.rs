@@ -220,7 +220,8 @@ mod tests {
             n = n.made_before_rows(music);
         }
         n.recipe = music;
-        notes::write(dir, &[n, notes::note("firered_battle", vec![], ""), notes::note("firered_items", vec![], "")]).unwrap();        item_listing(dir, "firered_items");
+        notes::write(dir, &[n, notes::note("firered_battle", vec![], ""), notes::note("firered_items", vec![], "")]).unwrap();
+        item_listing(dir, "firered_items");
     }
 
     #[test]

@@ -118,14 +118,15 @@ impl Listings {
     }
 
     /// What the listings name that the install does not have: a listing that is gone or cannot be read, and each listed picture file not
-    /// on the disk (the balls' pictures are drawn from models: item_balls checks those).
+    /// on the disk. Setup's rule (installer notes.rs `files_missing`): Let's Go's icons of the balls it draws from models are not needed
+    /// (item_balls checks the models); FireRed's listing needs every icon it names.
     pub fn gaps(&self, assets: &Path) -> Vec<String> {
         let mut gaps = Vec::new();
-        for l in [&self.letsgo, &self.firered] {
+        for (l, lets_go) in [(&self.letsgo, true), (&self.firered, false)] {
             match l {
                 Listing::NotMade => {}
                 Listing::Unreadable(f) => gaps.push(f.clone()),
-                Listing::Lists(files) => gaps.extend(files.iter().filter(|(k, f)| !self.modelled(k) && !assets.join(f).is_file()).map(|(_, f)| f.clone())),
+                Listing::Lists(files) => gaps.extend(files.iter().filter(|(k, f)| !(lets_go && self.modelled(k)) && !assets.join(f).is_file()).map(|(_, f)| f.clone())),
             }
         }
         gaps
@@ -248,6 +249,9 @@ mod tests {
         assert_eq!(pick("ITEM_POKE_BALL", &l), Pick::Model("poke_ball".into()));
         assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::File("items/icons/antidote.png".into()));
         assert_eq!(pick("ITEM_ESCAPE_ROPE", &l), Pick::Drawn);
+        // FireRed's listing needs every icon it names, the balls' too (Setup's rule).
+        std::fs::write(root.join("items/icons/icons.json"), r#"{"size": 96, "items": {"potion": {}, "antidote": {}, "poke_ball": {}}}"#).unwrap();
+        assert_eq!(Listings::read(&root).gaps(&root), ["letsgo_items/potion.png", "items/icons/poke_ball.png"]);
         // A listing that cannot be read is named, and every item is blank.
         std::fs::write(root.join("letsgo_items/items.json"), b"{").unwrap();
         let l = Listings::read(&root);
