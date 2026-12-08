@@ -289,7 +289,7 @@ pub(super) mod tests {
             .add_message::<AssetEvent<StandardMaterial>>()
             .init_resource::<FadeLine>()
             .init_resource::<Weather>()
-            .insert_resource(super::super::presentation::Art::kit_only(kit))
+            .insert_resource(super::super::presentation::Art::kit_only(kit.clone()))
             .add_systems(Update, (step, shade_plain).chain().after(super::super::field_screen::update));
         app.init_resource::<FadeBuffer>();
         kit
