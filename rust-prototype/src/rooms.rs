@@ -2901,28 +2901,46 @@ mod tests {
     }
 
     /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
-    /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
-    /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
-    /// above is what holds them. The count is printed (`--nocapture`).
-    /// The stairs census's one rule, for one room and its plan: (stairs that lead to a floor above or below, stairs that lead to the same floor
-    /// or none, the ones drawn the wrong way as lines).
+    /// built room, each drawn stairs goes the way FireRed's own stairs go. FireRed says it in the metatile behaviour of the stairs' warp cell
+    /// (pokefirered include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A, MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C,
+    /// MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F). `plan` decides by the map ids (`level_of`),
+    /// not by the behaviour, so the census can disagree with it. A stairs with no such warp on or beside it (a ladder's, a
+    /// stairs drawn with no warp) is counted apart. The count is printed (`--nocapture`).
+    /// The stairs census's one rule, for one room and its plan: (stairs whose warp says up or down, stairs with no such warp, the ones drawn
+    /// the other way as lines).
     fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, usize, Vec<String>) {
         let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        let way = |b: u16| match b {
+            0x6A | 0x6C | 0x6D => Some(true),
+            0x6B | 0x6E | 0x6F => Some(false),
+            _ => None,
+        };
         for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
             let up = q.stairs.unwrap().0;
-            let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
+            let leads = |c: &Cell| {
+                [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+                    .iter()
+                    .find_map(|d| m.warps.iter().filter(|x| x.source_index != LANE).find(|x| x.at == c.offset(*d) && way(m.behavior(x.at)).is_some()))
+            };
             let Some(warp) = q.cells.iter().find_map(leads) else {
                 undecided += 1;
                 continue;
             };
-            match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
-                Some((to, here)) => {
-                    decided += 1;
-                    if (to > here) != up {
-                        bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
-                    }
-                }
-                None => undecided += 1,
+            decided += 1;
+            let firered_up = way(m.behavior(warp.at)) == Some(true);
+            if firered_up != up {
+                bad.push(format!(
+                    "{} ({}) draws its {} stairs at {:?} {} but FireRed's warp at {:?} (behaviour {:#04X}, to {}) goes {}",
+                    m.id,
+                    m.source,
+                    q.kind,
+                    q.cells,
+                    if up { "up" } else { "down" },
+                    warp.at,
+                    m.behavior(warp.at),
+                    warp.map,
+                    if firered_up { "up" } else { "down" }
+                ));
             }
         }
         (decided, undecided, bad)
@@ -2937,7 +2955,7 @@ mod tests {
             (decided, undecided) = (decided + d, undecided + u);
             bad.extend(b);
         }
-        eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
+        eprintln!("stairs census: {decided} drawn stairs have a FireRed stairs warp (up or down), {undecided} have none, {} disagree", bad.len());
         assert!(decided > 20, "the stairs were found ({decided})");
         assert!(bad.is_empty(), "{bad:#?}");
     }
