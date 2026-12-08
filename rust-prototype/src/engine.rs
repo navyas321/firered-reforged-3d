@@ -9950,12 +9950,13 @@ mod tests {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
         let d = d.with_modern_numbers().unwrap();
-        let _ = DATA.set(Some(all.clone()));
         let names = ["Pikachu", "Rattata", "Pidgey", "Spearow"];
         let moves = ["MOVE_ROUND", "MOVE_POUND", "MOVE_POUND", "MOVE_ROUND"];
         assert!(runs_today(&all, "MOVE_ROUND"), "{:?}", missing(&all, "MOVE_ROUND", BUILT));
         let party = |a: usize, b: usize| vec![mon(&d, names[a], 30, &[moves[a]], &all), mon(&d, names[b], 30, &[moves[b]], &all)];
         let mut b = Battle::from_double(&d, party(0, 2), party(1, 3), 11).unwrap();
+        b.set_modern_rules(true);
+        set_modern(true);
         for (i, speed) in [90u16, 80, 70, 60].into_iter().enumerate() {
             (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, speed);
         }
