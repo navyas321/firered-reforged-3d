@@ -233,7 +233,7 @@
   {"map": "TrainerTower_7F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_8F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_Elevator", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "lift"},
-  {"map": "TrainerTower_Roof", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "tileset:secondary/trainer_tower"},
+  {"map": "TrainerTower_Roof", "letsgo": "t007r05/t007r0506_00", "building": "other", "turned": true, "rule": "named"},
   {"map": "CeruleanCity_PokemonCenter_2F", "letsgo": "t004pc01/t004pc01_00", "building": "center", "rule": "center-up"},
   {"map": "VermilionCity_PokemonCenter_2F", "letsgo": "t006pc01/t006pc01_00", "building": "center", "rule": "center-up"},
   {"map": "Route10_PokemonCenter_2F", "letsgo": "r009pc01/r009pc01_00", "building": "center", "rule": "center-up"},

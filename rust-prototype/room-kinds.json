@@ -6722,11 +6722,18 @@
     "304",
     "305",
     "306",
-    "307",
-    "2f9"
+    "307"
    ],
    "kind": "stairs up",
    "note": "3x3 (2e3 305 warp; 2f9 counter end)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2f9"
+   ],
+   "kind": "monitor",
+   "note": "0.19.0 rooms-sevii-by-rule: the lower half of the record terminal (2f8 above it), behaviour MB_TRAINER_TOWER_MONITOR 0xA3 on every floor (was listed with the stairs up as their counter end)"
   },
   {
    "tileset": "secondary/trainer_tower",
