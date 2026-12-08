@@ -208,6 +208,10 @@ pub(super) struct BoxesScreen {
     pub item_menu: Option<usize>,
     /// GIVE was chosen for this Pokémon: the BAG opens to pick the item (bag_screen.rs, `pc_give`) and the boxes come back with `resume`.
     pub want_bag: Option<At>,
+    /// The BAG is up to pick GIVE's item: the boxes are put away but still hold the keys from the screens under them (FireRed has no
+    /// screen under the BAG here: FreePokeStorageData, then GoToBagMenu(ITEMMENULOCATION_PCBOX), pokemon_storage_system_tasks.c), until
+    /// `resume`.
+    pub bag_pick: bool,
     /// SUMMARY was chosen: `controls` opens the summary screen for the Pokémon at the cursor.
     want_summary: bool,
     /// The Summary is open over the boxes.
@@ -224,13 +228,13 @@ pub(super) struct BoxesScreen {
 
 impl Default for BoxesScreen {
     fn default() -> Self {
-        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, pad_closes: false, close_sound: None, later: VecDeque::new(), release: None, item_menu: None, want_bag: None, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
+        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, pad_closes: false, close_sound: None, later: VecDeque::new(), release: None, item_menu: None, want_bag: None, bag_pick: false, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
     }
 }
 
 impl BoxesScreen {
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_closed
+        self.open || self.just_closed || self.bag_pick
     }
     /// The Summary is up over the boxes (the POKéMON screen has the keys then).
     pub fn viewing(&self) -> bool {
@@ -240,6 +244,7 @@ impl BoxesScreen {
     /// pokemon_storage_system_tasks.c 2086-2100: the item is on the Pokémon and the boxes reopen).
     pub fn resume(&mut self) {
         self.open = true;
+        self.bag_pick = false;
         self.actions = None;
         self.item_menu = None;
         self.line = None;
@@ -1016,12 +1021,15 @@ mod tests {
         assert!(app.world().resource::<BoxesScreen>().release.is_none());
     }
 
-    /// The owner's ask (12-05): "a button for item give take as well". Through the keys and the BAG's own `controls` (its `pc_give` path), in
-    /// the screens' order (hand_back, the boxes, the BAG): A on a boxed Pokémon, down to ITEM, A opens its small menu; GIVE opens the BAG on
+    /// The owner's ask (12-05): "a button for item give take as well". Through the keys and the screens' own `controls` in main.rs's order
+    /// (hand_back, the boxes, the POKéMON screen, the BAG), the boxes opened as the owner opens them: X on the POKéMON screen. The POKéMON
+    /// screen under them never reads a key meant for the boxes or their BAG (FireRed has no screen under the BAG here: GoToBagMenu
+    /// ITEMMENULOCATION_PCBOX): after every GIVE, and after B in the BAG, it is open on its list, on the same card. A on a boxed Pokémon, down to ITEM, A opens its small menu; GIVE opens the BAG on
     /// the ITEMS pocket, A there puts the POTION on the Pokémon with no line (GiveChosenBagItem); then ITEM is TAKE, INFO, CANCEL. INFO says the
     /// item's description with SE_WIN_OPEN at both ends; TAKE puts it in the BAG with SE_SELECT and "Placed item in the BAG.", or SE_FAILURE and
     /// "The BAG is full." when its stack is at 999; both close on the D-pad. A MAIL holder gets INFO, CANCEL; an EGG no menu; B in the BAG goes
-    /// back to the boxes; a party place does the same through the same keys. Every BAG count is exact.
+    /// back to the boxes; a party place does the same through the same keys; SELECT and X neither move nor sort in this BAG (item_menu.c 1059:
+    /// the move is the field's BAG's only). Every BAG count is exact.
     #[test]
     fn item_gives_and_takes_for_a_boxed_and_a_party_pokemon() {
         use super::super::bag_screen::{self, BagScreen};
@@ -1081,8 +1089,12 @@ mod tests {
         .init_resource::<super::super::fame_screen::FameScreen>()
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::field_screen::Field::new(0))
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .init_resource::<super::super::battle_director::Director>()
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(ButtonInput::<KeyCode>::default());
-        app.add_systems(Update, (super::super::hand_back::new_frame, controls, bag_screen::controls).chain());
+        app.add_systems(Update, (super::super::hand_back::new_frame, controls, super::super::team_screen::controls, bag_screen::controls).chain());
         // On this thread, so the sounds the screens ask for are this test's own (sound_device::take_asked_here).
         app.edit_schedule(Update, |s| {
             s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
@@ -1107,6 +1119,12 @@ mod tests {
             let b = app.world().resource::<BagScreen>();
             (b.open, b.pocket, b.pc_give)
         };
+        // The POKéMON screen under the boxes: open, on its list, its card and nothing picked up.
+        let team = |app: &App| {
+            let t = app.world().resource::<super::super::team_screen::Team>();
+            (t.open, t.mode.clone(), t.cursor, t.picked)
+        };
+        let team_list = (true, super::super::team_screen::Mode::List, 0, None);
         let open_item = |app: &mut App| {
             key(app, KeyCode::Space);
             key(app, KeyCode::ArrowDown);
@@ -1120,6 +1138,13 @@ mod tests {
             key(app, KeyCode::Space);
             assert_eq!(bag_state(app), (true, 0, Some(at)), "GIVE opens the BAG on the ITEMS pocket to pick for this Pokémon");
             assert!(!app.world().resource::<BoxesScreen>().open, "the boxes step aside for the BAG");
+            // SELECT (MOVE) and X (SORT) do nothing in this BAG: the list is as it was and nothing is lifted.
+            let before = (bag_screen::items(app.world().resource::<Session>(), 0), app.world().resource::<Session>().state.bag.meta.sort[0]);
+            key(app, super::super::team_screen::SELECT_KEY);
+            key(app, KeyCode::KeyX);
+            assert_eq!(app.world().resource::<BagScreen>().moving, None, "SELECT lifts nothing in the PC's BAG");
+            assert_eq!((bag_screen::items(app.world().resource::<Session>(), 0), app.world().resource::<Session>().state.bag.meta.sort[0]), before, "X sorts nothing");
+            assert_eq!(bag_state(app), (true, 0, Some(at)), "and the BAG is still picking");
             sound_device::take_asked_here();
             key(app, KeyCode::Space);
             assert_eq!(bag_state(app), (false, 0, None), "A on the POTION closes the BAG");
@@ -1127,8 +1152,14 @@ mod tests {
             assert_eq!(screen(app), (None, None, None, None), "GIVE says nothing (GiveChosenBagItem)");
             assert_eq!(sound_device::take_asked_here(), Vec::<&str>::new(), "GIVE asks for no sound of its own");
             assert_eq!(app.world().resource::<Session>().error, "", "the give was not refused");
+            assert_eq!(team(app), team_list, "the POKéMON screen under the boxes read none of the BAG's keys");
         };
-        app.world_mut().resource_mut::<BoxesScreen>().open_keeping(true);
+        // The POKéMON screen from the start menu, then X: the boxes open over it (BL-3011), on the party's first place.
+        app.world_mut().resource_mut::<super::super::team_screen::Team>().open_at(false);
+        assert!(app.world().resource::<Session>().state.rules().boxes_from_menu);
+        key(&mut app, KeyCode::KeyX);
+        assert!(app.world().resource::<BoxesScreen>().open, "X on the POKéMON screen opens the boxes");
+        assert_eq!(team(&app), team_list);
         app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Box(3);
         assert_eq!(actions(Place::Box(3))[2], "ITEM");
         assert_eq!(words(&app, At::Box(0, 3)), vec!["GIVE", "CANCEL"], "one holding nothing: GIVE, CANCEL");
@@ -1205,6 +1236,7 @@ mod tests {
         key(&mut app, KeyCode::ShiftLeft);
         assert_eq!(bag_state(&app), (false, 0, None), "B closes the BAG");
         assert!(app.world().resource::<BoxesScreen>().open, "and the boxes are back");
+        assert_eq!(team(&app), team_list, "B in the BAG did not reach the POKéMON screen under the boxes");
         assert_eq!(screen(&app), (None, None, None, None));
         assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (0, vec![(potion, 999)]), "B gives nothing");
         give_potion(&mut app, At::Party(0));

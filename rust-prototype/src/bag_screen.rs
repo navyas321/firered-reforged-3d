@@ -228,7 +228,9 @@ fn item_type(data: &Data, id: u16) -> String {
 /// SELECT and X in the list (and, while an item is lifted, the arrows, A and B): true when the frame's key was theirs.
 fn reorder(bag: &mut BagScreen, session: &mut persistence::Session, keys: &ButtonInput<KeyCode>) -> bool {
     let pocket = bag.pocket;
-    if bag.give.is_some() || in_pouch(pocket) || !matches!(bag.mode, Mode::List) {
+    // FireRed moves an item with SELECT only in the BAG opened from the field (item_menu.c 1059: ITEMMENULOCATION_FIELD): never while it
+    // picks an item for GIVE, a card's or the boxes'.
+    if bag.give.is_some() || bag.pc_give.is_some() || in_pouch(pocket) || !matches!(bag.mode, Mode::List) {
         bag.moving = None;
         return false;
     }
@@ -540,6 +542,7 @@ pub(super) fn controls(
         bag.pc_give = Some(at);
         if let Some(b) = boxes.as_mut() {
             b.open = false;
+            b.bag_pick = true;
         }
         hand.by_key();
         return;
