@@ -213,20 +213,54 @@ fn heal_said(b: &mut Battle, data: &BattleData, r: &Run, who: usize, amount: u32
     interpret(b, data, s, 0).map(|_| ())
 }
 
-/// SPIKY SHIELD (moves.ts spikyshield onTryHit): a move that makes contact and is stopped by it costs its user an eighth of its most HP.
-fn spiky_punish(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
-    if !b.spiky[r.foe] || r.foe == r.actor || b.mons[r.actor].hp == 0 {
-        return Ok(());
+/// SPIKY SHIELD (moves.ts 17561-17579, spikyshield onTryHit at priority 3): its own stop, not a guard's (a guard's onTryHitPriority 4 stops the
+/// move first and SPIKY SHIELD's onTryHit never runs), of a move that makes contact (checkMoveMakesContact) costs the move's user an eighth of
+/// its most HP, after the "protected itself" line. The damage itself is given at MOVEEND_ON_DAMAGE_ABILITIES (`spiky_hurt`).
+fn spiky_stops(b: &Battle, data: &BattleData, r: &Run) -> bool {
+    b.spiky[r.foe]
+        && r.guard_line.is_none()
+        && r.foe != r.actor
+        && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"))
+}
+
+/// SPIKY SHIELD's damage (moves.ts 17576-17578, `this.damage(source.baseMaxhp / 8, source, target)`; spreadDamage truncates it and makes it at
+/// least 1, sim/battle.ts spreadDamage): FireRed's passive contact damage, BattleScript_RoughSkinActivates's layout (battle_scripts_1.s
+/// 4147-4154) with its own line: the HP bar, the line, then the faint check. None when the move's user has already fainted.
+fn spiky_hurt(b: &Battle, r: &mut Run) -> Option<&'static str> {
+    if !std::mem::take(&mut r.spiky) || b.mons[r.actor].hp == 0 {
+        return None;
     }
-    if !data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT")) {
-        return Ok(());
+    r.damage = (i64::from(b.mons[r.actor].stats[0]) / 8).max(1);
+    Some("BattleScript_ModernSpikyShieldHurt")
+}
+
+/// The hazards a side loses to DEFOG or RAPID SPIN, taken away in the simulator's order (moves.ts 3462 defog `removeAll`, 14708 rapidspin
+/// `sideConditions`): SPIKES (FireRed's own, when `spikes`), TOXIC SPIKES, STEALTH ROCK, STICKY WEB. Each one gone is named by its move.
+fn take_hazards(b: &mut Battle, side: usize, spikes: bool) -> Vec<&'static str> {
+    let mut gone = Vec::new();
+    if spikes && b.spikes[side] != 0 {
+        b.spikes[side] = 0;
+        gone.push("MOVE_SPIKES");
     }
-    let damage = (b.mons[r.actor].stats[0] / 8).max(1).min(b.mons[r.actor].hp);
-    b.mons[r.actor].hp -= damage;
-    b.hurt_this_turn[r.actor] = true;
-    let mut s = script_run(data, "BattleScript_PrintHurtBySpikes", r.actor, i64::from(damage))?;
-    s.scr = r.actor;
-    say(b, data, "STRINGID_MODERN_SPIKY_SHIELD_HURT", &s)
+    for (conditions, name) in [
+        (&["toxicspikes", "toxicspikes2"][..], "MOVE_TOXIC_SPIKES"),
+        (&["stealthrock"][..], "MOVE_STEALTH_ROCK"),
+        (&["stickyweb"][..], "MOVE_STICKY_WEB"),
+    ] {
+        if b.side_conditions[side].iter().any(|c| conditions.contains(&c.as_str())) {
+            b.side_conditions[side].retain(|c| !conditions.contains(&c.as_str()));
+            gone.push(name);
+        }
+    }
+    gone
+}
+
+/// A side's end line run as its own script (`label`), with a battler of that side as the attacker (its B_ATK_PREFIX1) and gBattleTextBuff1 the
+/// move's name, as DoFieldEndTurnEffects runs BattleScript_SideStatusWoreOff (battle_util.c 505-578).
+fn side_end(b: &mut Battle, data: &BattleData, label: &str, battler: usize, name: &str) -> Result<(), String> {
+    let mut s = script_run(data, label, battler, 0)?;
+    s.buff1 = data.move_names.get(name).cloned().ok_or_else(|| format!("{name} has no name in the data"))?;
+    interpret(b, data, s, 0).map(|_| ())
 }
 
 /// The end of Cmd_adjustnormaldamage, adjustnormaldamage2 (no FALSE SWIPE check) and adjustsetdamage: a hit that
@@ -1225,6 +1259,8 @@ struct Run {
     miss_type: usize,
     /// A QUICK GUARD or WIDE GUARD block (`guard_line`): B_MSG_PROTECTED's miss with the guard's own line.
     guard_line: Option<&'static str>,
+    /// SPIKY SHIELD stopped this contact move (`spiky_stops`): its user takes the damage at MOVEEND_ON_DAMAGE_ABILITIES (`spiky_hurt`).
+    spiky: bool,
     /// gBattleCommunication[0] and sBATTLER as loop counters (the damaging weather's battler loop, the weather
     /// form changes' loop).
     comm0: usize,
@@ -3407,6 +3443,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         chosen_unavailable: false,
         miss_type: 0,
         guard_line: None,
+        spiky: false,
         comm0: 0,
         scr_counter: 0,
         turn_order: vec![0, 1],
@@ -4069,7 +4106,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
                     if r.moveend_state == 3 {
-                        if let Some(label) = on_damage_ability(b, data, &mut r) {
+                        // SPIKY SHIELD's damage to a contact move it stopped (`spiky_hurt`) comes here, after the "protected itself" line, as
+                        // ROUGH SKIN's does: a stopped move has no damage, so no contact ability acts with it.
+                        if let Some(label) = spiky_hurt(b, &mut r).or_else(|| on_damage_ability(b, data, &mut r)) {
                             (shown, contact) = (true, Some(label));
                         }
                     }
@@ -4156,7 +4195,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if next_target {
                     // MoveValuesCleanUp (battle_script_commands.c 3469-3478), then the move's effect script from its start.
                     r.moveend_state = 0;
-                    (r.miss_type, r.guard_line) = (0, None);
+                    (r.miss_type, r.guard_line, r.spiky) = (0, None, false);
                     r.out.result = 0;
                     r.out.critical = false;
                     r.multiplier = 1;
@@ -4414,7 +4453,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // MoveValuesCleanUp.
             "movevaluescleanup" => {
-                (r.miss_type, r.guard_line) = (0, None);
+                (r.miss_type, r.guard_line, r.spiky) = (0, None, false);
                 r.out.result = 0;
                 r.out.critical = false;
                 r.multiplier = 1;
@@ -4689,7 +4728,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
                     r.guard_line = guard_line(b, data, &r);
-                    spiky_punish(b, data, &r)?;
+                    r.spiky = spiky_stops(b, data, &r);
                     jump(&mut r, arg(0))?;
                 } else if modern_immune(b, &r) {
                     // MB-7: MEAN LOOK and its kin on a GHOST, the newest types' immunity: "It doesn't affect" (the
@@ -4718,7 +4757,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
                     r.guard_line = guard_line(b, data, &r);
-                    spiky_punish(b, data, &r)?;
+                    r.spiky = spiky_stops(b, data, &r);
                     jump(&mut r, arg(0))?;
                     continue;
                 }
@@ -6274,14 +6313,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.spikes[battle::side_of(actor)] = 0;
                     r.stack.push(r.pc - 1);
                     jump(&mut r, "BattleScript_SpikesFree")?;
-                } else if b.side_conditions[battle::side_of(actor)].iter().any(|c| c == "stealthrock") {
-                    // D-374 (CF-5): RAPID SPIN clears the user's side of the hazard STEALTH ROCK, with its line.
-                    b.side_conditions[battle::side_of(actor)].retain(|c| !matches!(c.as_str(), "stealthrock" | "toxicspikes" | "toxicspikes2" | "stickyweb"));
-                    say(b, data, "STRINGID_MODERN_STEALTH_ROCK_FREE", &r)?;
-                } else if b.side_conditions[battle::side_of(actor)].iter().any(|c| matches!(c.as_str(), "toxicspikes" | "toxicspikes2" | "stickyweb")) {
-                    // moves.ts rapidspin onAfterHit: TOXIC SPIKES and STICKY WEB go with the rest.
-                    b.side_conditions[battle::side_of(actor)].retain(|c| !matches!(c.as_str(), "toxicspikes" | "toxicspikes2" | "stickyweb"));
-                    say(b, data, "STRINGID_MODERN_DEFOG", &r)?;
+                } else {
+                    // D-374 (CF-5): the added hazards after FireRed's SPIKES, each with its own line, in the simulator's order (moves.ts 14708-14713
+                    // rapidspin onAfterHit: one '-sideend' per condition removed). The line is FireRed's SPIKES one with the hazard's name.
+                    for name in take_hazards(b, battle::side_of(actor), false) {
+                        r.buff1 = data.move_names.get(name).cloned().ok_or_else(|| format!("{name} has no name in the data"))?;
+                        say(b, data, "STRINGID_MODERN_HAZARD_BLOWN_AWAY", &r)?;
+                    }
                 }
             }
             // jumpifbattletype BATTLE_TYPE_TRAINER (jumpifword CMP_COMMON_BITS, gBattleTypeFlags): a trainer battle.
@@ -6451,8 +6489,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 let res = r.out.result;
                 let mut again = false;
-                let id = if res & MISSED != 0 && r.miss_type == 1 && r.guard_line.is_some() {
-                    r.guard_line.unwrap_or_default().to_string()
+                let id = if let (true, Some(guard)) = (res & MISSED != 0 && r.miss_type == 1, r.guard_line) {
+                    guard.to_string()
                 } else if res & MISSED != 0 && (res & DOESNT_AFFECT_FOE == 0 || r.miss_type > 2) {
                     data.string_tables.get("gMissStringIds").and_then(|t| t.get(r.miss_type)).cloned().ok_or_else(|| format!("no miss line {}", r.miss_type))?
                 } else {
@@ -7197,27 +7235,44 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // DEFOG's clearing (moves.ts 3459-3479 onHit): the target's side loses REFLECT, LIGHT SCREEN, AURORA VEIL, SAFEGUARD, MIST and its hazards,
             // the user's own side its hazards, and the terrain goes. `success` is the drop (arg 0) or a hazard gone; without either the move fails (arg 1).
+            // Each thing taken away says its own end, in the simulator's order (`removeTarget`): the target side's REFLECT, LIGHT SCREEN, AURORA VEIL
+            // and MIST wear off and its SAFEGUARD ends with FireRed's own lines (their onSideEnd, sim/side.ts removeSideCondition: BattleScript_
+            // SideStatusWoreOff, BattleScript_SafeguardEnds), each hazard on the target's side and then on the user's says it is gone ('-sideend',
+            // BattleScript_ModernHazardGone), and the terrain ends with its line (field.clearTerrain, its onFieldEnd: BattleScript_ModernTerrainEnds).
             "moderndefog" => {
-                const HAZARDS: [&str; 4] = ["stealthrock", "toxicspikes", "toxicspikes2", "stickyweb"];
-                let (theirs, mine) = (battle::side_of(r.foe), battle::side_of(actor));
-                let mut cleared = false;
-                for (side, own) in [(theirs, false), (mine, true)] {
-                    if b.spikes[side] != 0 {
-                        b.spikes[side] = 0;
-                        cleared = true;
-                    }
-                    if b.side_conditions[side].iter().any(|c| HAZARDS.contains(&c.as_str())) {
-                        b.side_conditions[side].retain(|c| !HAZARDS.contains(&c.as_str()));
-                        cleared = true;
-                    }
-                    if !own {
-                        (b.reflect_turns[side], b.light_screen_turns[side], b.aurora_veil_turns[side], b.safeguard_turns[side], b.mist_turns[side]) = (0, 0, 0, 0, 0);
+                let (foe, theirs, mine) = (r.foe, battle::side_of(r.foe), battle::side_of(actor));
+                let mut success = arg(0) == "TRUE";
+                for (name, label) in [
+                    ("MOVE_REFLECT", "BattleScript_SideStatusWoreOff"),
+                    ("MOVE_LIGHT_SCREEN", "BattleScript_SideStatusWoreOff"),
+                    ("MOVE_AURORA_VEIL", "BattleScript_SideStatusWoreOff"),
+                    ("MOVE_SAFEGUARD", "BattleScript_SafeguardEnds"),
+                    ("MOVE_MIST", "BattleScript_SideStatusWoreOff"),
+                ] {
+                    let turns = match name {
+                        "MOVE_REFLECT" => &mut b.reflect_turns[theirs],
+                        "MOVE_LIGHT_SCREEN" => &mut b.light_screen_turns[theirs],
+                        "MOVE_AURORA_VEIL" => &mut b.aurora_veil_turns[theirs],
+                        "MOVE_SAFEGUARD" => &mut b.safeguard_turns[theirs],
+                        _ => &mut b.mist_turns[theirs],
+                    };
+                    if std::mem::take(turns) != 0 {
+                        side_end(b, data, label, foe, name)?;
                     }
                 }
-                (b.terrain, b.terrain_turns) = (0, 0);
-                if cleared {
-                    say(b, data, "STRINGID_MODERN_DEFOG", &r)?;
-                } else if arg(0) != "TRUE" {
+                for (side, battler) in [(theirs, foe), (mine, actor)] {
+                    for name in take_hazards(b, side, true) {
+                        side_end(b, data, "BattleScript_ModernHazardGone", battler, name)?;
+                        success = true;
+                    }
+                }
+                if b.terrain != 0 {
+                    let mut s = script_run(data, "BattleScript_ModernTerrainEnds", actor, 0)?;
+                    s.chooser = usize::from(b.terrain - 1);
+                    (b.terrain, b.terrain_turns) = (0, 0);
+                    interpret(b, data, s, 0)?;
+                }
+                if !success {
                     jump(&mut r, arg(1))?;
                 }
             }
@@ -8419,7 +8474,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
             (r.scr, r.eff) = (side, side);
             if b.mons[side].types.contains(&3) {
                 b.side_conditions[sc].retain(|c| c != "toxicspikes" && c != "toxicspikes2");
-                say(b, data, "STRINGID_MODERN_TOXIC_SPIKES_GONE", &r)?;
+                side_end(b, data, "BattleScript_ModernHazardGone", side, "MOVE_TOXIC_SPIKES")?;
             // trySetStatus (moves.ts 19756-19790): not a STEEL one, one with a status, one SAFEGUARD or MISTY TERRAIN guards, nor IMMUNITY's holder
             // (its onSetStatus).
             } else if !b.mons[side].types.contains(&8) && b.mons[side].status & 0xff == 0 && b.safeguard_turns[sc] == 0 && b.terrain != 3 && b.mons[side].ability != 17 {
@@ -10802,18 +10857,29 @@ mod tests {
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
     }
 
-    /// SPIKY SHIELD (moves.ts spikyshield): PROTECT's stop; a contact move it stops costs its user an eighth of its most HP.
+    /// SPIKY SHIELD (moves.ts 17561-17579 spikyshield onTryHit): PROTECT's stop; a contact move it stops costs its user an eighth of its most HP
+    /// (999 / 8 = 124), said after "protected itself" through FireRed's passive damage (the HP bar, the line, the faint check). A move without
+    /// contact costs nothing.
     #[test]
     fn spiky_shield_hurts_contact_attackers() {
-        let (mut b, all) = own_battle(&["MOVE_SPIKY_SHIELD"], "Rattata");
-        assert!(runs_today(&all, "MOVE_SPIKY_SHIELD"), "{:?}", missing(&all, "MOVE_SPIKY_SHIELD", BUILT));
-        b.mons[1].moves[0] = "MOVE_TACKLE".into();
-        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
-        assert!(b.protected[0] && b.spiky[0], "{:?}", b.log);
-        let before = b.mons[1].hp;
-        run_move(&mut b, &all, 1, 0).unwrap();
-        assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
-        assert_eq!(before - b.mons[1].hp, (b.mons[1].stats[0] / 8).max(1), "{:?}", b.log);
+        let shield = |foe_move: &str, foe_hp: u16| {
+            let (mut b, all) = own_battle(&["MOVE_SPIKY_SHIELD"], "Rattata");
+            assert!(runs_today(&all, "MOVE_SPIKY_SHIELD"), "{:?}", missing(&all, "MOVE_SPIKY_SHIELD", BUILT));
+            b.mons[1].moves[0] = foe_move.into();
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            assert!(b.protected[0] && b.spiky[0], "{:?}", b.log);
+            b.mons[1].hp = foe_hp;
+            let before = b.log.len();
+            run_move(&mut b, &all, 1, 0).unwrap();
+            assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
+            (b.mons[1].hp, lines_of(&b)[before..].to_vec())
+        };
+        let used = "Foe RATTATA used TACKLE!".to_string();
+        let protected = "BULBASAUR protected itself!".to_string();
+        let hurt = "Foe RATTATA was hurt by the SPIKY SHIELD!".to_string();
+        assert_eq!(shield("MOVE_TACKLE", 999), (999 - 124, vec![used.clone(), protected.clone(), hurt.clone()]));
+        assert_eq!(shield("MOVE_TACKLE", 124), (0, vec![used, protected.clone(), hurt, "Foe RATTATA fainted!".into()]));
+        assert_eq!(shield("MOVE_EMBER", 999), (999, vec!["Foe RATTATA used EMBER!".into(), protected]));
     }
 
     /// Every line said so far, its line breaks as spaces.
@@ -10846,8 +10912,8 @@ mod tests {
             let (taken, said) = hit(stopped, true);
             assert_eq!(taken, 0, "{guard} stops {stopped}: {said:?}");
             assert!(said.iter().any(|l| l == line) && !said.iter().any(|l| l.contains("protected itself")), "{guard}: {said:?}");
-            let (open, _) = hit(passes, false);
-            assert!(open > 0);
+            let (open, said) = hit(passes, false);
+            assert_eq!(open, 0, "{guard}: {said:?}");
             assert_eq!(hit(passes, true).0, open, "{guard} lets {passes} through as if it were not up");
         }
     }
@@ -10996,12 +11062,8 @@ mod tests {
         let caught = "Foe RATTATA was caught in a sticky web!".to_string();
         assert_eq!(web(&|_| {}), (5, vec![caught.clone(), "Foe RATTATA's SPEED fell!".into()]));
         assert_eq!(web(&|b| b.mons[1].stages[2] = 0), (0, vec![caught.clone(), "Foe RATTATA's SPEED won't go lower!".into()]));
-        let (stage, said) = web(&|b| b.mons[1].ability = 29);
-        assert_eq!((stage, said.len(), said[0].as_str()), (6, 2, caught.as_str()), "{said:?}");
-        assert!(said[1].contains("CLEAR BODY"), "{said:?}");
-        let (stage, said) = web(&|b| b.mist_turns[1] = 5);
-        assert_eq!((stage, said.len(), said[0].as_str()), (6, 2, caught.as_str()), "{said:?}");
-        assert!(said[1].contains("MIST"), "{said:?}");
+        assert_eq!(web(&|b| b.mons[1].ability = 29), (6, vec![caught.clone(), "Foe RATTATA's CLEAR BODY prevents stat loss!".into()]));
+        assert_eq!(web(&|b| b.mist_turns[1] = 5), (6, vec![caught.clone(), "Foe RATTATA is protected by MIST!".into()]));
         let (mut b, all) = own_battle(&["MOVE_TOXIC_SPIKES"], "Rattata");
         assert!(runs_today(&all, "MOVE_TOXIC_SPIKES"), "{:?}", missing(&all, "MOVE_TOXIC_SPIKES", BUILT));
         run_move(&mut b, &all, 0, 0).unwrap();
@@ -11018,8 +11080,10 @@ mod tests {
         assert_eq!(b.mons[1].status & 0xff, 1 << 7, "{:?}", b.log);
         b.mons[1].status = 0;
         b.mons[1].types = [3, 3];
+        let before = b.log.len();
         switch_in_effects(&mut b, &all, 1).unwrap();
         assert!(b.mons[1].status == 0 && !b.side_conditions[1].iter().any(|c| c.starts_with("toxicspikes")), "{:?}", b.log);
+        assert_eq!(lines_of(&b)[before..], ["Foe's TOXIC SPIKES disappeared!".to_string()], "{:?}", b.log);
     }
 
     /// DEFOG (moves.ts 3450-3484 defog): the evasion drop, and both sides' hazards, the foe's screens and the terrain go whether or not the drop
@@ -11036,7 +11100,18 @@ mod tests {
             run_move(&mut b, &all, 0, 0).unwrap();
             assert!(b.side_conditions[0].is_empty() && b.side_conditions[1].is_empty(), "{:?}", b.log);
             assert_eq!((b.spikes[0], b.reflect_turns[1], b.terrain), (0, 0, 0), "{:?}", b.log);
-            assert!(lines_of(&b).iter().any(|l| l == "The hazards around the team were blown away!"), "{:?}", b.log);
+            let said = lines_of(&b);
+            assert_eq!(
+                said[said.len() - 5..],
+                [
+                    "Foe's REFLECT wore off!".to_string(),
+                    "Foe's STEALTH ROCK disappeared!".into(),
+                    "Ally's SPIKES disappeared!".into(),
+                    "Ally's STICKY WEB disappeared!".into(),
+                    "The grass disappeared from the battlefield.".into(),
+                ],
+                "{said:?}"
+            );
             b.mons[1].stages[6]
         };
         assert_eq!(fog(&|_| {}), 5);
@@ -11054,7 +11129,7 @@ mod tests {
         b.mons[1].stages[6] = 0;
         run_move(&mut b, &all, 0, 0).unwrap();
         let said = lines_of(&b);
-        assert!(said.iter().any(|l| l == "But it failed!") && !said.iter().any(|l| l.contains("blown away")), "{said:?}");
+        assert!(said.iter().any(|l| l == "But it failed!") && !said.iter().any(|l| l.contains("disappeared")), "{said:?}");
     }
 
     /// LASER FOCUS (moves.ts laserfocus): the next move is a sure critical hit, for two turns.
@@ -11087,7 +11162,7 @@ mod tests {
         let said = lines_of(&b)[before..].to_vec();
         let at = |word: &str| said.iter().position(|l| l.contains(word));
         assert_eq!(at("A veil of water restored BULBASAUR's HP!"), Some(0), "{said:?}");
-        assert!(at("absorbed nutrients").is_some_and(|i| i > 0), "{said:?}");
+        assert_eq!(at("absorbed nutrients"), Some(1), "{said:?}");
     }
 
     /// Every line said since `from`, its line breaks as spaces.
@@ -13204,12 +13279,15 @@ mod tests {
             assert_eq!(max - b.mons[1].hp, (max / share).max(1), "{kind}: {:?}", b.log);
         }
         assert!(b.log.iter().any(|l| l.contains("Pointed stones dug into")), "{:?}", b.log);
-        // RAPID SPIN by the side it is on clears it.
-        b.side_conditions[0].push("stealthrock".into());
+        // RAPID SPIN by the side it is on clears it, with TOXIC SPIKES and STICKY WEB: one line each, in moves.ts 14708's order.
+        b.side_conditions[0] = vec!["stickyweb".into(), "stealthrock".into(), "toxicspikes2".into()];
         battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        let before = b.log.len();
         run_move(&mut b, &all, 0, 1).unwrap();
         let _ = battle::untell();
-        assert!(b.side_conditions[0].is_empty() && b.log.iter().any(|l| l.contains("blew away")), "{:?}", b.log);
+        let blown: Vec<String> = lines_of(&b)[before..].iter().filter(|l| l.contains("blew away")).cloned().collect();
+        assert!(b.side_conditions[0].is_empty(), "{:?}", b.log);
+        assert_eq!(blown, ["BULBASAUR blew away TOXIC SPIKES!", "BULBASAUR blew away STEALTH ROCK!", "BULBASAUR blew away STICKY WEB!"], "{:?}", b.log);
     }
 
     /// D-374, part B2: a move with the simulator's bypasssub goes through a SUBSTITUTE under Modern (BUG BUZZ, an added
@@ -16436,7 +16514,7 @@ mod tests {
         assert_eq!(lines, replayed.log);
     }
     /// BATON PASS keeps what SwitchInClearSetData keeps for it: a SUBSTITUTE with its HP, the PERISH SONG count, and
-    /// the foe the passer trapped stays trapped; a plain send-in clears all three.
+    /// the foe the passer trapped stays trapped; with the newest moves AQUA RING and LASER FOCUS too (copyVolatileFrom); a plain send-in clears them all.
     #[test]
     fn baton_pass_keeps_the_substitute_the_perish_count_and_the_trap() {
         let (d, all) = data();
@@ -16448,6 +16526,7 @@ mod tests {
             b.mons[0].status2 |= 1 << 24;
             b.mons[0].status3 |= 1 << 5;
             (b.substitute_hp[0], b.perish_timer[0]) = (11, 2);
+            (b.aqua_ring[0], b.laser_focus[0]) = (true, 1);
             b.mons[1].status2 |= 1 << 26;
             b
         };
@@ -16457,8 +16536,10 @@ mod tests {
         assert_eq!((b.substitute_hp[0], b.mons[0].status2 & (1 << 24) != 0), (11, true), "the SUBSTITUTE passes");
         assert_eq!((b.perish_timer[0], b.mons[0].status3 & (1 << 5) != 0), (2, true), "the PERISH count passes");
         assert_ne!(b.mons[1].status2 & (1 << 26), 0, "the foe stays trapped");
+        assert_eq!((b.aqua_ring[0], b.laser_focus[0]), (true, 1), "AQUA RING and LASER FOCUS's turn left pass (copyVolatileFrom)");
         let mut b = set_up();
         b.enter(0, incoming);
+        assert_eq!((b.aqua_ring[0], b.laser_focus[0]), (false, 0), "a plain send-in clears AQUA RING and LASER FOCUS");
         assert_eq!((b.substitute_hp[0], b.perish_timer[0], b.mons[0].status2 & (1 << 24), b.mons[0].status3 & (1 << 5)), (0, 0, 0, 0));
         assert_eq!(b.mons[1].status2 & (1 << 26), 0, "a plain send-in frees the foe");
     }
