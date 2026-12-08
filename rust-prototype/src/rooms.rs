@@ -2082,7 +2082,8 @@ mod tests {
 
     /// receipts-12-06-19 (the owner, 12-05: "Cerulean Centre odd wall"): every Pokemon Center's (1,0) is FireRed's metatile 0x2D3, open
     /// (no collision, no behaviour) with blocked cells all round it: the wall with the plant's leaves drawn over it. The plan draws it as
-    /// wall, not a floor notch in the back wall. Every sealed cell under the wall in a built room, exactly (30), each a wall box and no floor.
+    /// wall, not a floor notch in the back wall. Every sealed cell under the wall in a built room is no floor, exactly these 30; each
+    /// Center's (1,0) is a box of its back wall.
     #[test]
     fn a_sealed_open_cell_under_the_wall_is_wall_not_a_notch_of_floor() {
         let w = world();
@@ -2092,10 +2093,7 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    if !sealed(m, c) || p.floor.contains(&c) {
-                        continue;
-                    }
-                    if p.walls.iter().any(|b| b.rect == Rect::of_cell(c)) {
+                    if sealed(m, c) && !p.floor.contains(&c) {
                         got.push((m.source.clone(), x, z));
                     }
                 }
@@ -2127,8 +2125,8 @@ mod tests {
             ("PokemonTower_7F", 9, 2),
             ("PokemonTower_7F", 13, 2),
             ("CeladonCity_Gym", 6, 0),
-            ("RocketHideout_B4F", 1, 2),
             ("CinnabarIsland_Gym", 5, 0),
+            ("RocketHideout_B4F", 1, 2),
             ("CinnabarIsland_PokemonLab_Entrance", 18, 1),
             ("CinnabarIsland_PokemonLab_ExperimentRoom", 14, 2),
             ("PokemonMansion_2F", 11, 12),
@@ -2140,8 +2138,10 @@ mod tests {
         .collect();
         want.sort();
         assert_eq!(got, want, "the sealed open cells under a wall, drawn as wall");
-        let cerulean = w.maps.iter().find(|m| m.source == "CeruleanCity_PokemonCenter_1F").unwrap();
-        assert_eq!(metatile(cerulean, Cell(1, 0)).1, 0x2d3, "the Center's plant-top metatile");
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && room(m).is_some()) {
+            assert_eq!(metatile(m, Cell(1, 0)).1, 0x2d3, "{}: the Center's plant-top metatile", m.source);
+            assert!(plan(m).walls.iter().any(|b| b.rect == Rect::of_cell(Cell(1, 0))), "{}: (1,0) is a wall box of the back wall", m.source);
+        }
     }
 
     /// receipts-12-06-19 (the owner, 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): FireRed's Mart counter
@@ -2302,6 +2302,10 @@ mod tests {
                     // S7: a ship's open cell that no way through reaches is wall mass, not room.
                     if m.terrain_walkable(c) && m.source.starts_with("SSAnne_") && !reachable_floor(m, &p).contains(&c) {
                         assert!(!p.floor.contains(&c), "{} {:?}: unreachable but floor", m.source, c);
+                        continue;
+                    }
+                    // 0.19.0: an open cell no one can step on, under the wall, is that wall (`sealed`, every Center's (1,0)).
+                    if sealed(m, c) && !p.floor.contains(&c) {
                         continue;
                     }
                     if m.terrain_walkable(c) {
@@ -2701,7 +2705,7 @@ mod tests {
         for z in 0..m.height() as i32 {
             for xx in 0..m.width() as i32 {
                 let c = Cell(xx, z);
-                if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) {
+                if m.terrain_walkable(c) && !p.floor.contains(&c) && !(m.water(c) && p.water.contains(&c)) && !under_a_piece(c) && !sealed(m, c) {
                     undrawn.push((xx, z));
                 }
             }
