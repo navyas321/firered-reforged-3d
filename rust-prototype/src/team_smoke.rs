@@ -209,7 +209,7 @@ pub(super) fn drive(
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
-    (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
+    (mut field, director, asked): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>, Query<(), With<super::flat_check::PendingShot>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1847,6 +1847,14 @@ pub(super) fn drive(
                 let firered_native_prototype::core::State { bag, events, .. } = state;
                 bag.add(data, events, data.ids["ITEM_POTION"], 1);
             }
+            sm.step = 13630;
+        }
+        // Each still of this walk is taken before the next key: a picture asked for waits for the render side's uploads
+        // (flat_check::release_shots), and the step holds still while it is pending, so it shows the screen it was asked for on.
+        13630 => {
+            if !asked.is_empty() {
+                return;
+            }
             keys.press(KeyCode::Space);
             sm.step = 13615;
         }
@@ -1861,6 +1869,12 @@ pub(super) fn drive(
             sm.check("GIVE opens the BAG on ITEMS for the boxed Pokemon, on an item it can hold", bag.pc_give == Some(firered_native_prototype::held_items::At::Box(0, 0)) && bag.pocket == 0 && holds && !boxes.open, format!("{:?} pocket {} item {picked:?} boxes open {}", bag.pc_give, bag.pocket, boxes.open));
             shot(sm, &mut c, "box-item-bag");
             sm.box_item = picked;
+            sm.step = 13631;
+        }
+        13631 => {
+            if !asked.is_empty() {
+                return;
+            }
             keys.press(KeyCode::Space);
             sm.step = 13616;
         }
@@ -1896,6 +1910,12 @@ pub(super) fn drive(
             let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
             sm.check("the Pokemon holding the item shows TAKE, INFO and CANCEL", words(&boxes) == Some((vec!["TAKE".to_string(), "INFO".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
             shot(sm, &mut c, "box-item-take");
+            sm.step = 13632;
+        }
+        13632 => {
+            if !asked.is_empty() {
+                return;
+            }
             keys.press(KeyCode::ShiftLeft);
             sm.step = 13614;
             sm.wait = 12;
@@ -1918,6 +1938,12 @@ pub(super) fn drive(
             let line = boxes.shown.line.clone();
             sm.check("TAKE puts the item in the BAG and says the PC's line", held == 0 && now == before && line == firered_native_prototype::held_items::PLACED_IN_BAG_LINE, format!("held {held}, BAG {before} -> {now}, line {line:?}"));
             shot(sm, &mut c, "box-item-placed");
+            sm.step = 13633;
+        }
+        13633 => {
+            if !asked.is_empty() {
+                return;
+            }
             keys.press(KeyCode::ArrowUp);
             sm.step = 13622;
             sm.wait = 12;
