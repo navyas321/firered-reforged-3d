@@ -995,6 +995,10 @@ mod tests {
         let data = Data::source();
         let m = Pokemon::create(&data, &mut session.state.rng, data.ids["SPECIES_PIDGEY"], 7, 31, None, OtId::Player, session.state.trainer_id).unwrap();
         session.state.storage.boxes[0][3] = Some(m.clone().into());
+        // The party's one Pokémon, holding nothing, for the party place below.
+        let mut lead = m.clone();
+        lead.held_item = 0;
+        session.state.party = vec![lead];
         let mut egg: firered_native_prototype::core::BoxPokemon = m.into();
         egg.is_egg = true;
         session.state.storage.boxes[0][4] = Some(egg);
