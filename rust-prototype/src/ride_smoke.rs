@@ -124,6 +124,9 @@ enum Step {
     SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
+    /// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the profile's Easy Chat screen opens with no script behind it, and keys are pressed on it.
+    EasyChatOpen,
+    EasyChatKey(firered_native_prototype::easy_chat_flow::Key),
     /// A key at the sign: the player faces it and presses A.
     SignA,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
@@ -255,6 +258,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("easychat") {
+            return Self { result: enabled.then_some(result), script: easychat_script(), min_checks: 0, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
             return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
         }
@@ -384,6 +390,16 @@ fn daycare_script() -> Vec<Step> {
 
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
 /// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
+/// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen as it is drawn: the places and the footer, the group grid, the ABC grid and a
+/// letter's words. Pictures ride-easychat-*.png.
+fn easychat_script() -> Vec<Step> {
+    use firered_native_prototype::easy_chat_flow::Key;
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::EasyChatOpen, Step::Wait(60), Step::Shot("ride-easychat-1-places")];
+    v.extend([Step::EasyChatKey(Key::A), Step::Wait(60), Step::Shot("ride-easychat-2-groups"), Step::EasyChatKey(Key::Select), Step::Wait(60), Step::Shot("ride-easychat-3-abc")]);
+    v.extend([Step::EasyChatKey(Key::A), Step::Wait(60), Step::Shot("ride-easychat-4-letter-a"), Step::Wait(10)]);
+    v
+}
+
 fn fame_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::SignA, Step::Wait(30), Step::Shot("ride-fame-01-sign"), Step::Dismiss, Step::Wait(30)];
     v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);
@@ -859,6 +875,14 @@ pub(super) fn drive(
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
             }
+        }
+        Step::EasyChatOpen => {
+            field.easy_chat_open_for_still(&session);
+            sm.next();
+        }
+        Step::EasyChatKey(key) => {
+            field.easy_chat_press_for_still(key, &session);
+            sm.next();
         }
         Step::SetupFame => {
             session.state.play = Some(Play::Story);

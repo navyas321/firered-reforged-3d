@@ -594,6 +594,16 @@ impl Field {
         use firered_native_prototype::easy_chat_flow::Phase;
         self.easy_chat.as_ref().is_some_and(|f| matches!(f.phase, Phase::Field | Phase::Footer | Phase::Group | Phase::Word))
     }
+    /// A hidden run opens the profile's Easy Chat screen with no script behind it (ride_smoke `easychat`), to be pictured.
+    pub(super) fn easy_chat_open_for_still(&mut self, session: &Session) {
+        self.easy_chat = firered_native_prototype::easy_chat_flow::Flow::new(firered_native_prototype::easy_chat_flow::TYPE_PROFILE, &session.data, &session.state);
+    }
+    /// A key pressed on that screen by a hidden run.
+    pub(super) fn easy_chat_press_for_still(&mut self, key: firered_native_prototype::easy_chat_flow::Key, session: &Session) {
+        if let Some(flow) = self.easy_chat.as_mut() {
+            flow.press(key, &session.data, &session.state);
+        }
+    }
     /// The Easy Chat screen as it is drawn now (easy_chat_draw.rs), None while it is not up.
     pub(super) fn easy_chat_view(&self, session: &Session) -> Option<firered_native_prototype::easy_chat_flow::View> {
         self.easy_chat.as_ref().map(|f| f.view(&session.data, &session.state))

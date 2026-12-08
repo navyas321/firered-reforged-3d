@@ -27,8 +27,6 @@ use crate::item_pc::Listing;
 pub const TYPE_PROFILE: u16 = 0;
 pub const TYPE_QUESTIONNAIRE: u16 = 14;
 
-/// Rows of a word list shown at once.
-pub const SHOWN: usize = 7;
 
 /// include/constants/flags.h FLAG_SYS_SET_TRAINER_CARD_PROFILE (SYS_FLAGS + 0x2D), FLAG_SYS_GAME_CLEAR (+ 0x2C), FLAG_SYS_NATIONAL_DEX (+ 0x40).
 pub const FLAG_PROFILE_SET: u16 = 0x82d;
