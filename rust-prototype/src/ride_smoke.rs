@@ -605,7 +605,34 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
+/// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
+/// One `[shot-log]` line per still, written the frame it is asked for.
+pub(super) fn shot_log(
+    sm: Res<RideSmoke>,
+    s: Res<Simulation>,
+    clear: Res<ClearColor>,
+    mut seen: Local<usize>,
+    cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
+    roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
+    meshes: Query<(&Mesh3d, &ViewVisibility)>,
+    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
+) {
+    if sm.result.is_none() || sm.shots.len() <= *seen {
+        return;
+    }
+    *seen = sm.shots.len();
+    let name = sm.shots.last().cloned().unwrap_or_default();
+    let cam = cameras.single().map(|(c, t, g, p)| format!("active {} target {:?} at {:?} global {:?} projection {:?}", c.is_active, c.target, t.translation, g.translation(), p)).unwrap_or_else(|e| format!("no camera: {e}"));
+    let hidden = roots.iter().filter(|(v, _)| v.is_some_and(|v| *v == Visibility::Hidden)).count();
+    let in_view = roots.iter().filter(|(_, v)| v.get()).count();
+    let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
+    // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
+    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
@@ -1189,6 +1216,8 @@ pub(super) fn drive(
             }
             if sm.t == 1 {
                 s.place(&map, cell, Some(Cell(0, 1)));
+                // Named in the log the moment it is placed: a place whose scenery never loads ends the run at the runner's time limit, and the runner files the last place named here.
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1208,6 +1237,8 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
+                // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
+                // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
                 if local == 12 {
@@ -1277,6 +1308,7 @@ pub(super) fn drive(
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
                 s.place(&map, spawn, Some(Cell(0, 1)));
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
