@@ -1749,6 +1749,62 @@ mod tests {
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
     }
 
+    /// The census behind FIXTURE_CELLS_NOT_BUILT (room-pieces-built-census): every fixture cell of every indoor map not built, by what stands on
+    /// it (the kind its metatile has in room-kinds.json, or "<tileset>:<metatile>" when the table has no row) and by why its room is not built:
+    ///   unlisted  rooms.json has no entry for the map (no Let's Go room is chosen for it)
+    ///   status    rooms.json lists it with a status (why it is not built is said there)
+    ///   unclear   listed with no status, but its plan is not complete (a metatile with no row, or a row still unclear)
+    /// Printed sorted by cells, most first, so the kinds worth a piece rule come first (`cargo test ... -- --nocapture`).
+    #[test]
+    fn the_fixture_cells_not_built_are_counted_by_kind_and_by_why() {
+        let w = world();
+        let mut by: std::collections::BTreeMap<(String, &str), (usize, std::collections::BTreeSet<&str>)> = Default::default();
+        for m in w.maps.iter().filter(|m| m.indoor && !built(m)) {
+            let why = match rooms().rooms.iter().find(|r| r.map == m.source) {
+                None => "unlisted",
+                Some(r) if !r.status.is_empty() => "status",
+                Some(_) => "unclear",
+            };
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !is_fixture(m, c) {
+                        continue;
+                    }
+                    let need = crate::room_needs::cell_needs(m, c);
+                    let need = match need {
+                        crate::room_needs::Needs::Nothing(_) => "nothing",
+                        crate::room_needs::Needs::Piece => "piece",
+                        crate::room_needs::Needs::Hung => "hung",
+                        crate::room_needs::Needs::ByTable => "by-table",
+                    };
+                    let name = match cell_kind(m, c) {
+                        CellKind::Kind(k) => format!("{need}/{k} [{}]", kinds().kinds.get(&k).map_or("no kind", |i| match i.class {
+                            Class::Structure => "structure",
+                            Class::Wall => "wall",
+                            Class::Piece => "piece",
+                            Class::Unclear => "unclear",
+                            Class::Cover => "cover",
+                            Class::Cushion => "cushion",
+                        })),
+                        CellKind::Missing(id) => format!("{need}/{}:{id} [no row]", metatile(m, c).0),
+                        CellKind::Plain => format!("{need}/plain"),
+                    };
+                    let e = by.entry((name, why)).or_default();
+                    e.0 += 1;
+                    e.1.insert(m.source.as_str());
+                }
+            }
+        }
+        let mut rows: Vec<_> = by.into_iter().collect();
+        rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+        let total: usize = rows.iter().map(|r| r.1 .0).sum();
+        for ((name, why), (cells, maps)) in &rows {
+            println!("census: {cells:6} cells  {why:8}  {name}  in {} maps", maps.len());
+        }
+        println!("census: {total} fixture cells in {} kind/why rows", rows.len());
+    }
+
     /// Every map RED can stand on is drawn on something: outdoors by the scenery, indoors as a built room, as one whole scene (the deck, and
     /// only it) or as the stand-in's blocks; every map has walkable cells to draw ground under; and a scene that covers too little of its
     /// map is not drawn (the stand-in's blocks are), so no map falls through with nothing.
