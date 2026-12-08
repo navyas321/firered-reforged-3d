@@ -607,11 +607,12 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
-    /// Whether the Easy Chat screen itself (not one of its questions) is up, taking keys.
+    /// Whether the Easy Chat screen is reading the keys (Task_RunEasyChat's state 1: the fields, the footer, the groups, the words and its
+    /// own yes/no questions), not running a command, fading or gone.
     #[cfg(test)]
     pub(super) fn easy_chat_screen_up(&self) -> bool {
-        use firered_native_prototype::easy_chat_flow::Phase;
-        self.easy_chat.as_ref().is_some_and(|f| !f.done() && matches!(f.phase, Phase::Field | Phase::Footer | Phase::Group | Phase::Word))
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().is_some_and(|f| f.run == Run::Input)
     }
     /// A hidden run gives the Mystery Event Club's woman a profile (ride_smoke `easychat`): FireRed's own EventScript_GiveProfile
     /// (data/scripts/mystery_event_club.inc), which sets the type, fades to black, opens the screen and says what she says after it.
