@@ -32,7 +32,7 @@ def test_the_rules_by_name_and_by_tileset():
     assert rows['ViridianCity_PokemonCenter_1F']['letsgo'] == 't002pc01/t002pc01_00'
     assert rows['ThreeIsland_PokemonCenter_1F']['letsgo'] == 't009pc01/t009pc01_00' and rows['ThreeIsland_PokemonCenter_1F']['rule'].startswith('tileset')
     assert rows['SilphCo_Elevator']['letsgo'] == 't011r04/t011r0401_00'
-    assert rows['PowerPlant']['letsgo'] == 'r010r01/r010r0101_00' and 'names' in rows['PowerPlant']['status']
+    assert rows['PowerPlant']['letsgo'] == 'r010r01/r010r0101_00' and 'status' not in rows['PowerPlant']
     assert rows['SixIsland_House']['building'] == 'house' and 'status' not in rows['SixIsland_House']
 
 

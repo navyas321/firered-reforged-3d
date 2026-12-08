@@ -296,13 +296,29 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
+KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
+
+
+def kit_model(romfs, name):
+    """The kit model whose first bone is `name` (import_letsgo_kit reads it the same way), loaded like a room's."""
+    for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")):
+        if d[:4] == b"\x20\x00\x00\x00":
+            m = gfbmdl.load(d)
+            if m["bones"] and m["bones"][0]["name"] == name:
+                return m
+    raise KeyError("no kit model " + name)
+
+
 class Model:
     """A Let's Go room model: its parts (named bones) with the vertices under each."""
 
     def __init__(self, romfs, key):
         folder, name = key.split("/")
         self.key, self.folder = key, folder
-        self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+        if folder == KIT:
+            self.m = kit_model(romfs, name)
+        else:
+            self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
         bones = self.m["bones"]
         self.children = {}
         for i, b in enumerate(bones):
@@ -2114,6 +2130,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
+                          list(table["kinds"][kind].get("kit", [])),   # the field kit's own piece of this kind (a Strength boulder), before any other building's
                           [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
                           [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
@@ -2135,7 +2152,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
                 if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
-                    for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                    for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                         for key in keys:
                             try:
                                 mdl = model(key)
@@ -2167,7 +2184,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         if found:
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
-                for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                     if found:
                         break
                     best = None

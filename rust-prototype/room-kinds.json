@@ -324,7 +324,11 @@
    "class": "piece",
    "letsgo": [
     "rock"
-   ]
+   ],
+   "kit": [
+    "buildmodel/kairiki_rock"
+   ],
+   "repeat": true
   },
   "bookshelf": {
    "class": "piece",
