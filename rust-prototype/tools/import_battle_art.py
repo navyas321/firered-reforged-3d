@@ -271,10 +271,8 @@ def town_map_symbols(path):
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
 # ---- weather fog (field_weather_effects.c FogHorizontal_*, field_weather.c) ----------------------------------------------------------
 # FOG_HORIZONTAL's picture: one 64 by 64 sprite sheet (gWeatherFogHorizontalTiles, 0x800 bytes of 4 bit tiles in 1D order, left pixel in the
-# low nibble, not compressed) in the weather palette (gDefaultWeatherSpritePalette, colour 0 clear), drawn in 5 columns by 4 rows as an OBJ in
-# alpha blend mode: Weather_SetTargetBlendCoeffs(12, 8, 3), so a pixel shows 12/16 of itself over 8/16 of what is behind it. A straight
-# alpha picture gives 1 - a of the picture behind, so the file holds the sprite at half alpha with its colours 1.5 times (12/16 against
-# 8/16), never over 255: the same sum wherever it does not clip. The screen scrolls the copies (FogHorizontalSpriteCallback).
+# low nibble, not compressed) in the weather palette (gDefaultWeatherSpritePalette, colour 0 clear). The picture is FireRed's own colours, opaque
+# where the sheet has a colour and clear where it has none; the screen blends it (BLDALPHA, weather_screen.rs) over the 5 by 4 lattice of the 20 sprites.
 FOG_FILE='weather_fog_horizontal.png'
 FOG_SYMBOLS=('gWeatherFogHorizontalTiles','gDefaultWeatherSpritePalette')
 def weather_fog_art(rom,symbols,out):
@@ -288,7 +286,7 @@ def weather_fog_art(rom,symbols,out):
     data=rom[where['gWeatherFogHorizontalTiles']:where['gWeatherFogHorizontalTiles']+0x800]
     assert len(data)==0x800
     def colour(v):
-        return tuple(min(255,(((v>>sh)&31)*255//31)*3//2) for sh in (0,5,10))
+        return tuple(((v>>sh)&31)*255//31 for sh in (0,5,10))
     raw=bytearray()
     for y in range(64):
         raw.append(0)
@@ -296,7 +294,7 @@ def weather_fog_art(rom,symbols,out):
             tile=(y//8)*8+x//8
             byte=data[tile*32+(y%8)*4+(x%8)//2]
             v=(byte>>4) if (x%8)&1 else byte&15
-            raw.extend(colour(palette[v])+(128,) if v else (0,0,0,0))
+            raw.extend(colour(palette[v])+(255,) if v else (0,0,0,0))
     def ch(kind,body):return struct.pack('>I',len(body))+kind+body+struct.pack('>I',zlib.crc32(kind+body))
     png=b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>2I5B',64,64,8,6,0,0,0))+ch(b'IDAT',zlib.compress(bytes(raw)))+ch(b'IEND',b'')
     out.mkdir(parents=True,exist_ok=True)

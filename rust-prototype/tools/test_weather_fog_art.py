@@ -1,5 +1,5 @@
-"""The horizontal fog's picture (import_battle_art.weather_fog_art): from a made-up file (CI has no game file), a 64 by 64 picture of half alpha
-whose colours are the palette's times 1.5 (never over 255), clear where the sheet has colour 0."""
+"""The horizontal fog's picture (import_battle_art.weather_fog_art): from a made-up file (CI has no game file), a 64 by 64 picture in the
+palette's own colours, opaque where the sheet has a colour and clear where it has colour 0."""
 import hashlib, struct, sys, tempfile, zlib
 from pathlib import Path
 
@@ -46,7 +46,7 @@ def main():
                     clear += 1
                 else:
                     c = palette[v]
-                    want = tuple(min(255, (((c >> s) & 31) * 255 // 31) * 3 // 2) for s in (0, 5, 10)) + (128,)
+                    want = tuple(((c >> s) & 31) * 255 // 31 for s in (0, 5, 10)) + (255,)
                     assert px(x, y) == want, (x, y, px(x, y), want)
                     solid += 1
         assert clear and solid

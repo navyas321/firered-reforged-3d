@@ -62,7 +62,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
-mod weather_fog_screen;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -1548,8 +1548,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
-        // FireRed's horizontal fog (weather_fog_screen.rs): a layer of sprites over the map on the Pokemon Tower's upper floors and in the Lost Cave.
-        .add_systems(Update, weather_fog_screen::drive.after(field_screen::update))
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, weather_screen::drive.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,

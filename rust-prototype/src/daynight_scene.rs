@@ -184,22 +184,17 @@ const SUN_AT: f32 = 27.8;
 pub(super) fn shine(
     look: Res<DayLook>,
     dim: Res<LightDim>,
-    s: Res<Simulation>,
-    session: Res<persistence::Session>,
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<presentation::SceneSun>>,
 ) {
     let l = &look.0;
-    // The map's shade (weather.rs: Viridian Forest, the Mansion, Berry Forest, Navel Rock's summit until HO-OH clears it) keeps part of the light.
-    let shade = if weather_shade(&s, &session) { firered_native_prototype::weather::shade_light() } else { 1. };
-    let dim = dim.0 * shade;
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
-    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim);
+    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim.0);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;
         ambient.brightness = a_brightness;
     }
-    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * dim);
+    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * dim.0);
     let place = Transform::from_translation(Vec3::from(l.light_dir) * SUN_AT).looking_at(Vec3::ZERO, Vec3::Y);
     for (mut sun, mut at) in &mut suns {
         if sun.color != s_colour || sun.illuminance != s_lux {

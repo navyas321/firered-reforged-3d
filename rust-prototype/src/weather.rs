@@ -31,13 +31,109 @@ pub fn shade_channel(c: u8) -> u8 {
     (v4 >> 8) as u8
 }
 
-/// What the shade leaves of a surface's displayed colour: the table keeps 208/256 of every channel (`shade_channel(c)` is `c * 208 / 256`).
-pub const SHADE_OF_COLOUR: f32 = 208. / 256.;
+/// What the shade does to a displayed colour at gamma index `index` (0 to 3): ApplyGammaShift uses table entry `index - 1`, which keeps
+/// `(256 - 16 * index) / 256` of every channel (index 3: 208/256). A picture is multiplied by it channel by channel.
+pub fn shade_factor(index: u32) -> f32 {
+    (256 - 16 * index.min(SHADE_GAMMA_INDEX)) as f32 / 256.
+}
 
-/// The scene's light that gives surfaces `SHADE_OF_COLOUR` of their displayed colour: the picture is drawn in sRGB (a channel is light to the
-/// power of 1/2.2), so the light is the colour's share to the power of 2.2.
-pub fn shade_light() -> f32 {
-    SHADE_OF_COLOUR.powf(2.2)
+/// UpdateWeatherGammaShift (field_weather.c 330-350): the palettes' gamma index steps one toward its target every `STEP_DELAY` frames
+/// (Shade_InitVars: target 3, delay 20; a `setweather 0` makes the target 0). On a map's own entry the shade is already at 3
+/// (FadeInScreenWithWeather: `gammaIndex = 3`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gamma {
+    pub index: u32,
+    pub target: u32,
+    counter: u32,
+}
+
+impl Gamma {
+    pub const STEP_DELAY: u32 = 20;
+    /// The state on entering a map: shade (3) or none (0), already there.
+    pub fn entered(shaded: bool) -> Self {
+        let n = if shaded { SHADE_GAMMA_INDEX } else { 0 };
+        Self { index: n, target: n, counter: 0 }
+    }
+    /// One frame: the target moves with the map's weather, and the index one step toward it when its time comes.
+    pub fn frame(&mut self, shaded: bool) {
+        self.target = if shaded { SHADE_GAMMA_INDEX } else { 0 };
+        if self.index == self.target {
+            return;
+        }
+        self.counter += 1;
+        if self.counter >= Self::STEP_DELAY {
+            self.counter = 0;
+            if self.index < self.target {
+                self.index += 1;
+            } else {
+                self.index -= 1;
+            }
+        }
+    }
+    /// What the picture is multiplied by now.
+    pub fn factor(&self) -> f32 {
+        shade_factor(self.index)
+    }
+}
+
+/// The fog's blend: Weather_SetBlendCoeffs / Weather_SetTargetBlendCoeffs / Weather_UpdateBlend (field_weather.c 967-1020): BLDALPHA's `eva` (the
+/// fog) and `evb` (what is behind it), in sixteenths, stepping toward the target on alternate updates, one update every `delay + 1` frames.
+/// A fog layer starts at (0, 16) and fades in to `FOG_BLEND` (FogHorizontal_Main, delay 3); when the weather ends it fades to (0, 16)
+/// (FogHorizontal_Finish) and the layer is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FogBlend {
+    pub eva: u8,
+    pub evb: u8,
+    target: (u8, u8),
+    frame_counter: u32,
+    update_counter: u32,
+}
+
+impl Default for FogBlend {
+    fn default() -> Self {
+        Self { eva: 0, evb: 16, target: (0, 16), frame_counter: 0, update_counter: 0 }
+    }
+}
+
+impl FogBlend {
+    /// The delay both fades use.
+    pub const DELAY: u32 = 3;
+    fn aim(&mut self, target: (u8, u8)) {
+        if self.target != target {
+            self.target = target;
+            self.frame_counter = 0;
+            self.update_counter = 0;
+        }
+    }
+    /// One frame of Weather_UpdateBlend, the target being the fog's (`foggy`) or the clear sky's.
+    pub fn frame(&mut self, foggy: bool) {
+        self.aim(if foggy { FOG_BLEND } else { (0, 16) });
+        if (self.eva, self.evb) == self.target {
+            return;
+        }
+        self.frame_counter += 1;
+        if self.frame_counter > Self::DELAY {
+            self.frame_counter = 0;
+            self.update_counter += 1;
+            let (value, goal) = if self.update_counter & 1 == 1 { (&mut self.eva, self.target.0) } else { (&mut self.evb, self.target.1) };
+            if *value < goal {
+                *value += 1;
+            } else if *value > goal {
+                *value -= 1;
+            }
+        }
+    }
+    /// The layer is drawn: the fog is on its way or there (the clear blend is nothing to draw).
+    pub fn shown(&self) -> bool {
+        (self.eva, self.evb) != (0, 16) || self.target != (0, 16)
+    }
+}
+
+/// The fog picture's texel (0 to 63 each way) at screen pixel `(x, y)` of FireRed's 240 by 160: the 20 sprites are 64 by 64 copies of one
+/// picture on a lattice that starts at the layer's `pos_x` and the camera's `offset_y`, wrapping at 320 across and 256 down, which are whole
+/// numbers of copies, so the picture repeats every 64 from there.
+pub fn fog_texel(x: i32, y: i32, pos_x: i32, offset_y: i32) -> (i32, i32) {
+    ((x - pos_x).rem_euclid(64), (y - (offset_y & 0xFF)).rem_euclid(64))
 }
 
 /// FogHorizontal_Main / Weather_SetTargetBlendCoeffs(12, 8, 3): the fog sprite shows 12/16 of itself over 8/16 of what is behind it.
@@ -137,12 +233,72 @@ mod tests {
         assert_eq!(battle_weather(SHADE), None);
     }
 
-    /// The shade is field_weather.c's own table: each channel keeps 208/256 (the three subtractions of a sixteenth, in 8.8), and no channel grows.
+    /// The shade is field_weather.c's own table: each channel keeps 208/256 (the three subtractions of a sixteenth, in 8.8), and no channel grows;
+    /// the gamma index steps toward the map's weather every 20 frames, and a map is entered at its own.
     #[test]
-    fn the_shade_is_the_gamma_table_of_index_three() {
+    fn the_shade_is_the_gamma_table_of_index_three_and_steps_by_twenty_frames() {
         assert_eq!((0..32).map(shade_channel).collect::<Vec<_>>(), (0..32u32).map(|c| (c * 208 / 256) as u8).collect::<Vec<_>>());
         assert_eq!((shade_channel(31), shade_channel(16), shade_channel(1)), (25, 13, 0));
-        assert!((shade_light() - 0.6333).abs() < 0.001, "{}", shade_light());
+        assert_eq!((shade_factor(0), shade_factor(1), shade_factor(3)), (1., 240. / 256., 208. / 256.));
+        let mut g = Gamma::entered(true);
+        assert_eq!((g.index, g.factor()), (3, 208. / 256.));
+        // HO-OH clears the summit's shade: 3, 2, 1, 0, a step every 20 frames.
+        let mut seen = vec![];
+        for _ in 0..70 {
+            g.frame(false);
+            seen.push(g.index);
+        }
+        assert_eq!((seen[18], seen[19], seen[38], seen[39], seen[58], seen[59], seen[69]), (3, 2, 2, 1, 1, 0, 0));
+        assert_eq!(Gamma::entered(false).factor(), 1.);
+    }
+
+    /// The fog's own fade: from (0, 16) to (12, 8) one coefficient per 4 frames, eva on the odd updates and evb on the even ones; back the same way;
+    /// and the layer is shown from the first frame to the last.
+    #[test]
+    fn the_fog_fades_in_and_out_by_weather_updateblend() {
+        let mut b = FogBlend::default();
+        assert!(!b.shown());
+        b.frame(true);
+        assert!(b.shown());
+        let mut frames = 1;
+        while (b.eva, b.evb) != FOG_BLEND {
+            b.frame(true);
+            frames += 1;
+            assert!(frames < 500);
+        }
+        // eva takes the odd updates (12 steps, the 23rd update) and evb the even ones (8 steps, done by the 16th): 4 frames an update.
+        assert_eq!(frames, 23 * 4);
+        let mut out = 0;
+        while b.shown() {
+            b.frame(false);
+            out += 1;
+            assert!(out < 500);
+        }
+        assert_eq!(out, 23 * 4, "the same updates back");
+        assert_eq!((b.eva, b.evb), (0, 16));
+    }
+
+    /// The shader's lattice is the 20 sprites: for every screen pixel, the texel of the sprite that covers it (placed by the callback) is
+    /// the texel `fog_texel` names.
+    #[test]
+    fn the_fog_lattice_is_where_the_twenty_sprites_are() {
+        for (pos_x, offset_y) in [(0, 0), (100, 32), (255, 200), (37, -5)] {
+            for y in (0..160).step_by(7) {
+                for x in (0..240).step_by(5) {
+                    let mut found = None;
+                    for row in 0..FOG_ROWS {
+                        for column in 0..FOG_COLUMNS {
+                            let left = fog_left(pos_x, column);
+                            let top = fog_top(offset_y, row);
+                            if (left..left + 64).contains(&x) && (top..top + 64).contains(&y) {
+                                found = Some((x - left, y - top));
+                            }
+                        }
+                    }
+                    assert_eq!(found, Some(fog_texel(x, y, pos_x, offset_y)), "({x}, {y}) at {pos_x}, {offset_y}");
+                }
+            }
+        }
     }
 
     /// The fog layer's places: five columns that wrap together every 320 pixels, rows that wrap at 256, as FogHorizontalSpriteCallback puts them.
