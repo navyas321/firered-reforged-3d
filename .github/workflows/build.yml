@@ -396,6 +396,17 @@ jobs:
           }
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
+          # An everyday pull request also builds the game exe in release, from the release build's entry.
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') {
+            $release = '${{ steps.quick-release-cache.outputs.cache-matched-key }}'
+            if ($release) { $line = "Release build cache for the game exe: read ($release)." }
+            else {
+              $line = 'Release build cache for the game exe: NO ENTRY WAS READ; the game exe compiles every crate from scratch in release (about 20 minutes more).'
+              "::warning::$line"
+            }
+            $line
+            "$line`n" >> $env:GITHUB_STEP_SUMMARY
+          }
 
       - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
         run: ./tools/make_data.ps1 -InPlace
@@ -562,8 +573,10 @@ jobs:
 
       # The game exe this check built and tested, for a pull request's pictures, smokes and play tests (gh run download -n game-exe),
       # so a development PC runs the game instead of compiling it. Beside it: the MinGW DLLs it starts with, the data/*.json it was built
-      # from (made from the decomp, no ROM: what Setup ships beside the game) and its shader. No imported pictures, models or
-      # music: a builder's run takes those from its own assets folder. ci-exe.json says which pull request, head and built commit
+      # from (made from the decomp, no ROM: what Setup ships beside the game) and its shader, in shaders/ as the tree has it (no assets
+      # folder: the game takes an assets folder beside its exe over any other, so one here would hide the assets a run is given). No
+      # imported pictures, models or music: a run goes through tools/run-smoke.ps1 -Exe, which puts the exe in its run folder with the
+      # assets it is given. ci-exe.json says which pull request, head and built commit
       # (a pull request's check builds its merge with the base; the exe's own stamp names that commit). Every check that builds
       # the game uploads it: the full release build's exe, or an everyday pull request's (its tests stay in the quick profile).
       # The DLLs and data come from where tools/build.ps1 takes them for the game's output folder.
@@ -576,14 +589,16 @@ jobs:
           $dir = (New-Item -ItemType Directory -Force ../ci-exe).FullName
           Copy-Item target/release/firered-native-prototype.exe $dir
           foreach ($dll in 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll') { Copy-Item "C:/msys64/mingw64/bin/$dll" $dir }
-          New-Item -ItemType Directory -Force "$dir/data", "$dir/assets/shaders" | Out-Null
+          New-Item -ItemType Directory -Force "$dir/data", "$dir/shaders" | Out-Null
           Copy-Item data/*.json "$dir/data"
-          Copy-Item shaders/*.wgsl "$dir/assets/shaders"
+          # The one shader the game reads (tools/build.ps1 copies the same file by name).
+          Copy-Item shaders/letsgo_field.wgsl "$dir/shaders"
           # The files the game cannot start without (installer/make_payload.py checks the same).
           foreach ($need in 'world.json', 'battle_all.json', 'intro.json', 'shops.json') { if (-not (Test-Path "$dir/data/$need")) { throw "the game exe's data lacks $need" } }
           . ./tools/exe-stamp.ps1
           $stamp = Get-ExeStamp "$dir/firered-native-prototype.exe"
-          if (-not $stamp -or $stamp -match '-dirty-') { throw "the game exe's stamp is '$stamp': not a clean build of a commit" }
+          # The checkout is the one commit this check builds (GITHUB_SHA), so a clean build's stamp is exactly it ('unknown', '-dirty-' or another commit is not).
+          if ($stamp -ne $env:GITHUB_SHA) { throw "the game exe's stamp is '$stamp', not the commit this check built ($env:GITHUB_SHA)" }
           [ordered]@{ pr = "$env:PR"; head_sha = $env:HEAD_SHA; built_sha = $env:GITHUB_SHA; stamp = $stamp; run_id = $env:GITHUB_RUN_ID; version = '${{ steps.version.outputs.version }}'; profile = 'release' } |
             ConvertTo-Json | Set-Content -Encoding ascii "$dir/ci-exe.json"
           Get-Content "$dir/ci-exe.json"
@@ -594,6 +609,7 @@ jobs:
           name: game-exe
           path: ci-exe/
           retention-days: 7
+          if-no-files-found: error
 
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}
