@@ -237,3 +237,14 @@ def test_a_female_models_clips_are_found_in_the_animation_folders_by_the_cabs_it
     (base / 'battle' / 'animations' / 'pm0154_00').write_bytes(b'UnityFS\0CAB-' + cab.encode() + b'\0' * 32)
     (base / 'battle' / 'animations' / 'pm0155_00').write_bytes(b'UnityFS\0CAB-' + cab.encode())
     assert bu.dependency_files(str(base), 154, {'cab-' + cab}, []) == [str(base / 'battle' / 'animations' / 'pm0154_00')]
+
+
+def test_a_prefabs_declared_dependencies_are_found_under_pokemon_database_or_dpr(tmp_path):
+    """The (Depth) renderers' materials are in the shared `shaders` bundle, which the prefab names in its own AssetBundle m_Dependencies: the name
+    is a path under AssetAssistant's `Pokemon Database` or `Dpr` folder; a name with no file there is not returned (the run then fails named)."""
+    for rel in ('Pokemon Database/pokemons/common/pm0165_00', 'Dpr/shaders'):
+        path = tmp_path.joinpath(*rel.split('/'))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x')
+    got = bu.declared_dependency_paths(str(tmp_path), ['pokemons/common/pm0165_00', 'pokemons/common/pm0165_00_00', 'shaders', 'shaders'])
+    assert [os.path.relpath(p, str(tmp_path)).replace(os.sep, '/') for p in got] == ['Pokemon Database/pokemons/common/pm0165_00', 'Dpr/shaders']

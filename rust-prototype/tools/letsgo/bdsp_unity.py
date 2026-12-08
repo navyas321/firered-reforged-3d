@@ -60,6 +60,16 @@ class Bundles:
     def of_type(self, name):
         return [o for o in self.env.objects if o.type.name == name]
 
+    def unresolved_material_cabs(self):
+        """The bundles that a renderer's material points into and that are not loaded."""
+        out = set()
+        for o in self.env.objects:
+            if o.type.name in ('SkinnedMeshRenderer', 'MeshRenderer'):
+                for m in self.typetree(o).get('m_Materials') or []:
+                    if m['m_PathID'] and m['m_FileID'] and self.ref(o, m) is None:
+                        out.add(cab_of(o.assets_file.externals[m['m_FileID'] - 1].path))
+        return out
+
     def missing_cabs(self):
         """The bundles the loaded ones name as externals and that are not loaded."""
         have = {cab for cab, _ in self.idx}
@@ -71,6 +81,29 @@ class Bundles:
             for e in getattr(f, 'externals', None) or []:
                 need.add(cab_of(e.path))
         return need - have
+
+
+def declared_dependency_paths(assistant, names):
+    """The files of the bundles a prefab's own AssetBundle object lists as dependencies (m_Dependencies: 'pokemons/common/pm0165_00', 'shaders'), by
+    the name the game gives them: relative to AssetAssistant's `Pokemon Database` folder or its `Dpr` folder. Only files that exist are returned."""
+    found = []
+    for name in names:
+        for folder in ('Pokemon Database', 'Dpr'):
+            path = os.path.join(assistant, folder, *name.split('/'))
+            if os.path.isfile(path) and path not in found:
+                found.append(path)
+    return found
+
+
+def declared_dependency_files(assistant, B, loaded):
+    """The files, among the bundles B's prefab declares as dependencies, that hold a bundle a renderer's material points into and that is not loaded
+    (the (Depth) renderers' materials are in the shared `shaders` bundle). Files already in `loaded` are never returned."""
+    need = B.unresolved_material_cabs()
+    if not need:
+        return []
+    names = [d for o in B.of_type('AssetBundle') for d in B.typetree(o).get('m_Dependencies') or []]
+    done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
+    return [p for p in declared_dependency_paths(assistant, names) if os.path.normcase(os.path.abspath(p)) not in done and need & {cab for cab, _ in Bundles([p]).idx}]
 
 
 def dependency_files(base, mons_no, missing, loaded):
@@ -298,7 +331,7 @@ def read_kind(romfs, row):
     # The field prefab is only read for the bundles it names (the field clips: Run, Walk...), never for its meshes.
     while True:      # until a pass finds no file that holds a missing bundle (dependency_files never returns a loaded file, so it ends)
         probe = Bundles(files + [paths['field']]) if os.path.exists(paths['field']) else B
-        more = dependency_files(base, row['MonsNo'], probe.missing_cabs(), files)
+        more = dependency_files(base, row['MonsNo'], probe.missing_cabs(), files) or declared_dependency_files(os.path.dirname(os.path.dirname(base)), B, files)
         if not more:
             break
         files += more
