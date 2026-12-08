@@ -2043,7 +2043,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
-            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"]) == kind]
+            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if frozen(name) and not pin:
@@ -2586,7 +2586,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-def fr_kind_at(fr, table, at):
+def fr_kind_at(fr, table, at, corrections=(), name=None):
+    """The kind of the cell: a corrections row naming its kind first (the same rule `kinds_of` reads), else its metatile's."""
+    for c in corrections:
+        if c["map"] == name and tuple(c["at"]) == tuple(at) and c.get("kind"):
+            return c["kind"]
     w = len(fr["tiles"][0])
     v = fr["cells"][at[1] * w + at[0]]
     mid = v & 0x3FF
