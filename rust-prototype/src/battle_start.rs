@@ -27,6 +27,7 @@ const WGSL: &str = r#"
 @group(1) @binding(3) var<uniform> fire: vec4<f32>;
 @group(1) @binding(4) var<uniform> orange: vec4<f32>;
 @group(1) @binding(5) var<uniform> warm: vec4<f32>;
+@group(1) @binding(8) var<uniform> cream: vec4<f32>;
 @group(1) @binding(6) var scene: texture_2d<f32>;
 @group(1) @binding(7) var scene_sampler: sampler;
 
@@ -68,13 +69,13 @@ fn field_with_rings(uv: vec2<f32>) -> vec3<f32> {
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
     if (f.x < 0.5) {
-        // The stage is under it: white, drawn off to the right from its left edge when a wipe plays.
-        var a = p.z;
+        // The stage is under it: cream (never pure white), drawn off to the right from its left edge when a wipe plays.
+        var a = smoothstep(0.0, 1.0, p.z);
         if (p.w >= 0.0) {
-            let e = mix(-0.1, 1.1, p.w);
-            a = smoothstep(e - 0.1, e + 0.1, uv.x);
+            let e = mix(-0.15, 1.15, p.w);
+            a = smoothstep(e - 0.15, e + 0.15, uv.x);
         }
-        return vec4<f32>(1.0, 1.0, 1.0, a);
+        return vec4<f32>(cream.rgb, a);
     }
     // The smear: each row of the picture is averaged along its own stretch, so the field turns to horizontal streaks.
     let row = floor(uv.y * 64.0);
@@ -91,10 +92,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     var heat = mix(deep.rgb, fire.rgb, smoothstep(0.0, 0.45, lum));
     heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
     heat = heat * (0.55 + 0.75 * lum);
-    let streak = hash(row + floor(f.z * 24.0));
+    // (Each row keeps its own brightness: nothing flickers.)
+    let streak = hash(row);
     let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
     let fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
-    return vec4<f32>(mix(fired, vec3<f32>(1.0), p.z), 1.0);
+    // One band of light grows across the smear and swells to the cream the screen goes to.
+    let band = exp(-pow((uv.y - 0.56) / (0.03 + 0.10 * p.y), 2.0) * 0.5) * smoothstep(0.0, 0.6, p.y);
+    let banded = mix(fired, cream.rgb, band * 0.85);
+    return vec4<f32>(mix(banded, cream.rgb, smoothstep(0.0, 1.0, p.z)), 1.0);
 }
 "#;
 
@@ -116,6 +121,8 @@ pub(super) struct StartMaterial {
     #[texture(6)]
     #[sampler(7)]
     scene: Handle<Image>,
+    #[uniform(8)]
+    cream: Vec4,
 }
 
 impl UiMaterial for StartMaterial {
@@ -140,6 +147,7 @@ impl StartMaterial {
             orange: linear(ui_tokens::START_ORANGE),
             warm: linear(ui_tokens::START_WARM_LIGHT),
             scene,
+            cream: linear(ui_tokens::START_CREAM),
         }
     }
     /// The same material with values that draw nothing (no wipe playing, no white): for the warm-up only.

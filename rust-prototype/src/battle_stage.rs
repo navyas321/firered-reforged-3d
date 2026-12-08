@@ -210,71 +210,6 @@ fn marker_radius(height: f32) -> f32 {
     (0.5 * height).clamp(0.45, 1.4)
 }
 
-/// The speed lines' picture, drawn here (no picture file): rows across the picture's height, a deep red band at its middle
-/// (behind the trainers' heads, so a trainer in red does not vanish into it), fire red and orange streaks with warm-light
-/// highlights running above and below. It repeats sideways.
-fn speed_lines_image() -> Image {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    const W: usize = 256;
-    const H: usize = 128;
-    let rgb = |c: Color| {
-        let s = Srgba::from(c);
-        [s.red, s.green, s.blue]
-    };
-    let (deep, fire, orange, warm) = (rgb(ui_tokens::START_DEEP_RED), rgb(ui_tokens::START_FIRE_RED), rgb(ui_tokens::START_ORANGE), rgb(ui_tokens::START_WARM_LIGHT));
-    let mix = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-    let mut px = vec![[0f32; 3]; W * H];
-    for y in 0..H {
-        // 0 at the middle band, 1 at the top and the bottom.
-        let d = ((y as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
-        let ground = mix([deep[0] * 0.4, deep[1] * 0.4, deep[2] * 0.4], mix(deep, fire, 0.5), ((d - 0.25) / 0.75).clamp(0., 1.));
-        for x in 0..W {
-            px[y * W + x] = ground;
-        }
-    }
-    let mut seed = 0x9E37_79B9_u32;
-    let mut rnd = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed % 10_000) as f32 / 10_000.
-    };
-    for _ in 0..150 {
-        let y0 = (rnd() * H as f32) as usize;
-        let rows = 1 + (rnd() * 3.) as usize;
-        let d = ((y0 as f32 + 0.5) / H as f32 - 0.5).abs() * 2.;
-        let x0 = (rnd() * W as f32) as usize;
-        let len = 24 + (rnd() * 150.) as usize;
-        // Near the middle band only the deep and fire reds run, thin and dim; farther out orange and the warm light.
-        let heat = rnd();
-        let colour = if d < 0.3 {
-            mix(deep, fire, heat * 0.8)
-        } else if heat < 0.45 {
-            fire
-        } else if heat < 0.85 {
-            orange
-        } else {
-            warm
-        };
-        let strength = if d < 0.3 { 0.55 } else { 0.95 };
-        for r in 0..rows {
-            let y = (y0 + r).min(H - 1);
-            for i in 0..len {
-                // The ends fade, so a streak is a streak and not a bar.
-                let k = (i as f32 / len as f32 * std::f32::consts::PI).sin().max(0.);
-                let at = &mut px[y * W + (x0 + i) % W];
-                *at = mix(*at, colour, k * strength);
-            }
-        }
-    }
-    let data: Vec<u8> = px.iter().flat_map(|c| [(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]).collect();
-    let mut image = Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: ImageAddressMode::Repeat, address_mode_v: ImageAddressMode::ClampToEdge, ..ImageSamplerDescriptor::linear() });
-    image
-}
-
 /// The ball a catch throws (W3; design B-8: drawn by the game, no asset): a red top, a white band.
 #[derive(Component)]
 pub(super) struct BallPart(pub usize);
@@ -1171,16 +1106,19 @@ pub(super) struct Shot {
     pub fov: f32,
 }
 
-/// The versus shot's lens: narrow, so the foe's trainer across the stage is not a speck behind the player's back.
-const VERSUS_FOV_DEGREES: f32 = 22.;
+/// The versus shot's lens: narrow and from far back (the eye 3.6 m behind RED; `tan(fov / 2) * behind` is what sets RED's size), so the foe's
+/// trainer across the stage stands as tall as Let's Go has him, about half the picture's height, not a speck.
+const VERSUS_FOV_DEGREES: f32 = 9.9;
 /// Where the picture's width puts what the versus shot shows: the player's back near the left edge, the foe's trainer right of
 /// the middle (fractions of the width).
 const VERSUS_PLAYER_AT: f32 = 0.2;
 const VERSUS_FOE_AT: f32 = 0.74;
+/// Where the foe's feet stand in the versus picture (fraction of the height from the top): over the band of light.
+const VERSUS_FEET_AT: f32 = 0.62;
 /// How far behind the player's trainer the versus camera stands, in metres.
-const VERSUS_BEHIND: f32 = 1.6;
+const VERSUS_BEHIND: f32 = 3.6;
 /// A double's: farther back, so the cap and back of RED (whose place is off to the side) are not the picture, and the eye is well clear of him.
-const VERSUS_BEHIND_DOUBLE: f32 = 3.2;
+const VERSUS_BEHIND_DOUBLE: f32 = 7.2;
 
 /// The shots of a trainer's opening (BL-3233), placed from the stage's own spots and the people's heights, never from
 /// numbers for one trainer: `heights` are the people's (RED, the foe's, a double's second foe person). A cut view only; others return the
@@ -1232,8 +1170,8 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             let (a, b) = ((VERSUS_PLAYER_AT - 0.5) * 2. * tw, (VERSUS_FOE_AT - 0.5) * 2. * tw);
             let ex = (me.x / dz1 - foe.x / dz2 - (a - b)) / (1. / dz1 - 1. / dz2);
             let slope = (foe.x - ex) / dz2 - b;
-            // Its upward slope puts the foe's head a little above the middle of the picture.
-            let up = (0.9 * tallest - ey) / dz2 - (0.5 - 0.40) * 2. * th;
+            // Its upward slope puts the foe's feet at 0.62 of the picture's height, down from the top (just above the line box).
+            let up = (foe.y - ey) / dz2 + (VERSUS_FEET_AT - 0.5) * 2. * th;
             let l = 10.;
             Shot { eye: Vec3::new(ex, ey, ez), look: Vec3::new(ex + slope * l, ey + up * l, ez - l), fov }
         }
@@ -1806,43 +1744,53 @@ fn spawn_far_set(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut As
 const FAR_SET_RADIUS: f32 = 16.;
 const FAR_SET_HEIGHT: f32 = 7.;
 
-/// The versus shot's set (BL-3233, the owner's report of 2026-12-04): Let's Go's versus shot shows the two trainers against streaks all
-/// round, no ground and no horizon, so the set is a sphere of speed lines round the far stage, drawn on its inside; nothing else stands
-/// there while the shot is on (the stage's scenery is hidden, a battle on the world stands elsewhere). It moves sideways as the lines
-/// of Let's Go's do.
+/// The versus shot's set (BL-3233, redesigned 0.17.2): Let's Go's versus shot shows the two trainers against straight horizontal streaks
+/// with one band of light behind the challenger, no ground and no horizon. The set is one rectangle in front of the stage's camera, as
+/// big as its picture (so its UV is the picture's), drawn by `versus_backdrop`'s shader; nothing stands there while the shot is on (the
+/// stage's scenery is hidden, a battle on the world stands elsewhere). Nothing turns: the streaks drift sideways, fast for the first half
+/// second of the shot and at their calm rest speeds after. It runs after `camera`, so the cut shows no wrong frame.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn backdrop(
     mut c: Commands,
     screen: Res<battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut lines: Query<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<SpeedLines>>,
+    mut materials: ResMut<Assets<super::versus_backdrop::VersusMaterial>>,
+    camera: Single<(&Transform, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    mut lines: Query<(&MeshMaterial3d<super::versus_backdrop::VersusMaterial>, &mut Transform, &mut Visibility), With<SpeedLines>>,
+    mut since: Local<Option<f32>>,
 ) {
     if lines.is_empty() {
-        let material = materials.add(StandardMaterial {
-            base_color_texture: Some(images.add(speed_lines_image())),
-            unlit: true,
-            fog_enabled: false,
-            cull_mode: Some(bevy::render::render_resource::Face::Front),
-            ..default()
-        });
-        c.spawn((SpeedLines, Mesh3d(meshes.add(Sphere::new(SET_RADIUS).mesh().uv(48, 24))), MeshMaterial3d(material), Transform::from_translation(STAGE + Vec3::Y * 1.5), Visibility::Hidden));
+        let material = materials.add(super::versus_backdrop::VersusMaterial::new());
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::light::NotShadowCaster));
         return;
     }
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
-    for (material, mut visibility) in &mut lines {
+    let now = time.elapsed_secs();
+    if !versus {
+        *since = None;
+    }
+    let began = *since.get_or_insert(now);
+    for (material, mut at, mut visibility) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
         }
-        if versus {
-            if let Some(m) = materials.get_mut(&material.0) {
-                // The picture repeats four times round the sphere and runs sideways.
-                m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::new(4., 1.), 0., Vec2::new(time.elapsed_secs() * 0.6, 0.));
-            }
+        if !versus {
+            continue;
+        }
+        let (eye, projection) = (camera.0, camera.1);
+        let Projection::Perspective(lens) = projection else { continue };
+        // 30 m ahead of the lens, as big as its picture there (a little over, so no edge shows).
+        const AHEAD: f32 = 30.;
+        let height = 2. * AHEAD * (lens.fov / 2.).tan() * 1.02;
+        let aspect = lens.aspect_ratio.max(0.1);
+        at.translation = eye.translation + eye.forward() * AHEAD;
+        at.rotation = eye.rotation;
+        at.scale = Vec3::new(height * aspect, height, 1.);
+        if let Some(m) = materials.get_mut(&material.0) {
+            m.show(now - began, aspect);
         }
     }
 }
@@ -1949,8 +1897,6 @@ const NEAR_LENS_CLEAR: f32 = 4.2;
 const STRIP_CLEAR_HALF_WIDTH: f32 = 1.8;
 /// And near the camera, where what stands in front of the lens is cleared in a wider way.
 const STRIP_CLEAR_NEAR: f32 = 3.0;
-/// How far round the far stage the versus set reaches (the camera stands 5.6 m from its middle, the foe's person 4.5 m the other way).
-const SET_RADIUS: f32 = 40.;
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
 /// lines and the buttons at the bottom; restores the flat panel layout when off.
@@ -2272,6 +2218,19 @@ mod tests {
             for i in [1, 2] {
                 let (x0, x1) = across(&people[i]);
                 assert!(x0 > red.1 && x1 < 0.98, "versus {heights:?}: person {i} across {x0:.2} to {x1:.2}, RED {:.2} to {:.2}", red.0, red.1);
+            }
+            // 0.17.2 (the trainer-intro redesign): the foe stands as tall as Let's Go has him: the tallest between 0.40 and 0.60 of the picture's
+            // height, his feet above the line box (0.63 of the height down) and his head at least 0.03 below the top edge.
+            let up = right.cross(forward);
+            let down = |p: Vec3| {
+                let v = p - versus.eye;
+                0.5 - v.dot(up) / v.dot(forward) / (2. * tan)
+            };
+            let tallest = [1, 2].iter().map(|&i| down(people[i].feet) - down(people[i].feet + Vec3::Y * people[i].height)).fold(0f32, f32::max);
+            assert!((0.40..=0.60).contains(&tallest), "versus {heights:?}: the tallest foe is {tallest:.2} of the picture's height");
+            for i in [1, 2] {
+                assert!(down(people[i].feet) <= 0.63 + 1e-3, "versus {heights:?}: person {i}'s feet at {:.2} down, under the line box", down(people[i].feet));
+                assert!(down(people[i].feet + Vec3::Y * people[i].height) >= 0.03, "versus {heights:?}: person {i}'s head is at the top edge");
             }
         }
     }

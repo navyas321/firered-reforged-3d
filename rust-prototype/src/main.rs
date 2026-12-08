@@ -89,6 +89,7 @@ mod fade;
 mod mosaic;
 mod darkness;
 mod battle_start;
+mod versus_backdrop;
 mod scenery_fit;
 mod persistence;
 mod presentation;
@@ -1324,6 +1325,8 @@ fn main() {
         .add_systems(PostUpdate, darkness::update.after(bevy::transform::TransformSystems::Propagate))
         // A battle's start over the field's picture (BL-3233).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_start::StartMaterial>::default())
+        .add_plugins(MaterialPlugin::<versus_backdrop::VersusMaterial>::default())
+        .add_systems(Startup, versus_backdrop::setup)
         .add_systems(Startup, battle_start::setup)
         .add_systems(Update, (battle_start::update.after(battle_director::run), battle_start::warm))
         .init_resource::<battle_start::StartFx>()
@@ -1598,7 +1601,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::backdrop, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),

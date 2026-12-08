@@ -24,6 +24,9 @@ pub const FLAME_DARK: Color = Color::srgb_u8(0xC4, 0x3A, 0x17);
 // A battle's start (BL-3233) is drawn in FireRed's fire colours, one set for the rings, the smear and the versus shot's
 // speed lines (owner, 2026-12-01: "red and orange or firered colors").
 /// The deepest of them: the band behind the trainers' heads in the versus shot.
+/// The versus backdrop's dark ground (#220710) and the cream the opening's band swells to (#FFF4D6; never pure white).
+pub const START_EMBER: Color = Color::srgb(0.133, 0.027, 0.063);
+pub const START_CREAM: Color = Color::srgb(1.0, 0.957, 0.839);
 pub const START_DEEP_RED: Color = Color::srgb(0.78, 0.13, 0.10);
 pub const START_FIRE_RED: Color = Color::srgb(0.92, 0.25, 0.14);
 /// FireRed's fire-type orange (F08030).
