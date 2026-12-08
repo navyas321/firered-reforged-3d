@@ -154,3 +154,63 @@ def wall_runs(fm, is_wall):
                 if 0 <= nx < w and 0 <= nz < h and not is_wall(nx, nz):
                     out.append((x, z, d))
     return out
+
+
+def glb_faces(path):
+    """[(material, [(x, y, z) * 3], [(u, v) * 3])] of every textured triangle of a glb, in its world (the donor as the
+    importer converts it): the faces donor_looks and picture_rate read."""
+    import json as _json
+    import struct
+    import world_fit
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    start = 20 + n + 8
+
+    def acc(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
+        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+        size = struct.calcsize(fmt)
+        stride = v.get('byteStride', size * comp)
+        off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    out = []
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        for prim in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
+            if 'TEXCOORD_0' not in prim['attributes']:
+                continue
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(prim['attributes']['POSITION'])]
+            uv = acc(prim['attributes']['TEXCOORD_0'])
+            idx = [k[0] for k in acc(prim['indices'])] if 'indices' in prim else list(range(len(pos)))
+            mat = j['materials'][prim['material']].get('name', '').split('|')[0] if 'material' in prim else ''
+            for t in range(0, len(idx) - 2, 3):
+                k = idx[t:t + 3]
+                out.append((mat, [pos[q] for q in k], [uv[q] for q in k]))
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    return out
+
+
+def picture_rate(faces, material):
+    """SV-3, SV-4: how many picture units one tile is on the donor's own faces of `material`: the median, over the edges of those
+    faces, of the picture's length over the edge's length. A mesh the import makes in that material is mapped at this rate,
+    so its picture repeats as often as on the donor. `faces`: glb_faces."""
+    ratios = []
+    for mat, t, uv in faces:
+        if mat != material:
+            continue
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            d = math.dist(t[a], t[b])
+            if d > 0:
+                ratios.append(math.dist(uv[a], uv[b]) / d)
+    if not ratios:
+        raise SeviiError(f"the donor draws nothing in {material}")
+    return statistics.median(ratios)

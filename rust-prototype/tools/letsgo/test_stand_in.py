@@ -71,6 +71,13 @@ def test_a_wall_shows_its_top_and_the_sides_that_meet_what_one_walks_on():
     assert sum(1 for f in faces if f[2] is None) == 5 and len(faces) == 7
 
 
+def test_a_made_face_repeats_its_picture_as_often_as_on_the_donor():
+    faces = [('rock', [(0, 0, 0), (2, 0, 0), (2, 0, 2)], [(0, 0), (1, 0), (1, 1)]),       # half a picture to a tile along each side
+             ('rock', [(0, 0, 0), (2, 0, 2), (0, 0, 2)], [(0, 0), (1, 1), (0, 1)]),
+             ('moss', [(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 0), (4, 0), (4, 4)])]
+    assert abs(stand_in.picture_rate(faces, 'rock') - 0.5) < 1e-9
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):
