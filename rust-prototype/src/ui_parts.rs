@@ -1082,7 +1082,7 @@ fn choice_row(p: &mut ChildSpawnerCommands, kit: &Kit, left: &str, right: &str, 
 }
 
 /// A scroll arrow: a small accent disc on the panel's edge with the pointer turned up or down (field_specials.c 1485-1505).
-fn choice_arrow(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, up: bool) {
+pub fn choice_arrow(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, up: bool) {
     let edge = if up { Node { top: px(-t::CHOICE_ARROW_OUT), ..default() } } else { Node { bottom: px(-t::CHOICE_ARROW_OUT), ..default() } };
     p.spawn((
         Node {

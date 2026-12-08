@@ -115,11 +115,12 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                                 }
                             });
                         }
-                        if view.up_arrow || view.down_arrow {
-                            p.spawn(Node { justify_content: JustifyContent::Center, column_gap: px(16.), ..default() }).with_children(|a| {
-                                a.spawn(kit.text(t::ROW_NAME, if view.up_arrow { "\u{25b2}" } else { " " }, t::INK_SOFT));
-                                a.spawn(kit.text(t::ROW_NAME, if view.down_arrow { "\u{25bc}" } else { " " }, t::INK_SOFT));
-                            });
+                        // The scroll arrows are the game's own pointer sprite on its disc, on the panel's edge (field_specials.c 1485-1505), not a font glyph.
+                        if view.up_arrow {
+                            parts::choice_arrow(p, &kit, accent, true);
+                        }
+                        if view.down_arrow {
+                            parts::choice_arrow(p, &kit, accent, false);
                         }
                     });
                 }
@@ -137,11 +138,12 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                                 }
                             });
                         }
-                        if view.up_arrow || view.down_arrow {
-                            p.spawn(Node { justify_content: JustifyContent::Center, column_gap: px(16.), ..default() }).with_children(|a| {
-                                a.spawn(kit.text(t::ROW_NAME, if view.up_arrow { "\u{25b2}" } else { " " }, t::INK_SOFT));
-                                a.spawn(kit.text(t::ROW_NAME, if view.down_arrow { "\u{25bc}" } else { " " }, t::INK_SOFT));
-                            });
+                        // The scroll arrows are the game's own pointer sprite on its disc, on the panel's edge (field_specials.c 1485-1505), not a font glyph.
+                        if view.up_arrow {
+                            parts::choice_arrow(p, &kit, accent, true);
+                        }
+                        if view.down_arrow {
+                            parts::choice_arrow(p, &kit, accent, false);
                         }
                     });
                 }
