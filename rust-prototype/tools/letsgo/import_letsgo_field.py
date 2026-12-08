@@ -894,7 +894,7 @@ def door_key(rec, door):
 
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
-    parts = [p for p in models.aparts(rec) if p['key'] in building_of(models, rec, door)]
+    parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
     if not parts:
         return float('inf')
     return ((max(p['bbox'][1] for p in parts) - min(p['bbox'][0] for p in parts)) *
@@ -907,7 +907,7 @@ def building_of(models, rec, door):
     key = (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
     if key in _BUILDINGS:
         return _BUILDINGS[key][1]
-    parts = [p for p in models.aparts(rec) if p['kind'] in ('building', 'door')]
+    parts = [p for p in models.boxes(rec) if p['kind'] in ('building', 'door')]
     seed = set(door.get('parts', []))
     x0, x1, z0, z1 = door['bbox']
     box = [x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3]
@@ -973,8 +973,25 @@ def mislabelled(buildings):
     return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
 
 
+HEAVY = ('m', 'placed', 'wparts', 'aparts')     # the fields of a model record made from its vertices: most of a run's memory
+
+
+class ModelRecord(dict):
+    """A model record (Models.get). Models.lighten drops its HEAVY fields; asking for one then reads them again from the game's
+    file, the same as the first read made them (the record itself, its doors and its file in the work folder stay)."""
+
+    def __missing__(self, key):
+        if key not in HEAVY:
+            raise KeyError(key)
+        if key == 'aparts':
+            return self.models.aparts(self)
+        self.models.load(self)
+        return dict.__getitem__(self, key)
+
+
 class Models:
-    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
+    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors. A model read only as
+    a stand-in's door (candidates) is kept light: its doors and the boxes of its parts, its vertices read again only if it is drawn."""
 
     def __init__(self, romfs, work):
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
@@ -992,19 +1009,43 @@ class Models:
     def get(self, area, name, root):
         key = (area, name, root)
         if key not in self.cache:
-            files = gfpak.read(os.path.join(self.field, area, name + '.gfpak'))
-            mdl = max(files, key=lambda f: len(f[1]))[1]
-            tmp = os.path.join(self.work, name + '.gfbmdl')
-            open(tmp, 'wb').write(mdl)
-            m = gfbmdl.load(mdl)
-            placed = world_fit.Placed(m, root, gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
-            wparts = world_fit.parts(m, root, gf2glb.decode_vertices, placed)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts, placed=placed,
-                                   doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec = ModelRecord(area=area, name=name, root=root, tmp=os.path.join(self.work, name + '.gfbmdl'))
+            rec.models = self
+            mdl = self.load(rec)
+            open(rec['tmp'], 'wb').write(mdl)
+            rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
+            self.cache[key] = rec
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in self.cache[key]['doors']:
-                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
+            for d in rec['doors']:
+                d['kind'] = wall_kind(d, self.aparts(rec))
         return self.cache[key]
+
+    def load(self, rec):
+        """Read a record's model from the game's file: its m, placed and wparts. Returns the model file's bytes."""
+        files = gfpak.read(os.path.join(self.field, rec['area'], rec['name'] + '.gfpak'))
+        mdl = max(files, key=lambda f: len(f[1]))[1]
+        m = gfbmdl.load(mdl)
+        placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
+        rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
+        return mdl
+
+    def light(self, rec):
+        """Whether a record holds none of its HEAVY fields (lightened)."""
+        return not any(k in rec for k in HEAVY)
+
+    def lighten(self, rec):
+        """Drop a record's HEAVY fields (read again when asked for). The boxes of its parts are kept first when it has a door:
+        building_of and building_area read only them, for every stand-in candidate."""
+        if rec['doors']:
+            self.boxes(rec)
+        for k in HEAVY:
+            rec.pop(k, None)
+
+    def boxes(self, rec):
+        """The key, kind and bbox of each of the model's parts (aparts), in order."""
+        if 'boxes' not in rec:
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec)]
+        return rec['boxes']
 
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
@@ -1041,8 +1082,14 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
-                rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                fresh = ckey not in models.cache
+                rec = models.get(*ckey)
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
+                if fresh:
+                    # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
+                    # model of the table held whole was most of Route 23's 6.7 GiB.)
+                    models.lighten(rec)
     seen, res = set(), []
     for c in out:
         rec, d = c[0], c[1]
@@ -1367,12 +1414,15 @@ def area_things(models, row):
     if key not in _AREA_THINGS:
         ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
         fresh = ckey not in models.cache
+        light = not fresh and models.light(models.cache[ckey])
         parts = models.aparts(models.get(*ckey))
         boards = area_rules.notice_boards(parts)
         parts = [p for p in parts if p['key'] not in boards]
         _AREA_THINGS[key] = ([t for t in area_rules.things(parts) if t['kind'] in FILL_KINDS], area_rules.boulders(parts))
         if fresh:
             del models.cache[ckey]      # only its fill things are kept: a model read for this alone is not held (the run's memory)
+        elif light:
+            models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
     return _AREA_THINGS[key]
 
 
