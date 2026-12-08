@@ -3177,14 +3177,15 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 say(b, data, &id, &s)?;
             }
         }
-        // SMACK DOWN (moves.ts smackdown condition onStart): a FLYING or LEVITATE target (or one in the air) is grounded until it leaves; not one
-        // rooted by INGRAIN. A target in the air (FLY, BOUNCE) comes down and its move is cancelled.
+        // SMACK DOWN (moves.ts 16970-16988, smackdown condition onStart): a FLYING or LEVITATE target (or one in the air) is grounded until it leaves;
+        // not one rooted by INGRAIN. A MAGNET RISE target is grounded whether rooted or not, and its MAGNET RISE ends with no line of its own.
+        // A target in the air (FLY, BOUNCE) comes down and its move is cancelled.
         // Its onRestart: used again on a target already smacked down that is in the air, it comes down again with the line.
         Some("smack_down") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 => {
             let t = r.foe;
             let in_air = b.mons[t].status3 & (1 << 6) != 0;
             let flies = b.mons[t].types.contains(&2) || b.mons[t].ability == 26;
-            let fresh = !b.smacked_down[t] && flies && b.mons[t].status3 & STATUS3_ROOTED == 0;
+            let fresh = !b.smacked_down[t] && ((flies && b.mons[t].status3 & STATUS3_ROOTED == 0) || b.magnet_rise[t] != 0);
             if fresh || in_air {
                 b.smacked_down[t] = true;
                 b.magnet_rise[t] = 0;
@@ -3569,20 +3570,27 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
     interpret(b, data, r, 0).map(|_| ())
 }
 
-/// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
-/// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
-/// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has INGRAIN (STATUS3_ROOTED), the types with ROOST's change
-/// (roost_types) and LEVITATE; it has no GRAVITY, SMACK DOWN, IRON BALL, MAGNET RISE, TELEKINESIS or AIR BALLOON yet (each moves its own part
-/// of this function in when it is built). The fly, dig and dive states are NOT part of it.
-/// ARENA TRAP's target (data/abilities.ts arenatrap onFoeTrapPokemon: `isGrounded()`): neither FLYING nor LEVITATE, or brought down by SMACK DOWN.
+/// ARENA TRAP's target. Under the modern rules Showdown's (data/abilities.ts 197-201, arenatrap onFoeTrapPokemon): `isGrounded()`
+/// (is_grounded: INGRAIN and SMACK DOWN ground a battler, MAGNET RISE lifts it). Under FireRed's: neither FLYING nor LEVITATE
+/// (battle_main.c 3028-3031 and 3203-3205), the states the modern moves add never being there.
 pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
-    b.smacked_down[i] || (b.mons[i].ability != 26 && !b.mons[i].types.contains(&2))
+    if b.modern_details {
+        is_grounded(b, i)
+    } else {
+        b.mons[i].ability != 26 && !b.mons[i].types.contains(&2)
+    }
 }
 /// The `minimize` flag of Showdown's move (moves.ts: HEAVY SLAM's, 8565) against a MINIMIZED target. FireRed's STOMP does its own in its script;
 /// the other moves Showdown flags (BODY SLAM, DRAGON RUSH, FLYING PRESS, HEAT CRASH, ...) are not built here.
 fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
     data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
 }
+/// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
+/// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
+/// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has INGRAIN (STATUS3_ROOTED), SMACK DOWN, MAGNET RISE, the types
+/// with ROOST's change (roost_types) and LEVITATE; it has no GRAVITY, IRON BALL, TELEKINESIS or AIR BALLOON yet (each moves its own part
+/// of this function in when it is built). The fly, dig and dive states are NOT part of it. ARENA TRAP, SPIKES, TOXIC SPIKES and STICKY WEB
+/// read it under the modern rules.
 pub(crate) fn is_grounded(b: &Battle, i: usize) -> bool {
     let m = &b.mons[i];
     if m.status3 & STATUS3_ROOTED != 0 {
@@ -8461,7 +8469,10 @@ pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), St
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
     // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
     // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
-    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && !b.mons[side].types.contains(&2) && b.mons[side].ability != 26 {
+    // Under the modern rules the one it hurts is Showdown's `isGrounded()` (moves.ts 17528-17529), as TOXIC SPIKES and STICKY WEB:
+    // a MAGNET RISE that came by BATON PASS floats over them.
+    let spiked = if b.modern_details { is_grounded(b, side) } else { !b.mons[side].types.contains(&2) && b.mons[side].ability != 26 };
+    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && spiked {
         let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
         b.mons[side].hp -= damage;
         b.hurt_this_turn[side] = true;
@@ -11395,6 +11406,30 @@ mod tests {
             }
         }
         assert!(b.magnet_rise[0] == 0 && is_grounded(&b, 0), "{:?}", b.log);
+        // The foe's SMACK DOWN grounds a MAGNET RISE user, rooted by INGRAIN or not, and its MAGNET RISE ends with no line of its own
+        // (moves.ts 16980-16983). The foe's ARENA TRAP holds it only while it is grounded (isGrounded, abilities.ts 197-201).
+        for rooted in [false, true] {
+            let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+            run_move(&mut b, &all, 0, 0).unwrap();
+            if rooted {
+                b.mons[0].status3 |= STATUS3_ROOTED;
+            }
+            b.mons[1].ability = 71;
+            assert_eq!(arena_trap_catches(&b, 0), rooted, "ARENA TRAP before SMACK DOWN, rooted {rooted}");
+            b.mons[1].moves[0] = "MOVE_SMACK_DOWN".into();
+            let from = b.log.len();
+            run_move(&mut b, &all, 1, 0).unwrap();
+            assert!(b.smacked_down[0] && b.magnet_rise[0] == 0 && is_grounded(&b, 0) && arena_trap_catches(&b, 0), "rooted {rooted}: {:?}", b.log);
+            assert!(!said_since(&b, from).iter().any(|l| l.contains("electromagnetism")), "rooted {rooted}: {:?}", said_since(&b, from));
+        }
+        // SPIKES (moves.ts 17528-17529, isGrounded): a battler sent in with MAGNET RISE (BATON PASS keeps it) floats over them; without it, it is hurt.
+        let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+        (b.spikes[0], b.magnet_rise[0]) = (1, 3);
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
+        b.magnet_rise[0] = 0;
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert!(b.mons[0].hp < 999, "{:?}", b.log);
     }
 
     /// STRENGTH SAP (moves.ts 18181-18200): the target's ATTACK with its stage as HP for the user, after its ATTACK is lowered a stage; CLEAR BODY
