@@ -9,6 +9,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
+import heapq
 import math
 import re
 
@@ -483,8 +484,7 @@ def sill_dy(parts, src_face, dst_face, k, ground, low):
 
 
 
-GROUND_EASE = 2.0     # R2: the ground eases back to its own height over this many cells beyond a building's foundation and its door's apron
-SUNK_TOL = 0.05       # R3: a vertex of a building more than this (cells) below the final ground under it is a sunk part
+FLOAT_NOISE = 1e-9    # R3: the rounding of the height arithmetic (a vertex exactly on the ground is not below it)
 
 
 def _world(v, src_face, dst_face, k, dy, kx=1.0, kz=1.0):
@@ -536,12 +536,25 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
     return out
 
 
-def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, ease=GROUND_EASE):
+def ground_slope(grid):
+    """R2: the steepest step between two neighbouring samples of the ground as the map has it (cells of height per sample): the steepest the
+    map's own ground is, which the ground set down beside a building is never steeper than."""
+    best = 0.0
+    for j, row in enumerate(grid):
+        for i, y in enumerate(row):
+            if i + 1 < len(row):
+                best = max(best, abs(y - row[i + 1]))
+            if j + 1 < len(grid):
+                best = max(best, abs(y - grid[j + 1][i]))
+    return best
+
+
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, slope, kx=1.0, kz=1.0):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
-    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); beyond that it eases back to its own height
-    over `ease` cells (a straight line, lowering only, towards the nearest of those heights). Mutates `grid` (rows of samples) and returns the set of
-    samples it changed."""
+    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); beyond that it is set down only as far
+    as it must be to rise from there no steeper than `slope`, the steepest step the map's own ground has (`ground_slope`): lowering only. Mutates
+    `grid` (rows of samples) and returns the set of samples it changed."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
     for cx, cz in apron_cells:
@@ -555,33 +568,30 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
                 q = (i + di, j + dj)
                 if 0 <= q[0] < width * res and 0 <= q[1] < height * res and y < target.get(q, 1e9):
                     target[q] = y
-    changed, seen, frontier = set(), set(target), dict(target)
+    changed, heap = set(), []
     for (i, j), y in target.items():
         if grid[j][i] > y + 1e-6:
             grid[j][i] = y
             changed.add((i, j))
-    steps = int(round(ease * res))
-    for n in range(1, steps + 1):
-        nxt = {}
-        for (i, j), y in frontier.items():
-            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                q = (i + di, j + dj)
-                if q in seen or not (0 <= q[0] < width * res and 0 <= q[1] < height * res):
-                    continue
-                seen.add(q)
-                nxt[q] = y
-                old = grid[q[1]][q[0]]
-                if old > y + 1e-6:
-                    new = y + (old - y) * n / (steps + 1)
-                    if new < old - 1e-6:
-                        grid[q[1]][q[0]] = new
-                        changed.add(q)
-        frontier = nxt
+        heapq.heappush(heap, (min(y, grid[j][i]), i, j))
+    while heap:
+        y, i, j = heapq.heappop(heap)
+        if grid[j][i] < y - 1e-9:
+            continue
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = (i + di, j + dj)
+            if not (0 <= q[0] < width * res and 0 <= q[1] < height * res):
+                continue
+            limit = y + slope
+            if grid[q[1]][q[0]] > limit + 1e-6:
+                grid[q[1]][q[0]] = limit
+                changed.add(q)
+                heapq.heappush(heap, (limit, q[0], q[1]))
     return changed
 
 
-def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0, tol=SUNK_TOL):
-    """R3: [(node name, depth)] for the parts of a placed building that have a vertex more than `tol` below the final ground under it (depth: the
+def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
+    """R3: [(node name, depth)] for the parts of a placed building that have a vertex below the final ground under it (depth: the
     deepest, cells), the worst first. A light-table sheet (a doormat, a step) lies on the ground and is not counted."""
     worst = {}
     for p in parts:
@@ -591,7 +601,7 @@ def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0, tol=SUN
             for v in tri:
                 x, y, z = _world(v, src_face, dst_face, k, dy, kx, kz)
                 d = ground(x, z) - y
-                if d > tol and d > worst.get(n, 0.0):
+                if d > FLOAT_NOISE and d > worst.get(n, 0.0):
                     worst[n] = d
     return sorted(worst.items(), key=lambda kv: -kv[1])
 

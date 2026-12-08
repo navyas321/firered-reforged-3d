@@ -18,19 +18,21 @@ def box_building(x0, x1, z0, z1, y1=1.0):
 
 def test_the_ground_meets_a_building_and_nothing_stays_sunk():
     res, w, h = 2, 12, 12
-    grid = [[0.5] * (w * res) for _ in range(h * res)]            # the ground stands half a cell above the building's floor
+    grid = [[min(0.5, 0.1 * i) for i in range(w * res)] for _ in range(h * res)]    # a ramp of 0.1 a sample up to half a cell above the building's floor
     part = box_building(4.0, 8.0, 3.0, 6.0)
     ground = lambda x, z: grid[min(h * res - 1, max(0, int(round((z + 0.5) * res - 0.5))))][min(w * res - 1, max(0, int(round((x + 0.5) * res - 0.5))))]
     # Before: the building's foundation is under the ground by 0.5: sunk parts, the whole of it.
     assert area_rules.sunk_parts([part], (0, 0), (0, 0), 1.0, 0.0, ground)
-    changed = area_rules.meet_ground(grid, res, w, h, [part], (0, 0), (0, 0), 1.0, 0.0, [(5, 6), (6, 6)])
+    slope = area_rules.ground_slope(grid)
+    assert abs(slope - 0.1) < 1e-9, 'the steepest step the ground has'
+    changed = area_rules.meet_ground(grid, res, w, h, [part], (0, 0), (0, 0), 1.0, 0.0, [(5, 6), (6, 6)], slope)
     assert changed
     # Under the foundation and on the apron the ground is at the floor; far away it is as it was; between it eases.
     assert grid[int((4.5 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # inside the plan
     assert grid[int((6.0 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # the apron cell in front of the door
-    assert grid[int((1.0 + 0.5) * res)][int((1.0 + 0.5) * res)] == 0.5           # a cell far off
+    assert abs(grid[int((1.0 + 0.5) * res)][int((1.0 + 0.5) * res)] - 0.3) < 1e-9    # a cell far off: as it was
     ring = grid[int((7.0 + 0.5) * res)][int((5.0 + 0.5) * res)]            # one cell past the apron
-    assert 0.0 < ring < 0.5
+    assert 0.0 < ring < 0.5 and abs(ring - 0.1) < 1e-9, 'it rises from the foundation by the own steepest step a sample (the sample just past the foundation)'
     # After: no part of it is below the ground.
     assert area_rules.sunk_parts([part], (0, 0), (0, 0), 1.0, 0.0, ground) == []
 
