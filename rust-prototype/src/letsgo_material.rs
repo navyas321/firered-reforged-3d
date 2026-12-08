@@ -813,6 +813,9 @@ pub(super) struct MipJob {
 /// While a texture's job runs its image has no pixels: nothing may `get_mut` a file texture in that time (the render world would be
 /// given an empty texture, drawn black until the chain is given back). The clamp loop below skips images with a job for that reason.
 const MIP_JOBS: usize = 2;
+/// How many textures have a mip chain waiting or being built (the place is not as it will be drawn while any does: `scenery_loaded`).
+#[derive(Resource, Default)]
+pub(super) struct MipWork(pub usize);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
@@ -824,6 +827,7 @@ pub(super) fn images(
     server: Res<AssetServer>,
     mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
     mut jobs: Local<Vec<MipJob>>,
+    work: Option<ResMut<MipWork>>,
 ) {
     let _slow = Timed::new("letsgo_images");
     // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
@@ -915,6 +919,9 @@ pub(super) fn images(
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
             lg_images.gpu.insert(id);
         }
+    }
+    if let Some(mut work) = work {
+        work.0 = queued.len() + jobs.len();
     }
 }
 
