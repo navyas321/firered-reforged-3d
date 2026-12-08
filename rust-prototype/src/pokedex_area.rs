@@ -72,6 +72,8 @@ pub fn marker_of(area: &str) -> Option<Marker> {
 
 /// The markers for a kind (`species`, the name as the wild tables write it, e.g. PIDGEY).
 pub fn page(world: &World, wild: &encounter::Data, species: &str, know: Know) -> AreaPage {
+    // The wild tables write NIDORAN_F and NIDORAN_M with an underscore where the kind's name has a space.
+    let species = &species.replace(' ', "_");
     let mut page = AreaPage { markers: Vec::new(), unlocked: know.unlocked };
     if ROAMERS.iter().any(|(r, _)| r.eq_ignore_ascii_case(species)) {
         // GetRoamerPokedexAreaMarkers.
@@ -133,21 +135,24 @@ pub struct Pictures {
     pub markers: Picture,
     /// The ellipse behind "AREA UNKNOWN" (88 by 16).
     pub unknown: Picture,
-    /// The red of the BG1 tile the markers show through (colour 14 of the Pokedex's palette).
+    /// The red of the BG1 tile the markers show through (colour 14 of the Pokedex's palette), and the layer under the markers where no map window is: BG3, tile 1
+    /// everywhere and the frame's bottom edge (pokedex_screen.c 931, 3000-3019), solid in the Kanto palette's colour 5: both read from
+    /// the importer's `pokedex_area_colours.png`.
     pub red: [u8; 3],
+    pub backdrop: [u8; 3],
 }
 
 /// Where the windows stand, in pixels from the markers' origin (the sprite at (104, 32 + the Kanto map's offset)): sWindowTemplate_AreaMap_Kanto
 /// at tile (17, 4), the islands at x 13 (One to Four) and 17, 21, 25 (Five to Seven), y 4, 7, 10 and 13.
 pub const KANTO_AT: (i32, i32) = (32, 0);
 pub const ISLAND_AT: [(i32, i32); 7] = [(0, 0), (0, 24), (0, 48), (0, 72), (32, 72), (64, 72), (96, 72)];
-/// The area of the screen the windows take: 128 by 104 pixels from the origin.
+/// The area of the screen the windows take: 128 by 104 pixels from the origin, and the rows above and below it that a marker reaches into
+/// (ROUTE_25's is at y = -2, the Tanoby chambers' end at y = 106): the picture is `AREA_PAD` rows taller at each end.
 pub const AREA_W: usize = 128;
 pub const AREA_H: usize = 104;
+pub const AREA_PAD: usize = 2;
 /// "AREA UNKNOWN"'s ellipse is blitted into the Kanto window at (4, 28).
 pub const UNKNOWN_AT: (i32, i32) = (4, 28);
-/// The red of BG1's tile the markers show through (colour 14 of the Pokedex's palette, the same as the importer wrote into its record).
-pub const RED: [u8; 3] = [205, 65, 57];
 
 /// FLAG_WORLD_MAP_ONE_ISLAND to SEVEN_ISLAND (SYS_FLAGS 0x9B to 0xA1; Seven's flag comes before Six's).
 pub const ISLAND_FLAGS: [u16; 7] = [0x89B, 0x89C, 0x89D, 0x89E, 0x89F, 0x8A1, 0x8A0];
@@ -160,15 +165,23 @@ pub fn unlocked_islands(flag: impl Fn(u16) -> bool) -> u8 {
 /// The markers' shapes, as the sprite sheet holds them: the first tile and the width and height in tiles (sSubsprite_*: tileOffset, SPRITE_SIZE).
 const SHAPES: [(usize, usize, usize); 7] = [(0, 1, 1), (1, 2, 1), (3, 1, 2), (5, 4, 2), (13, 2, 4), (21, 4, 2), (29, 2, 4)];
 
-/// What the AREA screen shows: Kanto's map and each unlocked island's picture side by side, then every marker as FireRed draws it (the object window
-/// of the markers lets BG1's red tile through, BLDALPHA 12/16 of the red over 8/16 of the map, each 5 bit channel at most 31), and for no marker
-/// the ellipse "AREA UNKNOWN" stands on. Transparent where no window is.
+/// What the AREA screen shows: Kanto's map and each unlocked island's picture side by side over BG3's solid colour, "AREA UNKNOWN"'s ellipse for no marker
+/// (its colour 0 pixels are not blitted, window.c 321-334), then every marker as FireRed draws it: the object window of the markers lets BG1's red tile
+/// through, BLDALPHA 12/16 of the red over 8/16 of whatever is under it (the map, or BG3's tile 1 where no window is), each 5 bit channel at most 31
+/// (pokedex_area_markers.c 218-245). The picture is `AREA_PAD` rows taller at the top and the bottom than the area, for the markers that reach there.
 pub fn compose(pictures: &Pictures, page: &AreaPage) -> Picture {
-    let mut out = Picture::new(AREA_W, AREA_H);
+    let mut out = Picture::new(AREA_W, AREA_H + 2 * AREA_PAD);
+    for px in out.rgba.chunks_exact_mut(4) {
+        px.copy_from_slice(&[pictures.backdrop[0], pictures.backdrop[1], pictures.backdrop[2], 255]);
+    }
+    let pad = AREA_PAD as i32;
     let blit = |out: &mut Picture, pic: &Picture, at: (i32, i32)| {
         for y in 0..pic.h {
             for x in 0..pic.w {
-                out.put(at.0 + x as i32, at.1 + y as i32, pic.at(x, y));
+                let px = pic.at(x, y);
+                if px[3] != 0 {
+                    out.put(at.0 + x as i32, at.1 + y as i32 + pad, px);
+                }
             }
         }
     };
@@ -181,17 +194,16 @@ pub fn compose(pictures: &Pictures, page: &AreaPage) -> Picture {
     if page.unknown() {
         blit(&mut out, &pictures.unknown, (KANTO_AT.0 + UNKNOWN_AT.0, KANTO_AT.1 + UNKNOWN_AT.1));
     }
-    let mut inside = vec![false; AREA_W * AREA_H];
+    let mut inside = vec![false; out.w * out.h];
     for m in &page.markers {
         let (first, wide, high) = SHAPES[usize::from(m.shape)];
         for y in 0..high * 8 {
             for x in 0..wide * 8 {
                 let tile = first + (y / 8) * wide + x / 8;
                 if pictures.markers.at(x % 8, tile * 8 + y % 8)[3] != 0 {
-                    let (px, py) = (i32::from(m.x) + x as i32, i32::from(m.y) + y as i32);
-                    if px >= 0 && py >= 0 && (px as usize) < AREA_W && (py as usize) < AREA_H {
-                        inside[py as usize * AREA_W + px as usize] = true;
-                    }
+                    let (px, py) = (i32::from(m.x) + x as i32, i32::from(m.y) + y as i32 + pad);
+                    assert!(px >= 0 && py >= 0 && (px as usize) < out.w && (py as usize) < out.h, "a marker reaches past the picture: {m:?}");
+                    inside[py as usize * out.w + px as usize] = true;
                 }
             }
         }
@@ -200,7 +212,7 @@ pub fn compose(pictures: &Pictures, page: &AreaPage) -> Picture {
     let five = |v: u8| (u32::from(v) * 31 + 254) / 255;
     let eight = |v: u32| (v * 255 / 31) as u8;
     for (i, on) in inside.iter().enumerate() {
-        if *on && out.rgba[i * 4 + 3] != 0 {
+        if *on {
             for c in 0..3 {
                 let blended = (five(pictures.red[c]) * 12 + five(out.rgba[i * 4 + c]) * 8) >> 4;
                 out.rgba[i * 4 + c] = eight(blended.min(31));
@@ -232,6 +244,10 @@ mod tests {
         let pidgey = page(&world, &wild, "PIDGEY", Know::default());
         assert!(pidgey.markers.contains(&at("DEX_AREA_ROUTE_1")) && pidgey.markers.contains(&at("DEX_AREA_ROUTE_2")), "{pidgey:?}");
         assert!(!pidgey.unknown() && pidgey.kanto_voff() == 4);
+        // The S.S. ANNE has no area of its own: its section is Vermilion's (sDexAreas_Kanto).
+        assert_eq!(areas_of(DEX_AREAS_KANTO, "MAPSEC_S_S_ANNE").next().and_then(marker_of), Some(at("DEX_AREA_VERMILION_CITY")));
+        // NIDORAN's wild tables write the name with an underscore, the kind's own name with a space: the page finds both.
+        assert!(!page(&world, &wild, "NIDORAN F", Know::default()).unknown() && !page(&world, &wild, "NIDORAN M", Know::default()).unknown());
         // A kind no table holds is unknown (a starter).
         assert!(page(&world, &wild, "BULBASAUR", Know::default()).unknown());
         // A roamer: the paired one marks the section it is in; one of another starter, or none roaming, is unknown; the wild tables are never read.
@@ -243,7 +259,7 @@ mod tests {
         let sevii = |unlocked| page(&world, &wild, "SLUGMA", Know { unlocked, ..Know::default() });
         assert!(sevii(0).unknown(), "SLUGMA lives on the Sevii Islands only (Mt. Ember): its island is locked");
         let one = sevii(1);
-        assert!(!one.unknown() && one.kanto_voff() == 4, "{one:?}");
+        assert!(!one.unknown() && one.kanto_voff() == 4 && one.markers.contains(&at("DEX_AREA_MT_EMBER")), "{one:?}");
         assert_eq!(sevii(1 << 3).kanto_voff(), 0, "island Four drawn: the Kanto map stands flush with the top");
     }
 
@@ -275,21 +291,36 @@ mod tests {
                 markers.rgba[(y * 8 + x) * 4 + 3] = 255; // tile 0 (circular): its left half
             }
         }
-        let maps = vec![solid(96, 72, [0, 0, 0, 255]), solid(32, 24, [255, 255, 255, 255]), solid(32, 24, [255, 255, 255, 255])]
+        // The Kanto map is a mid grey (5 bit 16, 8 bit 131), the islands white, BG3's colour a lavender.
+        let grey = [131, 131, 131, 255];
+        let maps = vec![solid(96, 72, grey), solid(32, 24, [255, 255, 255, 255]), solid(32, 24, [255, 255, 255, 255])]
             .into_iter().chain((0..5).map(|_| solid(32, 32, [255, 255, 255, 255]))).collect();
-        let pictures = Pictures { maps, markers, unknown: solid(88, 16, [9, 9, 9, 255]), red: [205, 65, 57] };
+        // The ellipse: its right half is colour 0 (clear: the blit's colour key), its left half a green.
+        let mut unknown = solid(88, 16, [9, 200, 9, 255]);
+        for y in 0..16 {
+            for x in 44..88 {
+                unknown.rgba[(y * 88 + x) * 4 + 3] = 0;
+            }
+        }
+        let pictures = Pictures { maps, markers, unknown, red: [205, 65, 57], backdrop: [156, 156, 189] };
         let marker = Marker { shape: 0, x: 40, y: 10 };
         let page = AreaPage { markers: vec![marker], unlocked: 1 };
         let out = compose(&pictures, &page);
-        let at = |x: usize, y: usize| out.at(x, y);
-        // Over black: 12/16 of the red's 5 bit channels (205 -> 25, 65 -> 8, 57 -> 7): 18, 6, 5.
-        assert_eq!(at(40, 10), [(18u32 * 255 / 31) as u8, (6u32 * 255 / 31) as u8, (5u32 * 255 / 31) as u8, 255]);
-        assert_eq!(at(45, 10), [0, 0, 0, 255], "the right half of the tile is outside the shape");
+        let pad = AREA_PAD;
+        let at = |x: usize, y: usize| out.at(x, y + pad);
+        let ch = |v: u32| (v * 255 / 31) as u8;
+        // Over the grey (5 bit 16): (12 * red + 8 * 16) / 16 for the red's 5 bit channels (205 -> 25, 65 -> 8, 57 -> 7): 26, 14, 13.
+        assert_eq!(at(40, 10), [ch((12 * 25 + 8 * 16) >> 4), ch((12 * 8 + 8 * 16) >> 4), ch((12 * 7 + 8 * 16) >> 4), 255]);
+        assert_eq!(at(45, 10), grey, "the right half of the tile is outside the shape");
         assert_eq!(at(0, 0), [255, 255, 255, 255], "island One is unlocked: its picture stands at the origin");
-        assert_eq!(at(0, 30)[3], 0, "island Two is locked: nothing there");
-        assert_eq!(at(KANTO_AT.0 as usize + 4, 28 + 8), [0, 0, 0, 255], "a marker was found: no ellipse");
+        assert_eq!(at(0, 30), [156, 156, 189, 255], "island Two is locked: the backdrop shows");
+        assert_eq!(at(KANTO_AT.0 as usize + 4, 28 + 8), grey, "a marker was found: no ellipse");
         let none = compose(&pictures, &AreaPage { markers: vec![], unlocked: 0 });
-        assert_eq!(none.at(KANTO_AT.0 as usize + 4, 28), [9, 9, 9, 255], "no marker: the ellipse of AREA UNKNOWN");
+        assert_eq!(none.at(KANTO_AT.0 as usize + 4, 28 + pad), [9, 200, 9, 255], "no marker: the ellipse of AREA UNKNOWN");
+        assert_eq!(none.at(KANTO_AT.0 as usize + 4 + 50, 28 + pad), grey, "the ellipse's colour 0 pixels leave the map as it was");
+        // A marker that reaches above the area (ROUTE_25, y = -2) blends over BG3's colour there: (12 * 25 + 8 * 19) / 16 with the backdrop's 5 bit channels 19, 19, 23.
+        let top = compose(&pictures, &AreaPage { markers: vec![Marker { shape: 0, x: 90, y: -2 }], unlocked: 0 });
+        assert_eq!(top.at(90, 0), [ch((12 * 25 + 8 * 19) >> 4), ch((12 * 8 + 8 * 19) >> 4), ch((12 * 7 + 8 * 23) >> 4), 255], "over the backdrop above the map");
     }
 
     /// GetUnlockedSeviiAreas: island Six's flag is after Seven's in the flag list, but its bit is the sixth.

@@ -327,10 +327,23 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
 
 /// The AREA tab, as FireRed draws it (DexScreen_DrawMonAreaPage): the kind's name, the Pokedex's own area map (Kanto's, and the Sevii islands the
 /// player has unlocked) with a red marker on every area the kind is wild in, or the ellipse "AREA UNKNOWN" for none. The pictures are the ones
-/// Setup made from the ROM; one missing from the player's file is an import fault and stops here, loud.
+/// Setup made from the ROM; an install that has not run Setup since the recipe row `pokedex-area-page` was added has the game's own start-up line
+/// (`imports::still_missing`), and this page says the same plainly instead of drawing a made-up map.
 fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &firered_native_prototype::pokedex_area::AreaPage) {
+    use firered_native_prototype::pokedex_area as pa;
     const SCALE: f32 = 3.;
-    let picture = firered_native_prototype::pokedex_area::compose(&area_pictures(), page);
+    let pictures = area_pictures();
+    let picture = pictures.as_ref().ok().map(|p| pa::compose(p, page));
+    let Some(picture) = picture else {
+        let why = pictures.err().unwrap_or_default();
+        root.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_DEX_ROWS), padding: UiRect::top(px(t::SCREEN_TOP_GAP)), ..default() })
+            .with_children(|col| {
+                col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
+                col.spawn(kit.text(t::CHIP, "The AREA map is not in this install yet: run Setup again to add it.".to_string(), t::INK));
+                eprintln!("[pokedex] the AREA page has no pictures: {why}");
+            });
+        return;
+    };
     let handle = images.add(Image::new(
         bevy::render::render_resource::Extent3d { width: picture.w as u32, height: picture.h as u32, depth_or_array_layers: 1 },
         bevy::render::render_resource::TextureDimension::D2,
@@ -348,19 +361,40 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
     })
     .with_children(|col| {
         col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
-        let (w, h) = (firered_native_prototype::pokedex_area::AREA_W as f32, firered_native_prototype::pokedex_area::AREA_H as f32);
-        col.spawn((ImageNode::new(handle), Node { width: px(w * SCALE), height: px(h * SCALE), margin: UiRect::top(px(page.kanto_voff() as f32 * 8. * SCALE)), ..default() }));
+        let (w, h, pad) = (pa::AREA_W as f32, pa::AREA_H as f32, pa::AREA_PAD as f32);
+        let mut map = col.spawn((
+            ImageNode::new(handle),
+            Node { width: px(w * SCALE), height: px((h + 2. * pad) * SCALE), margin: UiRect::top(px((page.kanto_voff() as f32 * 8. - pad) * SCALE)), ..default() },
+        ));
+        if page.unknown() {
+            // DexScreen_DrawMonAreaPage prints gText_AreaUnknown on the ellipse, centred in the Kanto window (96 - width) / 2, at y 29.
+            map.with_children(|image| {
+                image
+                    .spawn(Node {
+                        position_type: PositionType::Absolute,
+                        left: px((pa::KANTO_AT.0 + pa::UNKNOWN_AT.0) as f32 * SCALE),
+                        top: px((pa::KANTO_AT.1 + pa::UNKNOWN_AT.1 + pa::AREA_PAD as i32) as f32 * SCALE),
+                        width: px(88. * SCALE),
+                        height: px(16. * SCALE),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|ellipse| {
+                        ellipse.spawn(kit.text(t::CHIP, "AREA UNKNOWN".to_string(), t::INK));
+                    });
+            });
+        }
     });
 }
 
-/// The pictures of the area map, read from the player's file (Setup's import_battle_art.py pokedex_area_art). A missing or odd one is an import fault.
-fn area_pictures() -> firered_native_prototype::pokedex_area::Pictures {
+/// The pictures of the area map, read from the player's file (Setup's import_battle_art.py pokedex_area_art); the reason when one is not there
+/// or not a picture (the install has not run the recipe row `pokedex-area-page`'s Setup).
+fn area_pictures() -> Result<firered_native_prototype::pokedex_area::Pictures, String> {
     use firered_native_prototype::pokedex_area::{Picture, Pictures};
-    let load = |name: &str| -> Picture {
+    let load = |name: &str| -> Result<Picture, String> {
         let path = super::models::asset_root().join("battle").join(name);
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-            panic!("the AREA page's {name} is not in the player's file ({e}): Setup makes the area map from the ROM, so this is an import fault")
-        });
+        let bytes = std::fs::read(&path).map_err(|e| format!("{name} is not in the player's file ({e})"))?;
         let image = Image::from_buffer(
             &bytes,
             bevy::image::ImageType::Extension("png"),
@@ -369,13 +403,21 @@ fn area_pictures() -> firered_native_prototype::pokedex_area::Pictures {
             bevy::image::ImageSampler::nearest(),
             bevy::asset::RenderAssetUsages::default(),
         )
-        .unwrap_or_else(|e| panic!("the AREA page's {name} is not a picture ({e}): an import fault"));
-        let rgba = image.try_into_dynamic().unwrap_or_else(|e| panic!("the AREA page's {name} cannot be read ({e}): an import fault")).to_rgba8();
-        Picture { w: rgba.width() as usize, h: rgba.height() as usize, rgba: rgba.into_raw() }
+        .map_err(|e| format!("{name} is not a picture ({e})"))?;
+        let rgba = image.try_into_dynamic().map_err(|e| format!("{name} cannot be read ({e})"))?.to_rgba8();
+        Ok(Picture { w: rgba.width() as usize, h: rgba.height() as usize, rgba: rgba.into_raw() })
     };
-    let mut maps = vec![load("pokedex_area_kanto.png")];
-    maps.extend((1..=7).map(|i| load(&format!("pokedex_area_island_{i}.png"))));
-    Pictures { maps, markers: load("pokedex_area_markers.png"), unknown: load("pokedex_area_unknown.png"), red: firered_native_prototype::pokedex_area::RED }
+    let mut maps = vec![load("pokedex_area_kanto.png")?];
+    for i in 1..=7 {
+        maps.push(load(&format!("pokedex_area_island_{i}.png"))?);
+    }
+    // The two colours: the markers' red, then the backdrop (pokedex_area_colours.png is one pixel each).
+    let colours = load("pokedex_area_colours.png")?;
+    if (colours.w, colours.h) != (2, 1) {
+        return Err(format!("pokedex_area_colours.png is {} by {}, not 2 by 1", colours.w, colours.h));
+    }
+    let rgb = |i: usize| [colours.rgba[i * 4], colours.rgba[i * 4 + 1], colours.rgba[i * 4 + 2]];
+    Ok(Pictures { maps, markers: load("pokedex_area_markers.png")?, unknown: load("pokedex_area_unknown.png")?, red: rgb(0), backdrop: rgb(1) })
 }
 
 /// Draws the screen while it is open.

@@ -23,13 +23,14 @@ def lz_stored(data):
     return bytes(out)
 
 
-def tile(n, clear_right_half=False):
-    """A tile whose pixel (x, y) is (n + x + y) % 14 + 1, or 0 on its right half."""
+def tile(n, clear=None):
+    """A tile whose pixel (x, y) is (n + x + y) % 14 + 1, or 0 on its right half (clear='right') or its left half (clear='left')."""
+    zero = (lambda x: x >= 4) if clear == 'right' else (lambda x: x < 4) if clear == 'left' else (lambda x: False)
     data = bytearray()
     for y in range(8):
         for x in range(0, 8, 2):
             a, b = (n + x + y) % 14 + 1, (n + x + 1 + y) % 14 + 1
-            data.append((0 if clear_right_half and x >= 4 else a) | ((0 if clear_right_half and x + 1 >= 4 else b) << 4))
+            data.append((0 if zero(x) else a) | ((0 if zero(x + 1) else b) << 4))
     return bytes(data)
 
 
@@ -62,13 +63,16 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
         put(symbol, lz_stored(b''.join(tile(i + 3) for i in range(wide * high))), at)
         at += 0x1000
     # Two statics of the name: the one the function's literal pool points at is the markers'.
-    wrong = lz_stored(b''.join(tile(i, True) for i in range(37)))
-    right = lz_stored(b''.join(tile(i + 50, True) for i in range(37)))
+    wrong = lz_stored(b''.join(tile(i, 'left') for i in range(37)))
+    right = lz_stored(b''.join(tile(i + 50, 'right') for i in range(37)))
     put('sMarkerTiles', wrong, 0xA000)
     put('sMarkerTiles', right, 0xB000)
     pool = struct.pack('<I', 0x08000000 + 0xB000) + struct.pack('<I', 0x08000000 + 0x100)
     put('CreatePokedexAreaMarkers', b'\x00\x00' * 8 + pool, 0xC000)
-    put('sBlitTiles_WideEllipse', b''.join(tile(i) for i in range(22)), 0xD000)
+    # sKantoDexTiles: tile 1 solid colour 5, tile 5 a frame edge whose last two rows are colour 5 too (the bottom edge, flipped, is what a marker meets).
+    edge = b''.join(bytes([0x33] * 4) if y < 6 else bytes([0x55] * 4) for y in range(8))
+    put('sKantoDexTiles', lz_stored(bytes(32) + bytes([0x55] * 32) + bytes(96) + edge), 0xE000)
+    put('sBlitTiles_WideEllipse', b''.join(tile(i, 'right') for i in range(22)), 0xD000)
     record = pokedex_area_art(bytes(rom), where, out)
     assert sorted(p.name for p in out.iterdir()) == sorted(ns['AREA_FILES'])
     assert record['red'] == [(14 * 2 % 32) * 255 // 31, (14 * 3 % 32) * 255 // 31, (14 * 5 % 32) * 255 // 31]
@@ -84,7 +88,16 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
     w, h, px = pixels((out / 'pokedex_area_markers.png').read_bytes())
     assert (w, h) == (8, 8 * 37)
     assert px[0][0][3] == 255 and px[0][7][3] == 0
-    assert pixels((out / 'pokedex_area_unknown.png').read_bytes())[:2] == (88, 16)
+    # The wrong static would clear the other half: the literal pool's choice shows in which half is clear, and in the pixels (tile 50 + n).
+    assert px[0][3] == (255, 255, 255, 255) and px[0][4][3] == 0, 'the right half of the real tiles is clear, the left half of the other static would be'
+    # The ellipse: colour 0 is clear (the blit's colour key 0, window.c 321-334), every other pixel its palette colour.
+    w, h, px = pixels((out / 'pokedex_area_unknown.png').read_bytes())
+    assert (w, h) == (88, 16)
+    assert px[0][0] == colour(0 + 0 + 0 + 1)[:3] + (255,) and px[0][4][3] == 0 and px[0][5][3] == 0, 'the right half of every tile is colour 0: clear'
+    # The two colours: the markers' red (colour 14) and the layer under a marker past a map's edge (colour 5: BG3's tile 1).
+    w, h, px = pixels((out / 'pokedex_area_colours.png').read_bytes())
+    assert (w, h) == (2, 1) and px[0][0] == colour(14)[:3] + (255,) and px[0][1] == colour(5)[:3] + (255,)
+    assert record['backdrop'] == list(colour(5)[:3])
 
 
 if __name__ == '__main__':

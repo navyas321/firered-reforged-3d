@@ -281,7 +281,7 @@ def town_map_symbols(path):
 AREA_MAPS=(('kanto','sTilemap_AreaMap_Kanto',12,9),('island_1','sTilemap_AreaMap_OneIsland',4,3),('island_2','sTilemap_AreaMap_TwoIsland',4,3),
     ('island_3','sTilemap_AreaMap_ThreeIsland',4,3),('island_4','sTilemap_AreaMap_FourIsland',4,4),('island_5','sTilemap_AreaMap_FiveIsland',4,4),
     ('island_6','sTilemap_AreaMap_SixIsland',4,4),('island_7','sTilemap_AreaMap_SevenIsland',4,4))
-AREA_FILES=tuple(f'pokedex_area_{n}.png' for n,*_ in AREA_MAPS)+('pokedex_area_markers.png','pokedex_area_unknown.png')
+AREA_FILES=tuple(f'pokedex_area_{n}.png' for n,*_ in AREA_MAPS)+('pokedex_area_markers.png','pokedex_area_unknown.png','pokedex_area_colours.png')
 AREA_MARKER_TILES=37
 AREA_RED=14   # the colour of the BG1 tile 15 the markers show through
 def pokedex_area_art(rom,symbols,out):
@@ -302,10 +302,11 @@ def pokedex_area_art(rom,symbols,out):
         raw=bytearray()
         for row in rows:raw.append(0);raw.extend(row)
         return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes(raw)))+chunk(b'IEND',b'')
-    def window(sheet,wide,high):
-        """The tiles of a window in the order its tilemap puts them (row by row), as rows of RGBA bytes; colour 0 is the palette's own first colour."""
+    def window(sheet,wide,high,key=False):
+        """The tiles of a window in the order its tilemap puts them (row by row), as rows of RGBA bytes; colour 0 is the palette's own first colour, or clear
+        when `key` (a blit with colour key 0 leaves those pixels as they were)."""
         assert len(sheet)==wide*high,f'{len(sheet)} tiles for {wide} by {high}'
-        return [b''.join(colour(palette[sheet[(y//8)*wide+x//8][(y%8)*8+x%8]]) for x in range(wide*8)) for y in range(high*8)]
+        return [b''.join(colour(palette[sheet[(y//8)*wide+x//8][(y%8)*8+x%8]],0 if key and sheet[(y//8)*wide+x//8][(y%8)*8+x%8]==0 else 255) for x in range(wide*8)) for y in range(high*8)]
     pictures={}
     for name,symbol,wide,high in AREA_MAPS:
         pictures[f'pokedex_area_{name}.png']=png(wide*8,high*8,window(tiles(lz(rom,one(symbol))),wide,high))
@@ -316,13 +317,22 @@ def pokedex_area_art(rom,symbols,out):
     assert len(found)==1,'sMarkerTiles is not in the literal pool of CreatePokedexAreaMarkers'
     marks=tiles(lz(rom,found[0]));assert len(marks)==AREA_MARKER_TILES,f'{len(marks)} marker tiles'
     pictures['pokedex_area_markers.png']=png(8,8*AREA_MARKER_TILES,[b''.join(bytes([255,255,255,255 if marks[t][y*8+x] else 0]) for x in range(8)) for t in range(AREA_MARKER_TILES) for y in range(8)])
-    # "AREA UNKNOWN"'s ellipse (BlitBitmapRectToWindow, no colour key): 88 by 16 pixels, 11 by 2 tiles.
+    # "AREA UNKNOWN"'s ellipse (BlitBitmapRectToWindow: window.c 321-334 passes colour key 0, so its colour 0 pixels are not blitted): 88 by 16 pixels, 11 by 2 tiles.
     ellipse=tiles(rom[one('sBlitTiles_WideEllipse'):one('sBlitTiles_WideEllipse')+0x2C0])
-    pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2))
+    pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2,True))
+    # The two colours the screen needs besides the pictures: the red of the BG1 tile the markers show through (colour 14), and what a marker past a
+    # map window's edge is blended over: BG3, which DexScreen_DrawMonAreaPage fills with tile 1 everywhere (pokedex_screen.c 931) and frames at tile
+    # rows 2 to 17 with tile 1 inside (3000-3019: interior rows 3 to 16, the bottom edge row 17 is tile 5 flipped vertically), from sKantoDexTiles
+    # under BG palette 0 (sKantoDexPalette, 927). A marker reaches only the interior (ROUTE_25's top rows) and the bottom edge's first two rows
+    # (the Tanoby chambers'), so the layer under it is tile 1 and tile 5's last two rows: read from the file, and asserted to be one colour.
+    bg=tiles(lz(rom,one('sKantoDexTiles')))
+    under={bg[1][i] for i in range(64)}|{bg[5][y*8+x] for y in (6,7) for x in range(8)}
+    assert len(under)==1,f'the layer under the markers is not one colour: {sorted(under)}'
+    pictures['pokedex_area_colours.png']=png(2,1,[colour(palette[AREA_RED])+colour(palette[(back:=under.pop())])])
     assert tuple(pictures)==AREA_FILES
     out.mkdir(parents=True,exist_ok=True)
     for name,data in pictures.items():(out/name).write_bytes(data)
-    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[AREA_RED])[:3]],
+    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[AREA_RED])[:3]],backdrop=[c for c in colour(palette[back])[:3]],
         files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
 # ---- area map end ------------------------------------------------------------------------------------------------------------------------------
 
