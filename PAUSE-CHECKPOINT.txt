@@ -1,0 +1,6 @@
+PAUSE CHECKPOINT (owner gaming; no cargo until the orchestrator says so)
+Done: follower.rs (rule, trail, hidden table, talk lines), follow_field.rs (observe, look, talk), models.rs Role::Follower + follower_model,
+ team_screen FOLLOW/WALK ALONE + choose_follower + real-path test, pokemon_screen chip, core Pokemon.follows + Rules::following_pokemon,
+ Map::inside_building. cargo check passed. Test run (follow) finished; verdict in scratchpad t1.log.
+Left: confirm tests green, revert data/modern-provenance.json, commit by name (no checkout of data), push, draft PR, read windows check,
+ proof script FB\proof-0180\follow\proof.ps1 (needs story_bot key_named KeyT? start menu = Enter). Not built: FP-10 battle entry, FP-7 water (no surfing exists).
