@@ -3743,6 +3743,8 @@ pub(super) fn settle_scene(
     // The things drawn by shared meshes, by their glTF node (the parent of their parts): the box they draw in the map's frame, and each part
     // with the frame of its own transform.
     let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
+    // The box each shared mesh draws, found once (a fill's mesh is drawn by hundreds of entities).
+    let mut boxes: HashMap<AssetId<Mesh>, Option<(Vec3, Vec3)>> = HashMap::new();
     for id in uses.keys() {
         held += meshes.get(*id).map_or(0, bytes);
     }
@@ -3771,7 +3773,7 @@ pub(super) fn settle_scene(
                 }
             }
             c.entity(e).remove::<bevy::camera::primitives::Aabb>();
-        } else if let Some((lo, hi)) = meshes.get(id).and_then(drawn_box) {
+        } else if let Some((lo, hi)) = *boxes.entry(id).or_insert_with(|| meshes.get(id).and_then(drawn_box)) {
             let node = parts.get(e).ok().and_then(|(_, p)| p.map(|p| p.parent())).unwrap_or(e);
             let thing = things.entry(node).or_insert((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY), Vec::new()));
             for k in 0..8 {
