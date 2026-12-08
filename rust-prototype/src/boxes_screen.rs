@@ -813,20 +813,6 @@ mod tests {
         assert_eq!(step(Place::Box(27), Down), Place::Box(3));
         assert_eq!(refusal_line(BoxRefusal::LastFighter), "That's your last POKéMON!");
     }
-    /// The list is six words now: the side column (the name, then every word as a panel button) must fit in the panel, and the panel above the
-    /// help line, at the 720-high layout every size is scaled from (ui_tokens.rs). The name's line is taken at 1.5 times its size.
-    #[test]
-    fn the_six_word_list_fits_the_panel_and_stays_above_the_help_line() {
-        let words = actions(Place::Box(0)).len().max(actions(Place::Party(0)).len()) as f32;
-        let side = t::ROW_NAME.size * 1.5 + t::BOX_GAP + words * t::PANEL_BUTTON_H + (words - 1.) * t::GAP_PANEL_BUTTONS;
-        let panel = 720. - t::HEADER_H - t::SCREEN_TOP_GAP - t::SCREEN_BOTTOM_GAP;
-        assert!(side <= panel - 2. * t::PANEL_PAD, "{words} words need {side}, the panel has {}", panel - 2. * t::PANEL_PAD);
-        let help_top = 720. - t::HELP_BOTTOM - t::HELP_H;
-        assert!(720. - t::SCREEN_BOTTOM_GAP <= help_top, "the panel's foot {} is under the help line's top {help_top}", 720. - t::SCREEN_BOTTOM_GAP);
-        // The grid sets the panel's least height; the list is no taller than the grid beside it plus the panel's padding.
-        let grid = 5. * t::BOX_SLOT + 4. * t::BOX_GAP;
-        assert!(side <= grid + 2. * t::PANEL_PAD, "the list ({side}) is taller than the grid ({grid}) and its padding");
-    }
     fn total(st: &State) -> usize {
         st.party.len() + st.storage.boxes.iter().flatten().flatten().count()
     }

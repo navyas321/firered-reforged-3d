@@ -1797,25 +1797,33 @@ pub(super) fn drive(
         }
         133 => {
             sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
-            keys.press(KeyCode::Space);
-            sm.step = 134;
-            sm.wait = 10;
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 134);
         }
+        // Down to DEPOSIT (the fourth word): each key goes on once the boxes have drawn what the last one did (`box_key`).
         134 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
             sm.check("A on a party Pokemon shows MOVE, SUMMARY, ITEM, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
-            keys.press(KeyCode::ArrowDown);
-            sm.step = 1340;
-            sm.wait = 6;
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1340);
         }
         1340 => {
-            keys.press(KeyCode::ArrowDown);
-            sm.step = 1341;
-            sm.wait = 6;
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1341);
         }
         1341 => {
-            keys.press(KeyCode::ArrowDown);
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1342);
+        }
+        1342 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
             sm.step = 135;
-            sm.wait = 6;
         }
         135 => {
             keys.press(KeyCode::Space);
@@ -1833,12 +1841,21 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         1360 => {
-            keys.press(KeyCode::Space);
-            sm.step = 1361;
-            sm.wait = 10;
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 1361);
         }
+        // The six-word list, taken as a still (it must fit the side column above the help line), before the walk goes on.
         1361 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
             sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, ITEM, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-list");
+            sm.step = 13600;
+        }
+        13600 => {
+            if !asked.is_empty() {
+                return;
+            }
             box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13610);
         }
         // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); GIVE opens the BAG on ITEMS, A gives the
