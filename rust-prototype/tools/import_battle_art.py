@@ -174,9 +174,9 @@ def egg_icon(rom,out,symbols):
 # 160 pixels; the map's own 22 by 15 sections lie at 8 pixels each from (32, 32) (CreateMapCursor: the cursor's centre is
 # 8 * x + 36), so the screen draws FireRed's cursor, the player's icon and (on FLY's map) the fly icons over it; all are 16 by 16 sprites.
 TOWN_MAP_SYMBOLS=('sTopBar_Pal','sMapCursor_Pal','sPlayerIcon_RedPal','sPlayerIcon_LeafPal','sMiscIcon_Pal','sRegionMap_Pal','sMapCursor_Gfx',
-    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap','sFlyIcon')
+    'sPlayerIcon_Red','sPlayerIcon_Leaf','sRegionMap_Gfx','sKanto_Tilemap','sSevii123_Tilemap','sSevii45_Tilemap','sSevii67_Tilemap','sFlyIcon')
 TOWN_MAP_WINDOW_SPAN=0x4000   # how far past sTopBar_Pal the file's region map data goes
-TOWN_MAP_FILES=('town_map.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png',
+TOWN_MAP_FILES=('town_map.png','town_map_sevii_123.png','town_map_sevii_45.png','town_map_sevii_67.png','town_map_cursor_0.png','town_map_cursor_1.png','town_map_player_red.png','town_map_player_leaf.png',
     'town_map_fly_0.png','town_map_fly_1.png')
 def town_map_art(rom,symbols,out):
     """The region map's pictures from the file as PNG files in `out`: `symbols` maps a symbol name to every address (ROM offset)
@@ -229,24 +229,31 @@ def town_map_art(rom,symbols,out):
     region[2]=darken(region[2],95);region[2][15]=pal('sRegionMap_Pal',5)[2][15]
     palettes={n:region[n] for n in range(5)};palettes[12]=pal('sTopBar_Pal',1)[0]
     sheet=tiles(lz_data(where['sRegionMap_Gfx']))
-    layout=struct.unpack('<600H',lz_data(where['sKanto_Tilemap']))
-    backdrop=colour(region[0][0])
-    image=[[backdrop]*240 for _ in range(160)]
-    for i,entry in enumerate(layout):
-        tile,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
-        assert tile<len(sheet) and pn in palettes,f'tilemap entry {i}: tile {tile} of {len(sheet)}, palette {pn}'
-        px=sheet[tile]
-        for y in range(8):
-            for x in range(8):
-                v=px[(7-y if vflip else y)*8+(7-x if hflip else x)]
-                if v:image[(i//30)*8+y][(i%30)*8+x]=colour(palettes[pn][v])
+    def region_picture(tilemap):
+        """One page of the region map: LoadRegionMapGfx's tilemap of 30 by 20 entries over the shared tiles, 240 by 160 pixels."""
+        layout=struct.unpack('<600H',lz_data(where[tilemap]))
+        backdrop=colour(region[0][0])
+        image=[[backdrop]*240 for _ in range(160)]
+        for i,entry in enumerate(layout):
+            tile,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
+            assert tile<len(sheet) and pn in palettes,f'{tilemap} entry {i}: tile {tile} of {len(sheet)}, palette {pn}'
+            px=sheet[tile]
+            for y in range(8):
+                for x in range(8):
+                    v=px[(7-y if vflip else y)*8+(7-x if hflip else x)]
+                    if v:image[(i//30)*8+y][(i%30)*8+x]=colour(palettes[pn][v])
+        return png(240,160,image)
     def sprite(data,palette,first):
         """A 16 by 16 sprite of four tiles in 1D order, colour 0 clear."""
         t=tiles(data);assert len(t)>=first+4,f'{len(t)} tiles'
         return [[colour(palette[t[first+(y//8)*2+x//8][(y%8)*8+x%8]],255 if t[first+(y//8)*2+x//8][(y%8)*8+x%8] else 0) for x in range(16)] for y in range(16)]
     cursor=lz_data(where['sMapCursor_Gfx']);cpal=pal('sMapCursor_Pal',1)[0]
     pictures={
-        'town_map.png':png(240,160,image),
+        'town_map.png':region_picture('sKanto_Tilemap'),
+        # The Sevii Islands' three pages (sSevii123_Tilemap, sSevii45_Tilemap, sSevii67_Tilemap), put together the same way.
+        'town_map_sevii_123.png':region_picture('sSevii123_Tilemap'),
+        'town_map_sevii_45.png':region_picture('sSevii45_Tilemap'),
+        'town_map_sevii_67.png':region_picture('sSevii67_Tilemap'),
         # The cursor's two frames (sAnim_MapCursor: tiles 0 and 4, 20 frames each).
         'town_map_cursor_0.png':png(16,16,sprite(cursor,cpal,0)),
         'town_map_cursor_1.png':png(16,16,sprite(cursor,cpal,4)),

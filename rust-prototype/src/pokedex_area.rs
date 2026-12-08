@@ -1,5 +1,5 @@
 //! The POKéDEX's AREA page (FireRed's pokedex area screen, wild_pokemon_area.c): for a kind, the Town Map with every map section marked
-//! where the kind is wild (land, water, ROCK SMASH, the rods), Kanto and the Sevii Islands as FireRed's two pages, a roamer's current place when
+//! where the kind is wild (land, water, ROCK SMASH, the rods), Kanto and the Sevii Islands as FireRed's four pages, a roamer's current place when
 //! it has been seen, and "AREA UNKNOWN" where nothing is known. Pure rules over the world and the wild tables; pokedex_screen.rs draws them.
 use crate::encounter::{self, WildGroup};
 use crate::{town_map, World};
@@ -8,18 +8,21 @@ use std::collections::BTreeSet;
 /// What the AREA page shows for one kind.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AreaPage {
-    /// The Kanto page: every cell of the Town Map whose section the kind is wild in (a section may span several cells).
-    pub kanto: Vec<(i32, i32)>,
-    /// The Sevii page: the names of the sections it is wild in that the Kanto map does not hold, in order.
-    pub sevii: Vec<String>,
-    /// A seen roamer's current section (its cell on the Kanto page; a name on the Sevii page when the section is not on the map).
+    /// FireRed's pages in order (Kanto, then the Sevii Islands' 1-3, 4-5 and 6-7): every cell of its Town Map whose section the kind is wild in
+    /// (a section may span several cells).
+    pub pages: Vec<Vec<(i32, i32)>>,
+    /// A seen roamer's current section.
     pub roamer: Option<String>,
 }
 
 impl AreaPage {
     /// FireRed's "AREA UNKNOWN": nowhere is known to hold the kind.
     pub fn unknown(&self) -> bool {
-        self.kanto.is_empty() && self.sevii.is_empty() && self.roamer.is_none()
+        self.pages.iter().all(Vec::is_empty) && self.roamer.is_none()
+    }
+    /// The page the screen opens on: the first that has a mark (Kanto first), Kanto for none.
+    pub fn first_page(&self) -> usize {
+        self.pages.iter().position(|p| !p.is_empty()).unwrap_or(0)
     }
 }
 
@@ -43,8 +46,8 @@ pub fn sections_of(world: &World, wild: &encounter::Data, species: &str, both: b
     out
 }
 
-/// The page for a kind: the sections it is wild in on the Kanto map's cells (or, off it, by name on the Sevii page) and `roamer`, the map a seen
-/// roamer of this kind is on now (the caller gives it only for the player's roamer, once seen).
+/// The page for a kind: the sections it is wild in as cells of each of FireRed's pages, and `roamer`, the map a seen roamer of this kind is on
+/// now (the caller gives it only for the player's roamer, once seen).
 pub fn page(world: &World, wild: &encounter::Data, species: &str, both: bool, roamer: Option<&str>) -> AreaPage {
     let Some(map) = world.town_map.as_ref() else { return AreaPage::default() };
     let mut sections = sections_of(world, wild, species, both);
@@ -53,14 +56,17 @@ pub fn page(world: &World, wild: &encounter::Data, species: &str, both: bool, ro
         sections.insert(r.clone());
     }
     let mut page = AreaPage { roamer, ..AreaPage::default() };
-    for (y, row) in map.grid.iter().enumerate() {
-        for (x, section) in row.iter().enumerate() {
-            if sections.contains(section) {
-                page.kanto.push((x as i32, y as i32));
+    for grid in map.pages() {
+        let mut cells = Vec::new();
+        for (y, row) in grid.iter().enumerate() {
+            for (x, section) in row.iter().enumerate() {
+                if sections.contains(section) {
+                    cells.push((x as i32, y as i32));
+                }
             }
         }
+        page.pages.push(cells);
     }
-    page.sevii = sections.iter().filter(|s| map.cell_of(s).is_none()).map(|s| map.name(s)).filter(|n| !n.is_empty()).map(str::to_string).collect();
     page
 }
 
@@ -82,8 +88,8 @@ mod tests {
         let page = page(&world, &wild, "PIDGEY", false, None);
         assert!(!page.unknown() && page.roamer.is_none());
         let route1 = map.cell_of("MAPSEC_ROUTE_1").unwrap();
-        assert!(page.kanto.contains(&route1));
-        assert!(page.kanto.iter().all(|&(x, y)| sections.contains(map.section(x, y))), "only the sections it is wild in are marked");
+        assert!(page.pages[0].contains(&route1));
+        assert!(page.pages[0].iter().all(|&(x, y)| sections.contains(map.section(x, y))), "only the sections it is wild in are marked");
         // A kind no table holds has no area (a starter, a legendary found in one place only once seen is a different page): unknown.
         let none = self::page(&world, &wild, "BULBASAUR", false, None);
         assert!(none.unknown(), "{none:?}");
@@ -98,6 +104,27 @@ mod tests {
         let seen = page(&world, &wild, "RAIKOU", false, Some("route5"));
         assert!(!seen.unknown());
         assert_eq!(seen.roamer.as_deref(), Some("MAPSEC_ROUTE_5"));
-        assert!(seen.kanto.contains(&map.cell_of("MAPSEC_ROUTE_5").unwrap()));
+        assert!(seen.pages[0].contains(&map.cell_of("MAPSEC_ROUTE_5").unwrap()));
+    }
+
+    /// A kind wild only on the Sevii Islands is marked on a Sevii page (FireRed's own page, not a list of names), not on Kanto's, and the screen
+    /// opens on that page.
+    #[test]
+    fn a_sevii_kind_is_marked_on_the_sevii_pages_and_the_screen_opens_there() {
+        let (world, wild) = (world(), encounter::Data::source());
+        let map = world.town_map.as_ref().unwrap();
+        assert_eq!(map.pages().count(), 4, "Kanto and the three Sevii pages");
+        assert_eq!(map.place_of("MAPSEC_ONE_ISLAND").map(|p| p.0), Some(1));
+        assert_eq!(map.place_of("MAPSEC_FIVE_ISLAND").map(|p| p.0), Some(2));
+        assert_eq!(map.place_of("MAPSEC_SEVEN_ISLAND").map(|p| p.0), Some(3));
+        let species = wild.encounters.iter().filter(|(m, _)| town_map::section_of(&world, m).and_then(|s| map.place_of(s)).is_some_and(|p| p.0 > 0)).find_map(|(_, t)| {
+            let g = t.land.as_ref()?;
+            let s = g.slots.first()?.kinds(false).next()?.to_string();
+            let p = page(&world, &wild, &s, false, None);
+            (p.pages[0].is_empty() && !p.unknown()).then_some((s, p))
+        });
+        let (kind, p) = species.expect("a kind wild only on the Sevii Islands");
+        assert!(p.first_page() > 0, "{kind}: {p:?}");
+        assert!(p.pages[p.first_page()].iter().all(|&(x, y)| !map.pages().nth(p.first_page()).unwrap()[y as usize][x as usize].eq(town_map::NONE)));
     }
 }

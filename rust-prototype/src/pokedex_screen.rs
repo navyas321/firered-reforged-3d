@@ -46,6 +46,8 @@ pub(super) struct Shown {
     /// The AREA tab: the highlighted kind's name and its page (every Town Map cell it is wild in, the Sevii sections, the roamer's place);
     /// `None` on the other tabs.
     pub area_page: Option<(String, firered_native_prototype::pokedex_area::AreaPage)>,
+    /// The page of the AREA tab drawn (0 Kanto, 1 to 3 the Sevii Islands').
+    pub area_region: usize,
 }
 
 /// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
@@ -55,6 +57,11 @@ pub(super) fn area_line(map_name: &str) -> String {
 }
 
 /// The tabs, in order. AREA is FireRed's own page of the kind highlighted: where on the Town Map it lives.
+/// FireRed's Town Map pages the AREA tab turns: Kanto, then the Sevii Islands 1-3, 4-5 and 6-7 (region_map.c REGIONMAP_*), each a picture Setup
+/// makes from the ROM (import_battle_art.py town_map_art).
+pub(super) const AREA_PAGES: usize = 4;
+const AREA_PICTURES: [&str; AREA_PAGES] = ["battle/town_map.png", "battle/town_map_sevii_123.png", "battle/town_map_sevii_45.png", "battle/town_map_sevii_67.png"];
+const AREA_LABELS: [&str; AREA_PAGES] = ["KANTO", "SEVII ISLANDS 1-3", "SEVII ISLANDS 4-5", "SEVII ISLANDS 6-7"];
 pub(super) const TABS: [&str; 3] = ["LIST", "FOUND HERE", "AREA"];
 
 #[derive(Resource, Default)]
@@ -65,6 +72,8 @@ pub(super) struct PokedexScreen {
     pub tab: usize,
     /// FV-8: the form shown of the highlighted kind (X, or Y on a controller, switches it); back to the Kanto form when the cursor moves.
     pub form: u8,
+    /// The AREA tab's page chosen with Left and Right (0 Kanto, 1 to 3 the Sevii Islands'); `None` opens on the first page that has a mark.
+    pub region: Option<usize>,
     /// The highlighted kind's model key while it is caught (dex_model.rs draws it live).
     pub model_key: Option<String>,
     pub root: Option<Entity>,
@@ -195,10 +204,16 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
         return;
     }
     if dex.tab == 2 {
+        // Left and Right turn FireRed's pages: Kanto, then the Sevii Islands' three.
+        let turn = i32::from(keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD)) - i32::from(keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA));
+        if turn != 0 {
+            dex.region = Some((dex.region.unwrap_or(dex.shown.area_region) as i32 + turn).rem_euclid(AREA_PAGES as i32) as usize);
+        }
         let next = dex.cursor as i32 + steps;
         if steps != 0 {
             dex.cursor = if fresh && steps.abs() == 1 { next.rem_euclid(len as i32) as usize } else { next.clamp(0, len as i32 - 1) as usize };
             dex.form = 0;
+            dex.region = None;
         }
         return;
     }
@@ -303,6 +318,9 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     if dex.tab == 0 {
         prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "PAGE"));
     }
+    if dex.tab == 2 {
+        prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "MAP"));
+    }
     if dex.tab == 0 && known.len() > 1 {
         prompts.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "FORM"));
     }
@@ -322,12 +340,15 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         here: found_here_with(data, st, map, land, visitors),
         area: None,
         area_page: None,
+        area_region: 0,
     }
 }
 
-/// The AREA tab: the kind's name, FireRed's Town Map (its own picture when the player's file has it, plain blocks without) with a red square on every
-/// cell of a section the kind is wild in, the player's roamer in gold where it is now, and the Sevii sections by name; "AREA UNKNOWN" for none.
-fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, server: &AssetServer, world: &firered_native_prototype::World, title: &str, page: &firered_native_prototype::pokedex_area::AreaPage) {
+/// The AREA tab: the kind's name, one of FireRed's four Town Map pages (Kanto, then the Sevii Islands' three; Left and Right turn them) as the
+/// picture Setup made from the ROM, with a red square on every cell of a section the kind is wild in, the player's roamer in gold where it is
+/// now; "AREA UNKNOWN" for none. A picture missing from the player's file is an import fault and stops here, loud.
+#[allow(clippy::too_many_arguments)]
+fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, server: &AssetServer, world: &firered_native_prototype::World, title: &str, page: &firered_native_prototype::pokedex_area::AreaPage, region: usize) {
     const SCALE: f32 = 2.;
     root.spawn(Node {
         flex_grow: 1.,
@@ -343,16 +364,21 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, server: &AssetServer, wo
             col.spawn(kit.text(t::BODY, "AREA UNKNOWN", t::INK));
             return;
         }
-        let picture = super::models::asset_root().join("battle/town_map.png").is_file();
-        let roamer_cell = page.roamer.as_deref().and_then(|s| world.town_map.as_ref().and_then(|m| m.cell_of(s)));
+        let file = AREA_PICTURES[region];
+        assert!(
+            super::models::asset_root().join(file).is_file(),
+            "the AREA page's {file} is not in the player's file: Setup makes every Town Map page from the ROM, so this is an import fault"
+        );
+        let roamer_cell = page.roamer.as_deref().and_then(|s| world.town_map.as_ref().and_then(|m| m.place_of(s))).filter(|(r, _)| *r == region).map(|(_, cell)| cell);
         let mark = |p: &mut ChildSpawnerCommands, (x, y): (i32, i32), colour: Color| {
-            let (left, top) = if picture { ((8. * x as f32 + 32.) * SCALE, (8. * y as f32 + 32.) * SCALE) } else { (x as f32 * 8. * SCALE + 4., y as f32 * 8. * SCALE + 4.) };
-            p.spawn((Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(8. * SCALE), height: px(8. * SCALE), ..default() }, BackgroundColor(colour)));
+            p.spawn((
+                Node { position_type: PositionType::Absolute, left: px((8. * x as f32 + 32.) * SCALE), top: px((8. * y as f32 + 32.) * SCALE), width: px(8. * SCALE), height: px(8. * SCALE), ..default() },
+                BackgroundColor(colour),
+            ));
         };
-        let size = Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() };
-        let mut map = if picture { col.spawn((ImageNode::new(server.load("battle/town_map.png")), size)) } else { col.spawn((size, BackgroundColor(Color::srgb_u8(0x2A, 0x33, 0x3A)))) };
-        map.with_children(|p| {
-            for cell in &page.kanto {
+        col.spawn(kit.text(t::BODY, format!("<  {}  >", AREA_LABELS[region]), t::INK));
+        col.spawn((ImageNode::new(server.load(file)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
+            for cell in page.pages.get(region).into_iter().flatten() {
                 if Some(*cell) != roamer_cell {
                     mark(p, *cell, Color::srgba(0.9, 0.15, 0.15, 0.8));
                 }
@@ -361,9 +387,6 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, server: &AssetServer, wo
                 mark(p, cell, Color::srgb(0.95, 0.75, 0.1));
             }
         });
-        if !page.sevii.is_empty() {
-            col.spawn(kit.text(t::BODY, format!("SEVII ISLANDS  {}", page.sevii.join(", ")), t::INK));
-        }
     });
 }
 
@@ -414,6 +437,7 @@ pub(super) fn draw(
             firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &name, session.state.rules().beyond_kanto(), roamer.as_deref())
         });
         let title = highlighted.map_or_else(String::new, |id| format!("No. {:03}  {}", shown.cursor_number, if known.is_some() { super::team_screen::species_name(&session.data, id) } else { "-----".into() }));
+        shown.area_region = dex.region.unwrap_or_else(|| page.first_page()).min(AREA_PAGES - 1);
         shown.area_page = Some((title, page));
     }
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
@@ -445,7 +469,7 @@ pub(super) fn draw(
                 r.spawn(kit.text(t::CHIP, format!("SEEN {}   OWN {}", shown.seen, shown.owned), accent.text()));
             });
             if let (2, Some((title, page))) = (shown.tab, &shown.area_page) {
-                area_tab(root, &kit, &server, &s.world, title, page);
+                area_tab(root, &kit, &server, &s.world, title, page, shown.area_region);
                 parts::help_line(root, &kit, "Where the POKéMON lives. A red square is a place it is wild in.");
                 let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
                 parts::prompt_bar(root, &kit, &pr);

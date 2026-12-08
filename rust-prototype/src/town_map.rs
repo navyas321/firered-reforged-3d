@@ -24,6 +24,9 @@ pub const NONE: &str = "MAPSEC_NONE";
 pub struct TownMap {
     /// LAYER_MAP, row by row: the section of each of the 22 by 15 cells.
     pub grid: Vec<Vec<String>>,
+    /// The Sevii Islands' three pages (region_map_layout_sevii_123.h, _45, _67), each 22 by 15 like `grid`.
+    #[serde(default)]
+    pub sevii: Vec<Vec<Vec<String>>>,
     /// The words of each section (region_map_sections.json "name").
     pub names: HashMap<String, String>,
     /// The flag that makes a section VISITED (GetMapsecType).
@@ -97,6 +100,16 @@ impl TownMap {
             }
         }
         cells
+    }
+    /// FireRed's pages in order: Kanto, then the Sevii Islands' three (REGIONMAP_KANTO, REGIONMAP_SEVII123, 45, 67).
+    pub fn pages(&self) -> impl Iterator<Item = &Vec<Vec<String>>> {
+        std::iter::once(&self.grid).chain(self.sevii.iter())
+    }
+    /// The page (0 Kanto, 1 to 3 the Sevii pages) and cell of the first cell of a section on any page.
+    pub fn place_of(&self, section: &str) -> Option<(usize, (i32, i32))> {
+        self.pages().enumerate().find_map(|(page, grid)| {
+            grid.iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (page, (x as i32, y as i32))))
+        })
     }
     /// The first cell (row by row) of a section.
     pub fn cell_of(&self, section: &str) -> Option<(i32, i32)> {
