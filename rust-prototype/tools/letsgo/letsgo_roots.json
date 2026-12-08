@@ -1611,6 +1611,29 @@
     -3.75
    ],
    "sharpness": 0.164
+  },
+  {
+   "map": "cinnabar_island",
+   "area": "area02",
+   "model": "town009_00",
+   "root": [
+    -11.86,
+    -122.91
+   ],
+   "how": "stand-in: root as the chain gave it (D-594), the model's things only",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.156,
+   "registration": [
+    4.5,
+    -130.0
+   ],
+   "sharpness": 0.053
   }
  ],
  "pending": [],

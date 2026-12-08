@@ -98,6 +98,8 @@ MAPS = {
     'route12': dict(north=True),
     'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
     'rock_tunnel_b1f': dict(),
+    # Maps batch 4 (stand-ins, D-594): a map whose own Let's Go model does not fit is drawn on FireRed's ground in the model's materials and things (`stand_in`).
+    'cinnabar_island': dict(north=True, stand_in=True),
     'safari_zone_center': dict(north=True),
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
@@ -1215,7 +1217,7 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print, lat
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-    firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+    firered = (MAPS.get(mid, {}).get('stand_in') or (n_ledges > 0 and flat * 2 > n_ledges)) and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
