@@ -409,7 +409,7 @@ SPECIALS = [
     (r"Payback NOT boosted", 'EFFECT_HIT', ('formula', 'payback')),
     (r"moveLastTurnResult === false", 'EFFECT_HIT', ('formula', 'stomping_tantrum')),
     (r"pseudoWeather\.echoedvoice", 'EFFECT_HIT', ('formula', 'echoed_voice')),
-    # ROUND: a plain hit in a single battle (its doubling is for a partner's ROUND queued before it).
+    # ROUND: doubled behind another ROUND that got past BeforeMove (sourceEffect 'round'; moves.ts 15518-15525), in a single battle and a double one.
     (r"move\.sourceEffect === 'round'", 'EFFECT_HIT', ('formula', 'round')),
     (r"if \(type === 'Water'\) return 1;", 'EFFECT_FREEZE_HIT', ('formula', 'freeze_dry')),
     (r"move\.accuracy = 50;", 'EFFECT_CONFUSE_HIT', ('formula', 'hurricane')),
