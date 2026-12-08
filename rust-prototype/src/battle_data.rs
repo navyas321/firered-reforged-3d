@@ -341,6 +341,71 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "FLING throwing its held item (Modern's added moves, added-moves-formula-rest)",
     ),
     (
+        "STRINGID_MODERN_SPIKY_SHIELD_HURT",
+        "{B_ATK_NAME_WITH_PREFIX} was hurt\\nby the SPIKY SHIELD!",
+        "SPIKY SHIELD punishing a contact move (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_QUICK_GUARD",
+        "QUICK GUARD protected\\n{B_ATK_NAME_WITH_PREFIX}'s team!",
+        "QUICK GUARD going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_WIDE_GUARD",
+        "WIDE GUARD protected\\n{B_ATK_NAME_WITH_PREFIX}'s team!",
+        "WIDE GUARD going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_AURORA_VEIL",
+        "AURORA VEIL made {B_ATK_NAME_WITH_PREFIX}'s\\nteam stronger against attacks!",
+        "AURORA VEIL going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_LASER_FOCUS",
+        "{B_ATK_NAME_WITH_PREFIX} concentrated\\nintensely!",
+        "LASER FOCUS (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_AQUA_RING",
+        "{B_ATK_NAME_WITH_PREFIX} surrounded itself\\nwith a veil of water!",
+        "AQUA RING (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_QUICK_GUARD_BLOCK",
+        "QUICK GUARD protected\\n{B_DEF_NAME_WITH_PREFIX}!",
+        "QUICK GUARD's block (the simulator's data/text/moves.ts quickguard block, outside the in-tree pin)",
+    ),
+    (
+        "STRINGID_MODERN_WIDE_GUARD_BLOCK",
+        "WIDE GUARD protected\\n{B_DEF_NAME_WITH_PREFIX}!",
+        "WIDE GUARD's block (the simulator's data/text/moves.ts wideguard block, outside the in-tree pin)",
+    ),
+    (
+        "STRINGID_MODERN_AQUA_RING_HEAL",
+        "A veil of water restored\\n{B_ATK_NAME_WITH_PREFIX}'s HP!",
+        "AQUA RING's heal at the turn's end (the simulator's data/text/moves.ts aquaring heal, outside the in-tree pin)",
+    ),
+    (
+        "STRINGID_MODERN_STICKY_WEB",
+        "A sticky web spreads out\\non the foe's side!",
+        "STICKY WEB going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_TOXIC_SPIKES",
+        "Poison spikes were scattered\\non the ground around the foe's team!",
+        "TOXIC SPIKES going up (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_STICKY_WEB_HIT",
+        "{B_SCR_ACTIVE_NAME_WITH_PREFIX} was caught\\nin a sticky web!",
+        "STICKY WEB at a send-in (Modern's added moves, added-moves-shields-guards)",
+    ),
+    (
+        "STRINGID_MODERN_HAZARD_GONE",
+        "{B_ATK_PREFIX1}'s {B_BUFF1}\\ndisappeared!",
+        "A hazard taken off a side (the simulator's '-sideend' from DEFOG or a POISON send-in on TOXIC SPIKES), said as FireRed's sText_PkmnsXWoreOff says a side's REFLECT wearing off",
+    ),
+    (
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
@@ -416,9 +481,9 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "FRISK naming a foe's held item (the Alolan forms' abilities, FV-6d): FireRed has no FRISK",
     ),
     (
-        "STRINGID_MODERN_STEALTH_ROCK_FREE",
-        "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
-        "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
+        "STRINGID_MODERN_HAZARD_BLOWN_AWAY",
+        "{B_ATK_NAME_WITH_PREFIX} blew away\\n{B_BUFF1}!",
+        "RAPID SPIN clearing an added hazard, FireRed's own SPIKES line (sText_PkmnBlewAwaySpikes) with the hazard's name (Modern's added moves, D-374)",
     ),
 ];
 
@@ -537,6 +602,30 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // STICKY WEB at a send-in (moves.ts stickyweb onSwitchIn: '-activate', then this.boost({spe: -1}) from the foe's side): the line, then
+        // FireRed's own stat drop laid out as BattleScript_EffectStatDown (battle_scripts_1.s 542-555): ChangeStatBuffs lets MIST, CLEAR BODY
+        // and WHITE SMOKE stop it with their lines, and at -6 it says the SPEED won't go lower.
+        script(&mut out, "BattleScript_ModernStickyWeb", &[
+            ("printstring", &["STRINGID_MODERN_STICKY_WEB_HIT"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("setstatchanger", &["STAT_SPEED", "1", "TRUE"]),
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR | STAT_CHANGE_NOT_PROTECT_AFFECTED", "BattleScript_ModernStickyWebEnd"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernStickyWebAnim"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernStickyWebEnd"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernStickyWebSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernStickyWebAnim", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernStickyWebSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernStickyWebSay", &[
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernStickyWebEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernStickyWebEnd", &[("end3", &[])]);
         script(&mut out, "BattleScript_ModernTerrainEnds", &[
             ("printfromtable", &["gModernTerrainEnds"]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
@@ -549,6 +638,37 @@ impl BattleData {
             ("return", &[]),
         ]);
         script(&mut out, "BattleScript_ModernTerrainHeal", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("end2", &[]),
+        ]);
+        // AQUA RING's heal: BattleScript_IngrainTurnHeal's layout (battle_scripts_1.s 3553-3560) with its own line.
+        // SPIKY SHIELD's damage to the user of a contact move it stopped: BattleScript_RoughSkinActivates's layout (battle_scripts_1.s 4147-4154)
+        // with its own line; it returns into moveend.
+        // A hazard taken off a side (DEFOG, a POISON send-in on TOXIC SPIKES): BattleScript_SideStatusWoreOff's layout (battle_scripts_1.s 3206-3209).
+        script(&mut out, "BattleScript_ModernHazardGone", &[
+            ("printstring", &["STRINGID_MODERN_HAZARD_GONE"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        // SPIKY SHIELD's damage to a move that it stopped: BattleScript_RoughSkinActivates's layout (battle_scripts_1.s 4147-4154). The stopped
+        // move carries MOVE_RESULT_MISSED, and healthbarupdate and datahpupdate do nothing while it is set (battle_script_commands.c 1713, 1758),
+        // so it is cleared around them and set again, as BattleScript_MoveMissedDoDamage does for a missed JUMP KICK (865-870).
+        script(&mut out, "BattleScript_ModernSpikyShieldHurt", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("orbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
+            ("printstring", &["STRINGID_MODERN_SPIKY_SHIELD_HURT"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("tryfaintmon", &["BS_ATTACKER"]),
+            ("return", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernAquaRingHeal", &[
+            ("printstring", &["STRINGID_MODERN_AQUA_RING_HEAL"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
             ("healthbarupdate", &["BS_ATTACKER"]),
             ("datahpupdate", &["BS_ATTACKER"]),
@@ -567,6 +687,45 @@ impl BattleData {
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
+        // DEFOG (moves.ts 3459-3479 onHit): the evasion drop (not behind a SUBSTITUTE), laid out as BattleScript_EffectStatDown (battle_scripts_1.s
+        // 542-555), then the clearing, which runs whether or not the drop worked (`moderndefog`). The move animates first, as the simulator shows a
+        // move before its onHit.
+        script(&mut out, "BattleScript_ModernDefog", &[
+            ("setstatchanger", &["STAT_EVASION", "1", "TRUE"]),
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("moderndefogsubstitute", &["BattleScript_ModernDefogKept"]),
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernDefogKept"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernDefogDropped"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernDefogKept"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernDefogKept"]),
+        ]);
+        script(&mut out, "BattleScript_ModernDefogDropped", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("moderndefog", &["TRUE", "BattleScript_ModernDefogFailed"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernDefogKept", &[
+            ("moderndefog", &["FALSE", "BattleScript_ModernDefogFailed"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // `return success` false (no drop, no hazard gone): the simulator's '-fail' (battle-actions.ts 1362-1366), FireRed's "But it failed!".
+        script(&mut out, "BattleScript_ModernDefogFailed", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // COPYCAT: MIRROR MOVE's own shape, with the move last used by anyone (Showdown's lastMove) in place of the one that hit the user.
         script(&mut out, "BattleScript_ModernCopycat", &[
             ("attackcanceler", &[]),
@@ -579,6 +738,56 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_DEFOG".to_string(), script: "BattleScript_ModernDefog".to_string() });
+        // A raise of three stages on the user (COTTON GUARD: the simulator's boost of 3, "rose drastically!"): FireRed's EFFECT_<STAT>_UP_2 script
+        // (battle_scripts_1.s 929-931, setstatchanger then BattleScript_EffectStatUp) with 3 for its 2. (tools/modern_class_a.py, MODERN_EFFECTS.)
+        for (effect, stat) in [
+            ("ATTACK", "STAT_ATK"),
+            ("DEFENSE", "STAT_DEF"),
+            ("SPEED", "STAT_SPEED"),
+            ("SPECIAL_ATTACK", "STAT_SPATK"),
+            ("SPECIAL_DEFENSE", "STAT_SPDEF"),
+            ("ACCURACY", "STAT_ACC"),
+            ("EVASION", "STAT_EVASION"),
+        ] {
+            let label = format!("BattleScript_Modern{effect}Up3");
+            script(&mut out, &label, &[("setstatchanger", &[stat, "3", "FALSE"]), ("goto", &["BattleScript_EffectStatUp"])]);
+            out.effects.push(Effect { name: format!("EFFECT_{effect}_UP_3"), script: label });
+        }
+        // FLOWER SHIELD (moves.ts 5864-5880 onHitField): each GRASS battler in play (getAllActive's order, side by side) has its own boost of
+        // DEFENSE 1 with its own line, "won't go higher" at +6; the move fails (`return success`) when none rose. No GRASS battler: it fails before its
+        // animation (the simulator's '-fail' with '[still]', battle-actions.ts 1362-1366). Each raise is BattleScript_EffectStatUp's (battle_scripts_1.s
+        // 496-508) with the raised one as its attacker.
+        script(&mut out, "BattleScript_ModernFlowerShield", &[
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("modernflowershield", &["TARGETS", "BattleScript_ButItFailed"]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("modernflowershield", &["RAISE", "BattleScript_ButItFailed"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_FLOWER_SHIELD".to_string(), script: "BattleScript_ModernFlowerShield".to_string() });
+        script(&mut out, "BattleScript_ModernFlowerShieldRaise", &[
+            ("setstatchanger", &["STAT_DEF", "1", "FALSE"]),
+            ("statbuffchange", &["MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernFlowerShieldRaiseEnd"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_INCREASE", "BattleScript_ModernFlowerShieldRaiseWont"]),
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_ATTACKER", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernFlowerShieldRaiseSay"]),
+        ]);
+        // BattleScript_EffectStatUp's "won't go higher" path (battle_scripts_1.s 497-499): a short pause, then the line.
+        script(&mut out, "BattleScript_ModernFlowerShieldRaiseWont", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernFlowerShieldRaiseSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernFlowerShieldRaiseSay", &[
+            ("printfromtable", &["gStatUpStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernFlowerShieldRaiseEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernFlowerShieldRaiseEnd", &[("end3", &[])]);
         // No move used yet in the battle: copycat's onHit returns nothing (moves.ts 2862-2863), which counts as done, so no "But it failed!".
         script(&mut out, "BattleScript_ModernCopycatNothing", &[
             ("ppreduce", &[]),
