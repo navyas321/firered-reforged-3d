@@ -90,7 +90,7 @@ pub(super) const BEATS: &[Beat] = &[
     // The ship's trainers that see the player are fought on the way; the rival waits in the corridor before the captain's door.
     Beat {
         name: "The ship's trainers and the rival",
-        reached: |w| w.fought.iter().any(|m| m.as_str() == "ssanne_2f_corridor"),
+        reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_SS_ANNE_CHARMANDER"),
         acts: &[Act::Go("ssanne_captains_office", None)],
     },
     Beat {
@@ -132,7 +132,7 @@ mod tests {
     /// script reads (the fourth beat of the second half's own run).
     #[test]
     fn the_third_half_starts_where_the_second_ends_and_trains_by_the_game_s_own_data() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         assert_eq!(leader_level(&session, SURGE), Some(24));

@@ -69,6 +69,8 @@ mod gamepad;
 mod input_gate;
 mod menu_sounds;
 mod music;
+#[cfg(test)]
+mod map_census;
 mod script_music;
 mod sound_device;
 mod billboard;
@@ -77,6 +79,7 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod report_smoke;
 mod party_balls;
 mod title_gate;
 mod battle_blur;
@@ -110,6 +113,9 @@ mod darkness;
 mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
+mod gpu_uploads;
+mod scenery_loaded;
+mod softlock;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -171,6 +177,7 @@ mod stutter_smoke;
 mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
+mod flat_check;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -535,11 +542,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 32] = [
+const TEST_FLAGS: [&str; 33] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", gpu_watch::FORCE,
+    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", "--report-smoke", gpu_watch::FORCE,
     // The state-maker (state_maker.rs): no window, never the player's settings. Its other words (--out, --from, --skipped-leg, --bug) only
     // ever come with it, so they are not test flags of their own.
     "--make-state",
@@ -559,12 +566,9 @@ fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
 fn main() {
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     let args: Vec<String> = std::env::args().collect();
-    // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
-    // other threads while that ends the game.
-    gpu_watch::mark_start(test_run(&args));
+    // The panic hook comes first, before the asset threads or any pool exist: a panic on any thread of the game (the IO and compute pools too)
+    // writes its entry into crash-log.txt.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if gpu_watch::ending() {
@@ -586,6 +590,11 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
+    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
+    task_stack::init();
+    // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
+    // other threads while that ends the game.
+    gpu_watch::mark_start(test_run(&args));
     let base = std::env::current_exe()
         .unwrap()
         .parent()
@@ -602,11 +611,7 @@ fn main() {
     }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
-    let path = if base.join("data/world.json").exists() {
-        base.join("data/world.json")
-    } else {
-        PathBuf::from("data/world.json")
-    };
+    let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
     let world = match World::load(&path) {
         Ok(w) => w,
@@ -756,6 +761,12 @@ fn main() {
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
+    // SEND IT and REPORT A PROBLEM through the real path, see report_smoke: saves in a fresh folder of its own.
+    let report_smoke = args.iter().any(|a| a == "--report-smoke");
+    let report_run = report_smoke::ReportSmoke::new(report_smoke, base.join("report-smoke-result.json"), base.join("report-smoke-saves"), base.clone());
+    if report_smoke {
+        report::set_send_seam(base.clone());
+    }
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Before/after pictures of the character shading, see look_sheet (BL-2946).
@@ -871,12 +882,12 @@ fn main() {
     // Progress loads on start, always (T1); test runs never touch the player's save.
     // The launcher's saves (BL-3014): the game opens on the newest save, behind the launcher; the update
     // test (--save-report) and test runs on SAVE 1 as before.
-    let saves = if launcher_smoke { launcher_run.saves.clone() } else { base.clone() };
+    let saves = if launcher_smoke { launcher_run.saves.clone() } else if report_smoke { report_run.saves.clone() } else { base.clone() };
     let start_save = if qa || save_report.is_some() { files::Slot::Manual(1) } else { files::newest(&saves, &world).unwrap_or(files::Slot::Manual(1)) };
     let mut persistence = if start_save == files::Slot::Autosave {
         persistence::Session::open_from_autosave(&files::path(&saves, files::Slot::Manual(1)), &mut game, &world)
     } else {
-        persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke, &mut game, &world, persistence::new_game_seed(&args))
+        persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke || report_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
     // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
     // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
@@ -894,10 +905,27 @@ fn main() {
         let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
         return;
     }
+    // The build and the import recipes on disk go into every crash-log entry, with the game's last 50 log lines.
+    firered_native_prototype::crash_log::set_build(smoke_report::COMMIT, &imports::recipes_on_disk(&asset_root));
+    firered_native_prototype::crash_log::set_log_source(|n| {
+        let all = report::game_log().lines();
+        all[all.len().saturating_sub(n)..].to_vec()
+    });
+    // A marker the last run left means it did not end by itself (a stack overflow or an abort no hook can catch, a kill, a power loss): an entry
+    // now, and the launcher says so with REPORT A PROBLEM. A test run keeps no marker (smokes start many games from one folder).
+    let closed_unexpectedly = if qa { None } else { firered_native_prototype::crash_log::mark_running(&base, &firered_native_prototype::crash_log::utc_now()) };
+    if let Some(last) = &closed_unexpectedly {
+        // The lines are the crashed run's own, kept by its panic hook (none after a kill or an overflow, which run no hook).
+        let kept = firered_native_prototype::crash_log::take_saved_log(&base);
+        firered_native_prototype::crash_log::record_with_log("closed unexpectedly", &format!("the last start ({last}) did not end by itself: a stack overflow, an abort, a kill or a power loss"), &kept);
+    }
     // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
     let mut title_screen = launcher::Launcher::default();
-    if !qa || launcher_smoke || args.iter().any(|a| a == "--launcher") {
+    if !qa || launcher_smoke || report_smoke || args.iter().any(|a| a == "--launcher") {
         title_screen.open_on(saves.clone(), &world);
+    }
+    if (closed_unexpectedly.is_some() && !qa) || report_smoke {
+        title_screen.closed_unexpectedly(base.clone());
     }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
@@ -905,6 +933,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
+        }
+    }
+    // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_scenery(&asset_root) {
+            persistence.notice = Some((line, 10.));
         }
     }
     let pos = cell_position(game.position);
@@ -1201,6 +1235,8 @@ fn main() {
         .init_resource::<mon_pic::MonPic>()
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
+        .insert_resource(report_run)
+        .add_systems(PreUpdate, report_smoke::drive.after(gamepad::translate).before(report::controls))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
@@ -1355,6 +1391,8 @@ fn main() {
         .add_plugins(gpu_watch::PipelineLog)
         .add_plugins(gpu_surface::SurfaceGuard)
         // The title and its music wait until the first full frame is ready (title_gate.rs); test runs and the launcher's own captures do not wait.
+        .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
+        .add_systems(Last, flat_check::release_shots)
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
@@ -1572,6 +1610,7 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
+        .add_systems(Last, ride_smoke::shot_log)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1610,6 +1649,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .insert_resource(softlock::Mode { fault_run: qa })
+        .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
@@ -1662,6 +1703,9 @@ fn main() {
         .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
+        .init_resource::<letsgo_material::MipWork>()
+        .init_resource::<scenery_loaded::SceneryLoaded>()
+        .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
@@ -1698,6 +1742,8 @@ fn main() {
                 .chain(),
         )
         .run();
+    // The game ended by itself: no marker is left for the next start to find.
+    firered_native_prototype::crash_log::clear_running(&base);
 }
 fn input(
     keys: Res<ButtonInput<KeyCode>>,
@@ -2747,7 +2793,7 @@ mod font_safe_tests {
         // Every string in every data file the game reads: map names in the text box, people's and signs'
         // lines, kinds, moves, items. Anything read from them could be shown.
         let mut files = 0;
-        for entry in std::fs::read_dir("data").unwrap() {
+        for entry in std::fs::read_dir(firered_native_prototype::game_data("")).unwrap() {
             let path = entry.unwrap().path();
             if !path.extension().is_some_and(|e| e == "json") {
                 continue;
@@ -2774,7 +2820,7 @@ mod font_safe_tests {
         }
         assert!(files >= 10, "only {files} data files found");
         // Map names, as the text box shows them.
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for m in &world.maps {
             check(&m.name, &format!("world.json {} name", m.id));
         }
@@ -2853,11 +2899,13 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path));
+            .observe(save_to_disk(path.clone()))
+            .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
     if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
-        exit.write(AppExit::Success);
+        // A flat picture is a failed capture (flat_check): the exit code says so.
+        exit.write(flat_check::exit_code());
     }
 }
 

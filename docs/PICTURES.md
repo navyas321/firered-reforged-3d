@@ -56,6 +56,23 @@ More pictures of the game than the [front page](../README.md) shows. Each was ta
 | ![Learning a new move](screenshots/reforged-learn.jpg) | ![A Pokémon evolving](screenshots/reforged-evolve.jpg) |
 | *At a new level a Pokémon learns its FireRed move.* | *An evolution: lights gather, and the new Pokémon comes out.* |
 
+## From the front page
+
+Pictures the front page showed before its grid was reworked.
+
+| | |
+|---|---|
+| ![A following ARCANINE](screenshots/reforged-follower-walking.jpg) | ![A following PIDGEOT](screenshots/reforged-follower-flying.jpg) |
+| *A Pokémon that follows you: ARCANINE walks beside you.* | *A flier such as PIDGEOT flies above you.* |
+| ![A move's look](screenshots/reforged-move-look.jpg) | ![Fishing](screenshots/reforged-fishing.jpg) |
+| *Every move has its own look and sound.* | *Fishing in Viridian City's pond.* |
+| ![A first catch](screenshots/reforged-first-catch.jpg) | ![A trainer's battle begins](screenshots/reforged-battle-start.jpg) |
+| *A first catch opens its POKéDEX page.* | *A trainer's battle opens face to face, as in Let's Go.* |
+| ![Viridian City's Pokémon Center](screenshots/reforged-center.jpg) | ![Viridian City's Mart](screenshots/reforged-mart-room.jpg) |
+| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
+| ![The start menu](screenshots/screen-start-menu.jpg) | ![The Rules setting](screenshots/reforged-rules.jpg) |
+| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
+
 ## The screens
 
 Every screen works with the keyboard, the mouse or a controller alone, and shows the keys or buttons in your hands.

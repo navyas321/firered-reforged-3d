@@ -650,7 +650,8 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
 
 
 def moved_part(p, f):
-    """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles)."""
+    """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles); `moved` lists the fits
+    applied to it (cx, cz, kx, kz, dx, dz), which give the same part again from the model's own."""
     cx, cz, kx, kz, dx, dz = f['cx'], f['cz'], f['kx'], f['kz'], f['dx'], f['dz']
     mv = lambda v: (cx + kx * (v[0] - cx) + dx, v[1], cz + kz * (v[2] - cz) + dz)
     q = dict(p, tris=[(n, tuple(mv(v) for v in tri)) for n, tri in p['tris']])
@@ -658,6 +659,8 @@ def moved_part(p, f):
     zs = [v[2] for _, tri in q['tris'] for v in tri]
     q['bbox'] = (min(xs), max(xs), min(zs), max(zs))
     q['centre'] = ((q['bbox'][0] + q['bbox'][1]) / 2, (q['bbox'][2] + q['bbox'][3]) / 2)
+    # R1: the fits a part was moved by, in order, so that a file naming the part by its key can say where it stands (write_kept).
+    q['moved'] = list(p.get('moved', ())) + [[cx, cz, kx, kz, dx, dz]]
     return q
 
 
@@ -745,9 +748,17 @@ def cells_of(fm, letters):
     return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
 
 
+HARBOUR_IDS = ('vermilion', 'ssanne_exterior')      # D-629: the harbour's own rules (R6, R1b) are the harbour maps'; every other map imports as it did
+
+
+def harbour(fm):
+    """True for a harbour map (the dock and Vermilion): the rules that are the harbour's (a shore fence, a fill scaled to its cell) are not the other maps'."""
+    return fm.get('id') in HARBOUR_IDS
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
-    a building's bare cells take a tree."""
+    a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
@@ -762,7 +773,15 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
+    if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+        return 'fence'
     return 'rock'
+
+
+def cell_fit(t):
+    """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
+    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    return 1.0 if side <= FILL_WIDEST else round(FILL_WIDEST / side, 2)
 
 
 def sources(things_by_model, kind):
@@ -776,6 +795,7 @@ def sources(things_by_model, kind):
     return out
 
 
+FILL_WIDEST = 1.5            # R6 (0.18.0): a fill is never wider than a cell and a half: a wider one is scaled to fit its cell
 FILL_SCALES = (1.0,)          # SF-6a: a fill keeps its size: the nearest thing of its kind whose low geometry clears
 FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the nearest at 0.75 (its count reported)
 
@@ -875,55 +895,84 @@ def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
     return bool(reaches(fm, t, x, z, k, ground, taken, ways))
 
-def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False):
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False, more=None):
     global _STRICT_FILL
     _STRICT_FILL = strict
     try:
-        return _fill(fm, cover, things_by_model, rocks_by_model, ground, min_rock)
+        return _fill(fm, cover, things_by_model, rocks_by_model, ground, min_rock, more)
     finally:
         _STRICT_FILL = False
 
 
-def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0):
+def _pool(kind, things_by_model, rocks_by_model, min_rock):
+    """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
+    if kind == 'rock':
+        pool = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
+        if min_rock:
+            # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
+            whole = [s for s in pool if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
+                                            s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
+                     and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
+            pool = whole or pool
+        return pool
+    return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+
+
+def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None):
     """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
-    same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
+    others in the order the caller gives them; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
     nothing is drawn there (`dropped`): never a fill on a cell one walks on or over a way in.
+    `more` (R1): the pool's last tier, a function giving (things_by_model, rocks_by_model) of further models. It is asked once,
+    and only when a cell has no thing of its kind in the models given, or none of them fits at its own size: that cell then takes
+    the first of the further models' that fits at its own size; only if none does either is a thing shrunk (the models given
+    first, then the further ones). What a cell gets is the same whether or not an earlier cell asked for them.
     [{cell, kind, scale, shrunk, intrudes, source: {model, group, first, at, parts, low}}] (source None if Let's Go
     has no such thing in the models read, or the cell was dropped)."""
     ways = ways_in(fm)
     out = []
     pools = {}
+    late = {}      # the last tier, once asked for: 'models' = (things_by_model, rocks_by_model), then {kind: pool}
     taken = {}
+
+    def late_pool(kind):
+        if more is None:
+            return []
+        if 'models' not in late:
+            late['models'] = more()
+        if kind not in late:
+            late[kind] = _pool(kind, late['models'][0], late['models'][1], min_rock)
+        return late[kind]
+
+    def ranked(pool, x, z):
+        order = {}
+        for n, _ in pool:
+            order.setdefault(n, len(order))
+        return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+
+    def first(candidates, scales, x, z):
+        return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
+                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             if ch != 'X' or cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
             if kind not in pools:
-                if kind == 'rock':
-                    pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
-                    if min_rock:
-                        # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
-                        whole = [s for s in pools[kind] if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
-                                                               s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
-                                 and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
-                        pools[kind] = whole or pools[kind]
-                else:
-                    pools[kind] = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
-            pool = pools[kind]
-            if not pool:
+                pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
+            near = ranked(pools[kind], x, z)
+            chosen = first(near, FILL_SCALES, x, z)
+            far = []
+            if chosen is None and more is not None:
+                far = ranked(late_pool(kind), x, z)
+                chosen = first(far, FILL_SCALES, x, z)
+            if not near and not far:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
                 continue
-            order = {}
-            for n, _ in pool:
-                order.setdefault(n, len(order))
-            ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
             shrunk = chosen is None
             intrudes = 0
             if shrunk:
-                chosen = next(((n, t, k) for n, t in ranked for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
                 if chosen is None:
                     out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue

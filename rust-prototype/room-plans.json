@@ -36676,6 +36676,10 @@
             7
           ],
           [
+            3,
+            7
+          ],
+          [
             1,
             8
           ],
@@ -36694,10 +36698,10 @@
         ],
         "group": null,
         "kind": "stairs",
-        "side": "east",
+        "side": "south",
         "size": [
           3.0,
-          4.0
+          6.0
         ]
       },
       {
@@ -36824,24 +36828,24 @@
           3.0,
           5.0
         ]
-      }
-    ],
-    "SSAnne_1F_Room1": [
+      },
       {
         "cells": [
           [
-            3,
+            19,
             1
           ]
         ],
         "group": null,
-        "kind": "porthole",
+        "kind": "cabin door",
         "side": "south",
         "size": [
           1.0,
           0.0
         ]
-      },
+      }
+    ],
+    "SSAnne_1F_Room1": [
       {
         "cells": [
           [
@@ -36909,6 +36913,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -36916,21 +36935,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -36995,6 +36999,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37002,21 +37021,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -37081,6 +37085,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37088,21 +37107,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -37167,6 +37171,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37174,21 +37193,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -37253,6 +37257,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37260,21 +37279,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -37339,6 +37343,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37346,21 +37365,6 @@
       {
         "cells": [
           [
-            3,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
             5,
             2
           ]
@@ -37425,6 +37429,21 @@
         "size": [
           0.9200000166893005,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -37477,85 +37496,10 @@
         ],
         "group": null,
         "kind": "stairs",
-        "side": "south",
+        "side": "west",
         "size": [
           2.0,
-          3.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            8,
-            10
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            12,
-            10
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            16,
-            10
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            20,
-            10
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            24,
-            10
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
+          4.0
         ]
       },
       {
@@ -37591,6 +37535,96 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            18,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            22,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            26,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -38317,69 +38351,24 @@
           2.0,
           4.0
         ]
+      },
+      {
+        "cells": [
+          [
+            0,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "east",
+        "size": [
+          1.0,
+          0.0
+        ]
       }
     ],
     "SSAnne_B1F_Corridor": [
-      {
-        "cells": [
-          [
-            4,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            8,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            12,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            16,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
       {
         "cells": [
           [
@@ -38428,6 +38417,81 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            18,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -39039,6 +39103,10 @@
       {
         "cells": [
           [
+            2,
+            7
+          ],
+          [
             1,
             8
           ],
@@ -39049,10 +39117,10 @@
         ],
         "group": null,
         "kind": "stairs",
-        "side": "south",
+        "side": "east",
         "size": [
           2.0,
-          1.0
+          4.0
         ]
       }
     ],
@@ -39228,6 +39296,21 @@
           1.0,
           0.0
         ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "west",
+        "size": [
+          1.0,
+          0.0
+        ]
       }
     ],
     "SSAnne_Kitchen": [
@@ -39235,36 +39318,6 @@
         "cells": [
           [
             2,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            5,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "porthole",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            10,
             1
           ]
         ],
@@ -39764,6 +39817,21 @@
         "size": [
           1.9199999570846558,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],

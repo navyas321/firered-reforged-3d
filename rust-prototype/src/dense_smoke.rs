@@ -301,7 +301,7 @@ pub(super) fn drive(
                 1 if smoke.since > 1.6 => {
                     smoke.still_worst.push(std::mem::take(&mut smoke.still_peak));
                     let file = format!("dense-{name}.png");
-                    c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(&file)));
+                    crate::flat_check::shoot_image(&mut c, target.0.clone(), dir.join(&file));
                     smoke.pictures.push(file);
                     smoke.sub = 2;
                     smoke.since = 0.;

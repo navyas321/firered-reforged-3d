@@ -1,11 +1,10 @@
 //! Stamps the game with the commit it was built from (FR3D_COMMIT), so each smoke's result file can say which
-//! build wrote it (smoke_report.rs): the full commit, with "-dirty-" and a hash of the changes when the game's
+//! build wrote it (smoke_report.rs; tools/exe-stamp.ps1 reads the stamp out of the exe file): the full commit, with "-dirty-" and a hash of the changes when the game's
 //! own files differ from it, or "unknown" without git.
 use std::path::Path;
 use std::process::Command;
 
 /// The game's own files: a change in any of them since the commit makes the build "-dirty".
-/// tools/run-smoke.ps1 checks the same list.
 const PATHS: [&str; 5] = ["src", "shaders", "build.rs", "Cargo.toml", "Cargo.lock"];
 
 fn git(args: &[&str]) -> Option<String> {
@@ -14,7 +13,7 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 /// The first 12 digits of git's hash of the changes since the commit, so two different sets of uncommitted
-/// changes give two different stamps (run-smoke.ps1 works it out the same way).
+/// changes give two different stamps (the stamp is carried in the exe; no script works it out again).
 fn changes() -> Option<String> {
     let file = Path::new(&std::env::var("OUT_DIR").ok()?).join("changes.diff");
     let output = format!("--output={}", file.display());
@@ -23,10 +22,24 @@ fn changes() -> Option<String> {
     Some(hash.get(..12)?.to_string())
 }
 
+/// T3: the one data folder the game's compiled-in data and the tests read (`FR3D_DATA_DIR`): FR3D_GAME_DATA when it is set (the folder
+/// tools/make_data.ps1 made, and CI's own output), else the tree's own `data` folder.
+fn game_data() {
+    println!("cargo:rerun-if-env-changed=FR3D_GAME_DATA");
+    let tree = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it")).join("data");
+    let dir = match std::env::var_os("FR3D_GAME_DATA").filter(|d| !d.is_empty()) {
+        Some(dir) => std::path::absolute(Path::new(&dir)).unwrap_or_else(|e| panic!("FR3D_GAME_DATA {dir:?} is not a path: {e}")),
+        None => tree,
+    };
+    assert!(dir.join("world.json").is_file(), "{} holds no world.json: run tools/make_data.ps1 and set FR3D_GAME_DATA to the folder it prints", dir.display());
+    println!("cargo:rustc-env=FR3D_DATA_DIR={}", dir.display());
+}
+
 fn main() {
+    game_data();
     // The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
     // leaves the stamp unchanged, so the game is not rebuilt and its smokes' results stay valid
-    // (tools/run-smoke.ps1 works it out the same way). Without history for those files, HEAD.
+    // Without history for those files, HEAD.
     let last = Command::new("git").args(["log", "-1", "--format=%H", "--"]).args(PATHS).output().ok().filter(|o| o.status.success());
     let last = last.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|c| !c.is_empty());
     let stamp = match last.or_else(|| git(&["rev-parse", "HEAD"])) {

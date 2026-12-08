@@ -64,7 +64,7 @@ mod tests {
     /// the tile carries RED (its behaviour: 0x54 east, 0x55 west, 0x56 north, 0x57 south), and nothing else is marked.
     #[test]
     fn every_spin_and_stop_cell_has_its_mark_pointing_the_right_way() {
-        let world = World::load(std::path::Path::new("data/world.json")).expect("the world");
+        let world = World::load(&crate::game_data("world.json")).expect("the world");
         let mut cells = 0;
         for id in ["rocket_hideout_b1f", "rocket_hideout_b2f", "rocket_hideout_b3f", "rocket_hideout_b4f", "viridian_gym"] {
             let map = world.map(id);

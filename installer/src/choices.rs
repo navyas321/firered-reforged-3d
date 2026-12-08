@@ -130,7 +130,7 @@ pub fn ready(dir: &Path) -> Ready {
         return out;
     }
     let states = notes::status(dir);
-    let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_)));
+    let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_) | State::Damaged));
     let c = read(dir);
     if older("FireRed") {
         match &c.firered {
@@ -202,9 +202,13 @@ mod tests {
         }
         (guard, dir)
     }
-    /// The notes of a FireRed import at recipe `music` for the music group.
+    /// The notes of a FireRed import whose music group is at the number `music`: below the last number it is an older
+    /// version's note (the number alone), at it the current one, above it a newer version's.
     fn firered_import(dir: &Path, music: u32) {
         let mut n = notes::note("firered_music", vec![], "");
+        if music < n.recipe {
+            n = n.made_before_rows(music);
+        }
         n.recipe = music;
         notes::write(dir, &[n, notes::note("firered_battle", vec![], "")]).unwrap();
     }
@@ -265,8 +269,7 @@ mod tests {
     #[test]
     fn lets_go_is_added_again_only_with_every_file_it_used() {
         let (_g, dir) = install("choices-letsgo");
-        let mut n = notes::note("letsgo_pokemon", vec![], "");
-        n.recipe = 1;
+        let n = notes::note("letsgo_pokemon", vec![], "").made_before_rows(1);
         notes::write(&dir, &[n]).unwrap();
         let (game, update, keys) = (dir.join("g.nsp"), dir.join("u.nsp"), dir.join("prod.keys"));
         for (p, b) in [(&game, 1u8), (&update, 2), (&keys, 3)] {
@@ -294,8 +297,7 @@ mod tests {
     #[test]
     fn scenery_made_by_an_older_version_is_added_again_by_an_update() {
         let (_g, dir) = install("choices-scenery");
-        let mut scenery = notes::note("letsgo_scenery", vec![], "");
-        scenery.recipe = 2;
+        let scenery = notes::note("letsgo_scenery", vec![], "").made_before_rows(2);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), scenery]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
         for (p, b) in [(&game, 1u8), (&keys, 3)] {
@@ -326,8 +328,7 @@ mod tests {
     #[test]
     fn people_made_by_an_older_version_are_added_again_by_an_update() {
         let (_g, dir) = install("choices-people");
-        let mut people = notes::note("letsgo_people", vec![], "");
-        people.recipe = 1;
+        let people = notes::note("letsgo_people", vec![], "").made_before_rows(1);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
         for (p, b) in [(&game, 1u8), (&keys, 3)] {
@@ -341,8 +342,7 @@ mod tests {
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
         assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle and people whose feet slide less as they walk."]);
-        let mut people = notes::note("letsgo_people", vec![], "");
-        people.recipe = 2;
+        let people = notes::note("letsgo_people", vec![], "").made_before_rows(2);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
         assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle and people whose feet slide less as they walk."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();

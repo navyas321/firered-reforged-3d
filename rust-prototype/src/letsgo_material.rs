@@ -222,6 +222,13 @@ fn upload_fade(
     }
 }
 
+impl LgExt {
+    /// The pictures the material draws with (the ones it has): a material whose picture has not landed draws with the missing-texture fallback or not at all.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = &Handle<Image>> {
+        [&self.t0, &self.t1, &self.t2, &self.t3, &self.t4, &self.t5, &self.cloud].into_iter().flatten()
+    }
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub(super) struct LgExt {
     #[uniform(100)]
@@ -806,6 +813,9 @@ pub(super) struct MipJob {
 /// While a texture's job runs its image has no pixels: nothing may `get_mut` a file texture in that time (the render world would be
 /// given an empty texture, drawn black until the chain is given back). The clamp loop below skips images with a job for that reason.
 const MIP_JOBS: usize = 2;
+/// How many textures have a mip chain waiting or being built (the place is not as it will be drawn while any does: `scenery_loaded`).
+#[derive(Resource, Default)]
+pub(super) struct MipWork(pub usize);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
@@ -817,6 +827,7 @@ pub(super) fn images(
     server: Res<AssetServer>,
     mut queued: Local<std::collections::VecDeque<AssetId<Image>>>,
     mut jobs: Local<Vec<MipJob>>,
+    work: Option<ResMut<MipWork>>,
 ) {
     let _slow = Timed::new("letsgo_images");
     // Ramps registered after their image loaded (not one whose chain is being built: its pixels are with the worker, and the
@@ -909,6 +920,9 @@ pub(super) fn images(
             lg_images.gpu.insert(id);
         }
     }
+    if let Some(mut work) = work {
+        work.0 = queued.len() + jobs.len();
+    }
 }
 
 /// Box-filtered mip chain; alpha is rescaled per level to keep the >=0.5 coverage of level 0.
@@ -983,7 +997,7 @@ mod outside_tests {
     #[test]
     fn no_battle_under_the_ground_shows_sky() {
         use super::*;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut under = 0;
         for map in world.maps.iter().filter(|m| m.indoor || m.map_type == "MAP_TYPE_UNDERGROUND") {
             under += 1;
@@ -1085,13 +1099,15 @@ pub(super) fn sky(
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
     look: Res<super::daynight_scene::DayLook>,
+    rooms: Res<super::models::RoomArt>,
 ) {
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
     let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
-    let indoor = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND";
+    // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
+    let indoor = (map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND") && !rooms.scenes.contains_key(&map.source);
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
@@ -1200,7 +1216,7 @@ mod tests {
     fn a_piece_between_the_camera_and_red_is_on_the_line_the_shader_reads() {
         use super::*;
         use bevy::camera::primitives::Aabb;
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let mut prefs = crate::Preferences::load(Default::default());
         prefs.letsgo_scenery = true;

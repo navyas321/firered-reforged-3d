@@ -301,7 +301,7 @@ pub(super) fn drive(
     }
     let shot = |sm: &mut TeamSmoke, c: &mut Commands, name: &str| {
         let name = format!("{name}{}.png", sm.suffix);
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+        crate::flat_check::shoot_screen(c, path.with_file_name(&name));
         sm.shots.push(name);
     };
     let fits = |sm: &mut TeamSmoke, what: &str, text: &str, layout: &TextLayoutInfo| {
@@ -835,24 +835,14 @@ pub(super) fn drive(
             let pick = sm.step_frames as u16;
             let learned = session.state.party[team.cursor].moves.contains(&pick);
             sm.check("A remembers it into the free slot", learned && shown.help.contains(" learned "), format!("learned {learned}, {}", shown.help));
+            // A move learned closes MOVE MEMORY: the screen is on the MOVES page with the learned line (the owner's 0.17.4 report); B closes the
+            // line (c06-remember-move-b-key: this step once expected two screens back, through the small menu, which the learned line replaced).
             keys.press(KeyCode::ShiftLeft);
             sm.step = 153;
             sm.wait = 10;
         }
         153 => {
-            keys.press(KeyCode::ShiftLeft);
-            sm.step = 154;
-            sm.wait = 20;
-        }
-        154 => {
-            sm.check("B leaves REMEMBER A MOVE for the small menu", team.mode == team_screen::Mode::MovesMenu(0), format!("{:?}", team.mode));
-            keys.press(KeyCode::ShiftLeft);
-            sm.step = 155;
-            sm.wait = 20;
-        }
-        // SU-4: FORGET A MOVE. A, down, A: which move; down, A: FireRed's question about the second move.
-        155 => {
-            sm.check("B again goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
+            sm.check("B closes the learned line and the screen stays on the MOVES page", team.mode == team_screen::Mode::Summary(2) && team.note.is_none(), format!("{:?} {:?}", team.mode, team.note));
             keys.press(KeyCode::Space);
             sm.step = 156;
             sm.wait = 20;
@@ -1439,6 +1429,17 @@ pub(super) fn drive(
         }
         74 => {
             sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
+            // The README's Trainer Card picture (FR3D_README_CARD set): a save with money, a POKeDEX count and an hour's play, so the card shows a life.
+            if std::env::var_os("FR3D_README_CARD").is_some() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.money = 12480;
+                state.play_seconds = 3 * 3600 + 27 * 60;
+                for name in ["SPECIES_BULBASAUR", "SPECIES_CHARMANDER", "SPECIES_SQUIRTLE", "SPECIES_PIDGEY", "SPECIES_RATTATA", "SPECIES_CATERPIE", "SPECIES_WEEDLE", "SPECIES_PIKACHU", "SPECIES_MANKEY", "SPECIES_ABRA", "SPECIES_GEODUDE", "SPECIES_ONIX"] {
+                    if let Some(id) = data.ids.get(name) {
+                        let _ = state.pokedex.set_caught(*id, 0);
+                    }
+                }
+            }
             keys.press(KeyCode::ArrowDown);
             sm.step = 75;
             sm.wait = 6;
@@ -1465,7 +1466,12 @@ pub(super) fn drive(
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
             sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
-            // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+            // The still is taken a few frames after it is asked for: the card stays as it is until it has been taken, then turns over.
+            sm.step = 761;
+            sm.wait = 30;
+        }
+        // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+        761 => {
             keys.press(KeyCode::Space);
             sm.step = 760;
             sm.wait = 20;

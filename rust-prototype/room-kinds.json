@@ -257,9 +257,8 @@
   },
   "porthole": {
    "class": "wall",
-   "letsgo": [
-    "window"
-   ]
+   "letsgo": [],
+   "made": "porthole"
   },
   "blueprints": {
    "class": "wall",
@@ -721,6 +720,11 @@
     "cushion"
    ],
    "stand": true
+  },
+  "cabin door": {
+   "class": "wall",
+   "letsgo": [],
+   "made": "door"
   }
  },
  "rows": [
@@ -3136,8 +3140,7 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "281",
-    "3bf"
+    "281"
    ],
    "kind": "doorway",
    "note": "1x2 wooden cabin door (warp)"
@@ -3180,7 +3183,6 @@
     "294",
     "2a6",
     "2a7",
-    "2ad",
     "2ae",
     "2b6",
     "2be",
@@ -3271,7 +3273,6 @@
     "3ba",
     "3bb",
     "394",
-    "395",
     "3a8",
     "3af",
     "3b7",
@@ -3503,6 +3504,23 @@
    ],
    "kind": "floor",
    "note": "wooden deck floor cell with a behaviour"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "395"
+   ],
+   "kind": "floor",
+   "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2ad",
+    "3bf"
+   ],
+   "kind": "cabin door",
+   "note": "S1: the wall cell a cabin door is set in (the corridor's wall beside the 395 warp cell; the cabin's and the ship's own door frame above the 281 warp cell): a door is hung on it"
   },
   {
    "tileset": "secondary/fan_club_daycare",

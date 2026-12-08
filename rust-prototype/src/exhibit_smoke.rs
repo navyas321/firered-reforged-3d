@@ -79,7 +79,7 @@ pub(super) fn drive(
         }
     }
     let shot = |sm: &mut ExhibitSmoke, c: &mut Commands, name: String| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        crate::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
         sm.shots_taken += 1;
     };

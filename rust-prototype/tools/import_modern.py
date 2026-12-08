@@ -405,6 +405,12 @@ def fire_move_row(sid, row):
     # The pulse flag (WATER PULSE among FireRed's moves): MEGA LAUNCHER reads it under Modern.
     if 'pulse' in (field(row, 'flags') or ''):
         through['pulse'] = True
+    # The punch flag (FIRE PUNCH, MACH PUNCH, ... among FireRed's moves): IRON FIST reads it under Modern.
+    if 'punch' in (field(row, 'flags') or ''):
+        through['punch'] = True
+    # The sound flag (FireRed's SOUNDPROOF ten, and PERISH SONG, HEAL BELL, HOWL): THROAT CHOP reads it under Modern.
+    if re.search(r'\bsound: 1', field(row, 'flags') or ''):
+        through['sound'] = True
     return {
         **through,
         'showdown': sid,
@@ -424,7 +430,11 @@ def untyped(rows):
 
 
 def write(path, text):
-    """LF endings on every system, so the committed provenance reads the same in CI."""
+    """LF endings on every system, so the committed provenance reads the same in CI. A file that already holds this text (whatever its line
+    endings: a checkout makes CRLF ones) is left alone: rewriting it as LF made git list a tracked file as changed after a run that changed nothing."""
+    path = Path(path)
+    if path.is_file() and path.read_bytes().replace(b'\r\n', b'\n') == (text + '\n').encode('utf-8'):
+        return
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text + '\n')
 

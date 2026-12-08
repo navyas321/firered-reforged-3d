@@ -371,7 +371,7 @@ mod tests {
             assert!(name.starts_with("VAR_"), "{name}");
             assert_eq!(define(&vars, name), Some(u32::from(super::number(number))), "{name}'s number in vars.h");
         };
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let is_map = |m: &str| world.maps.iter().any(|x| x.id == m);
         for leg in &route.legs {
             let id = &leg.id;

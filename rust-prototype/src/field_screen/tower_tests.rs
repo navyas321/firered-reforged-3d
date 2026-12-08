@@ -16,8 +16,18 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 /// The game on `map` with a level 60 CHARMANDER in the team, the SILPH SCOPE in the bag when `scope`, every trainer of the map
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
 pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
-    let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-    let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+    let (mut app, dir) = rig_unentered(map, at, scope, leave);
+    // The map's entry is over before anything else.
+    for _ in 0..200 {
+        frame(&mut app, false);
+    }
+    (app, dir)
+}
+
+/// `rig` before any frame has run: the map's entry has not begun (a caller waits for it by the game's own signals).
+pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
+    let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+    let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
     let mut game = Game::new(&world, map);
     game.map = map.into();
     let mut session = Session::open(Default::default(), false, &mut game, &world);
@@ -84,10 +94,6 @@ pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std
     .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
     .add_systems(Update, (update, super::super::music::update).chain());
     app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
-    // The map's entry is over before anything else.
-    for _ in 0..200 {
-        frame(&mut app, false);
-    }
     (app, dir)
 }
 
@@ -175,7 +181,7 @@ pub(super) fn end_battle(app: &mut App, winner: usize) {
 fn a_step_in_the_tower_meets_a_ghost_without_the_scope_and_a_real_pokemon_with_it() {
     let map = "pokemon_tower_3f";
     for scope in [false, true] {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         // Two neighbouring cells of the floor where the game rolls wild encounters.
         let m = world.map(map);
         let (a, b) = (0..m.height() as i32)
@@ -294,7 +300,7 @@ fn the_marowak_battle_is_a_ghost_without_the_scope_and_marowak_with_it() {
 /// The map's people as the import wrote them: World::load keeps only the ones free play places (no hide flag), and the Tower's
 /// grunts and MR. FUJI are hidden behind story flags.
 pub(super) fn raw_npcs(map: &str) -> Vec<(String, Cell)> {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
     let m = v["maps"].as_array().unwrap().iter().find(|m| m["id"] == map).expect("the map");
     m["npcs"].as_array().unwrap().iter().map(|n| (n["script"].as_str().unwrap_or("").to_string(), Cell(n["at"][0].as_i64().unwrap() as i32, n["at"][1].as_i64().unwrap() as i32))).collect()
 }

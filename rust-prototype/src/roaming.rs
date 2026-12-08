@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn a_battle_with_one_roamer_leaves_the_other_and_the_clocks_as_they_were() {
         use firered_native_prototype::roam::{RoamCtx, RoamEvent};
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let enc = firered_native_prototype::encounter::Data::source();
         let data = firered_native_prototype::core::Data::source();
         let mut game = firered_native_prototype::core::State::new(&data, 42, 1234);
@@ -549,7 +549,7 @@ mod tests {
     /// clear of wild Pokemon, and ordinary grass is not.
     #[test]
     fn a_trainer_s_line_and_a_script_trigger_are_kept_clear() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut field = field_screen::Field::new(0);

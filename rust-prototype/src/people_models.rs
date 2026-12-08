@@ -167,7 +167,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 None => format!("kit_{kit}"),
             })
         } else {
-            row.pokemon.as_ref().map(|s| crate::battle::kind_key_of(s.trim_start_matches("SPECIES_")))
+            row.pokemon.as_ref().map(|s| crate::fr_forms::world_key(s))
         };
         if let Some(v) = &row.variable {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
@@ -536,7 +536,7 @@ mod tests {
     fn a_ball_on_a_map_spawns_as_a_thing_and_stays_one() {
         use crate::actors::Actors as Placed;
         let (core, actor_data) = (crate::core::Data::source(), Actors::source());
-        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let ball = actor_data.maps["route2"].objects.iter().find(|o| o.script == "Route2_EventScript_ItemEther").unwrap().clone();
         assert!(ball.flag != 0, "the ball hides behind a flag");
         let mut state = crate::core::State::new(&core, 1, 2);
@@ -605,9 +605,17 @@ mod tests {
         let t = table();
         let actors = Actors::source();
         let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
-        let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
+        let mut scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
+        // The Trainer Tower's floors set their trainers' pictures from the Tower's own sets, not from a map script (trainer_tower.c 559
+        // SetTrainerTowerNPCGraphics, the class tables at 105-201, and its YOUNGSTER fallback at 576 and 594): SIS_AND_BRO's TUBER_M_LAND is drawn there.
+        let sets = crate::trainer_tower::sets();
+        scripted.insert(crate::tower_sets::FALLBACK_OBJ_GFX.to_string());
+        for look in sets.looks.values() {
+            scripted.extend(look.single.iter().map(|l| l.obj_gfx.clone()));
+            scripted.extend(look.double.iter().flat_map(|d| d.obj_gfx.iter().cloned()));
+        }
         // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
-        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK", "MEW_TRUCK", "MEW_SWITCH"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)); MEW_TRUCK and MEW_SWITCH: own people of the empty dock (D-570(1)); none is on a FireRed map
+        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK", "MEW_TRUCK", "MEW_SWITCH", "MEW_TRUCK_TAIL", "MEW_GATE"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)); MEW_TRUCK and MEW_SWITCH: own people of the empty dock (D-570(1)); none is on a FireRed map
         for (name, row) in &t.kinds {
             assert!(placed.contains(name.as_str()) || scripted.contains(&format!("{PREFIX}{name}")) || to_come.contains(&name.as_str()), "{name}: no such kind on the maps");
             if let Some(pack) = &row.pack {
@@ -721,7 +729,7 @@ mod tests {
     /// field draws it by, turns it so it reaches into no solid cell, at the size it has.
     #[test]
     fn cerulean_s_slowbro_does_not_reach_into_the_house() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let map = world.map("cerulean");
         let foot = table().foot_of_key(table().row("OBJ_EVENT_GFX_SLOWBRO").and_then(Row::key).unwrap()).expect("SLOWBRO's footprint");
         assert!(foot[1] > 1.0, "its tail is longer than a cell: {foot:?}");
@@ -738,7 +746,7 @@ mod tests {
     /// 2.9 m across in a pen two cells high): the model keeps Let's Go's size, so nothing can be turned or nudged to clear them.
     #[test]
     fn no_placed_pokemon_reaches_into_a_solid_cell() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let t = table();
         const TOO_NARROW: [(&str, &str); 1] = [("fuchsia", "OBJ_EVENT_GFX_KANGASKHAN")];
         let mut bad = Vec::new();

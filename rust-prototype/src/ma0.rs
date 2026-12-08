@@ -4,7 +4,7 @@
 //! it changes nothing in a battle that is not told, and nothing calls it but its own runner test.
 //!
 //! Run: set MA0_CASE=<case.json> and MA0_OUT=<out.json>, then
-//! `cargo test --lib --no-default-features ma0::tests::run_one_case -- --ignored --exact`.
+//! `cargo test --lib --no-default-features ma0::tests::run_one_case -- --exact`.
 use crate::battle::{self, Battle};
 use crate::battle_data::BattleData;
 use serde_json::{json, Map, Value};
@@ -496,7 +496,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     /// in FireRed as in the simulator's trainer-style battles.
     #[test]
     fn a_trainer_case_is_a_trainer_battle() {
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         let run = |trainer: bool| {
             let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
             let mut case = serde_json::json!({ "name": "teleport", "rules": "firered", "p1": { "species": "Abra", "level": 50, "moves": ["teleport", "splash"] },
@@ -517,7 +517,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     /// leaves 76 HP (harness ember-low); FireRed's order, as the same case under FireRed's rules shows, 75.
     #[test]
     fn a_modern_case_plays_the_newest_damage_order() {
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         let hp = |rules: &str| {
             let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "low", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
             let case = serde_json::json!({ "name": "ember", "rules": rules, "p1": { "species": "Charmander", "level": 50, "moves": ["ember", "splash"] },
@@ -656,7 +656,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     /// and no events. TELEPORT's case: turn 1 has four lines; turn 2 (MEAN LOOK again, TELEPORT held) has its own.
     #[test]
     fn a_later_turn_s_lines_are_its_own() {
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
         let case = serde_json::json!({ "name": "log", "p1": { "species": "Geodude", "level": 50, "moves": ["teleport", "splash"] },
             "p2": { "species": "Pidgey", "level": 50, "moves": ["meanlook"] },
@@ -713,7 +713,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
             if super::rules_modern(&case) != modern {
                 continue;
             }
-            let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+            let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
             let mut data = crate::battle::Data::source();
             let mut all = all;
             if modern {
@@ -755,7 +755,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
             let case = serde_json::json!({ "name": name, "rules": "firered", "p1": { "species": mine, "level": level, "moves": [mv, "splash"] },
                 "p2": { "species": foe, "level": foe_level, "moves": ["tackle"] },
                 "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls("high", hit) }, { "p1": "move 1", "p2": "move 1", "rolls": rolls("low", hit) }] });
-            let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+            let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
             crate::engine::enable(all.clone());
             let mut sink = Vec::new();
             let out = super::run_case_shown(&case, &crate::battle::Data::source(), &all, Some(&mut sink));
@@ -805,11 +805,16 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
 
     /// The same under MODERN BATTLES' rules; run alone (the engine's data is the process's first): by hand.
     #[test]
-    #[ignore = "by hand, alone: the cases under Modern's rules"]
+    #[ignore = "slow: the cases under Modern's rules (run alone: the engine's data is set once per process)"]
     fn show_events_drop_no_script_command_modern() {
         let mut faults = Vec::new();
         let mut count = (0, 0);
         let dir = std::env::var("SHOW_CASES").unwrap_or_else(|_| "../../showdown-src/harness/cases".into());
+        // The cases are the harness's (showdown-src, outside this repository): where there are none there is nothing to replay.
+        if !std::path::Path::new(&dir).is_dir() {
+            eprintln!("show proof (Modern): no cases at {dir}; nothing to replay");
+            return;
+        }
         replay(std::path::Path::new(&dir), true, &mut faults, &mut count);
         eprintln!("show proof: {} cases replayed under Modern's rules, {} the engine does not play", count.0, count.1);
         assert!(count.0 > 0 && faults.is_empty(), "show commands dropped or misplaced:
@@ -817,13 +822,13 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
 "));
     }
 
-    /// The runner, by hand: MA0_CASE and MA0_OUT name the files.
+    /// The runner, by hand: MA0_CASE and MA0_OUT name the files. With MA0_CASE unset (the ordinary run) there is nothing to run.
     #[test]
-    #[ignore]
     fn run_one_case() {
-        let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("MA0_CASE").unwrap()).unwrap()).unwrap();
+        let Ok(case_file) = std::env::var("MA0_CASE") else { return };
+        let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(case_file).unwrap()).unwrap();
         let mut data = crate::battle::Data::source();
-        let mut all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let mut all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         // MB-2: under Modern's rules both tables take Modern's numbers before the engine is given its data.
         if super::rules_modern(&case) {
             data = data.with_modern_numbers().unwrap();
