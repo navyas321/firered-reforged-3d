@@ -3188,7 +3188,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>),
+    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3209,7 +3209,9 @@ pub(super) fn update(
         simulation.game.player_name = session.state.player_name().into();
     }
     // The team screen as a chooser and a trade's scene hold the script (it waits as `waitstate` does); an evolution after a battle does not.
-    if prefs.menu || team.open || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
+    // The script's own save prompt (`special Field_AskSaveTheGame`) is the start menu's dialog: the script waits while it is open (a screen with
+    // no start menu has no prompt to wait for).
+    if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
     sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
@@ -4881,9 +4883,8 @@ pub(super) fn update(
                         }
                         // The ferry (seagallop.c): the screen is black already (the script faded it); the boat runs its crossing and the
                         // script goes on at the other shore.
-                        // A place the game has no map for (FOUR ISLAND on, NAVEL ROCK, BIRTH ISLAND) is not sailed to: its special falls to the
-                        // unported ones below and answers as closed for now.
-                        "DoSeagallopFerryScene" if firered_native_prototype::seagallop::arrival_script(session.state.events.var_get(0x8006).unwrap_or(u16::MAX)).is_some() => {
+                        // Every place FireRed's ferry sails to has its arrival here (seagallop::arrival_script), so none is turned back.
+                        "DoSeagallopFerryScene" => {
                             let (origin, to) = (session.state.events.var_get(0x8004)?, session.state.events.var_get(0x8006)?);
                             field.ferry_to = to;
                             field.ferry_east = firered_native_prototype::seagallop::eastbound(origin, to);
@@ -5151,7 +5152,9 @@ pub(super) fn update(
                         // (the slot, or SLOT_CANCEL: team_screen::answer_choice) when it closes, and the script goes on.
                         // ChooseSendDaycareMon (daycare.c 1555, ChooseMonForDaycare party_menu.c 6315) is the same chooser with the same line
                         // (PARTY_MSG_CHOOSE_MON_2, gText_ChoosePokemon2 "Choose a POKéMON.") and the same answer in VAR_0x8004.
-                        "ChoosePartyMon" | "ChooseSendDaycareMon" => {
+                        // ChooseMonForWirelessMinigame (party_menu.c 6240, behind the Wireless Adapter) answers the same way: the slot, or a cancel (7,
+                        // which the script reads as "not chosen": PARTY_SIZE or more) in VAR_0x8004.
+                        "ChoosePartyMon" | "ChooseSendDaycareMon" | "ChooseMonForWirelessMinigame" => {
                             // D-566: a trade's chooser also offers the boxes where the rules have them (X / Y on the chooser).
                             let trade = std::mem::take(&mut field.trade_pending);
                             field.trade_from = None;
@@ -5526,7 +5529,7 @@ pub(super) fn update(
                         // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
                         // the help system (O-17). AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
                         // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
-                        // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
+                        // notes.
                         "DisableMsgBoxWalkaway"
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
@@ -5542,8 +5545,19 @@ pub(super) fn update(
                         // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
-                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "ChangeBoxPokemonNickname" => {}
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent" => {}
+                        // The naming screen of a boxed Pokemon (field_specials.c ChangeBoxPokemonNickname): the box and place the last
+                        // Pokemon sent to the PC took (VAR_0x8010 and VAR_0x8011, core.rs give_mon) take the party's place for the
+                        // screen, and the name given is kept on the boxed one when it closes (team_screen::end_box_naming).
+                        "ChangeBoxPokemonNickname" => {
+                            let (b, p) = (usize::from(session.state.events.var_get(0x8010)?), usize::from(session.state.events.var_get(0x8011)?));
+                            let Session { data, state, box_naming, party_lent, .. } = &mut *session;
+                            if super::team_screen::begin_box_naming(data, state, box_naming, b, p) {
+                                *party_lent = true;
+                                team.open_for_nickname(0);
+                                return Ok(());
+                            }
+                        }
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
@@ -5569,6 +5583,67 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
                         }
                         "CloseLink" => {}
+                        // The search for a link partner (cable_club.c, union_room.c: TryBattleLinkup, TryTradeLinkup, and the wireless TryBecomeLinkLeader
+                        // and TryJoinLinkGroup): with no cable and no adapter no partner ever answers, so the search ends as the player's B ends it,
+                        // LINKUP_FAILED, and each attendant's own script says its own "Please do visit again." (or asks again, for the wireless ones).
+                        "TryBattleLinkup" | "TryTradeLinkup" | "TryBecomeLinkLeader" | "TryJoinLinkGroup" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::link_answers::LINKUP_FAILED)?;
+                        }
+                        // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
+                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerBag copy between FireRed's live party and bag
+                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerBag" => {}
+                        // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
+                        "IsPokemonJumpSpeciesInParty" => {
+                            let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        "IsDodrioInParty" => {
+                            let yes = firered_native_prototype::link_answers::dodrio_in_party(&session.data, &session.state.party);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        "HasAtLeastOneBerry" => {
+                            let yes = firered_native_prototype::link_answers::has_at_least_one_berry(&session.data, &session.state.bag);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), u16::from(yes))?;
+                        }
+                        // The record boards (one window, A or B closes it) of a game never played: every record 0.
+                        "ShowPokemonJumpRecords" | "ShowDodrioBerryPickingRecords" | "ShowBerryCrushRankings" => {
+                            let text = match name.as_str() {
+                                "ShowPokemonJumpRecords" => firered_native_prototype::link_answers::pokemon_jump_records(),
+                                "ShowDodrioBerryPickingRecords" => firered_native_prototype::link_answers::dodrio_records(),
+                                _ => firered_native_prototype::link_answers::berry_crush_rankings(),
+                            };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
+                        }
+                        // The Seven Island house's e-Reader trainer, with none stored (battle_tower.c): ValidateEReaderTrainer finds the saved trainer
+                        // empty (checksum 0) and answers 1, so the old woman says her own line and no trainer visits. The rest are reached only
+                        // for a stored trainer: with an empty one the name and the greeting are empty, the party chooser is declined (0: her
+                        // "Oh, you won't battle?"), and the battle and the party cut to three never start.
+                        "ValidateEReaderTrainer" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 1)?;
+                        }
+                        "ChooseHalfPartyForBattle" => {
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
+                        "BufferEReaderTrainerName" => {
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = String::new();
+                            }
+                        }
+                        "BufferEReaderTrainerGreeting" | "SetEReaderTrainerGfxId" | "StartSpecialBattle" | "ReducePlayerPartyToThree" => {}
+                        // The save prompt before a link (start_menu.c Field_AskSaveTheGame, task50_save_game): FireRed's own SAVE dialog opens over the
+                        // field, the script waits (`waitstate`), and VAR_RESULT says TRUE when a game was saved, FALSE when the player said no.
+                        "Field_AskSaveTheGame" => {
+                            // A screen with no start menu (a test rig, a headless run) has no dialog to save in: the answer is NO.
+                            if let Some(menu) = start_menu.as_mut() {
+                                menu.open_save_for_script(&mut session);
+                                return Ok(());
+                            }
+                            session.state.events.var_set(destination.unwrap_or(0x800d), 0)?;
+                        }
                         // NameRaterWasNicknameChanged (field_specials.c 1619): whether slot 0x8004's name is no longer the one
                         // ChangePokemonNickname kept in the third string.
                         "NameRaterWasNicknameChanged" => {
@@ -7800,7 +7875,7 @@ mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (a link attendant, the ferry) ends with the plain
+    /// Review row 9: a place reachable but not built (the Easy Chat screen) ends with the plain
     /// "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
@@ -7808,10 +7883,10 @@ mod trainer_battle_tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "EventScript_SetSail".into();
+        field.script_label = "Common_ShowEasyChatScreen".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: DoSeagallopFerryScene");
+        end_early(&mut field, &session, &mut game, "Unported original special: ShowEasyChatScreen");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -8446,6 +8521,7 @@ mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -8571,6 +8647,16 @@ mod chooser_tests {
             sim.game.interact(&world);
             assert_eq!(sim.game.pending_script.as_ref().map(|s| s.0.as_str()), Some(script), "A on the person starts their script");
         }
+        play(app, script, answers, pick)
+    }
+
+    /// A script by its label, started as an attendant's or a sign's would be (no person needed), played as `talk` plays one.
+    pub(super) fn run_script(app: &mut App, label: &str, answers: &[u16], pick: Pick) -> Talk {
+        app.world_mut().resource_mut::<Simulation>().game.pending_script = Some((label.to_string(), String::new()));
+        play(app, label, answers, pick)
+    }
+
+    fn play(app: &mut App, script: &str, answers: &[u16], pick: Pick) -> Talk {
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
         let mut dark = Vec::new();
         for frame in 0..6000 {
@@ -8675,6 +8761,17 @@ mod chooser_tests {
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
     }
 
+    /// The Seven Island house's old woman with no e-Reader trainer stored (no e-Reader here): ValidateEReaderTrainer says so as FireRed's
+    /// own function does (battle_tower.c, an empty trainer), and her script says her own line about watching battles, never the closed line
+    /// and never a challenge from a visiting trainer.
+    #[test]
+    fn the_seven_island_old_woman_with_no_ereader_trainer_says_her_own_line() {
+        let mut app = app_in("SevenIsland_House_Room1", &[("CHARMANDER", 8)], &[], &[]);
+        let said = talk(&mut app, "SevenIsland_House_Room1_EventScript_OldWoman", &[], Pick::Cancel).said.join("
+");
+        assert!(said.contains("I may not look like much now") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "ValidateEReaderTrainer: 1, no trainer");
+    }
     /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
     /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
     /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
@@ -8693,6 +8790,97 @@ mod chooser_tests {
         assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
         let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
         assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
+    }
+    /// The wireless link tries, behind the adapter the game never has: with the search ended by no partner (LINKUP_FAILED), FireRed's own
+    /// scripts ask for a leader again and, on the third choice, say "Please do visit again."; never the closed line.
+    #[test]
+    fn a_link_leader_search_that_finds_no_partner_asks_again_and_ends_with_the_attendants_goodbye() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        // 0 joins, 1 leads, 2 leaves: lead (no partner), join (no partner), leave.
+        for first in [1, 0] {
+            let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[], &[]);
+            let said = run_script(&mut app, "CableClub_EventScript_ChooseLinkLeaderFrom2", &[first, 2], Pick::Cancel).said.join("\n");
+            assert!(said.contains("LEADER") && said.contains("Please do visit again") && !said.contains(closed), "{said}");
+        }
+    }
+
+    /// The Joyful Game Corner's minigames (cable_club.inc, behind the adapter): the party's species decide whether the attendant lets the player
+    /// choose one (POKéMON JUMP: the species of its list; DODRIO BERRY-PICKING: a DODRIO) or explains the rule; the chooser's cancel
+    /// ends in "come again". The berry check of the BERRY CRUSH service: no berry, FireRed's "must have at least one BERRY".
+    #[test]
+    fn the_minigame_attendant_checks_the_team_and_the_bag_as_firered_does() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let go = |team: &[(&str, u8)], script: &str, answers: &[u16]| {
+            let mut app = app_in("TwoIsland_JoyfulGameCorner", team, &[], &[]);
+            let said = run_script(&mut app, script, answers, Pick::Cancel).said.join("\n");
+            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            (said, app.world().resource::<Session>().state.events.var_get(0x8004).unwrap())
+        };
+        // POKéMON JUMP: a CHARMANDER may enter (the chooser opens, B leaves it), a SNORLAX may not (the rule is explained when asked).
+        let (said, slot) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_PlayPokemonJump", &[]);
+        assert!(said.contains("Which POK") && said.contains("come again") && slot >= 6, "{said} {slot}");
+        let (said, _) = go(&[("SNORLAX", 8)], "CableClub_EventScript_PlayPokemonJump", &[1]);
+        assert!(!said.contains("Which POK") && said.contains("can't jump") && said.contains("come again"), "{said}");
+        // DODRIO BERRY-PICKING: only a DODRIO.
+        let (said, slot) = go(&[("DODRIO", 20)], "CableClub_EventScript_PlayDodrioBerryPicking", &[]);
+        assert!(said.contains("Which POK") && said.contains("come again") && slot >= 6, "{said} {slot}");
+        let (said, _) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_PlayDodrioBerryPicking", &[1]);
+        assert!(!said.contains("Which POK") && said.contains("have to have a DODRIO"), "{said}");
+        // BERRY CRUSH with nothing in the bag: FireRed's line, then the service list, left with its third choice.
+        let (said, _) = go(&[("CHARMANDER", 8)], "CableClub_EventScript_WirelessBerryCrush", &[1, 2]);
+        assert!(said.contains("at least one BERRY") && said.contains("Please do visit again"), "{said}");
+        // The check itself: the POUCH and one berry make it true, one without the other does not (item.c 142).
+        let mut app = app_in("TwoIsland_JoyfulGameCorner", &[], &[], &[]);
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let session = &mut *session;
+        let (pouch, cheri) = (session.data.ids["ITEM_BERRY_POUCH"], session.data.ids["ITEM_CHERI_BERRY"]);
+        let has = |s: &Session| firered_native_prototype::link_answers::has_at_least_one_berry(&s.data, &s.state.bag);
+        assert!(!has(session));
+        session.state.bag.add(&session.data, &mut session.state.events, pouch, 1);
+        assert!(!has(session), "the pouch alone");
+        session.state.bag.add(&session.data, &mut session.state.events, cheri, 1);
+        assert!(has(session), "the pouch and a berry");
+    }
+
+    /// The boards of the Joyful Game Corner and of Cerulean's House 5 as a game never played shows them: FireRed's own words with every record 0,
+    /// up until A or B closes the window and the script ends (releaseall).
+    #[test]
+    fn the_record_boards_show_a_game_never_played_and_close_on_a_button() {
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        for (map, script, words) in [
+            ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowPokemonJumpRecords", "POKéMON JUMP RECORDS"),
+            ("TwoIsland_JoyfulGameCorner", "TwoIsland_JoyfulGameCorner_EventScript_ShowDodrioBerryPickingRecords", "DODRIO BERRY-PICKING RECORDS"),
+            ("CeruleanCity_House5", "CeruleanCity_House5_EventScript_BerryCrushRankings", "Pressing-Speed Rankings"),
+        ] {
+            let mut app = app_in(map, &[("CHARMANDER", 8)], &[], &[]);
+            let said = run_script(&mut app, script, &[], Pick::Cancel).said.join("\n");
+            assert!(said.contains(words) && !said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            assert!(said.contains(": 0") || said.contains("0.00 Times/sec."), "{said}");
+        }
+    }
+
+    /// The Mystery Gift man's script with no Wonder Card saved: `trywondercardscript` does nothing and the script runs on into FireRed's own
+    /// thank-you line, never the closed line.
+    #[test]
+    fn the_mystery_gift_man_with_no_card_goes_on_to_his_thank_you() {
+        let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "CableClub_EventScript_MysteryGiftMan", &[], Pick::Cancel).said.join("\n");
+        assert!(said.contains("MYSTERY GIFT") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+    }
+
+    /// The SEAGALLOP (seagallop.c): the sailor's own EventScript_SetSail fades out, the crossing runs its frames and the player is set down
+    /// at the harbour of the place the script named in VAR_0x8006, FireRed's group and number; every place of the ferry's list is one (Four
+    /// Island on, Navel Rock and Birth Island among them), none is answered with the closed line.
+    #[test]
+    fn the_ferry_sails_to_every_harbour_of_its_list() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (to, harbour) in [(4, "FourIsland_Harbor"), (9, "NavelRock_Harbor"), (10, "BirthIsland_Harbor"), (8, "CinnabarIsland")] {
+            let mut app = app_in("OneIsland_Harbor", &[("CHARMANDER", 8)], &[], &[(0x8004, 1), (0x8006, to)]);
+            let said = run_script(&mut app, "EventScript_SetSail", &[], Pick::Cancel).said.join("\n");
+            assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+            let sim = app.world().resource::<Simulation>();
+            assert_eq!(world.map(&sim.game.map).source, harbour, "sailed to place {to}");
+        }
     }
     /// `special ChoosePartyMon` (FireRed's party_menu_specials.c:14 with the team screen as its chooser): Daisy's grooming in Pallet
     /// Town with two Pokemon, started by A on her. The script asks, the team screen opens as the chooser, the script waits; slot 2
@@ -9303,6 +9491,10 @@ mod no_save_tests {
         Chooser,
         /// No script at all: the player stands free in the field (the menu may open).
         Free,
+        /// The Cable Club's save prompt (`special Field_AskSaveTheGame`): SAVE's question is up over the field, the script waiting on it.
+        Save,
+        /// The same question asked on the way into the Trade Center (CableClub_EventScript_TradeCenter).
+        SaveTrade,
     }
 
     struct Rig {
@@ -9359,6 +9551,8 @@ mod no_save_tests {
         session.state.money += 1;
         let label = match case {
             Case::Chooser => ("PalletTown_RivalsHouse_EventScript_GroomMon", "DAISY"),
+            Case::Save => ("CableClub_EventScript_TryEnterColosseum", ""),
+            Case::SaveTrade => ("CableClub_EventScript_TradeCenter", ""),
             _ => ("PalletTown_EventScript_SignLadyShowSign", ""),
         };
         if !matches!(case, Case::Free) {
@@ -9430,6 +9624,7 @@ mod no_save_tests {
                 Case::Message => app.world().resource::<Simulation>().game.dialogue.is_some() && app.world().resource::<Field>().active(),
                 Case::Delay => matches!(app.world().resource::<Field>().waiting, Some(Host::Delay(_))),
                 Case::Free => n >= 4,
+                Case::Save | Case::SaveTrade => app.world().resource::<super::super::start_menu::StartMenu>().script_save,
                 Case::Chooser => {
                     if app.world().resource::<Field>().wants_choice() {
                         app.world_mut().resource_mut::<Field>().answer_choice(1, true);
@@ -9496,6 +9691,53 @@ mod no_save_tests {
         };
         for key in super::super::gamepad::button_keys(ctx, button) {
             press(app, key);
+        }
+    }
+
+    /// The save prompt before a link (start_menu.c Field_AskSaveTheGame): the script's own SAVE question opens over the field and the script
+    /// waits; NO ends it with FALSE, so the attendant's own script says FireRed's "Please do visit again." and nothing is written; YES (and
+    /// the overwrite question that follows when a save is there) saves, and VAR_RESULT is TRUE; the search for a partner that follows finds
+    /// none, so the attendant says the same goodbye (a battle in the Colosseum's script, and the Trade Center's).
+    #[test]
+    fn the_cable_club_save_prompt_asks_saves_on_yes_and_answers_false_on_no() {
+        for (case, pad, yes) in [(Case::Save, false, false), (Case::Save, false, true), (Case::Save, true, false), (Case::Save, true, true), (Case::SaveTrade, false, true), (Case::SaveTrade, true, false)] {
+            let mut rig = waiting(case);
+            {
+                let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+                assert!(menu.open && menu.asking == Some(true) && menu.save_ask.as_ref().is_some_and(|a| a.question() == "Would you like to save the game?"), "FireRed's question is up");
+            }
+            assert!(rig.app.world().resource::<Field>().active(), "the script waits on it");
+            if yes {
+                act(&mut rig.app, pad, Act::A);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "saved: TRUE");
+                assert!(rig.app.world().resource::<Session>().notice.is_some(), "the game was saved");
+            } else {
+                act(&mut rig.app, pad, Act::Right);
+                act(&mut rig.app, pad, Act::A);
+                assert_eq!(rig.app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 0, "not saved: FALSE");
+                assert_eq!(std::fs::read(&rig.file).unwrap(), rig.before, "NO writes nothing");
+            }
+            let menu = rig.app.world().resource::<super::super::start_menu::StartMenu>();
+            assert!(!menu.open && !menu.script_save && menu.asking.is_none(), "the whole menu closes either way");
+            {
+                let mut said = Vec::new();
+                for n in 0..3000 {
+                    // The line is read before any key is pressed on it (the one that answered NO is gone), then as the script plays on.
+                    if let Some((_, pages, at)) = &rig.app.world().resource::<Simulation>().game.dialogue {
+                        said.extend(pages.get(*at).cloned());
+                    }
+                    tick(&mut rig.app, n % 4 == 0);
+                    if !rig.app.world().resource::<Field>().active() && rig.app.world().resource::<Simulation>().game.dialogue.is_none() {
+                        break;
+                    }
+                }
+                // NO is FALSE and the script gives up; YES saved and the search that follows (TryBattleLinkup, TryTradeLinkup) finds no partner
+                // (LINKUP_FAILED): the same goodbye, and never the closed line.
+                assert!(said.iter().any(|l| l.contains("Please do visit again")), "{said:?}");
+                assert!(!said.iter().any(|l| l.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE)), "{said:?}");
+            }
+            let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
         }
     }
 

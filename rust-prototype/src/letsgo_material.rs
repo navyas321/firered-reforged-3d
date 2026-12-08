@@ -226,6 +226,13 @@ fn upload_fade(
     }
 }
 
+impl LgExt {
+    /// The pictures the material draws with (the ones it has): a material whose picture has not landed draws with the missing-texture fallback or not at all.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = &Handle<Image>> {
+        [&self.t0, &self.t1, &self.t2, &self.t3, &self.t4, &self.t5, &self.cloud].into_iter().flatten()
+    }
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub(super) struct LgExt {
     #[uniform(100)]

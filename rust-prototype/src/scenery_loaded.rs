@@ -45,6 +45,17 @@ impl SceneryLoaded {
     }
 }
 
+/// An asset the asset server has asked for, still on its way: not in the store and its load state is Loading (a handle never asked for,
+/// one that failed and one made by hand are not waited for: they would never arrive, and a fault is named by `failed`).
+fn in_flight<A: Asset>(assets: &Assets<A>, server: &AssetServer, handle: &Handle<A>) -> bool {
+    assets.get(handle).is_none() && server.load_state(handle).is_loading()
+}
+
+/// The pictures a standard material draws with.
+fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+    [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -61,6 +72,13 @@ pub(super) fn track(
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
+    drawn_assets: (
+        Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
+        Res<Assets<Mesh>>,
+        Res<Assets<StandardMaterial>>,
+        Option<Res<Assets<letsgo_material::FieldMaterial>>>,
+        Res<Assets<Image>>,
+    ),
 ) {
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
@@ -87,6 +105,36 @@ pub(super) fn track(
     }
     if field.in_transition() {
         waiting.push("the field is still taking the map in".to_string());
+    }
+    // What is drawn must be there: a mesh whose asset is still on its way, or whose material or picture is, is counted in view by its visibility
+    // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
+    let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
+    let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
+    for (mesh, plain, lg) in &meshes {
+        if in_flight(&mesh_assets, &server, &mesh.0) {
+            no_mesh += 1;
+        }
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                Some(m) => no_picture += usize::from(standard_pictures(m).any(|h| in_flight(&images, &server, h))),
+            }
+        }
+        if let Some(m) = lg {
+            match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
+                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                Some(m) => no_picture += usize::from(standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(&images, &server, h))),
+            }
+        }
+    }
+    if no_mesh > 0 {
+        waiting.push(format!("{no_mesh} meshes still loading"));
+    }
+    if no_material > 0 {
+        waiting.push(format!("{no_material} materials still loading"));
+    }
+    if no_picture > 0 {
+        waiting.push(format!("{no_picture} materials with a picture still loading"));
     }
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
@@ -343,5 +391,17 @@ mod tests {
         app.world_mut().insert_resource(title_gate::PipelinesIdle(true));
         settle(&mut app);
         assert!(app.world().resource::<SceneryLoaded>().is(route), "never true after the way through: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+        // An asset that is on its way keeps it false: a handle the server was asked for and has not given yet is waited for, one it has given, one that
+        // failed and one made by hand are not.
+        let server = app.world().resource::<AssetServer>().clone();
+        let images = app.world().resource::<Assets<Image>>();
+        let asked: Handle<Image> = server.load("fx/probe-picture.png");
+        assert!(in_flight(images, &server, &asked), "a picture the server was asked for is on its way");
+        assert!(!in_flight(images, &server, &Handle::default()), "a handle never asked for is not waited for");
+        let made = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &made), "a picture made by hand is there");
+        settle(&mut app);
+        assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
+        assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 }

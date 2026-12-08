@@ -644,6 +644,26 @@ impl Team {
     }
 }
 
+/// ChangeBoxPokemonNickname's start (field_specials.c 1629): the Pokemon at box `b`, place `p` takes the party's place for the naming
+/// screen (the party is kept in `lend`, nothing is written while it is). False when that place is empty.
+pub(super) fn begin_box_naming(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>, b: usize, p: usize) -> bool {
+    let Some(boxed) = state.storage.boxes.get(b).and_then(|bx| bx.get(p)).cloned().flatten() else { return false };
+    let Ok(mon) = boxed.into_pokemon(data) else { return false };
+    *lend = Some((std::mem::replace(&mut state.party, vec![mon]), b, p));
+    true
+}
+
+/// The naming screen of a boxed Pokemon closed (ChangeBoxPokemonNickname_CB, SetBoxMonNickAt): the party is back and the boxed
+/// Pokemon keeps the name given (or its own name). Returns whether a naming was open.
+pub(super) fn end_box_naming(state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>) -> bool {
+    let Some((party, b, p)) = lend.take() else { return false };
+    let named = std::mem::replace(&mut state.party, party);
+    if let (Some(m), Some(Some(boxed))) = (named.first(), state.storage.boxes.get_mut(b).and_then(|bx| bx.get_mut(p))) {
+        boxed.nickname = m.nickname.clone();
+    }
+    true
+}
+
 /// The name kept on the team's Pokemon in `slot`: what was typed, or, left empty (or the kind's own name typed back),
 /// no nickname, so its own name stays (naming_screen.c: an empty name is the species' name).
 pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, slot: usize, name: Option<String>) {
@@ -828,6 +848,10 @@ pub(super) fn controls(
         // A script's name entry closes the screen when it ends: the key that ended it must not also act on the field.
         team.just_closed = !team.open;
         if was_open && !team.open {
+            let persistence::Session { state, box_naming, party_lent, .. } = &mut *session;
+            if end_box_naming(state, box_naming) {
+                *party_lent = false;
+            }
             hand.by_key();
         }
         return;
@@ -2177,5 +2201,31 @@ mod tests {
         let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
         rename(&data, &mut state, slot, name);
         assert_eq!(state.party[0].nickname, None, "empty: the kind's own name");
+    }
+
+    /// ChangeBoxPokemonNickname: a boxed Pokemon is named through the party's place and keeps the name in its box; the party comes back.
+    #[test]
+    fn a_boxed_pokemon_is_named_in_its_box() {
+        use firered_native_prototype::core::{Data, State};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        for _ in 0..7 {
+            let mon = firered_native_prototype::core::Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_CATERPIE"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id);
+            state.give_mon(&data, mon.unwrap()).unwrap();
+        }
+        assert_eq!(state.party.len(), 6, "six in the team, the seventh went to the box");
+        let (b, p) = (usize::from(state.events.var_get(0x8010).unwrap()), usize::from(state.events.var_get(0x8011).unwrap()));
+        let mut lend = None;
+        assert!(begin_box_naming(&data, &mut state, &mut lend, b, p) && state.party.len() == 1);
+        let mut t = Team::default();
+        t.open_for_nickname(0);
+        for c in "BOXY".chars() {
+            t.name_press(name_entry::Press::Type(c));
+        }
+        let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
+        rename(&data, &mut state, slot, name);
+        assert!(end_box_naming(&mut state, &mut lend) && state.party.len() == 6);
+        assert_eq!(state.storage.boxes[b][p].as_ref().unwrap().nickname.as_deref(), Some("BOXY"), "the name is in the Box");
+        assert!(!begin_box_naming(&data, &mut state, &mut lend, b, p + 1), "an empty place is not named");
     }
 }
