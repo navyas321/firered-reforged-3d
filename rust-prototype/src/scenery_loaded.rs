@@ -301,6 +301,7 @@ mod tests {
             .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::RingScenes>()
+            .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
             .init_resource::<presentation::TerrainAhead>()
             .init_resource::<presentation::SceneAhead>()
