@@ -899,7 +899,7 @@ pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
     }
     // SHADOW TAG (battle_main.c 3018-3030); today's form (AB-1) does not hold a GHOST or another SHADOW TAG holder.
     if shadow_tag_holds(b.modern_abilities, foe, me)
-        || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
+        || (foe.ability == 71 && arena_trap_catches(b, side))
         || (foe.ability == 42 && me.types.contains(&8))
     {
         return (2, Some(battle::opposite(side)));
@@ -1161,6 +1161,9 @@ struct Run {
     /// HITMARKER_UNABLE_TO_USE_MOVE (battle_util.c 1253-1531: the cancellers that stop the move set it): MOVEEND_NEXT_TARGET
     /// does not go on to the second foe of a move that could not be used.
     unable: bool,
+    /// MUSTRECHARGE's onBeforeMove returns null (data/conditions.ts 364-373): the turn spent recharging was not a move the Pokemon chose,
+    /// so STOMPING TANTRUM's record (sim/battle-actions.ts 319) is null, not false.
+    recharging: bool,
     /// gProtectStructs[attacker].chargingTurn (battle_script_commands.c 2480, MOVE_EFFECT_CHARGING): this use of a two-turn
     /// move was its charging turn, which MOVEEND_NEXT_TARGET also leaves to the second turn.
     charging_turn: bool,
@@ -1676,6 +1679,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             }
             // CANCELLER_RECHARGE.
             4 if mon.status2 & (1 << 22) != 0 => {
+                r.recharging = true;
                 mon.status2 &= !(1 << 22);
                 b.recharge_timer[a] = 0;
                 cancel_multi(b, a);
@@ -2530,7 +2534,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
 /// gBattleTextBuff2 of a stat that rose by `change` stages: sText_StatSharply, then gBattleText_Rose ("rose!", "sharply
 /// rose!"). One place for the words: a move's stat change and an X item (item_use::stat_booster_lines) both use it.
 pub fn rose_words(change: i32) -> String {
-    format!("{}rose!", if change >= 2 { "sharply " } else { "" })
+    // Three stages (the newest games' FELL STINGER, COTTON GUARD...): the simulator's boost3, "rose drastically!" (data/text/default.ts 85), in FireRed's word order.
+    format!("{}rose!", if change >= 3 { "drastically " } else if change == 2 { "sharply " } else { "" })
 }
 
 /// BattleScript_PlayerUseItem (battle_scripts_2.s): the script FireRed runs for the player's item, after its menu has
@@ -2831,8 +2836,14 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     let r = interpret(b, data, r, slot)?;
     // A called move (METRONOME, ASSIST, NATURE POWER) leaves gCurrentMove the called one.
     b.current_move = r.move_id.clone();
-    // The simulator's moveThisTurnResult: false when the move was stopped, missed or failed (STOMPING TANTRUM reads last turn's).
-    b.move_this_result[actor] = Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor]);
+    // The simulator's moveThisTurnResult (STOMPING TANTRUM reads last turn's): false when BeforeMove stopped the move (sleep, freeze, paralysis...:
+    // sim/battle-actions.ts 312-319, `r.unable` is every canceller that ended it), or it missed or did nothing; null (not a failure) when the turn
+    // was a recharge (conditions.ts 364-373) or the target's PROTECT blocked it (NOT_FAIL, battle-actions.ts 682).
+    b.move_this_result[actor] = if r.recharging || (r.out.result & MISSED != 0 && r.miss_type == 1) {
+        None
+    } else {
+        Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor] && !r.unable)
+    };
     b.round_boosted[actor] = false;
     if b.modern_details {
         modern_stockpile(b, actor, pile);
@@ -2936,6 +2947,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 if in_air {
                     b.mons[t].status3 &= !(1 << 6);
                     cancel_multi(b, t);
+                    b.cancel_action[t] = true; // queue.cancelMove: its action this turn is gone
                 }
                 say(b, data, "STRINGID_MODERN_SMACK_DOWN", r)?;
             }
@@ -3115,6 +3127,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         sturdy_line: false,
         added_flinch: false,
         unable: false,
+        recharging: false,
         charging_turn: false,
         spread_modern: false,
         parental: false,
@@ -3232,6 +3245,15 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
 /// does not; neither do MAGNET RISE, TELEKINESIS or an AIR BALLOON. The engine has INGRAIN (STATUS3_ROOTED), the types with ROOST's change
 /// (roost_types) and LEVITATE; it has no GRAVITY, SMACK DOWN, IRON BALL, MAGNET RISE, TELEKINESIS or AIR BALLOON yet (each moves its own part
 /// of this function in when it is built). The fly, dig and dive states are NOT part of it.
+/// ARENA TRAP's target (data/abilities.ts arenatrap onFoeTrapPokemon: `isGrounded()`): neither FLYING nor LEVITATE, or brought down by SMACK DOWN.
+pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
+    b.smacked_down[i] || (b.mons[i].ability != 26 && !b.mons[i].types.contains(&2))
+}
+/// The `minimize` flag of Showdown's move (moves.ts: HEAVY SLAM's, 8565) against a MINIMIZED target. FireRed's STOMP does its own in its script;
+/// the other moves Showdown flags (BODY SLAM, DRAGON RUSH, FLYING PRESS, HEAT CRASH, ...) are not built here.
+fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
+    data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
+}
 fn is_grounded(b: &Battle, i: usize) -> bool {
     let m = &b.mons[i];
     if m.status3 & STATUS3_ROOTED != 0 {
@@ -3282,6 +3304,12 @@ fn speed_stat(b: &Battle, data: &BattleData, i: usize) -> u32 {
 
 /// added-moves-formula: the base power the move's row formula gives (moves.ts basePowerCallback, or onBasePower's chainModify(2) for BRINE and
 /// VENOSHOCK), `power` being the power the row has.
+#[cfg(test)]
+thread_local! {
+    /// The power the last formula row gave (tests read it: the exact number Showdown's basePowerCallback gives).
+    static LAST_FORMULA_POWER: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
+}
+
 fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: &str, power: u16) -> Result<u16, String> {
     let (user, target) = (&b.mons[actor], &b.mons[r.foe]);
     let doubled = |cond: bool| if cond { power.saturating_mul(2) } else { power };
@@ -3314,7 +3342,7 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
         // ASSURANCE: doubled when the target has been hurt this turn (hurtThisTurn: any damage that took HP, set where HP is taken).
         "assurance" => doubled(b.hurt_this_turn[r.foe]),
         // AVALANCHE: doubled when the target hit the user this turn.
-        "avalanche" => doubled((b.physical_dmg[actor] != 0 && b.physical_by[actor] == r.foe) || (b.special_dmg[actor] != 0 && b.special_by[actor] == r.foe)),
+        "avalanche" => doubled(b.hit_by_this_turn[actor][r.foe]),
         // PAYBACK: doubled when the target does not move after it (it has moved, or it switched in this turn).
         "payback" => doubled(!(r.foe_moves_later || b.first_turn[r.foe] == 2)),
         // STOMPING TANTRUM: doubled after the user's move failed the turn before.
@@ -3337,6 +3365,8 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // added-moves-formula: the row's own power formula (moves.ts basePowerCallback / onBasePower), Modern's added moves only.
     if let Some(f) = data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) {
         power = formula_power(b, data, r, actor, f, power)?;
+        #[cfg(test)]
+        LAST_FORMULA_POWER.with(|c| c.set(power));
     }
     // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
     // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
@@ -4381,6 +4411,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let hustle = b.mons[actor].ability == 55 && battle::is_physical(b.split, &r.mv);
                 // HURRICANE (moves.ts hurricane onModifyMove): never misses in rain, 50 in sun (THUNDER's rule, its own effect aside).
                 let mut mv = r.mv.clone();
+                // The MINIMIZE flag (moves.ts 8565 heavyslam; minimize's condition onAccuracy, 11945-11949): a sure hit on a minimized target.
+                if minimize_flag_applies(b, data, &r) {
+                    mv.accuracy = 0;
+                }
                 if data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("hurricane") {
                     if weather & WEATHER_RAIN != 0 {
                         mv.accuracy = 0;
@@ -4398,7 +4432,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // CheckWonderGuardAndLevitate (battle_script_commands.c 1102, 1345-1362): a damaging GROUND move
                     // (not STRUGGLE) that misses a LEVITATE target says the ground miss, the ability recorded. The type
                     // is GET_MOVE_TYPE's: r.mv carries the computed one (hiddenpowercalc writes it before this command).
-                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 {
+                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && !is_grounded(b, r.foe) && r.mv.move_type == 4 {
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                         record_ability(b, r.foe, 26);
                     }
@@ -4476,7 +4510,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     r.modern_stab = stab;
                     let t = b.mons[r.foe].clone();
-                    if t.ability == 26 && move_type == 4 {
+                    if t.ability == 26 && !is_grounded(b, r.foe) && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                     } else {
@@ -4536,7 +4570,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // same-type bonus is 2 in place of 1.5 (an exact doubling, the simulator's modify by 2).
                         let adapt = r.modern_stab && b.mons[actor].ability == 91;
                         let damage = if adapt { damage.saturating_mul(2) } else { damage };
-                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab && !adapt, r.modern_steps, r.modern_burn, r.modern_screen));
+                        // MINIMIZE's onSourceModifyDamage (moves.ts 11940-11944) is chainModify(2) in the same ModifyDamage event as a screen's 0.5: the two
+                        // together are a factor of one, so neither changes the damage; alone it doubles it.
+                        let minimized = minimize_flag_applies(b, data, &r);
+                        let damage = battle::modern_final(damage, r.modern_stab && !adapt, r.modern_steps, r.modern_burn, r.modern_screen && !minimized);
+                        r.damage = i64::from(if minimized && !r.modern_screen { damage.saturating_mul(2) } else { damage });
                     }
                 } else if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
@@ -4652,7 +4690,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                         b.mons[side].hp = before.saturating_sub(damage);
                         r.hp_dealt = before - b.mons[side].hp;
-                        b.hurt_this_turn[side] |= r.hp_dealt != 0;
+                        // hurtThisTurn is set where spreadDamage takes the HP (sim/battle.ts 2155); the HP a Pokemon pays itself through directDamage
+                        // (SUBSTITUTE, BELLY DRUM, a GHOST's CURSE: moves.ts) and PAIN SPLIT's sethp never set it.
+                        let direct = matches!(r.move_id.as_str(), "MOVE_SUBSTITUTE" | "MOVE_BELLY_DRUM" | "MOVE_CURSE" | "MOVE_PAIN_SPLIT");
+                        b.hurt_this_turn[side] |= r.hp_dealt != 0 && !direct;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
                         // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
                         if r.hit_marker & passive == 0 && r.move_id != "MOVE_PAIN_SPLIT" {
@@ -4748,7 +4789,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
                 let mv = move_of(data, &r.move_id)?;
                 let move_type = mv.move_type;
-                if t.ability == 26 && move_type == 4 {
+                if t.ability == 26 && !is_grounded(b, r.foe) && move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
@@ -9708,7 +9749,7 @@ mod tests {
         run_move(&mut b, &all, 1, 0).unwrap();
         assert!(b.hurt_this_turn[0] && !b.hurt_this_turn[1], "{:?}", b.log);
         for (hurt, by, doubled) in [(10u16, 1usize, true), (0, 1, false), (10, 0, false)] {
-            is_power("MOVE_AVALANCHE", "Rattata", |p| if doubled { p * 2 } else { p }, move |b| (b.physical_dmg[0], b.physical_by[0]) = (hurt, by));
+            is_power("MOVE_AVALANCHE", "Rattata", |p| if doubled { p * 2 } else { p }, move |b| b.hit_by_this_turn[0][by] = hurt != 0);
         }
         for (last, doubled) in [(Some(false), true), (Some(true), false), (None, false)] {
             is_power("MOVE_STOMPING_TANTRUM", "Rattata", |p| if doubled { p * 2 } else { p }, move |b| b.move_last_result[0] = last);
@@ -9753,18 +9794,22 @@ mod tests {
     fn echoed_voice_grows_each_turn_it_is_used() {
         let (mut b, all) = own_battle(&["MOVE_ECHOED_VOICE"], "Rattata");
         assert!(runs_today(&all, "MOVE_ECHOED_VOICE"), "{:?}", missing(&all, "MOVE_ECHOED_VOICE", BUILT));
-        let mut hits = vec![];
+        let (mut hits, mut powers) = (vec![], vec![]);
         for turn in 0..3 {
             let before = b.mons[1].hp;
             run_move(&mut b, &all, 0, 0).unwrap();
+            powers.push(LAST_FORMULA_POWER.with(std::cell::Cell::get));
             hits.push(i32::from(before) - i32::from(b.mons[1].hp));
             assert_eq!((b.echoed_multiplier, b.echoed_duration), (turn + 1, 2), "{:?}", b.log);
             end_of_turn_effects(&mut b, &all).unwrap();
             assert_eq!(b.echoed_duration, 1);
         }
+        // moves.ts echoedvoice: basePower 40, times the condition's multiplier (1, 2, 3 ...).
+        assert_eq!(powers, [40, 80, 120], "{hits:?}");
         assert!(hits[1] > hits[0] && hits[2] > hits[1], "{hits:?}");
         run_move(&mut b, &all, 0, 0).unwrap();
         run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(LAST_FORMULA_POWER.with(std::cell::Cell::get), 160);
         assert_eq!(b.echoed_multiplier, 4, "a second use in the same turn is no step");
         (b.echoed_multiplier, b.echoed_duration) = (5, 2);
         run_move(&mut b, &all, 0, 0).unwrap();
@@ -9806,6 +9851,81 @@ mod tests {
         let used: Vec<usize> = b.used.iter().map(|(_, who)| *who).collect();
         assert_eq!(used, vec![0, 3, 1, 2], "SPEAROW's ROUND comes forward behind PIKACHU's: {:?}", b.log);
         assert_eq!(b.round_boosted, [false; 4], "the doubling is spent with the move");
+        // moves.ts round basePowerCallback: the one brought forward (SPEAROW's, the last formula move of the turn) has twice ROUND's 60.
+        assert_eq!(LAST_FORMULA_POWER.with(std::cell::Cell::get), 120);
+        assert_eq!(all.moves["MOVE_ROUND"].power, 60);
+    }
+
+
+    /// ROUND in a single battle (moves.ts round onTry looks through the whole queue): the foe's ROUND, the next action, follows a ROUND that got
+    /// past BeforeMove and has twice the power (120); a ROUND that is first has 60.
+    #[test]
+    fn round_doubles_in_a_single_battle_behind_another_round() {
+        let (d, _) = data();
+        for (user_speed, foe_speed, last) in [(100u16, 50u16, 120u16), (50, 100, 120)] {
+            let (mut b, all) = own_battle(&["MOVE_ROUND"], "Rattata");
+            b.mons[1].moves[0] = "MOVE_ROUND".into();
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (user_speed, foe_speed);
+            b.play(&d, 0).unwrap();
+            assert_eq!(LAST_FORMULA_POWER.with(std::cell::Cell::get), last, "{:?}", b.log);
+            assert_eq!(all.moves["MOVE_ROUND"].power, 60);
+            assert_eq!(b.round_boosted, [false; 4]);
+        }
+        // Alone, or behind a move that is not ROUND: 60.
+        let (mut b, _) = own_battle(&["MOVE_ROUND"], "Rattata");
+        (b.mons[0].stats[3], b.mons[1].stats[3]) = (100, 50);
+        b.play(&d, 0).unwrap();
+        assert_eq!(LAST_FORMULA_POWER.with(std::cell::Cell::get), 60, "{:?}", b.log);
+    }
+
+    /// SMACK DOWN on a LEVITATE target (moves.ts 16972, isGrounded): GROUND moves hit it (and it is held by ARENA TRAP) until it leaves.
+    #[test]
+    fn smack_down_grounds_a_levitate_target() {
+        let (mut b, all) = own_battle(&["MOVE_SMACK_DOWN", "MOVE_EARTHQUAKE"], "Rattata");
+        b.mons[1].ability = 26;
+        let out = run_move(&mut b, &all, 0, 1).unwrap();
+        assert!(out.result & NO_EFFECT != 0 && b.mons[1].hp == 999, "LEVITATE is immune to EARTHQUAKE: {:?}", b.log);
+        b.mons[0].ability = 71;
+        assert!(arena_trap_catches(&b, 1) == false, "LEVITATE is not held by ARENA TRAP");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.smacked_down[1] && arena_trap_catches(&b, 1), "{:?}", b.log);
+        b.mons[1].hp = 999;
+        let out = run_move(&mut b, &all, 0, 1).unwrap();
+        assert!(out.result & NO_EFFECT == 0 && b.mons[1].hp < 999, "{:?}", b.log);
+    }
+
+    /// SMACK DOWN on a target in the middle of FLY (moves.ts 16975-16978, queue.cancelMove): the foe's second turn of FLY is cancelled: it does not hit.
+    #[test]
+    fn smack_down_cancels_a_flying_targets_queued_move() {
+        let (d, _) = data();
+        let (mut b, all) = own_battle(&["MOVE_SPLASH", "MOVE_SMACK_DOWN"], "Rattata");
+        assert!(runs_today(&all, "MOVE_SMACK_DOWN") && runs_today(&all, "MOVE_FLY"), "{:?}", missing(&all, "MOVE_FLY", BUILT));
+        b.mons[1].moves[0] = "MOVE_FLY".into();
+        (b.mons[0].stats[3], b.mons[1].stats[3]) = (100, 50);
+        b.play(&d, 0).unwrap();
+        assert!(b.mons[1].status3 & (1 << 6) != 0 && b.mons[0].hp == 999, "FLY's first turn: {:?}", b.log);
+        b.play(&d, 1).unwrap();
+        assert!(b.smacked_down[1] && b.mons[1].status3 & (1 << 6) == 0, "{:?}", b.log);
+        assert_eq!(b.mons[0].hp, 999, "its second turn of FLY never comes: {:?}", b.log);
+        b.play(&d, 0).unwrap();
+        assert_eq!(b.cancel_action, [false; 4], "the cancelled action is for that turn only");
+    }
+
+    /// STOMPING TANTRUM's record (sim/battle-actions.ts 312-319, 682; conditions.ts 364-373): false after the user slept through its turn or hit nothing, null
+    /// (not a failure) after a recharge turn or a move PROTECT stopped.
+    #[test]
+    fn stomping_tantrum_record_follows_how_the_move_ended() {
+        let result = |setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_TACKLE"], "Rattata");
+            setup(&mut b);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b.move_this_result[0]
+        };
+        assert_eq!(result(&|_| {}), Some(true));
+        assert_eq!(result(&|b| b.mons[0].status = 3), Some(false), "asleep: BeforeMove returns false");
+        assert_eq!(result(&|b| b.mons[0].status2 |= 1 << 22), None, "recharge: BeforeMove returns null");
+        assert_eq!(result(&|b| b.protected[1] = true), None, "PROTECT: NOT_FAIL, a null result");
+        assert_eq!(result(&|b| b.mons[1].types = [7, 7]), Some(false), "a GHOST takes no NORMAL damage: false");
     }
 
     /// FREEZE-DRY (moves.ts freezedry onEffectiveness): super effective on a WATER target, which ICE moves resist.
@@ -9815,6 +9935,10 @@ mod tests {
         assert!(runs_today(&all, "MOVE_FREEZE_DRY"), "{:?}", missing(&all, "MOVE_FREEZE_DRY", BUILT));
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.result & SUPER_EFFECTIVE != 0, "{:?}", b.log);
+        // The same damage, to the digit, as ICE does to a type it is super effective against (GRASS), and more than twice what it does to NORMAL halved.
+        let on = |types: [u8; 2]| formula_damage("MOVE_FREEZE_DRY", "Rattata", move |b| b.mons[1].types = types);
+        assert_eq!(on([11, 11]), on([12, 12]));
+        assert!(on([11, 11]) > 2 * on([10, 10]));
         let (mut b, all) = own_battle(&["MOVE_ICE_BEAM"], "Squirtle");
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.result & NOT_VERY_EFFECTIVE != 0, "{:?}", b.log);
@@ -9857,7 +9981,7 @@ mod tests {
         b.mons[1].hp = 1;
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!((b.mons[1].hp, b.mons[0].stages[0]), (0, 9), "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("ATTACK") && l.contains("rose")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("ATTACK") && l.contains("drastically rose!")), "three stages: {:?}", b.log);
     }
 
     /// SMACK DOWN (moves.ts smackdown): a FLYING target is grounded (and no longer immune to GROUND) until it leaves; one in the air comes down.

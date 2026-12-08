@@ -2916,6 +2916,13 @@ pub struct Battle {
     pub hurt_this_turn: Each<bool>,
     #[serde(default)]
     pub round_boosted: Each<bool>,
+    /// The simulator's attackedBy (thisTurn): `hit_by_this_turn[victim][attacker]`, a move's hit that took HP from the victim this turn. AVALANCHE
+    /// reads the whole list (moves.ts 913-915), not the last hitter FireRed's record keeps.
+    #[serde(default)]
+    pub hit_by_this_turn: [[bool; 4]; 4],
+    /// `queue.cancelMove(pokemon)` (SMACK DOWN on a target in the air, moves.ts 16975-16978): its move this turn is taken off the queue.
+    #[serde(default)]
+    pub cancel_action: Each<bool>,
     #[serde(default)]
     pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
@@ -3077,7 +3084,7 @@ impl Battle {
         let (own, foe) = (&self.mons[side], &self.mons[side ^ 1]);
         let ability = match foe.ability {
             23 => crate::engine::shadow_tag_holds(self.modern_abilities, foe, own),
-            71 => own.ability != 26 && !own.types.contains(&2),
+            71 => crate::engine::arena_trap_catches(self, side),
             42 => own.types.contains(&8),
             _ => false,
         };
@@ -3087,7 +3094,7 @@ impl Battle {
         let (own, foe) = (&self.mons[0], &self.mons[1]);
         let ability = match foe.ability {
             23 if crate::engine::shadow_tag_holds(self.modern_abilities, foe, own) => Some("SHADOW TAG"),
-            71 if own.ability != 26 && !own.types.contains(&2) => Some("ARENA TRAP"),
+            71 if crate::engine::arena_trap_catches(self, 0) => Some("ARENA TRAP"),
             42 if own.types.contains(&8) => Some("MAGNET PULL"),
             _ => None,
         };
@@ -3281,6 +3288,8 @@ impl Battle {
             smacked_down: [false; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3458,6 +3467,8 @@ impl Battle {
             smacked_down: [false; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3623,6 +3634,8 @@ impl Battle {
             smacked_down: [false; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -4140,7 +4153,8 @@ impl Battle {
         // The simulator's residual: moveLastTurnResult = moveThisTurnResult, then the latter cleared.
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
-        (self.hurt_this_turn, self.round_boosted) = ([false; 4], [false; 4]);
+        (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
+        self.cancel_action = [false; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4364,6 +4378,11 @@ impl Battle {
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hit_by_this_turn[side] = [false; 4];
+        self.cancel_action[side] = false;
+        for victim in &mut self.hit_by_this_turn {
+            victim[side] = false;
+        }
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
     /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
@@ -4406,6 +4425,9 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        if dealt != 0 {
+            self.hit_by_this_turn[side][by] = true;
+        }
         if physical {
             self.physical_dmg[side] = dealt;
             self.physical_by[side] = by;
@@ -4959,7 +4981,7 @@ impl Battle {
         let (me, foe) = (&self.mons[1], &self.mons[0]);
         let held = me.status2 & ((1 << 26) | (0b111 << 13)) != 0;
         let shadow_tag = crate::engine::shadow_tag_holds(self.modern_abilities, foe, me);
-        let arena_trap = foe.ability == 71 && me.ability != 26 && !me.types.contains(&2);
+        let arena_trap = foe.ability == 71 && crate::engine::arena_trap_catches(self, 1);
         held || shadow_tag || arena_trap
     }
     pub fn foe_decides(&mut self, data: &Data) -> Result<(), String> {
@@ -5466,6 +5488,9 @@ impl Battle {
             };
             turn.pos += 1;
             let Some(slot) = turn.slots[actor] else { continue };
+            if self.cancel_action[actor] {
+                continue;
+            }
             // A battler that went down earlier this turn does nothing (Cmd_attackcanceler: UNABLE_TO_USE_MOVE, no line).
             if self.mons[actor].hp == 0 {
                 continue;
@@ -5481,7 +5506,8 @@ impl Battle {
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
             self.action_number = turn.pos - 1;
-            let later = target != actor && turn.order[turn.pos..].contains(&target);
+            // queue.willMove (moves.ts 13196): only a battler that still has a move action in the queue (a replacement's, cancelled, has none).
+            let later = target != actor && turn.order[turn.pos..].contains(&target) && turn.slots[target].is_some() && !self.cancel_action[target];
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
             self.try_move_passed = false;
@@ -5780,12 +5806,18 @@ impl Battle {
         };
         // A faint on the engine ends the actions; resolved with the end of the turn after the loop (BL-3144).
         let mut engine_faint: Option<usize> = None;
+        // ROUND's onTry (moves.ts 15518-15525) looks through the whole queue: in a single battle the other side's ROUND, the next action, follows
+        // a ROUND that got past BeforeMove with its power doubled (sourceEffect 'round').
+        let mut round_led = false;
         for actor in [first, opposite(first)] {
             let foe = opposite(actor);
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
                 break;
             }
             if acted && actor == 1 {
+                continue;
+            }
+            if self.cancel_action[actor] {
                 continue;
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
@@ -5799,8 +5831,13 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
+            if round_led && self.mons[actor].moves[slot] == "MOVE_ROUND" {
+                self.round_boosted[actor] = true;
+            }
             if crate::engine::claims(all, &id, self.split) {
+                self.try_move_passed = false;
                 crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
+                round_led = actor == first && self.mons[actor].moves[slot] == "MOVE_ROUND" && self.try_move_passed;
             } else {
                 crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
             }

@@ -244,14 +244,12 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_SMACK_DOWN",
-        "{B_DEF_NAME_WITH_PREFIX} fell straight
-down!",
+        "{B_DEF_NAME_WITH_PREFIX} fell straight\\ndown!",
         "SMACK DOWN grounding its target (Modern's added moves, added-moves-formula)",
     ),
     (
         "STRINGID_MODERN_AUTOTOMIZE",
-        "{B_ATK_NAME_WITH_PREFIX} became
-nimble!",
+        "{B_ATK_NAME_WITH_PREFIX} became\\nnimble!",
         "AUTOTOMIZE lightening its user (Modern's added moves, added-moves-formula)",
     ),
     (
