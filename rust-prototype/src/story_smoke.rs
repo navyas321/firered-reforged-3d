@@ -316,10 +316,11 @@ pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
     session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
 }
 
-/// How many of a map's trainers have been beaten (their 0x500 + number marks): a beat of fights on a map is reached by this, never by a battle
-/// having started there.
-pub(super) fn beaten_on(w: &Seen, map: &str) -> usize {
-    w.field.stands_on(map, &w.session.state).iter().filter(|t| w.session.state.events.flag_get(0x500 + t.trainer)).count()
+/// Every trainer of a map has been beaten (their 0x500 + number marks, set only by a win): a beat of "its trainers fought" is reached by this,
+/// never by a battle having started there and never by a count.
+pub(super) fn all_beaten_on(w: &Seen, map: &str) -> bool {
+    let trainers = w.field.stands_on(map, &w.session.state);
+    !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
 }
 
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
