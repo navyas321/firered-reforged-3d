@@ -9,7 +9,8 @@ NSP's own ticket (what installer/src/files.rs `identify_nsp` reads), because hac
      (your own keys file; it is copied into a private work folder and removed after, never sent anywhere).
   3. hactool -k .switch/prod.keys -t nca --romfsdir=romfs [--basenca=game.nca update.nca | game.nca]
      run inside the work folder with HOME set to it, so hactool only ever sees short relative paths.
-  The program NCA is the largest .nca of the NSP that is not a .cnmt.nca (as Setup picks it).
+  The program NCA is the largest .nca of the NSP that is not a .cnmt.nca: Setup's own rule for Let's Go (installer/src/files.rs:197-200),
+  kept the same so both importers open a game file alike.
 
 usage: python -I tools/letsgo/bdsp_romfs.py <game.nsp> <prod.keys> <out folder> [--update <update.nsp>] [--hactool <path>]
 Writes <out folder>/romfs/ (the folder bdsp_import.py takes). Needs the hactool Setup ships (importer/hactool/hactool.exe) or one on PATH.
@@ -48,12 +49,12 @@ def title_id(rights_id_hex):
 
 
 def pick_files(folder):
-    """(ticket path, program NCA path) of an extracted NSP: the .tik, and the largest .nca that is not a .cnmt.nca."""
+    """(ticket path, program NCA path) of an extracted NSP: its one .tik, and the largest .nca that is not a .cnmt.nca (files.rs:197-200)."""
     names = os.listdir(folder)
     tik = [n for n in names if n.endswith('.tik')]
     ncas = [n for n in names if n.endswith('.nca') and not n.endswith('.cnmt.nca')]
-    if not tik or not ncas:
-        raise RomfsError('no ticket or no program in this file: not a standard NSP')
+    if len(tik) != 1 or not ncas:
+        raise RomfsError('%d tickets and %d content files in this file: not a standard NSP of one title' % (len(tik), len(ncas)))
     biggest = max(ncas, key=lambda n: os.path.getsize(os.path.join(folder, n)))
     return os.path.join(folder, tik[0]), os.path.join(folder, biggest)
 
@@ -71,11 +72,17 @@ def run(cmd, cwd, env):
         raise RomfsError('hactool failed (exit %d)' % r.returncode)
 
 
+def remove_tree(path):
+    """Deletes a folder this script made, if it is there; a folder that cannot be deleted raises (the keys copy must never stay)."""
+    if os.path.isdir(path):
+        shutil.rmtree(path)
+
+
 def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DIAMOND):
     """Opens the game (and its update) into <out>/romfs. Returns that folder. Raises RomfsError with a plain sentence."""
     tool = hactool if isinstance(hactool, list) else [hactool]
     work = os.path.join(out, 'work')
-    shutil.rmtree(work, ignore_errors=True)
+    remove_tree(work)
     os.makedirs(os.path.join(work, '.switch'))
     env = dict(os.environ, HOME=work, USERPROFILE=work)
     ids = []
@@ -87,7 +94,8 @@ def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DI
             os.makedirs(folder)
             run(tool + ['-t', 'pfs0', '--pfs0dir=' + os.path.relpath(folder, work).replace(os.sep, '/'), os.path.abspath(nsp)], work, env)
             tik, program = pick_files(folder)
-            rights, key = ticket_keys(open(tik, 'rb').read())
+            with open(tik, 'rb') as f:
+                rights, key = ticket_keys(f.read())
             want = game_id | (0x800 if label == 'update' else 0)
             if title_id(rights) != want:
                 raise RomfsError('this is not Pokemon Brilliant Diamond%s' % (' (its update)' if label == 'update' else ''))
@@ -102,11 +110,11 @@ def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DI
         if not os.path.isdir(os.path.join(romfs, 'Data')):
             raise RomfsError('the game opened but holds no Data folder: check that the keys file comes from a Switch at least as new as the game and its update')
         dest = os.path.join(out, 'romfs')
-        shutil.rmtree(dest, ignore_errors=True)
+        remove_tree(dest)
         shutil.move(romfs, dest)
         return dest
     finally:
-        shutil.rmtree(work, ignore_errors=True)    # the keys copy and the title keys never stay
+        remove_tree(work)    # the keys copy and the title keys never stay
 
 
 def main(argv):

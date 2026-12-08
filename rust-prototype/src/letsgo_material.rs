@@ -709,15 +709,13 @@ fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
 
 /// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
 /// the material's own blend state (tools/letsgo/bdsp_eyes.py BLEND_STATES). `add` is Unity's (SrcAlpha, One): AlphaMode::Add, colour times
-/// alpha added. `premultiplied` is (One, OneMinusSrcAlpha): AlphaMode::Premultiplied. `add_one` is (One, One), the colour added whole:
-/// AlphaMode::Premultiplied with the material's alpha 0 (the `true`), so the colour is added and nothing behind is dimmed. No key: the glTF
-/// alpha mode as written. Any other value is an error, named.
+/// alpha added. `add_one` is (One, One), the colour added whole: AlphaMode::Premultiplied with the material's alpha 0 (the `true`), so the
+/// colour is added and nothing behind is dimmed. No key: the glTF alpha mode as written. Any other value is an error, named.
 fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String> {
     match &lg["blend"] {
         serde_json::Value::Null => Ok(None),
         serde_json::Value::String(s) => match s.as_str() {
             "add" => Ok(Some((AlphaMode::Add, false))),
-            "premultiplied" => Ok(Some((AlphaMode::Premultiplied, false))),
             "add_one" => Ok(Some((AlphaMode::Premultiplied, true))),
             other => Err(format!("extras.lg.blend {other:?} is not a blend the importer writes")),
         },
@@ -1203,9 +1201,10 @@ mod tests {
         let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
         let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
-        assert_eq!(names, ["add", "premultiplied", "add_one"]);
+        assert_eq!(names, ["add", "add_one"]);
         let built: Vec<_> = names.iter().map(|n| super::lg_blend(&serde_json::json!({ "blend": n })).unwrap().unwrap()).collect();
-        assert_eq!(built, [(AlphaMode::Add, false), (AlphaMode::Premultiplied, false), (AlphaMode::Premultiplied, true)]);
+        assert_eq!(built, [(AlphaMode::Add, false), (AlphaMode::Premultiplied, true)]);
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "premultiplied" })).is_err(), "no battle material is premultiplied");
         assert_eq!(super::lg_blend(&serde_json::json!({ "kind": 8 })), Ok(None));
         assert!(super::lg_blend(&serde_json::json!({ "blend": "multiply" })).unwrap_err().contains("\"multiply\""));
         assert!(super::lg_blend(&serde_json::json!({ "blend": 2 })).is_err());

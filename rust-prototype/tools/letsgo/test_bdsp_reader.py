@@ -170,6 +170,16 @@ def tiny_png():
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
 
 
+SHADER = 'Mitake/MitakeStandardBumpShader'
+COLOURS = {'_ConstantColorSd0': (0.0, 0.0, 0.0, 1.0), '_RimColor': (1.0, 1.0, 1.0, 1.0)}     # the shader's own defaults
+
+
+def material(name, png, wrap, alpha='OPAQUE', blend=None, alpha_factor=1.0, double=False):
+    """A material as bdsp_unity._material hands it over."""
+    return dict(name=name, png=png, wrap=wrap, double=double, alpha=alpha, blend=blend, alpha_factor=alpha_factor, shader=SHADER,
+                colours=dict(COLOURS), shade_pngs={})
+
+
 def prefab():
     """root > Origin (scale 1.75, the battle scale) > Waist; and CusAnimMat_Eye (a material node, outside Origin)."""
     return {
@@ -207,7 +217,7 @@ def test_a_made_up_kind_becomes_a_glb_that_reads_back():
     mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))],
                 nrm=[br.convert_vertex((0, 0, 1))] * 3, uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3,
                 weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2], ibm=[ibm], prims=[(br.convert_triangles(tri), 0)], hidden=False)
-    mat = dict(name='Body', png=tiny_png(), wrap=(br.GL_MIRROR, br.GL_REPEAT), double=False, alpha='OPAQUE')
+    mat = material('Body', tiny_png(), (br.GL_MIRROR, br.GL_REPEAT))
     data, report = br.write_model(sk, [mesh], [mat], {'Walk': ('fi20_walk01', clip)})
     j, blob = br.parse_glb(data)
 
@@ -308,9 +318,27 @@ def test_a_blend_glTF_cannot_say_is_written_in_the_extras_and_the_constant_alpha
     for name, floats in (('Body', dict(_BlendMode=0.0, _SrcBlend=1.0, _DstBlend=0.0, _ConstantAlpha=1.0)),
                          ('Glow', dict(_BlendMode=2.0, _SrcBlend=5.0, _DstBlend=1.0, _ConstantAlpha=0.5)),
                          ('Light', dict(_BlendMode=2.0, _SrcBlend=1.0, _DstBlend=1.0, _ConstantAlpha=1.0))):
-        alpha, blend, factor = ey.material_alpha_mode(name, ey.ANALYSED_SHADER, floats)
-        mats.append(dict(name=name, png=tiny_png(), wrap=(br.GL_REPEAT, br.GL_REPEAT), double=False, alpha=alpha, blend=blend, alpha_factor=factor))
+        alpha, blend, factor = ey.material_alpha_mode(name, ey.ANALYSED_SHADER, floats, floats['_ConstantAlpha'])
+        mats.append(material(name, tiny_png(), (br.GL_REPEAT, br.GL_REPEAT), alpha, blend, factor))
     data, _ = br.write_model(sk, [mesh], mats, {'Walk': ('fi20_walk01', bc.Clip(walk_clip()))})
     j, _ = br.parse_glb(data)
     got = {m['name']: (m.get('alphaMode', 'OPAQUE'), m['extras']['lg'].get('blend'), m['pbrMetallicRoughness'].get('baseColorFactor')) for m in j['materials']}
     assert got == {'Body': ('OPAQUE', None, None), 'Glow': ('BLEND', 'add', [1.0, 1.0, 1.0, 0.5]), 'Light': ('BLEND', 'add_one', None)}
+    assert {m['extras']['lg']['shader'] for m in j['materials']} == {SHADER}, "the shader's own name, never a stand-in"
+
+
+def test_a_picture_is_one_image_per_distinct_png_whatever_material_names_it():
+    """Two bakes of one eye material (two submeshes of a renderer use it over different areas) carry one name and two pictures: each keeps its
+    own; two materials that hold the same picture share one image."""
+    sk = br.Skeleton(prefab(), clip_origin_scale=(1.0, 1.0, 1.0))
+    tri = br.convert_triangles([(0, 1, 2)])
+    mesh = dict(name='Eye', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3,
+                uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2],
+                ibm=[[[1, 0, 0, -0.5], [0, 1, 0, -1.0], [0, 0, 1, 0], [0, 0, 0, 1]]], prims=[(tri, 0), (tri, 1), (tri, 2)], hidden=False)
+    other = tiny_png()[:-12] + b'\x00' * 12
+    wrap = (br.GL_CLAMP, br.GL_CLAMP)
+    mats = [material('Eye__Face', tiny_png(), wrap), material('Eye__Face', other, wrap), material('Body', tiny_png(), wrap)]
+    data, _ = br.write_model(sk, [mesh], mats, {'Walk': ('fi20_walk01', bc.Clip(walk_clip()))})
+    j, blob = br.parse_glb(data)
+    src = [j['textures'][m['pbrMetallicRoughness']['baseColorTexture']['index']]['source'] for m in j['materials']]
+    assert src[0] != src[1] and src[0] == src[2] and len(j['images']) == 2
