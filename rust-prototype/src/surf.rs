@@ -235,13 +235,16 @@ mod tests {
         state.bag.add(data, &mut state.events, data.ids["ITEM_HM03"], 1);
         state
     }
+    /// One press of `d`: held until his step begins (a turn in place first, for a new direction), let go, and over when the step ends
+    /// (Game::step_ended_at); a step refused ends nothing and the press runs out.
     fn press(g: &mut Game, w: &World, d: Cell) {
-        g.tick(w, Input { direction: Some(d), run: false, interact: false });
+        let ended = g.step_ended_at;
         for _ in 0..60 {
-            if !g.busy() {
+            let held = g.motion.is_none();
+            g.tick(w, Input { direction: held.then_some(d), run: false, interact: false });
+            if g.step_ended_at != ended {
                 break;
             }
-            g.tick(w, Input::default());
         }
     }
 

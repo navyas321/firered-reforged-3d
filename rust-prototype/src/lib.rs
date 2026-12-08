@@ -1103,6 +1103,8 @@ pub struct Game {
     pub flags: HashSet<String>,
     pub inventory: HashMap<String, u16>,
     pub ticks: u64,
+    /// The tick on which the last step ended (he stood on its cell): what a pace is read from.
+    pub step_ended_at: u64,
     pub last_collision: Collision,
     /// The Pokemon the player rides (FireRed's bike avatar state, riding.rs): set by the BICYCLE or RIDE, cleared by the same use
     /// again or by a warp into a map that does not allow cycling; it moves at the mount's speed.
@@ -1212,6 +1214,7 @@ impl Game {
             flags: HashSet::new(),
             inventory: HashMap::new(),
             ticks: 0,
+            step_ended_at: 0,
             last_collision: Collision::None,
             mount: None,
             surf: None,
@@ -1259,23 +1262,39 @@ impl Game {
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
         }
-        if let Some(m) = &mut self.motion {
-            m.ticks += 1;
-            if m.ticks >= m.duration {
-                let m = self.motion.take().unwrap();
-                self.map = m.target_map;
-                self.position = m.to;
-                self.update_elevation(world);
-                self.arrive(world);
-                // The step's last tick is also the first tick of the next one (event_object_movement.c: a MOVE_SPEED_FAST_2 step is 6 frames and the
-                // next begins on the 7th; MOVE_SPEED_NORMAL 16): no gap tick between two steps, so a tile takes duration ticks, not one more.
-                if self.motion.is_some() {
-                    return;
-                }
-            } else {
-                return;
-            }
+        // A step under way takes the whole frame.
+        if self.motion.is_some() {
+            self.advance_motion(world);
+            return;
         }
+        self.control(world, input);
+        // A step begun this frame also takes its first frame of movement now (event_object_movement.c 5649-5653: every
+        // MovementAction_*_Step0 inits the step and returns its Step1, which moves the sprite, in the same frame). So a step of
+        // `duration` frames ends on its duration-th frame counting the frame of the key, and the next starts on the frame after:
+        // a tile takes exactly `duration` frames (16 on foot, 6 on the bike), and the frame between, where the step has ended and
+        // the next has not begun, is the one FireRed's ProcessPlayerFieldInput runs the step's events on (field_control_avatar.c
+        // 137-142: tookStep at T_TILE_CENTER, before the player's movement that frame; overworld.c 1401-1405).
+        if self.motion.is_some() {
+            self.advance_motion(world);
+        }
+    }
+    /// One frame of the step under way: on its last, he stands on its cell.
+    fn advance_motion(&mut self, world: &World) {
+        let Some(m) = &mut self.motion else {
+            return;
+        };
+        m.ticks += 1;
+        if m.ticks >= m.duration {
+            let m = self.motion.take().unwrap();
+            self.map = m.target_map;
+            self.position = m.to;
+            self.step_ended_at = self.ticks;
+            self.update_elevation(world);
+            self.arrive(world);
+        }
+    }
+    /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
+    fn control(&mut self, world: &World, input: Input) {
         if self.turn_ticks > 0 {
             self.turn_ticks -= 1;
             return;
@@ -1912,7 +1931,9 @@ mod tests {
     }
 
     /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
-    /// whiteout places), and the player put there takes a real step off it (the world's own tick, not only the collision rule).
+    /// whiteout places), and the player FLY lands there takes a real step off it (the world's own tick, not only the collision rule). The
+    /// landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
+    /// (`town_map::fly_destination`, the Town Map's A), and he is put on the map and cell it answers.
     #[test]
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
@@ -1931,9 +1952,17 @@ mod tests {
             assert_eq!((r.fly_x, r.fly_y), at, "{}", h["id"]);
         }
         let mut stuck = Vec::new();
-        for r in spots {
-            let map = r.fly_map.clone().unwrap();
-            let at = Cell(r.fly_x, r.fly_y);
+        let fly = &w.town_map.as_ref().expect("the FLY map").fly;
+        let mut sections: Vec<(&String, &u16)> = fly.iter().collect();
+        sections.sort();
+        let mut landed = std::collections::BTreeSet::new();
+        for (section, heal) in sections {
+            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let r = &w.respawns[usize::from(*heal) - 1];
+            assert_eq!((Some(dest.map.as_str()), dest.cell), (r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), "FLY to {section} lands on its heal spot");
+            landed.insert(*heal);
+            let map = dest.map.clone();
+            let at = dest.cell;
             let moved = [NORTH, SOUTH, WEST, EAST].iter().any(|d| {
                 let mut g = Game::new(&w, &map);
                 g.position = at;
@@ -1955,6 +1984,7 @@ mod tests {
             }
         }
         assert!(stuck.is_empty(), "FLY spots he cannot step off: {stuck:?}");
+        assert_eq!(landed.len(), spots.len(), "FLY's map reaches every heal spot");
     }
 
     /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the

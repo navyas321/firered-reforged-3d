@@ -1679,6 +1679,8 @@ mod tests {
         let mut trail = follower::Trail::default();
         let mut rests = vec![game.position];
         let mut crossed = false;
+        // The field looks every frame: the trail starts where he stands before the first step begins.
+        follow_field::look(&mut trail, &world, &game, [game.position.0 as f32, game.position.1 as f32]);
         for tick in 0..steps * 16 + 20 {
             game.tick(&world, Input { direction: (tick < steps * 16).then_some(NORTH), run: false, interact: false });
             let at = match &game.motion {

@@ -746,9 +746,11 @@ mod tests {
                     g.elevation = from.2;
                     g.facing = d;
                     g.continuous = false;
+                    let ended = g.step_ended_at;
                     for _ in 0..80 {
                         g.tick(&w, Input { direction: Some(d), ..Input::default() });
-                        if g.motion.is_none() && (g.map != from.0 || g.position != from.1) {
+                        // The step is over on the tick it ends (Game::step_ended_at): a held press starts the next step on that same tick.
+                        if g.step_ended_at != ended && (g.map != from.0 || g.position != from.1) {
                             break;
                         }
                     }
@@ -802,9 +804,12 @@ mod tests {
         let walk = |g: &mut Game, d: Cell, steps: usize, log: &mut Vec<String>| {
             for _ in 0..steps {
                 let before = (g.map.clone(), g.position);
+                let ended = g.step_ended_at;
                 for _ in 0..80 {
-                    g.tick(&w, Input { direction: Some(d), ..Input::default() });
-                    if g.motion.is_none() && g.turn_ticks == 0 && (g.map != before.0 || g.position != before.1) {
+                    // Held until his step begins, then let go: a key still held on the tick the step ends starts the next one.
+                    let held = g.motion.is_none();
+                    g.tick(&w, Input { direction: held.then_some(d), ..Input::default() });
+                    if g.step_ended_at != ended && (g.map != before.0 || g.position != before.1) {
                         break;
                     }
                 }

@@ -143,8 +143,8 @@ fn the_cycling_road_turns_back_a_walker_and_puts_a_rider_on_the_bike() {
 
 /// The slope (bike.c BikeInputHandler_Normal, BikeTransition_Downhill and _Uphill): on a pull-down tile of Route 17 a rider with no key
 /// held is taken south, four ticks a tile; DOWN does the same; any other direction, or B held with a direction, is a walk of sixteen ticks
-/// a tile the way he asked; one on foot, or a rider on an ordinary tile, is not pulled at all. (A step is its ticks and the tick that
-/// starts it.)
+/// a tile the way he asked; one on foot, or a rider on an ordinary tile, is not pulled at all. (A step is its ticks, counting the tick of the
+/// key: event_object_movement.c's Step0 moves the sprite its first frame in the frame it starts.)
 #[test]
 fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
     let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -170,12 +170,12 @@ fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
     let slope = Cell(5, 4);
     assert!(firered_native_prototype::is_pull_down(world.map("route17").behavior(slope)), "Route 17's cell {slope:?} is the slope");
     // No key: down the slope, fast. DOWN: the same.
-    assert_eq!(step(on(slope, true), Input::default()), (Cell(5, 5), 5), "no key: south in four ticks");
-    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), ..Default::default() }), (Cell(5, 5), 5), "DOWN is the same");
+    assert_eq!(step(on(slope, true), Input::default()), (Cell(5, 5), 4), "no key: south in four ticks");
+    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), ..Default::default() }), (Cell(5, 5), 4), "DOWN is the same");
     // UP: the way back is a walk (sixteen ticks a tile), also with B held; B held with DOWN walks down at that pace too.
-    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), ..Default::default() }), (slope, 17), "UP walks");
-    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), run: true, ..Default::default() }), (slope, 17), "B and UP walk too");
-    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), run: true, ..Default::default() }).1, 17, "B and DOWN: no pull, a walk");
+    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), ..Default::default() }), (slope, 16), "UP walks");
+    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), run: true, ..Default::default() }), (slope, 16), "B and UP walk too");
+    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), run: true, ..Default::default() }).1, 16, "B and DOWN: no pull, a walk");
     // On foot nothing pulls him; off the slope a rider rides as he does.
     let mut walker = on(slope, false);
     for _ in 0..40 {

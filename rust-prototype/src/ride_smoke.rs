@@ -43,6 +43,17 @@ fn ride_pace(first: u64, last: u64, cells: u32) -> u64 {
     (last - first) * 100 / u64::from(cells - 1)
 }
 
+/// The game's own refusal of the step last asked for (`Game::last_collision`, set by the step it refused: a wall, an impassable tile, the
+/// elevation, a person, the world's edge in the sky). A held key that meets one fails by that name, never after a count of frames. A ledge
+/// is a jump, not a refusal.
+fn refusal(game: &firered_native_prototype::Game) -> Option<firered_native_prototype::Collision> {
+    use firered_native_prototype::Collision;
+    match game.last_collision {
+        Collision::None | Collision::Ledge => None,
+        c => Some(c),
+    }
+}
+
 #[cfg(test)]
 mod pace_tests {
     use super::{ride_pace, BICYCLE_PACE, RIDE_CELLS};
@@ -206,9 +217,10 @@ pub(super) struct RideSmoke {
     /// The last cell a held walk stood still on, and the tick it got there (RideHold: a wall stops a held key, and the time stuck there is no part of the speed).
     cell_last: Option<Cell>,
     ticks_arrived: u64,
-    /// RideHold: the cells reached, and the tick the first was reached.
+    /// RideHold: the cells reached, the tick the first seen was reached, and the count at that one.
     cells_ridden: u32,
     ticks_first: u64,
+    cells_first: u32,
     /// The key pressed this step (released next frame), and the sub-step inside a multi-key step.
     sub: u32,
     checks: Vec<serde_json::Value>,
@@ -782,23 +794,28 @@ pub(super) fn drive(
                 sm.cell_from = Some(s.game.position);
                 sm.cell_last = Some(s.game.position);
                 sm.ticks_arrived = s.game.ticks;
-                (sm.cells_ridden, sm.ticks_first, sm.walked) = (0, 0, None);
+                (sm.cells_ridden, sm.ticks_first, sm.cells_first, sm.walked) = (0, 0, 0, None);
                 s.game.last_collision = firered_native_prototype::Collision::None;
             }
-            if s.game.motion.is_none() && sm.cell_last != Some(s.game.position) {
+            // A cell reached: the game's own tick of the step's end (`Game::step_ended_at`). The field runs several game ticks in a frame, so
+            // the next step may already be under way when the frame looks: more than one cell in one frame counts them all, and the pace is
+            // read between the first cell seen and the last.
+            if let Some(last) = sm.cell_last.filter(|l| *l != s.game.position) {
+                let gone = ((s.game.position.0 - last.0).abs() + (s.game.position.1 - last.1).abs()) as u32;
                 sm.cell_last = Some(s.game.position);
-                sm.ticks_arrived = s.game.ticks;
-                sm.cells_ridden += 1;
-                if sm.cells_ridden == 1 {
-                    sm.ticks_first = s.game.ticks;
+                sm.ticks_arrived = s.game.step_ended_at;
+                let before = sm.cells_ridden;
+                sm.cells_ridden += gone;
+                if before == 0 {
+                    (sm.ticks_first, sm.cells_first) = (s.game.step_ended_at, sm.cells_ridden);
                 }
-                if sm.cells_ridden == RIDE_CELLS / 2 {
+                if before < RIDE_CELLS / 2 && sm.cells_ridden >= RIDE_CELLS / 2 {
                     shot(sm, &mut c, name);
                 }
             }
             if sm.cells_ridden >= RIDE_CELLS {
-                // Exact: the ticks from the first cell to the last over the cells between them.
-                sm.walked = Some(ride_pace(sm.ticks_first, sm.ticks_arrived, RIDE_CELLS));
+                // Exact: the ticks from the first cell seen to the last over the cells between them.
+                sm.walked = Some(ride_pace(sm.ticks_first, sm.ticks_arrived, sm.cells_ridden - sm.cells_first + 1));
                 sm.next();
             } else if let Some(why) = refusal(&s.game) {
                 sm.check("the held ride goes on", false, format!("the game refused the step at {:?} after {} of {RIDE_CELLS} cells: {why:?}", s.game.position, sm.cells_ridden));
@@ -807,7 +824,8 @@ pub(super) fn drive(
             } else {
                 keys.press(k);
             }
-        }        Step::BikeAsk => {
+        }
+        Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
         }
@@ -1148,8 +1166,14 @@ pub(super) fn drive(
             }
         }
         Step::SkyAtRest | Step::SkyLanded => {
-            let done = if matches!(sm.script[sm.at], Step::SkyAtRest) { s.game.sky.as_ref().is_some_and(|k| !k.moving()) } else { s.game.sky.is_none() };
-            if done && sm.t >= 2 {
+            // The game's own flight state ends the wait; a line instead (the rise or the landing refused) fails it by name.
+            let rising = matches!(sm.script[sm.at], Step::SkyAtRest);
+            let done = if rising { s.game.sky.as_ref().is_some_and(|k| k.rising && !k.moving()) } else { s.game.sky.is_none() };
+            if done {
+                sm.next();
+            } else if let Some(said) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+                let what = if rising { "the rise ends high in the sky" } else { "the landing ends on the ground" };
+                sm.check(what, false, format!("the game said {said:?} at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky));
                 sm.next();
             }
         }
@@ -1469,16 +1493,14 @@ pub(super) fn drive(
                 sm.hold_map = s.game.map.clone();
                 s.game.last_collision = firered_native_prototype::Collision::None;
             }
+            // The map ends at its edge: there the game either crosses to the next map, answers with a line, or refuses the step
+            // (Collision::Boundary at the world's edge), so the hold always ends on one of the game's own answers.
             let from = sm.cell_from.unwrap_or(s.game.position);
-            let (w, h) = { let m = s.world.map(&sm.hold_map); (m.width() as i32, m.height() as i32) };
             let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
-            if s.game.dialogue.is_some() || s.game.map != sm.hold_map {
+            if s.game.dialogue.is_some() || s.game.sky_said.is_some() || s.game.map != sm.hold_map {
                 sm.next();
             } else if let Some(why) = refusal(&s.game) {
                 sm.check("the closed sky answers", false, format!("the game refused the step at {:?} on {} ({why:?}) and said no line, {gone} cells from {from:?}", s.game.position, s.game.map));
-                sm.next();
-            } else if gone > w + h {
-                sm.check("the closed sky answers", false, format!("he went {gone} cells from {from:?} on a map {w} by {h} and nothing answered"));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1493,6 +1515,9 @@ pub(super) fn drive(
                 sm.next();
             } else if s.game.sky.is_none() {
                 sm.check("he lands over the tile he rose from", false, format!("the sky is gone with him at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("he lands over the tile he rose from", false, format!("the game said {said:?} at {:?} on {} on the way home", s.game.position, s.game.map));
                 sm.next();
             } else if let Some(why) = refusal(&s.game) {
                 sm.check("he lands over the tile he rose from", false, format!("the game refused the step at {:?} on {} ({why:?}), the home is {:?}", s.game.position, s.game.map, s.game.sky.as_ref().map(|k| (k.home_map.clone(), k.home))));
@@ -1662,7 +1687,6 @@ pub(super) fn drive(
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
             } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
-                eprintln!("[ride-smoke] scenery of {} settled: dirty {} player {:?} displayed {:?}", s.game.map, s.dirty, s.game.position, s.displayed);
                 sm.next();
             } else if sm.t % 600 == 0 {
                 eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
@@ -1769,12 +1793,12 @@ pub(super) fn drive(
             let at = |x: i32, y: i32| s.game.position == Cell(x, y);
             let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()).unwrap_or_default();
             let (ok, detail) = match name {
-                "on the CHARIZARD, a metre up" => (s.game.mount.is_some_and(|m| flight::is_flyer(m.species)) && s.game.sky.is_none() && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("{:?} lift {}", s.game.mount, flight::lift_m(&s.game))),
+                "on the CHARIZARD, a metre up" => (s.game.mount.is_some_and(|m| flight::is_flyer(m.species)) && s.game.sky.is_none() && flight::lift_m(&s.game) == flight::LOW_M, format!("{:?} lift {}", s.game.mount, flight::lift_m(&s.game))),
                 "the pond stops a low flyer" => (at(8, 16) && s.game.sky.is_none() && !s.game.sky_pass.surf, format!("at {:?}", s.game.position)),
-                "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && (flight::lift_m(&s.game) - flight::HIGH_M).abs() < 0.05, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
+                "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && flight::lift_m(&s.game) == flight::HIGH_M, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
                 "over the pond, nothing in the way" => (s.game.sky.is_some() && s.game.position.1 >= 17 && s.game.map == "pallet" && !battle.active, format!("at {:?} on {}", s.game.position, s.game.map)),
                 "no landing on the water" => (s.game.sky.as_ref().is_some_and(|k| k.rising) && said == flight::CANT_LAND, format!("said {said:?}")),
-                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.position.1 <= 16 && s.game.position.1 >= 14 && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("at {:?} sky {:?}", s.game.position, s.game.sky)),
+                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.position.1 <= 16 && s.game.position.1 >= 14 && flight::lift_m(&s.game) == flight::LOW_M, format!("at {:?} sky {:?}", s.game.position, s.game.sky)),
                 "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
                 "held X: back on the tile he rose from" => (s.game.sky.is_none() && s.game.map == "pallet" && at(8, 16) && s.game.mount.is_some(), format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 other => (false, format!("no such check {other}")),
