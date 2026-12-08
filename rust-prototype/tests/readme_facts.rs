@@ -305,9 +305,12 @@ fn every_readme_picture_but_the_hero_is_in_the_grid_two_to_a_row() {
     let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
     let pictures = |text: &str| text.matches("docs/screenshots/").count();
     let first_heading = readme.find("\n## ").expect("the README has headings");
-    assert_eq!(pictures(&readme[..first_heading]), 1, "the README's top should hold the hero picture and no other");
-    let start = readme.find("## A look at the game").expect("the README has \"## A look at the game\"");
-    let len = readme[start..].find("</table>").expect("\"A look at the game\" is a table");
+    let top = &readme[..first_heading];
+    assert_eq!(pictures(top), 1, "the README's top should hold the hero picture and no other");
+    assert!(top.contains("docs/screenshots/reforged-hero.jpg"), "the picture at the README's top should be the hero, docs/screenshots/reforged-hero.jpg");
+    let heading = readme.find("## A look at the game").expect("the README has \"## A look at the game\"");
+    let start = heading + readme[heading..].find("<table>").expect("\"A look at the game\" is a table");
+    let len = readme[start..].find("</table>").expect("\"A look at the game\"'s table is closed");
     let grid = &readme[start..start + len];
     let in_grid = pictures(grid);
     assert_eq!(pictures(&readme) - 1, in_grid, "every picture but the hero should be in the \"A look at the game\" table");
