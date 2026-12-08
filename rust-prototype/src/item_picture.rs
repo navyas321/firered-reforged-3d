@@ -252,10 +252,10 @@ mod tests {
         // FireRed's listing needs every icon it names, the balls' too (Setup's rule).
         std::fs::write(root.join("items/icons/icons.json"), r#"{"size": 96, "items": {"potion": {}, "antidote": {}, "poke_ball": {}}}"#).unwrap();
         assert_eq!(Listings::read(&root).gaps(&root), ["letsgo_items/potion.png", "items/icons/poke_ball.png"]);
-        // A listing that cannot be read is named, and every item is blank.
+        // A listing that cannot be read is named, and every item is blank (FireRed's listing still names its missing ball icon).
         std::fs::write(root.join("letsgo_items/items.json"), b"{").unwrap();
         let l = Listings::read(&root);
-        assert_eq!(l.gaps(&root), [LETSGO_LISTING]);
+        assert_eq!(l.gaps(&root), [LETSGO_LISTING, "items/icons/poke_ball.png"]);
         assert_eq!(pick("ITEM_POKE_BALL", &l), Pick::Blank);
         assert_eq!(pick("ITEM_ANTIDOTE", &l), Pick::Blank);
         // One without Let's Go's view of the balls is one that cannot be read.
