@@ -156,10 +156,8 @@ class GLB:
         repeat texture and wrapped() a second one of the same picture when the material wraps it otherwise, so the repeat one was
         decoded for nothing: 4916 of the 9579 textures of the v0.18.6 install's models, 4.78 GB decoded (12-08). A material names a
         texture in a glTF textureInfo ('index') and in its Let's Go extras ('tex' slots and 'cloud', -1 for none: the game's
-        letsgo_material reads those numbers), and every one of them is renumbered here."""
-        tex = self.j.get('textures')
-        if not tex:
-            return
+        letsgo_material reads those numbers), and every one of them is renumbered here; a number past the end stops the save."""
+        tex = self.j.get('textures', [])
         def refs(mat):
             """Each place in `mat` that holds a texture number, as (holder, key)."""
             out = []
@@ -172,19 +170,20 @@ class GLB:
                 elif isinstance(o, list):
                     for v in o:
                         walk(v)
-            for k, v in mat.items():
-                if k != 'extras':
-                    walk(v)
+            # The material itself holds textureInfos too (emissiveTexture, normalTexture, occlusionTexture), not only its pbr block.
+            walk({k: v for k, v in mat.items() if k != 'extras'})
             lg = (mat.get('extras') or {}).get('lg') or {}
             out += [(lg['tex'], i) for i, t in enumerate(lg.get('tex', [])) if t >= 0]
             if lg.get('cloud', -1) >= 0:
                 out.append((lg, 'cloud'))
             return out
-        # A holder shared by two materials (one extras dict given to both) is one place: it is renumbered once.
+        # A holder named twice is one place, renumbered once: the flame's emissiveTexture IS its baseColorTexture (char2glb.py:1120).
         places = list({(id(h), k): (h, k) for m in self.j['materials'] for h, k in refs(m)}.values())
         for holder, key in places:
             if not 0 <= holder[key] < len(tex):
                 raise ValueError('a material names texture %d of %d' % (holder[key], len(tex)))
+        if not tex:
+            return
         # The kept ones stay in their order (a file with nothing to drop is written as before); a twin goes to its first.
         first = {}
         for old in sorted({holder[key] for holder, key in places}):
