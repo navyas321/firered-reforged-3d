@@ -1216,6 +1216,8 @@ pub(super) fn drive(
             }
             if sm.t == 1 {
                 s.place(&map, cell, Some(Cell(0, 1)));
+                // Named in the log the moment it is placed: a place whose scenery never loads ends the run at the runner's time limit, and the runner files the last place named here.
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1235,6 +1237,8 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
+                // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
+                // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
                 if local == 12 {
@@ -1304,6 +1308,7 @@ pub(super) fn drive(
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
                 s.place(&map, spawn, Some(Cell(0, 1)));
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
