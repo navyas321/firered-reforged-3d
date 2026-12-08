@@ -10918,7 +10918,9 @@ mod tests {
         let protected = "BULBASAUR protected itself!".to_string();
         let hurt = "Foe RATTATA was hurt by the SPIKY SHIELD!".to_string();
         assert_eq!(shield("MOVE_TACKLE", 999), (999 - 124, vec![used.clone(), protected.clone(), hurt.clone()]));
-        assert_eq!(shield("MOVE_TACKLE", 124), (0, vec![used, protected.clone(), hurt, "Foe RATTATA fainted!".into()]));
+        // A foe at 124 HP is left at 0. Its "fainted!" line is the turn's (the attacker's faint is said where the turn resolves it, as after ROUGH
+        // SKIN or recoil), not the move's: the move's own lines end with the SPIKY SHIELD line.
+        assert_eq!(shield("MOVE_TACKLE", 124), (0, vec![used, protected.clone(), hurt]));
         assert_eq!(shield("MOVE_EMBER", 999), (999, vec!["Foe RATTATA used EMBER!".into(), protected]));
     }
 
