@@ -1253,6 +1253,10 @@ function Apply-Run($Oc) {
     $mediaRec = if ($job.kind -eq 'prove') { "$($job.record)" } elseif ($Oc.ending -and $filed.Count) { "$($filed[0].id)" } else { '' }
     try { Save-RunMedia $Oc $mediaRec } catch { Say "media of $($job.run_id) not kept: $($_.Exception.Message)" }
     if ($job.kind -eq 'probe') {
+        # A probe that lost its graphics device is no result either: its verdict names the device-lost record it filed, as a leg's does.
+        if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
+            return [pscustomobject]@{ verdict = "$($job.run_id): probe NOT A RESULT, the graphics device was lost ($(if ($filed.Count) { $filed[0].id } else { 'no record' })); hand the probe in again to run it"; skip_leg = ''; skip_bug = '' }
+        }
         return [pscustomobject]@{ verdict = "$($job.run_id): probe, $(@($filed | Where-Object { $_.signature -like 'game-died*' } | ForEach-Object { $_.id }) -join ', ')"; skip_leg = ''; skip_bug = '' }
     }
     $endId = if ($Oc.ending -and $filed.Count) { $filed[0].id } else { '' }
@@ -1878,6 +1882,17 @@ function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
     $g.Dispose(); $bmp.Dispose()
     return $true
 }
+# Nothing an earlier run in a reused run folder left is read as the next run's: before each run its logs (and any other named files) go aside,
+# kept under another name, not deleted. A run refused before the game starts writes none, so without this its lost device, its "placed: <map>"
+# line or its end would be the earlier run's (review of #754: the census and warp captures reuse one folder per build).
+function Move-OldRunLogs([string]$Dir, [string[]]$Files) {
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in $Files) {
+        $old = Join-Path $Dir $f
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $Dir ([IO.Path]::GetFileNameWithoutExtension($f) + ".before-$oldStamp" + [IO.Path]::GetExtension($f))) -Force }
+    }
+}
 # The last place the game named in its log before it ended ("ride-smoke placed: <map>"): the place a stuck run was in.
 function Get-LastPlaced([string]$Dir) {
     $log = Join-Path $Dir 'ride-smoke.log'
@@ -2002,12 +2017,8 @@ function Invoke-TourBatchChild {
     # Nothing an earlier try of this batch left is read as this run's: the game's list file and its pictures go first.
     Remove-Item -LiteralPath (Join-Path $dir 'tour-result.json') -Force -ErrorAction SilentlyContinue
     # A fresh log for every start of the batch: a run refused before the game starts must not be read through an earlier try's "placed: <map>" line
-    # (Get-LastPlaced would file that map as stuck). The earlier try's files are kept under another name, not deleted.
-    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    foreach ($f in 'ride-smoke.log', 'ride-smoke-errors.log', 'ride-smoke-result.json') {
-        $old = Join-Path $dir $f
-        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($f) + ".before-$oldStamp" + [IO.Path]::GetExtension($f))) -Force -ErrorAction SilentlyContinue }
-    }
+    # (Get-LastPlaced would file that map as stuck).
+    Move-OldRunLogs $dir @('ride-smoke.log', 'ride-smoke-errors.log', 'ride-smoke-result.json')
     Get-ChildItem -LiteralPath $dir -Filter 'tour-*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $message = ''
     $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$($b.from)"; $env:FR3D_TOUR_COUNT = "$($plan.batch_size)"
@@ -2101,6 +2112,7 @@ function Invoke-CensusCommand {
         $hold = Enter-PcLock -Slot heavy -Job 'playtest census captures'
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
+            Move-OldRunLogs (Join-Path $buildDir 'census-shots') @('ride-smoke.log', 'ride-smoke-errors.log')
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -TimeoutSeconds 1200 | Out-Null; $captured = $true }
             catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $buildDir 'census-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "census captures: stuck at $stuck (filed)" } }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
@@ -2148,6 +2160,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
         $hold = Enter-PcLock -Slot heavy -Job 'playtest warp census captures'
         try {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
+            Move-OldRunLogs (Join-Path $BuildDir 'warp-shots') @('ride-smoke.log', 'ride-smoke-errors.log')
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -TimeoutSeconds 1200 | Out-Null }
             catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $BuildDir 'warp-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "warp captures: stuck at $stuck (filed)" } }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
@@ -2304,11 +2317,7 @@ function Invoke-OneCheck($Rr, $Build) {
         }
     }
     # Nothing an earlier run of this check left is read as this run's: its logs go aside first (a run refused before the game starts writes none).
-    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    foreach ($lf in "$mode.log", "$mode-errors.log") {
-        $old = Join-Path $dir $lf
-        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($lf) + ".before-$oldStamp" + [IO.Path]::GetExtension($lf))) -Force }
-    }
+    Move-OldRunLogs $dir @("$mode.log", "$mode-errors.log")
     $assetsForRun = "$($Build.assets)"
     $copyOf = "$(Pick $raw @('assets_copy_of') '')"
     if ($copyOf) {

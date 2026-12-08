@@ -60,6 +60,11 @@ if ($env:FR3D_TEST_GPU_LOST) {
     # A frame spike before the loss: it goes into the device-lost record's log tail, never a record of its own.
     Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"D1"}]'
     Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"panic","text":"Couldn''t get swap chain texture","map":"m1","cell":[1,1],"beat":"D1","act":0,"act_text":"Go","signature":"panic|window/mod.rs:270"}'
+    if ($leg) {
+        # A story leg had reached a beat before the loss (its result, the shape the game writes): a lost run's beats are not the row's.
+        $lostRes = [ordered]@{ passed = $false; picture_run = $false; leg = $false; beats = @('D1'); reached = @([ordered]@{ beat = 'D1'; frame = 100; map = 'm1' }); stopped_at = $null; pictures = @(); frames = 300; error = 'device lost'; log = @('lost'); commit = $commit; started = $started }
+        (ConvertTo-Json -InputObject $lostRes -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
+    }
     exit 101
 }
 if ($env:FR3D_TEST_CUT) {
@@ -264,6 +269,10 @@ try {
     # A run in which the graphics device was lost stops on a record of the loss with the game's memory lines, never the panic that follows it and
     # never "outside the game" (lead 12-08: K04 lost it three times, twice with no driver reset).
     $openBefore = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json')
+    # K03 starts with known beats of its own (review of #754: empty against empty could never fail), and the lost run reaches D1 before the loss.
+    $tk = Get-Content -Raw $tp | ConvertFrom-Json
+    (@($tk.rows) | Where-Object { $_.id -eq 'K03' }).reached_beats = @('X1')
+    (ConvertTo-Json -InputObject $tk -Depth 12) | Set-Content -Encoding ascii $tp
     $k3Beats = ((@((Get-Content -Raw $tp | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K03' }).reached_beats | ForEach-Object { "$_" }) -join ','
     $env:FR3D_TEST_GPU_LOST = 'yes'
     $g1 = Run-Playtest @('-Round', '-Only', 'K03')
@@ -280,7 +289,7 @@ try {
     Check ($tailLines -contains $minuteLine -and $tailLines -contains $lossLine) "the device-lost record's log tail holds the minute memory line and the memory at the loss, each whole (tail: $lostTail)"
     $k4g = @($tg.rows) | Where-Object { $_.id -eq 'K04' }
     $k3BeatsAfter = (@($k3g.reached_beats) | ForEach-Object { "$_" }) -join ','
-    Check ($k3BeatsAfter -eq $k3Beats -and "$($k4g.start_state)" -eq "$($k3g.end_state)" -and $k4g.start_made -eq $true -and "$($k3g.end_state)" -like '*K03.made.json') "the lost run's beats are not added to the row ($k3Beats -> $k3BeatsAfter), and the next leg starts from the made state after it (K04 from $($k4g.start_state), made $($k4g.start_made))"
+    Check ($k3Beats -eq 'X1' -and $k3BeatsAfter -eq 'X1' -and "$($k4g.start_state)" -eq "$($k3g.end_state)" -and $k4g.start_made -eq $true -and "$($k3g.end_state)" -like '*K03.made.json') "the lost run's beats are not added to the row ($k3Beats -> $k3BeatsAfter), and the next leg starts from the made state after it (K04 from $($k4g.start_state), made $($k4g.start_made))"
     Check ($g1 -match 'K03\.\d+: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open\)' -and $g1 -match 'the leg ends here, -Release -Leg K03 hands it in again' -and $g1 -notmatch 'a fault outside the game' -and $k3g.state -eq 'lost' -and $lostRec.Count -and "$($k3g.bug)" -eq "$($lostRec[0].id)" -and $k3g.end_made -eq $true -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and $lostTail -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and $lostTail -match 'game instances running 6' -and $lostTail -match 'spike: the worst frame on m1 took 900 ms') "a run whose graphics device was lost is not a result: one open record of the loss with the game's memory lines, the row is lost, its end made ($($k3g.state), made end $($k3g.end_made), $(@($newRecs | ForEach-Object { $_.kind }) -join ','); text: $(if ($lostRec.Count) { $lostRec[0].text }); tail: $lostTail)"
     # A lost row is not played again by itself (no retries, lead 12-08): the next round leaves it; -Release -Leg hands it in again.
     $g1b = Run-Playtest @('-Round', '-Only', 'K03')

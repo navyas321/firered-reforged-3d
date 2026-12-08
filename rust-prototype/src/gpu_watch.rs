@@ -180,13 +180,14 @@ fn instances() -> Result<usize, String> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES};
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
-    use windows::core::HSTRING;
+    use windows::core::{HSTRING, Owned};
     if let Some(Err(e)) = MARK.get() {
         return Err(format!("this game's own mark failed ({e})"));
     }
-    // SAFETY: a process snapshot walked with a correctly sized entry, and handles closed once looked at.
+    // SAFETY: a process snapshot walked with a correctly sized entry, and handles closed once looked at. The snapshot is held as `Owned`, which
+    // closes it on every way out, an error's included (review of #754: each early return left it open, once a minute for the game's life).
     unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| format!("CreateToolhelp32Snapshot: {e}"))?;
+        let snap = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| format!("CreateToolhelp32Snapshot: {e}"))?);
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut n = 0;
         // The walk ends on ERROR_NO_MORE_FILES; any other error is said.
@@ -195,7 +196,7 @@ fn instances() -> Result<usize, String> {
             Err(e) if e.code() == ERROR_NO_MORE_FILES.to_hresult() => Ok(false),
             Err(e) => Err(format!("Process32: {e}")),
         };
-        let mut more = step(Process32FirstW(snap, &mut entry))?;
+        let mut more = step(Process32FirstW(*snap, &mut entry))?;
         while more {
             // A process with no mark (ERROR_FILE_NOT_FOUND) is no game; any other error is said.
             match OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
@@ -206,9 +207,8 @@ fn instances() -> Result<usize, String> {
                 Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {}
                 Err(e) => return Err(format!("OpenFileMappingW({}): {e}", entry.th32ProcessID)),
             }
-            more = step(Process32NextW(snap, &mut entry))?;
+            more = step(Process32NextW(*snap, &mut entry))?;
         }
-        CloseHandle(snap).map_err(|e| format!("CloseHandle: {e}"))?;
         Ok(n)
     }
 }
