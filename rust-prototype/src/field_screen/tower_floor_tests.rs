@@ -78,34 +78,42 @@ fn quiet(app: &App) -> bool {
 /// false: every wait is a signal of the game, never a count of frames.
 fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &str)>, what: &str, done: &dyn Fn(&App) -> bool) -> Result<(), String> {
     let mut n = 0u64;
-    let mut was_open = false;
+    // The rows of the list the answer was given on: the answer is used once that list is gone, closed or replaced by another (FireRed's
+    // ChooseChallenge opens the mode list as the Yes/No/Info list closes, with no frame between: TrainerTower_Lobby/scripts.inc 158-172).
+    let mut answered: Option<Vec<String>> = None;
     loop {
         if done(app) {
             return Ok(());
         }
-        let list = {
+        let rows = {
             let field = app.world().resource::<Field>();
-            if field.wants_choice() {
-                let list = field.choice().unwrap();
-                let Some(&(row, name)) = answers.first() else {
-                    return Err(format!("waiting for {what}: a list opened with no answer left: {:?}", list.rows.iter().map(|r| r.left.clone()).collect::<Vec<_>>()));
-                };
-                match list.rows.get(row) {
-                    Some(r) if r.left.eq_ignore_ascii_case(name) => {}
-                    _ => return Err(format!("waiting for {what}: FireRed's row {row} is {name}; the list is {:?}", list.rows.iter().map(|r| r.left.clone()).collect::<Vec<_>>())),
-                }
-                Some(if list.cursor() < row { KeyCode::ArrowDown } else if list.cursor() > row { KeyCode::ArrowUp } else { KeyCode::Space })
-            } else {
-                None
-            }
+            field.wants_choice().then(|| field.choice().unwrap().rows.iter().map(|r| r.left.clone()).collect::<Vec<_>>())
         };
-        // A list that closed was answered: the next list takes the next answer.
-        if was_open && list.is_none() {
+        if answered.is_some() && answered != rows {
             answers.remove(0);
+            answered = None;
         }
-        was_open = list.is_some();
+        let list = match &rows {
+            // Still open after its answer (the press not taken yet): the same answer again.
+            Some(rows) => {
+                let Some(&(row, name)) = answers.first() else {
+                    return Err(format!("waiting for {what}: a list opened with no answer left: {rows:?}"));
+                };
+                match rows.get(row) {
+                    Some(r) if r.eq_ignore_ascii_case(name) => {}
+                    _ => return Err(format!("waiting for {what}: FireRed's row {row} is {name}; the list is {rows:?}")),
+                }
+                let cursor = app.world().resource::<Field>().choice().unwrap().cursor();
+                Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
+            }
+            None => Some(KeyCode::Space),
+        };
         // One key a four-frame beat, so the same press is not read twice.
-        key(app, if n % 4 == 0 { list.or(Some(KeyCode::Space)) } else { None });
+        let press = if n % 4 == 0 { list } else { None };
+        if press == Some(KeyCode::Space) && rows.is_some() {
+            answered = rows.clone();
+        }
+        key(app, press);
         n += 1;
         let field = app.world().resource::<Field>();
         if !field.ended_because.is_empty() {
