@@ -2141,8 +2141,11 @@ mod tests {
         .collect();
         want.sort();
         assert_eq!(got, want, "the sealed open cells under a wall, drawn as wall");
-        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && room(m).is_some()) {
-            assert_eq!(metatile(m, Cell(1, 0)).1, 0x2d3, "{}: the Center's plant-top metatile", m.source);
+        // The Centers' notch is the one layout's plant-top metatile 0x2D3 at (1,0). (Indigo Plateau's Center is a layout of its own: its
+        // (1,0) is 0x284, under the wall, not an open cell, so it is not in the list.)
+        for (source, x, z) in want.iter().filter(|(s, _, _)| s.ends_with("_PokemonCenter_1F")) {
+            let m = w.maps.iter().find(|m| m.source == *source).unwrap();
+            assert_eq!(metatile(m, Cell(*x, *z)).1, 0x2d3, "{source}: the Center's plant-top metatile");
         }
     }
 
