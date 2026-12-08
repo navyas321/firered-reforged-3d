@@ -529,6 +529,8 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
+/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
+const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
     v.extend(look8_script());
@@ -1275,7 +1277,12 @@ pub(super) fn drive(
                 sm.tour_all = seen.clone();
                 let from = env_n("FR3D_TOUR_FROM").unwrap_or(0);
                 let count = env_n("FR3D_TOUR_COUNT").unwrap_or(usize::MAX);
-                sm.tour = seen.into_iter().skip(from).take(count).collect();
+                // `FR3D_TOUR_MAPS` (a comma list of map ids) names the maps of a batch outright: the playtest's resume of a tour asks for the maps
+                // that have no sheet yet, whatever their place in the sorted list. A name that is not reachable is dropped, never invented.
+                sm.tour = match std::env::var("FR3D_TOUR_MAPS").ok().filter(|v| !v.trim().is_empty()) {
+                    Some(list) => list.split(',').map(str::trim).filter(|m| seen.iter().any(|x| x == m)).map(String::from).collect(),
+                    None => seen.into_iter().skip(from).take(count).collect(),
+                };
                 p.third_person = true;
                 p.wild_encounters = false;
                 p.roaming = false;
@@ -1320,6 +1327,12 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
+                    // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
+                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
