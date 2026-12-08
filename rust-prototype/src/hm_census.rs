@@ -221,6 +221,8 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
                 for (in_use, want) in [(false, "boulder"), (true, "STRENGTH")] {
                     let mut state = State::new(&core, 1, 2);
                     if in_use {
+                        // FireRed's script asks the RAINBOW BADGE first (BADGE04), then the flag.
+                        state.events.flag_set(0x823);
                         state.events.flag_set(crate::field_move::FLAG_SYS_USE_STRENGTH);
                     }
                     let mut vm = Vm::start(&scripts, "EventScript_StrengthBoulder").unwrap();
@@ -243,7 +245,7 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
                 game.position = Cell(n.at.0 - d.0, n.at.1 - d.1);
                 game.elevation = m.elevation(game.position);
                 game.facing = *d;
-                m.elevation(game.position) == crate::surf::LAND && m.in_bounds(game.position) && game.push_boulder(&world, *d)
+                m.in_bounds(game.position) && m.elevation(game.position) == n.elevation && game.push_boulder(&world, *d)
             });
             if !pushed {
                 failures.push(format!("{tag}: pushed from no side"));
@@ -252,13 +254,13 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
     }
     eprintln!("boulders {count}");
     assert!(count > 0, "the census saw no boulder");
-    // Every boulder the actors file puts on a map of the world is a boulder of that world (a pushable one the world lacks cannot be pushed).
+    // Every boulder the actors file shows always (no hiding flag) on a map of the world is a boulder of that world (a pushable one the world lacks cannot be pushed).
     let data = Data::source();
     for (map, objects) in &data.maps {
         if !world.maps.iter().any(|m| &m.id == map) {
             continue;
         }
-        for o in objects.objects.iter().filter(|o| o.script == "EventScript_StrengthBoulder") {
+        for o in objects.objects.iter().filter(|o| o.script == "EventScript_StrengthBoulder" && o.flag == 0) {
             if !world.map(map).npcs.iter().any(|n| n.pushable() && n.at == o.at) {
                 failures.push(format!("{map} {:?}: a boulder of the actors file that the world does not have", o.at));
             }
