@@ -342,6 +342,8 @@ def class_a(src, added, fire_moves):
         effect, why = effect_of(m, keys)
         if special:
             effect, why = special[0], None
+            if (m.get('flags') or {}).get('bypasssub'):
+                m['_bypass_substitute'] = True
         if effect and effect not in proved and effect not in MODERN_EFFECTS:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
@@ -390,6 +392,30 @@ SPECIALS = [
     (r"\tterrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
     (r"\tterrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
     (r"\tterrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
+    # added-moves-formula: a damaging move whose power (or hit) follows a formula, read by the engine from the row (`formula`: calculate_base_damage and
+    # the accuracy and type tests; `after`: row_after). The simulator's own callback text picks the move.
+    (r"BP doubled for no item", 'EFFECT_HIT', ('formula', 'acrobatics')),
+    (r"\[40, 60, 80, 120, 150\]", 'EFFECT_HIT', (('formula', 'electro_ball'), ('power', 1))),
+    (r"25 \* target\.getStat\('spe'\)", 'EFFECT_HIT', (('formula', 'gyro_ball'), ('power', 1))),
+    (r"pokemonWeight >= targetWeight \* 5", 'EFFECT_HIT', (('formula', 'heavy_slam'), ('power', 1))),
+    # GRASS KNOT is LOW KICK's table (FireRed's sWeightToDamageTable has the same limits), special.
+    (r"targetWeight >= 2000", 'EFFECT_LOW_KICK', ('power', 1)),
+    (r"positiveBoosts\(\)", 'EFFECT_HIT', ('formula', 'stored_power')),
+    (r"target\.hasAbility\('comatose'\)", 'EFFECT_HIT', ('formula', 'hex')),
+    (r"onBasePower\(basePower, pokemon, target\) \{\s*if \(target\.status === 'psn'", 'EFFECT_HIT', ('formula', 'venoshock')),
+    (r"target\.hp \* 2 <= target\.maxhp", 'EFFECT_HIT', ('formula', 'brine')),
+    (r"target\.hurtThisTurn", 'EFFECT_HIT', ('formula', 'assurance')),
+    (r"p\.source === target && p\.damage > 0 && p\.thisTurn", 'EFFECT_HIT', ('formula', 'avalanche')),
+    (r"Payback NOT boosted", 'EFFECT_HIT', ('formula', 'payback')),
+    (r"moveLastTurnResult === false", 'EFFECT_HIT', ('formula', 'stomping_tantrum')),
+    (r"pseudoWeather\.echoedvoice", 'EFFECT_HIT', ('formula', 'echoed_voice')),
+    # ROUND: doubled behind another ROUND that got past BeforeMove (sourceEffect 'round'; moves.ts 15518-15525), in a single battle and a double one.
+    (r"move\.sourceEffect === 'round'", 'EFFECT_HIT', ('formula', 'round')),
+    (r"if \(type === 'Water'\) return 1;", 'EFFECT_FREEZE_HIT', ('formula', 'freeze_dry')),
+    (r"move\.accuracy = 50;", 'EFFECT_CONFUSE_HIT', ('formula', 'hurricane')),
+    (r"this\.boost\(\{ atk: 3 \}", 'EFFECT_HIT', ('after', 'fell_stinger')),
+    (r"volatileStatus: 'smackdown'", 'EFFECT_HIT', ('after', 'smack_down')),
+    (r"pokemon\.weighthg = Math\.max\(1, pokemon\.weighthg - 1000\)", 'EFFECT_SPEED_UP_2', ('after', 'autotomize')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 

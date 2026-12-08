@@ -83,6 +83,13 @@ pub struct Move {
     /// D-374 (MM-5): after a hit that worked, the target is forced out (DRAGON TAIL, CIRCLE THROW).
     #[serde(default)]
     pub force_switch: bool,
+    /// added-moves-formula: the name of the power or hit formula the engine reads for this row ("acrobatics", "electro_ball", "hex",
+    /// "freeze_dry", "hurricane"...; calculate_base_damage, the accuracy and the type tests).
+    #[serde(default)]
+    pub formula: Option<String>,
+    /// added-moves-formula: what the move does after it ("fell_stinger", "smack_down", "autotomize"; row_after).
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -294,6 +301,16 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STRINGID_MODERN_SOAK",
         "{B_DEF_NAME_WITH_PREFIX} transformed\\ninto the WATER type!",
         "SOAK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_SMACK_DOWN",
+        "{B_DEF_NAME_WITH_PREFIX} fell straight\\ndown!",
+        "SMACK DOWN grounding its target (Modern's added moves, added-moves-formula)",
+    ),
+    (
+        "STRINGID_MODERN_AUTOTOMIZE",
+        "{B_ATK_NAME_WITH_PREFIX} became\\nnimble!",
+        "AUTOTOMIZE lightening its user (Modern's added moves, added-moves-formula)",
     ),
     (
         "STRINGID_MODERN_REFLECT_TYPE",
