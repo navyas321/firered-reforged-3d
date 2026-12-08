@@ -195,7 +195,8 @@ mod tests {
         assert!(missing_models(&root).is_empty());
         std::fs::write(root.join("letsgo_items/items.json"), r#"{"items": {}, "size": 128, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke", "master_ball": "ball_master"}}}"#).unwrap();
         std::fs::write(root.join("models/slice-models.json"), r#"[{"key": "ball_poke", "file": "models/ball_poke/ball_poke.glb"}]"#).unwrap();
-        assert_eq!(missing_models(&root), [("ball_poke".to_string(), "models/ball_poke/ball_poke.glb".to_string()), ("ball_master".into(), "models/ball_master/ball_master.glb".into())]);
+        // Item-key order (the listing is a BTreeMap): master_ball before poke_ball.
+        assert_eq!(missing_models(&root), [("ball_master".to_string(), "models/ball_master/ball_master.glb".to_string()), ("ball_poke".into(), "models/ball_poke/ball_poke.glb".into())]);
         std::fs::write(root.join("models/ball_poke/ball_poke.glb"), b"glb").unwrap();
         assert_eq!(missing_models(&root), [("ball_master".to_string(), "models/ball_master/ball_master.glb".to_string())]);
         let _ = std::fs::remove_dir_all(&root);
