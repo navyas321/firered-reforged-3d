@@ -1087,11 +1087,15 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         $copy = Copy-Resume $Oc $Job
         $last = if ($Oc.reached.Count) { "$($Oc.reached[-1])" } else { "$($Job.after)" }
         # A beat longer than the clock (the Viridian Forest walk) is cut part-way and plays on from its saved state. A run is the chain driver's STUCK
-        # only when its game made no step: it ends on the map and cell it began on (the start state's own map and position).
-        $startAt = Get-StartPosition $Job.start_state
-        $endMap = "$(Pick $Oc.progress @('map') '')"
-        $endCell = Get-CellText (Pick $Oc.progress @('cell'))
-        $moved = ($endMap -ne $startAt.map) -or ($endCell -ne $startAt.cell)
+        # only when its game made no step: map, cell, act AND script label at the cut are all what they were when the run began. A run begins at
+        # the progress the cut before it left (resume_progress), or, from a saved state of a leg's start, on that state's own map and cell at act 0
+        # with no script.
+        $startProg = $null
+        if ($Row.PSObject.Properties['resume_progress'] -and $Row.resume_progress -and "$($Job.start_state)" -eq "$($Row.resume_state)") { $startProg = $Row.resume_progress }
+        else { $sp = Get-StartPosition $Job.start_state; $startProg = [pscustomobject]@{ map = $sp.map; cell = $sp.cell; act = '0'; label = '' } }
+        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
+        Set-Prop $Row 'resume_progress' $endProg
+        $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
         if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
