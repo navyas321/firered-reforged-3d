@@ -1,4 +1,4 @@
-"""Brilliant Diamond: the eyes, the resting material animation and the clearness rule (0.20.0; rules BD-11, BD-9 replaced by BD-21 to BD-24).
+"""Brilliant Diamond: the eyes, the resting material animation and the alpha mode of a material (0.20.0; rules BD-11, BD-9 replaced by BD-21 to BD-24).
 
 Pure Python, standard library only. Ported from the feasibility converter's proven code (bdsp2glb.py of the planning work: the five kinds'
 look pictures) into functions that take plain inputs, so they run on made-up pictures. bdsp_unity.py builds a `Pic` from a Texture2D and calls these.
@@ -13,8 +13,8 @@ BD-23  The eye is baked once at rest into one picture covering only the UV area 
        EY-1 (the material's _SwitchPriority on): the layer under the eye picture, shown through its clear texels; EY-2 (off): the layer over
        the picture by its own alpha times _Layer1OverLerpValue (bake_layer). The layer's tint is _L1ConstantColor0.
 BD-24  A node CusAnimVis_<renderer> at the idle's first frame with x under -0.005 hides that renderer's mesh (written lg_hidden); 0 shows it.
-BD-9'  Clearness (D-284), replacing BD-9: a picture is drawn by the clearness of the texels its triangles read (corners, centres, edge middles):
-       BLEND where at least half are partly clear, MASK (cut out at 0.5, double-sided) where some are clear, else OPAQUE (clearness).
+BD-9'' The alpha mode of a material is read from the material itself, as Unity draws it (material_alpha_mode): the blend state the material holds
+       (_SrcBlend, _DstBlend, with _BlendMode as a cross-check) and, for a cut-out material, its keyword or _Mode. No picture's pixels decide it.
        Eye blinking, the eye01 clip and _blinkProcess are not made: the eyes stay at their resting frame (as Let's Go's importer's first release).
 """
 import math
@@ -99,13 +99,12 @@ def eye_translate(rest, scale, color_base, raw_uv_range):
 # ---- BD-23: the bake ----
 
 # Output-encoding choices of the glTF the importer writes. The game's data holds no value for any of them (a picture's size on screen, how much
-# of the surround a baked eye keeps, which glTF alpha mode a picture is written with are decisions about the file, not facts of the game), so each
-# is named once here with what it does; none changes what a Pokemon looks like beyond the file's size and the alpha mode.
+# of the surround a baked eye keeps are decisions about the file, not facts of the game), so each
+# is named once here with what it does; none changes what a Pokemon looks like beyond the file's size.
 BAKE_MARGIN = 0.02         # the share of the used UV box kept around it, so a bilinear read at the box's edge stays inside the baked picture
 BAKE_MIN_PX, BAKE_MAX_PX = 32, 256       # the baked picture's side: never a smear below 32, never more than the eye's own picture needs
 HIDDEN_BELOW_X = -0.005    # a visibility node (CusAnimVis_*) the idle moves left of the origin by more than rounding noise hides its renderer
-OPAQUE_ALPHA = 250         # a picture whose smallest alpha is this high (of 255) is written OPAQUE
-CLEAR_BELOW, PARTLY_BETWEEN, BLEND_SHARE = 0.5, (0.02, 0.98), 0.5   # the alpha mode follows what the triangles read: mostly in-between = BLEND, any clear = MASK
+
 
 def bake_layer(colour, layer, scale, translate, layer_scale, layer_translate, uvs, switch_priority, over=1.0, tint=(1.0, 1.0, 1.0)):
     """The one picture an eye (or any USE_LAYER1 material) is written as. colour, layer: Pic. uvs: the raw (u, v) of the vertices the material's
@@ -145,46 +144,52 @@ def baked_uv(uv, covering):
 
 # ---- BD-24: hidden meshes ----
 
-def unity_alpha_mode(render_queue):
-    """The alpha mode a Unity material's own render queue says (custom queue; -1 = the shader's, which the material does not hold): Geometry (below
-    2450) OPAQUE, AlphaTest (2450 to 2999) MASK, Transparent (3000 and over) BLEND. None when the material holds no queue."""
-    if render_queue is None or render_queue < 0:
-        return None
-    return 'OPAQUE' if render_queue < 2450 else 'MASK' if render_queue < 3000 else 'BLEND'
-
-
 def hidden_renderers(vis_nodes):
     """vis_nodes: {renderer name: x of its CusAnimVis node at the idle's first frame} -> the set of renderers written hidden."""
     return {name for name, x in vis_nodes.items() if x is not None and x < HIDDEN_BELOW_X}
 
 
-# ---- BD-9': clearness ----
+# ---- BD-9'': the alpha mode of a material ----
 
-def sample_points(uvs, tris):
-    """The UV points a triangle list reads: the three corners, the centre and the three edge middles of every triangle."""
-    pts = []
-    for a_, b_, c_ in tris:
-        a, b, c = uvs[a_], uvs[b_], uvs[c_]
-        pts += [a, b, c, ((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3), ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
-                ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2), ((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)]
-    return pts
+class UndecidedMode(ValueError):
+    """The material's own fields do not say how Unity draws it: the kind fails, named."""
 
 
-def clearness(pic, wrap, uvs, tris):
-    """(alpha mode, double-sided, shares) for a picture and the glTF UVs (v down) of the triangles that read it. A picture whose every texel is
-    at least 250 alpha is OPAQUE without a look at the triangles."""
-    if pic.min_alpha() >= OPAQUE_ALPHA:
-        return 'OPAQUE', False, dict(clear=0.0, partly=0.0)
-    al = [gl_sample(pic, u, v, wrap[0], wrap[1])[3] / 255.0 for u, v in sample_points(uvs, tris)]
-    n = max(1, len(al))
-    clear = sum(1 for a in al if a < CLEAR_BELOW) / n
-    partly = sum(1 for a in al if PARTLY_BETWEEN[0] < a < PARTLY_BETWEEN[1]) / n
-    shares = dict(clear=round(clear, 4), partly=round(partly, 4))
-    if partly >= BLEND_SHARE:
-        return 'BLEND', False, shares
-    if clear > 0:
-        return 'MASK', True, shares
-    return 'OPAQUE', False, shares
+# UnityEngine.Rendering.BlendMode: the numbers a material's _SrcBlend and _DstBlend hold (Zero 0, One 1, SrcAlpha 5, OneMinusSrcAlpha 10).
+# Unity draws a pass with the blend state its shader's `Blend` command sets, and the Standard-style materials keep that state in these two
+# properties (StandardShaderGUI.SetupMaterialWithBlendMode writes them). One/Zero replaces the pixel: not blended. SrcAlpha/OneMinusSrcAlpha is the
+# alpha blend, One/OneMinusSrcAlpha the premultiplied one, and SrcAlpha/One or One/One add the colour: glTF has no additive mode, so it is written BLEND
+# (the one representation limit, reported by name, never a failure).
+ADDITIVE = 'additive: glTF has no additive mode, written BLEND'
+BLEND_STATES = {(1, 0): ('OPAQUE', None), (5, 10): ('BLEND', None), (1, 10): ('BLEND', None), (5, 1): ('BLEND', ADDITIVE), (1, 1): ('BLEND', ADDITIVE)}
+# The game's own switch _BlendMode (0, 1, 2) and the blend state it sets: a material whose two disagree is not decided by either.
+BLEND_MODE_STATE = {0: [(1, 0)], 1: [(5, 10)], 2: [(5, 1), (1, 1)]}
+
+
+def material_alpha_mode(name, floats, keywords):
+    """(glTF alpha mode, alphaCutoff or None, note or None) of a Unity material, from its own saved floats and shader keywords, the way Unity
+    decides it (the render queue only orders the draw: Material.renderQueue; it never says whether a pixel is blended, so it is not read).
+    A cut-out material: _ALPHATEST_ON or _Mode 1 (StandardShaderGUI: Cutout), cut at its _Cutoff. A faded or transparent one: _ALPHABLEND_ON,
+    _ALPHAPREMULTIPLY_ON or _Mode 2 / 3, BLEND. Any other: its blend state decides (BLEND_STATES). Raises UndecidedMode when the file leaves it open."""
+    kw = set(keywords.split()) if isinstance(keywords, str) else set(keywords or ())
+    mode = floats.get('_Mode')
+    if mode not in (None, 0.0, 1.0, 2.0, 3.0):
+        raise UndecidedMode('%s: _Mode %r is not one of the four Unity modes (opaque, cutout, fade, transparent)' % (name, mode))
+    if '_ALPHATEST_ON' in kw or mode == 1.0:
+        if '_Cutoff' not in floats:
+            raise UndecidedMode('%s: cut out (_ALPHATEST_ON or _Mode 1) but the material holds no _Cutoff' % name)
+        return 'MASK', floats['_Cutoff'], None
+    if kw & {'_ALPHABLEND_ON', '_ALPHAPREMULTIPLY_ON'} or mode in (2.0, 3.0):
+        return 'BLEND', None, None
+    if '_SrcBlend' not in floats or '_DstBlend' not in floats:
+        raise UndecidedMode('%s: no _SrcBlend/_DstBlend, no cut-out or blend keyword, no _Mode: the material does not say how it is drawn' % name)
+    state = (int(floats['_SrcBlend']), int(floats['_DstBlend']))
+    if state not in BLEND_STATES:
+        raise UndecidedMode('%s: blend state _SrcBlend %d, _DstBlend %d is none of the states the Standard modes set' % ((name,) + state))
+    own = floats.get('_BlendMode')
+    if own is not None and state not in BLEND_MODE_STATE.get(own, []):
+        raise UndecidedMode('%s: _BlendMode %r and the blend state %s disagree' % (name, own, state))
+    return BLEND_STATES[state][0], None, BLEND_STATES[state][1]
 
 
 # ---- a picture to PNG bytes, standard library only ----

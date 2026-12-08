@@ -77,19 +77,6 @@ def test_a_renderer_is_hidden_only_by_a_visibility_node_below_minus_half_a_hundr
     assert ey.hidden_renderers({'Feeler': -0.01, 'Body': 0.0, 'Mouth': None, 'Flame': -0.004}) == {'Feeler'}
 
 
-def test_clearness_blends_cuts_out_or_stays_solid_by_the_texels_the_triangles_read():
-    tris = [(0, 1, 2)]
-    uvs = [(0.1, 0.1), (0.2, 0.1), (0.1, 0.2)]
-    assert ey.clearness(solid('s', 4, 4, (1, 1, 1, 255)), (ey.GL_REPEAT,) * 2, uvs, tris)[0] == 'OPAQUE'
-    half = ey.Pic('h', 4, 4, [(1, 1, 1, 128)] * 16)
-    assert ey.clearness(half, (ey.GL_REPEAT,) * 2, uvs, tris)[0] == 'BLEND'
-    cut = ey.Pic('c', 2, 1, [(1, 1, 1, 255), (1, 1, 1, 0)])
-    mode, double, shares = ey.clearness(cut, (ey.GL_REPEAT,) * 2, [(0.1, 0.5), (0.9, 0.5), (0.1, 0.6)], tris)
-    assert (mode, double) == ('MASK', True) and shares['clear'] > 0
-    # texels the triangles never read are not looked at: the triangle sits in the solid half
-    assert ey.clearness(cut, (ey.GL_REPEAT,) * 2, [(0.1, 0.5), (0.2, 0.5), (0.1, 0.6)], tris)[0] == 'OPAQUE'
-
-
 def test_a_picture_writes_a_png_that_reads_back():
     p = ey.Pic('p', 2, 1, [(1, 2, 3, 4), (5, 6, 7, 8)])
     data = ey.png_bytes(p)
@@ -101,5 +88,31 @@ def test_a_picture_writes_a_png_that_reads_back():
     assert zlib.decompress(data[idat + 4:idat + 4 + ln]) == b'\x00' + bytes([1, 2, 3, 4, 5, 6, 7, 8]) and n == 13
 
 
-def test_the_alpha_mode_a_materials_own_render_queue_says():
-    assert [ey.unity_alpha_mode(q) for q in (None, -1, 2000, 2449, 2450, 2999, 3000, 3500)] == [None, None, 'OPAQUE', 'OPAQUE', 'MASK', 'MASK', 'BLEND', 'BLEND']
+def test_the_alpha_mode_is_the_materials_own_blend_state_never_a_picture_or_the_queue():
+    own = lambda **f: ey.material_alpha_mode('m', dict(_Mode=0.0, _BlendMode=0.0, _SrcBlend=1.0, _DstBlend=0.0, _Cutoff=0.5, **f), 'SWITCH_BASECOLOR_ADD_SPECULAR _ZWRITE_ON')
+    assert own() == ('OPAQUE', None, None)
+    # the real BD states: _BlendMode 0 (One, Zero), 1 (SrcAlpha, OneMinusSrcAlpha), 2 (SrcAlpha, One)
+    state = lambda mode, src, dst: ey.material_alpha_mode('m', dict(_Mode=0.0, _BlendMode=mode, _SrcBlend=src, _DstBlend=dst), '')
+    assert state(1.0, 5.0, 10.0) == ('BLEND', None, None)
+    mode, cutoff, note = state(2.0, 5.0, 1.0)
+    assert (mode, cutoff) == ('BLEND', None) and 'additive' in note
+    assert state(2.0, 1.0, 1.0)[0::2] == ('BLEND', ey.ADDITIVE)      # LANTURN's body: One, One
+    # a render queue of 3000 on an opaque blend state is still opaque: the queue only orders the draw
+    assert ey.material_alpha_mode('m', dict(_SrcBlend=1.0, _DstBlend=0.0, _BlendMode=0.0), '') == ('OPAQUE', None, None)
+
+
+def test_a_cut_out_or_faded_standard_material_says_so_by_its_keyword_or_mode():
+    assert ey.material_alpha_mode('m', dict(_Mode=1.0, _Cutoff=0.4), '') == ('MASK', 0.4, None)
+    assert ey.material_alpha_mode('m', dict(_SrcBlend=1.0, _DstBlend=0.0, _Cutoff=0.25), '_ALPHATEST_ON') == ('MASK', 0.25, None)
+    assert ey.material_alpha_mode('m', dict(_Mode=2.0), '')[0] == 'BLEND'
+    assert ey.material_alpha_mode('m', dict(_Mode=3.0), '')[0] == 'BLEND'
+    assert ey.material_alpha_mode('m', dict(_SrcBlend=1.0, _DstBlend=0.0), '_ALPHAPREMULTIPLY_ON')[0] == 'BLEND'
+
+
+def test_a_material_the_file_leaves_open_raises_named():
+    import pytest
+    for floats, kw in [({}, ''), ({'_SrcBlend': 1.0}, ''), ({'_SrcBlend': 3.0, '_DstBlend': 7.0}, ''), ({'_Mode': 1.0}, ''), ({'_Mode': 9.0}, ''),
+                       ({'_SrcBlend': 1.0, '_DstBlend': 0.0, '_BlendMode': 1.0}, ''), ({'_SrcBlend': 5.0, '_DstBlend': 10.0, '_BlendMode': 7.0}, '')]:
+        with pytest.raises(ey.UndecidedMode) as e:
+            ey.material_alpha_mode('Body', floats, kw)
+        assert 'Body' in str(e.value)

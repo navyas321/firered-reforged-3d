@@ -203,7 +203,7 @@ def _read_tex(B, mo, mt, slot):
 
 
 def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
-    """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the clearness rule and the shading pictures
+    """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the alpha mode the material itself says and the shading pictures
     (0.20.0). ctx: dict(cn=material path id -> {property: (node hash, base)}, idle0=the idle's first-frame sample). raw_uv: the mesh's Unity UVs
     (v up); used: the vertex indices this submesh reads; tris: its triangles (after the winding turn). Returns (material, uvs) or None for a
     material that is left out (a flame or smoke mask, depth only, no colour picture: BD-8)."""
@@ -257,26 +257,25 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
         tint = colours.get('_L1ConstantColor0', (1, 1, 1, 1))[:3]
         baked, cover = ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, ct, (lte['m_Scale']['x'], lte['m_Scale']['y']), lt,
                                      [raw_uv[v] for v in sorted(used)], bool(flo.get('_SwitchPriority')), flo.get('_Layer1OverLerpValue', 1.0), tint)
-        png, wrap, pic = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP), baked
+        png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
         uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
         rec['baked'] = 'EY-1' if flo.get('_SwitchPriority') else 'EY-2'
         rec['layer'] = ltex.m_Name
     else:
         png, wrap = _png(img), _gl_wrap(tex)
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
-        pic = _pic(tex, img) if img.getchannel('A').getextrema()[0] < ey.OPAQUE_ALPHA else ey.Pic(tex.m_Name, 1, 1, [(255, 255, 255, 255)])
-    alpha, double, shares = ey.clearness(pic, wrap, uvs, tris)
+    # The alpha mode is the material's own (BD-9''): its blend state and cut-out keyword, never the picture's pixels; the render queue only orders
+    # the draw and is recorded. A material the file leaves open raises, and the kind fails, named.
+    alpha, cutoff, note = ey.material_alpha_mode(mt['m_Name'], flo, mt.get('m_ShaderKeywords') or '')
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
             shade[prop] = (_png(extra[1]), _gl_wrap(extra[0]))
-    queue = mt.get('m_CustomRenderQueue', -1)
-    theirs = ey.unity_alpha_mode(queue)
-    rec.update(shares, written=alpha, shading=sorted(shade), unity_render_queue=queue)
-    if theirs is not None and theirs != alpha:
-        rec['mode_differs'] = 'guessed %s, the material says %s (render queue %s)' % (alpha, theirs, queue)
+    rec.update(written=alpha, shading=sorted(shade), unity_render_queue=mt.get('m_CustomRenderQueue', -1))
+    if note:
+        rec['alpha_note'] = note
     report.append(rec)
-    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback or double, alpha=alpha,
+    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback, alpha=alpha, cutoff=cutoff,
                shader='Standard', colours=colours, shade_pngs=shade)
     cache[key] = (out, uvs)
     return cache[key]

@@ -229,7 +229,7 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
     """The whole .glb for one kind, as bytes.
 
     skeleton: a Skeleton. clips: {role: (code, bdsp_clips.Clip)}.
-    materials: [dict(name, png (bytes or None), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'MASK' | 'BLEND'))].
+    materials: [dict(name, png (bytes or None), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'MASK' | 'BLEND'), cutoff (the MASK's alphaCutoff))].
     meshes: [dict(name, pos [(x, y, z)] and nrm [(x, y, z)] already through convert_vertex, uv [(u, v)] in glTF's top-down V, joints [(4 ints)],
       weights [(4 floats)], skin_nodes [node index of every bone of this renderer], ibm [4x4 row-major in Unity space],
       prims [(triangles [(a, b, c)] already through convert_triangles, material index[, uv list for this primitive])], hidden bool)].
@@ -250,7 +250,7 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
             tex_index[prop] = g.texture((m['name'], prop), png, m['name'] + prop, wrap)
         mat = dict(name=m['name'], pbrMetallicRoughness=pbr, doubleSided=bool(m.get('double')))
         if m.get('alpha') == 'MASK':
-            mat['alphaMode'], mat['alphaCutoff'] = 'MASK', 0.5
+            mat['alphaMode'], mat['alphaCutoff'] = 'MASK', m['cutoff']
         elif m.get('alpha') == 'BLEND':
             mat['alphaMode'] = 'BLEND'
         if m.get('png'):
