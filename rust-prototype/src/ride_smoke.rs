@@ -529,6 +529,8 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
+/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
+const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
     v.extend(look8_script());
@@ -1216,6 +1218,8 @@ pub(super) fn drive(
             }
             if sm.t == 1 {
                 s.place(&map, cell, Some(Cell(0, 1)));
+                // Named in the log the moment it is placed: a place whose scenery never loads ends the run at the runner's time limit, and the runner files the last place named here.
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1235,6 +1239,8 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
+                // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
+                // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
                 if local == 12 {
@@ -1304,6 +1310,7 @@ pub(super) fn drive(
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
                 s.place(&map, spawn, Some(Cell(0, 1)));
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1320,6 +1327,12 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
+                    // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
+                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
