@@ -40,7 +40,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Story: Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
 - Buildings: Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
 - Battle: In battle, each move's own sound is still missing.
-- Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
 - Story: The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.
 - Field moves: TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT say they cannot be used in this version yet.
 - Options: There is no TEXT SPEED option.
@@ -55,7 +54,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 **Left out on purpose:**
 
 - Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all but two.
-- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat and mail writing are left out; the Pokémon Centers' upstairs says so.
+- Link: Cable Club trades and battles are left out: there is no Cable Club, Trade Center or Colosseum, and the Pokémon Centers' upstairs says so.
+- Link: The Union Room and the wireless games (the Wireless Adapter's rooms, Dodrio Berry Picking, Pokémon Jump) are left out; whoever stands at them says the adapter is not connected.
+- Link: Berry Crush, the game of crushing berries into powder with friends, is left out because it needs other players.
+- Link: Mystery Gift, Mystery Events and the Mystery Event Club's easy chat are left out: the woman in the Pewter Pokémon Center says this is closed for now.
+- Link: The e-Reader trainers are left out: the old woman in the Seven Island house has no visiting trainer to battle.
 - Game: The help system, the quest log and Teachy TV are left out.
 - Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
 - Story: A legendary Pokémon you have beaten does not come back.
