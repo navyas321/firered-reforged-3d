@@ -5375,7 +5375,7 @@ pub(super) fn update(
                         // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
                         // the help system (O-17). AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
                         // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
-                        // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
+                        // notes.
                         "DisableMsgBoxWalkaway"
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
@@ -5391,8 +5391,19 @@ pub(super) fn update(
                         // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
                         // quest log (as the other QuestLog_ specials here).
                         | "InitUnionRoom"
-                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
-                        | "ChangeBoxPokemonNickname" => {}
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent" => {}
+                        // The naming screen of a boxed Pokemon (field_specials.c ChangeBoxPokemonNickname): the box and place the last
+                        // Pokemon sent to the PC took (VAR_0x8010 and VAR_0x8011, core.rs give_mon) take the party's place for the
+                        // screen, and the name given is kept on the boxed one when it closes (team_screen::end_box_naming).
+                        "ChangeBoxPokemonNickname" => {
+                            let (b, p) = (usize::from(session.state.events.var_get(0x8010)?), usize::from(session.state.events.var_get(0x8011)?));
+                            let Session { data, state, box_naming, party_lent, .. } = &mut *session;
+                            if super::team_screen::begin_box_naming(data, state, box_naming, b, p) {
+                                *party_lent = true;
+                                team.open_for_nickname(0);
+                                return Ok(());
+                            }
+                        }
                         // The naming screen of a Pokemon of the team (field_specials.c ChangePokemonNickname): VAR_0x8004
                         // is its slot. It opens over the field; the script goes on when it closes (the name is kept on
                         // the Pokemon, or its own name stays: team_screen). The question after a catch is another piece.
