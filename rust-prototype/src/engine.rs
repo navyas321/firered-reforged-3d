@@ -1283,6 +1283,10 @@ struct Run {
     /// MUSTRECHARGE's onBeforeMove returns null (data/conditions.ts 364-373): the turn spent recharging was not a move the Pokemon chose,
     /// so STOMPING TANTRUM's record (sim/battle-actions.ts 319) is null, not false.
     recharging: bool,
+    /// The simulator's NOT_FAIL (sim/battle.ts: a move that is stopped and said to fail but is not a failure): HEALING WISH with nobody to
+    /// send in (moves.ts 8363-8368). Its "But it failed!" is said with no MOVE_RESULT_FAILED, the move did not land, and STOMPING TANTRUM's
+    /// record is null.
+    not_fail: bool,
     /// gProtectStructs[attacker].chargingTurn (battle_script_commands.c 2480, MOVE_EFFECT_CHARGING): this use of a two-turn
     /// move was its charging turn, which MOVEEND_NEXT_TARGET also leaves to the second turn.
     charging_turn: bool,
@@ -2781,8 +2785,10 @@ pub fn run_move_at(b: &mut Battle, data: &BattleData, actor: usize, slot: usize,
     if let Some(row) = data.moves.get(&r.move_id) {
         (r.drain_share, r.recoil_share) = (row.drain, row.recoil);
     }
-    // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it).
-    if data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
+    // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it). An ALLY_OR_SELF move the
+    // player aimed at the partner in a double battle (Battle::double_target) stays at the partner.
+    let at_partner = b.double && r.foe == (actor ^ 2) && battle::ALLY_OR_SELF.contains(&r.move_id.as_str());
+    if !at_partner && data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
         r.foe = actor;
     }
     b.try_move_passed = false;
@@ -2992,8 +2998,9 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     b.current_move = r.move_id.clone();
     // The simulator's moveThisTurnResult (STOMPING TANTRUM reads last turn's): false when BeforeMove stopped the move (sleep, freeze, paralysis...:
     // sim/battle-actions.ts 312-319, `r.unable` is every canceller that ended it), or it missed or did nothing; null (not a failure) when the turn
-    // was a recharge (conditions.ts 364-373) or the target's PROTECT blocked it (NOT_FAIL, battle-actions.ts 682).
-    b.move_this_result[actor] = if r.recharging || (r.out.result & MISSED != 0 && r.miss_type == 1) {
+    // was a recharge (conditions.ts 364-373), the target's PROTECT blocked it (NOT_FAIL, battle-actions.ts 682) or HEALING WISH had nobody to
+    // send in (NOT_FAIL, moves.ts 8367).
+    b.move_this_result[actor] = if r.recharging || r.not_fail || (r.out.result & MISSED != 0 && r.miss_type == 1) {
         None
     } else {
         Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor] && !r.unable)
@@ -3161,7 +3168,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
         b.mons[r.actor].hp = 0;
     }
     // HEALING WISH (moves.ts healingwish selfdestruct "ifHit", slotCondition): the user faints and its place's next arrival is healed in full.
-    if row.own.as_deref() == Some("healing_wish") && worked {
+    if row.own.as_deref() == Some("healing_wish") && worked && !r.not_fail {
         b.mons[r.actor].hp = 0;
         b.healing_wish[r.actor] = true;
     }
@@ -3454,6 +3461,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         added_flinch: false,
         unable: false,
         recharging: false,
+        not_fail: false,
         charging_turn: false,
         spread_modern: false,
         parental: false,
@@ -7337,15 +7345,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // The user's side's battlers in their places' order (side.allies()).
                 let allies: Vec<usize> = b.battlers().filter(|&i| battle::side_of(i) == battle::side_of(user) && !b.absent[i] && b.mons[i].hp != 0).collect();
                 let works = match own.as_str() {
-                    // moves.ts 137-167 acupressure onHit: a stat below +6, drawn among them (this.sample, Showdown's boost order: ATTACK, DEFENSE, SP. ATK,
-                    // SP. DEF, SPEED, accuracy, evasion), is boosted two stages; with none it fails.
+                    // moves.ts 137-167 acupressure onHit: a stat of the target (the user, or in a double battle the partner it was aimed at:
+                    // battle::ALLY_OR_SELF) below +6, drawn among them (this.sample, Showdown's boost order: ATTACK, DEFENSE, SP. ATK, SP. DEF, SPEED,
+                    // accuracy, evasion), is boosted two stages; with none it fails. A partner behind a SUBSTITUTE is not reached (no bypasssub flag).
                     "acupressure" => {
-                        let open: Vec<u8> = [1u8, 2, 4, 5, 3, 6, 7].into_iter().filter(|&s| b.mons[user].stages[usize::from(s) - 1] < 12).collect();
-                        if !check && !open.is_empty() {
+                        let open: Vec<u8> = [1u8, 2, 4, 5, 3, 6, 7].into_iter().filter(|&s| b.mons[target].stages[usize::from(s) - 1] < 12).collect();
+                        if !check && !blocked && !open.is_empty() {
                             let pick = open[usize::from(b.rng.told("acupressure:sample", |v| v.as_u64().unwrap_or(0) as u16)) % open.len()];
-                            boost(b, data, &r, user, &[(pick, 2)], false)?;
+                            boost(b, data, &r, target, &[(pick, 2)], false)?;
                         }
-                        !open.is_empty()
+                        !blocked && !open.is_empty()
                     }
                     // moves.ts 10293-10305 lifedew, heal [1, 4] at "allies": each of the user's side, Math.round of a quarter of its most HP
                     // (battle-actions.ts 1260-1269, generation 5 on), "HP is full!" for one at full HP. It never fails as a whole.
@@ -7425,9 +7434,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                         !blocked
                     }
-                    // moves.ts 8354-8388 healingwish onTryHit: '-fail' of the user with nobody to send in; else nothing is said (the user faints after
-                    // the move, selfdestruct "ifHit", and the slot condition waits for the arrival).
-                    "healing_wish" => !b.reserve(battle::side_of(user)).is_empty(),
+                    // moves.ts 8354-8388 healingwish onTryHit: '-fail' of the user with nobody to send in, returning NOT_FAIL (8367): "But it failed!"
+                    // with no MOVE_RESULT_FAILED, and the user stays (BattleScript_ModernNotFail); else nothing is said (the user faints after the move,
+                    // selfdestruct "ifHit", and the slot condition waits for the arrival).
+                    "healing_wish" => {
+                        if check && b.reserve(battle::side_of(user)).is_empty() {
+                            r.not_fail = true;
+                            jump(&mut r, "BattleScript_ModernNotFail")?;
+                            continue;
+                        }
+                        true
+                    }
                     // moves.ts 20343-20363 venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED are lowered a stage in one boost; not poisoned,
                     // it fails; nothing fell, it fails (`!!this.boost`).
                     "venom_drench" => {
@@ -8467,6 +8484,17 @@ pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), St
 }
 
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
+    // HEALING WISH (moves.ts 8354-8388, the slot condition's onSwap): an arrival that is hurt or has a status is healed in full and cured, shown
+    // (BattleScript_ModernHealingWishTrue), and the wish is used; one at full HP with no status leaves it for the next.
+    // A slot condition, so it comes before the side conditions (SPIKES, STEALTH ROCK, STICKY WEB, TOXIC SPIKES) of the same switch-in
+    // (sim/battle.ts 990-997: SwitchIn's slot handlers at subOrder 3, the side's at 4): the arrival is healed first, then hurt.
+    if b.healing_wish[side] && b.mons[side].hp != 0 && (b.mons[side].hp < b.mons[side].stats[0] || b.mons[side].status != 0) {
+        b.healing_wish[side] = false;
+        b.mons[side].status = 0;
+        let mut r = script_run(data, "BattleScript_ModernHealingWishTrue", side, -i64::from(b.mons[side].stats[0] - b.mons[side].hp))?;
+        r.scr = side;
+        interpret(b, data, r, 0)?;
+    }
     // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
     // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
     // Under the modern rules the one it hurts is Showdown's `isGrounded()` (moves.ts 17528-17529), as TOXIC SPIKES and STICKY WEB:
@@ -8506,15 +8534,6 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
         if b.mons[side].hp == 0 {
             return Ok(());
         }
-    }
-    // HEALING WISH (moves.ts 8354-8388, the slot condition's onSwap): an arrival that is hurt or has a status is healed in full and cured, shown
-    // (BattleScript_ModernHealingWishTrue), and the wish is used; one at full HP with no status leaves it for the next.
-    if b.healing_wish[side] && b.mons[side].hp != 0 && (b.mons[side].hp < b.mons[side].stats[0] || b.mons[side].status != 0) {
-        b.healing_wish[side] = false;
-        b.mons[side].status = 0;
-        let mut r = script_run(data, "BattleScript_ModernHealingWishTrue", side, -i64::from(b.mons[side].stats[0] - b.mons[side].hp))?;
-        r.scr = side;
-        interpret(b, data, r, 0)?;
     }
     // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
     // onSwitchIn: a grounded POISON battler takes them away; STEEL ones are spared; the rest are poisoned, badly with two layers).
@@ -11281,6 +11300,27 @@ mod tests {
         assert_eq!(b.mons[0].stages[0], 12);
         b.mons[0].stages = [12; 7];
         assert_eq!(pick(&mut b), ["BULBASAUR used ACUPRESSURE!", "But it failed!"]);
+        // In a double battle the player may aim it at the partner (adjacentAllyOrSelf: validTargetLoc, sim/battle.ts 2439-2440): the menu offers
+        // the user and the partner, and PIDGEY's ATTACK rises, not BULBASAUR's.
+        let (d, fire) = data();
+        let _ = DATA.set(Some(fire.clone()));
+        set_modern(true);
+        let all = fire.with_modern_numbers().unwrap();
+        let mut d = d.with_modern_numbers().unwrap();
+        for m in ["MOVE_ACUPRESSURE", "MOVE_SPLASH"] {
+            d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+        }
+        let mine = vec![mon(&d, "Bulbasaur", 30, &["MOVE_ACUPRESSURE"], &all), mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all)];
+        let foes = vec![mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
+        let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
+        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        assert_eq!(b.aim_for(0, 0), battle::Aim::Choose { cursor: 0, list: vec![0, 2] });
+        battle::tell(serde_json::Map::from_iter([("acupressure:sample".to_string(), serde_json::json!(0))]));
+        let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        b.play_double(&d, [act(2), act(1), act(2), act(3)]).unwrap();
+        let _ = battle::untell();
+        assert_eq!((b.mons[0].stages[0], b.mons[2].stages[0]), (6, 8), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "PIDGEY's ATTACK sharply rose!"), "{:?}", b.log);
     }
 
     /// EERIE IMPULSE (moves.ts eerieimpulse): SP. ATK down two stages. TOXIC THREAD (moves.ts 19796-19813): the SPEED drop and the poison each on
@@ -11430,6 +11470,21 @@ mod tests {
         b.magnet_rise[0] = 0;
         switch_in_effects(&mut b, &all, 0).unwrap();
         assert!(b.mons[0].hp < 999, "{:?}", b.log);
+        // It fails rooted by INGRAIN or smacked down (onTry, moves.ts 10870-10872), and already afloat (its volatile is there): "But it failed!",
+        // and the turns left are as they were.
+        let cases: [(&str, fn(&mut Battle), u8); 3] = [
+            ("INGRAIN", |b| b.mons[0].status3 |= STATUS3_ROOTED, 0),
+            ("SMACK DOWN", |b| b.smacked_down[0] = true, 0),
+            ("afloat", |b| b.magnet_rise[0] = 3, 3),
+        ];
+        for (case, setup, left) in cases {
+            let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+            setup(&mut b);
+            let from = b.log.len();
+            let out = run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(out.result & FAILED != 0 && b.magnet_rise[0] == left, "{case}: {:?}", b.log);
+            assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNET RISE!", "But it failed!"], "{case}");
+        }
     }
 
     /// STRENGTH SAP (moves.ts 18181-18200): the target's ATTACK with its stage as HP for the user, after its ATTACK is lowered a stage; CLEAR BODY
@@ -11496,9 +11551,11 @@ mod tests {
         assert!(runs_today(&all, "MOVE_HEALING_WISH"), "{:?}", missing(&all, "MOVE_HEALING_WISH", BUILT));
         let from = b.log.len();
         let alone = run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(alone.result & FAILED != 0 && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
+        // Nobody to send in: '-fail' and NOT_FAIL (moves.ts 8363-8368): said to fail, not a failed move (no MOVE_RESULT_FAILED, STOMPING TANTRUM's
+        // record null), and the user stays.
+        assert!(alone.result & FAILED == 0 && b.move_this_result[0].is_none() && b.mons[0].hp == 999 && !b.healing_wish[0], "nobody to send in: {:?}", b.log);
         assert_eq!(said_since(&b, from), ["BULBASAUR used HEALING WISH!", "But it failed!"]);
-        let wish = |hurt: bool| {
+        let wish = |hurt: bool, spikes: bool| {
             let (d, fire) = data();
             let _ = DATA.set(Some(fire.clone()));
             set_modern(true);
@@ -11515,6 +11572,9 @@ mod tests {
             let foes = vec![mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
             let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
             (b.split, b.modern_details, b.modern_types) = (true, true, true);
+            if spikes {
+                b.spikes[0] = 1;
+            }
             let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
             let err = b.play_double(&d, [act(0), act(0), act(1), act(0)]).unwrap_err();
             assert!(err.contains("need a replacement") && b.mons[0].hp == 0 && b.healing_wish[0], "{err}: {:?}", b.log);
@@ -11523,14 +11583,20 @@ mod tests {
             b.resume_double(&d).unwrap();
             (b.mons[0].hp, b.mons[0].stats[0], b.mons[0].status, b.healing_wish[0], said_since(&b, from))
         };
-        let (hp, max, status, left, said) = wish(true);
+        let (hp, max, status, left, said) = wish(true, false);
         assert_eq!((hp, status, left), (max, 0, false), "{said:?}");
         // The wish comes true on the arrival, right after it is sent in (healingwish's slot condition, onSwitchIn then onSwap, moves.ts 8373-8383).
         assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
-        let (hp, max, status, left, said) = wish(false);
+        let (hp, max, status, left, said) = wish(false, false);
         assert_eq!((hp, status, left), (max, 0, true), "{said:?}");
         assert_eq!(said[0], "Go! RATTATA!", "{said:?}");
         assert!(!said.iter().any(|l| l.contains("healing wish")), "{said:?}");
+        // With SPIKES up the wish, a slot condition, comes first (sim/battle.ts 990-997: subOrder 3 before the side's 4): healed in full, then
+        // hurt by one layer, most HP / 8.
+        let (hp, max, status, left, said) = wish(true, true);
+        assert_eq!((hp, status, left), (max - (max / 8).max(1), 0, false), "{said:?}");
+        assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
+        assert!(said[2].contains("hurt by SPIKES"), "{said:?}");
     }
 
     /// THROAT CHOP is stopped by every sound move, FireRed's own (GROWL) too (moves.ts throatchop onBeforeMove); a second hit while it lasts leaves its

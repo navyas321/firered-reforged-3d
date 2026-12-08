@@ -74,6 +74,11 @@ const CATEGORIES: [(&str, Category); 53] = {
 
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
+/// The moves Showdown aims at the user or its partner (`target: "adjacentAllyOrSelf"`, sim/dex-moves.ts 8): ACUPRESSURE alone (moves.ts 163).
+/// Their row's target is FireRed's MOVE_TARGET_USER (tools/modern_class_a.py): at the user in a single battle; in a double battle the player
+/// picks the user or the partner (validTargetLoc, sim/battle.ts 2439-2440), a partner that has fainted turns it back on the user (2487-2490),
+/// and a call with no target (METRONOME, the AI) is at the user (getRandomTarget, 2518).
+pub const ALLY_OR_SELF: &[&str] = &["MOVE_ACUPRESSURE"];
 
 /// Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data, D-231/D-233), compiled in:
 /// each FireRed move's power, accuracy (null: it never misses), PP, type (FireRed's numbers), category and
@@ -5415,6 +5420,11 @@ impl Battle {
         } else {
             crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
         };
+        // ALLY_OR_SELF: the user or the partner, the cursor starting on the user; with the partner's place absent, the user alone.
+        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp.get(slot).copied().unwrap_or(0) != 0 && !self.absent[b ^ 2] {
+            let list: Vec<usize> = [0usize, 2, 3, 1].into_iter().filter(|&i| i < self.mons.len() && (i == b || i == b ^ 2)).collect();
+            return Aim::Choose { cursor: b, list };
+        }
         let user = kind == "MOVE_TARGET_USER";
         let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
         let facing_left = side_of(b) ^ 1;
@@ -5489,6 +5499,14 @@ impl Battle {
     /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
         let count = self.mons.len();
+        if ALLY_OR_SELF.contains(&id) {
+            return match chosen {
+                None => Ok(actor),
+                Some(t) if t == actor => Ok(actor),
+                Some(t) if t == actor ^ 2 && t < count => Ok(if self.mons[t].hp == 0 || self.absent[t] { actor } else { t }),
+                Some(t) => Err(format!("{id}: battler {t} is neither battler {actor} nor its partner")),
+            };
+        }
         let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;

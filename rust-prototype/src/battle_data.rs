@@ -653,6 +653,16 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // The simulator's NOT_FAIL with its '-fail' (HEALING WISH with nobody to send in, moves.ts 8363-8368): the move is used and paid for and
+        // "But it failed!" is said, with no MOVE_RESULT_FAILED (Run::not_fail).
+        script(&mut out, "BattleScript_ModernNotFail", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // COPYCAT: MIRROR MOVE's own shape, with the move last used by anyone (Showdown's lastMove) in place of the one that hit the user.
         script(&mut out, "BattleScript_ModernCopycat", &[
             ("attackcanceler", &[]),
