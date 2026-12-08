@@ -7401,6 +7401,7 @@ mod trainer_battle_tests {
     /// walked to, the one the player talks to, after the field's own update. Pallet Town's fat man is put two tiles from his home.
     #[test]
     fn a_walker_of_the_fixture_is_talked_to_where_he_stands_while_no_script_runs() {
+        use firered_native_prototype::Cell;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         game.map = "pallet".into();
