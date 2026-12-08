@@ -596,6 +596,14 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
+    pub(super) fn vm_place(&self) -> u32 {
+        self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
+    }
+    /// The running script's label, for the softlock watch's line (none with no script).
+    pub(super) fn vm_label(&self) -> String {
+        self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
+    }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
         format!("{:?}", self.waiting)

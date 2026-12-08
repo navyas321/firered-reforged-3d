@@ -114,6 +114,7 @@ mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
 mod scenery_loaded;
+mod softlock;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -1646,6 +1647,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .insert_resource(softlock::Mode { fault_run: qa })
+        .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
         .init_resource::<script_music::ScriptMusic>()
         .init_resource::<models::KindGraphs>()
