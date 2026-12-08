@@ -38,6 +38,13 @@
 #   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
+#   -Preflight                   the checks every mode runs first on each build it plays a game on, here on their own: the exe exists and its stamp is
+#                                a clean commit; it carries --make-state; the assets are an install copy (an import.json of a recipe group) and lack
+#                                nothing the exe's own recipes add (the table at the exe's commit, by the game's rule, imports.rs still_missing_of);
+#                                the world.json the runner reads (FR3D_GAME_DATA's, else the worktree's) is there. A miss prints the cause and what to
+#                                do and exits 3 before anything is written (table.json, the queue, the log): a fault outside the game is never a result
+#                                and never a bug record. A check of the test set and a round with no -Exe play no build of their own; a waiting
+#                                proof's own build is checked when the round picks it, and a miss refuses that proof only.
 #   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
 #                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
 #                                later with an open cause is folded the same way (see Get-CauseKey).
@@ -63,7 +70,7 @@
 # record and no result: the row goes back and the reason is said. No folder is ever removed by this tool.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
-    [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
+    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
     [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
@@ -350,9 +357,15 @@ function Get-Signature($F) {
 # ONE RECORD PER CAUSE. A cause key is the signature with the map names and the numbers taken out, so the same fault met on
 # 216 maps (a ground texture the game does not have, one per map) is one record that lists the maps. The map names are the
 # ids of the game under test's world.json (FR3D_GAME_DATA first, else the checked-in one): missing or unreadable stops with the file named.
+# The world.json of the game under test, the one file every mode reads and the preflight checks: FR3D_GAME_DATA's when it is set, else the
+# worktree's checked-in data\world.json.
+function Get-WorldFile([string]$WtPath) {
+    if ($env:FR3D_GAME_DATA) { return (Join-Path $env:FR3D_GAME_DATA 'world.json') }
+    return (Join-Path $WtPath 'rust-prototype\data\world.json')
+}
 function Get-MapIds {
     if ($script:MapIds) { return $script:MapIds }
-    $file = if ($env:FR3D_GAME_DATA) { Join-Path $env:FR3D_GAME_DATA 'world.json' } else { Join-Path $Wt 'rust-prototype\data\world.json' }
+    $file = Get-WorldFile $Wt
     $world = Read-Json $file
     if (-not $world) { throw "the map names for the cause key are missing or unreadable: $file" }
     $script:MapIds = @(@($world.maps) | ForEach-Object { "$($_.id)" } | Where-Object { $_ } | Sort-Object { $_.Length } -Descending)
@@ -738,6 +751,106 @@ function Get-RunOutcome($Job) {
         }
     }
     return [pscustomobject]$o
+}
+
+# ---------------------------------------------------------------- preflight
+
+# The recipes table the exe carries (imports.rs: RECIPES = include_str!("../../installer/recipes.json")): a clean stamp is a commit, so the
+# table is that commit's installer\recipes.json, read from the worktree's repository at the stamp (never the worktree's file as it is now).
+function Get-ExeRecipes([string]$WtPath, [string]$Stamp) {
+    $keep = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+    try { $text = (& git -C $WtPath show "${Stamp}:installer/recipes.json" 2>$null | Out-String); $ok = ($LASTEXITCODE -eq 0) }
+    finally { [Console]::OutputEncoding = $keep }
+    if (-not $ok -or -not $text.Trim()) { return $null }
+    try { return (ConvertFrom-Json $text) } catch { return $null }
+}
+# The gains the game itself would say the import lacks: imports.rs still_missing_of, line for line. A group with no import.json, or a note
+# from a newer table (a recipe number past the last `was`, or a row this table does not list), says nothing; a row the import does not hold
+# counts only when it has `gains`.
+# serde_json's as_u64: a whole number at or above 0 (a JSON integer), else nothing.
+function Get-U64($V) { if (($V -is [int] -or $V -is [long]) -and $V -ge 0) { return [long]$V }; return $null }
+function Get-StillMissing($Table, [string]$AssetsRoot) {
+    $gains = @()
+    foreach ($r in @($Table.recipes)) {
+        if (-not $r.group -or -not $r.folder -or $null -eq $r.rows) { continue }
+        $folder = "$($r.folder)" -replace '^assets/', ''
+        $notes = Read-Json (Join-Path (Join-Path $AssetsRoot $folder) 'import.json')
+        if ($null -eq $notes) { continue }
+        $note = @($notes) | Where-Object { "$($_.group)" -eq "$($r.group)" } | Select-Object -First 1
+        if (-not $note) { continue }
+        $have = if ($note.PSObject.Properties['recipe'] -and $null -ne (Get-U64 $note.recipe)) { Get-U64 $note.recipe } else { 0 }
+        $held = @($note.rows | Where-Object { $_ -is [string] })
+        $rows = @($r.rows)
+        $was = @($rows | Where-Object { $_.PSObject.Properties['was'] -and $null -ne (Get-U64 $_.was) } | ForEach-Object { Get-U64 $_.was })
+        $last = if ($was.Count) { ($was | Measure-Object -Maximum).Maximum } else { 0 }
+        if ($have -gt $last -or @($held | Where-Object { $heldId = $_; -not @($rows | Where-Object { "$($_.id)" -eq $heldId }).Count }).Count) { continue }
+        foreach ($row in $rows) {
+            $holds = ($row.PSObject.Properties['was'] -and $null -ne (Get-U64 $row.was) -and (Get-U64 $row.was) -le $have) -or ($row.id -is [string] -and $held -contains $row.id)
+            if (-not $holds -and $row.PSObject.Properties['gains'] -and $row.gains -is [string] -and $gains -notcontains $row.gains) { $gains += $row.gains }
+        }
+    }
+    return $gains
+}
+# What stands between ONE build's game and a result that means something: every miss is a fault OUTSIDE the game, said with what to do.
+# Reads the exe's bytes, its commit and files; runs nothing. The runner's own test plays a stand-in program with no exe: nothing to check.
+function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, [string]$Who) {
+    if ($env:FR3D_PLAYTEST_STANDIN) { return @() }
+    if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { return @("${Who}: no exe at '$ExePath': give -Exe <the build> (or write its path into FB\playtest\exe.txt)") }
+    $misses = @()
+    $stamp = $null
+    try { $stamp = Get-ExeStamp $ExePath } catch { return @("${Who}: the exe $ExePath is not readable: $($_.Exception.Message)") }
+    $clean = $false
+    if (-not $stamp) { $misses += "${Who}: the exe $ExePath carries no build stamp (built before FR3D-BUILD-STAMP): build it again from a clean commit" }
+    elseif ($stamp -notmatch '^[0-9a-f]{40}$') { $misses += "${Who}: the exe's stamp is not a clean commit ($stamp): commit the worktree's changes and build again, so a result names a commit" }
+    else { $clean = $true }
+    if (-not (Test-ExeHas $ExePath '--make-state')) { $misses += "${Who}: the exe has no --make-state (a build from before the state-maker): build the line again" }
+    $assetsRoot = Join-Path $AssetsDir 'assets'
+    if (-not (Test-Path -LiteralPath $assetsRoot -PathType Container)) { $misses += "${Who}: the import is not at ${assetsRoot}: give -Assets <a full install copy>, never a part of one" }
+    elseif ($clean) {
+        $table = Get-ExeRecipes $WtPath $stamp
+        if (-not $table) { $misses += "${Who}: the exe's commit $stamp (its installer\recipes.json) is not in the repository of ${WtPath}: -Wt must be the worktree the exe was built from" }
+        else {
+            $groups = @(@($table.recipes) | Where-Object { $_.folder -and (Test-Path -LiteralPath (Join-Path (Join-Path $assetsRoot ("$($_.folder)" -replace '^assets/', '')) 'import.json')) })
+            if (-not $groups.Count) { $misses += "${Who}: no import.json of any recipe group under ${assetsRoot}: it is not an install copy; give -Assets <a full install copy>" }
+            $lack = @(Get-StillMissing $table $assetsRoot)
+            if ($lack.Count) { $misses += "${Who}: the assets lack what the exe's recipes add ($($lack -join '; ')): run Setup again on a full install copy, or give -Assets a newer copy" }
+        }
+    }
+    # The map data every mode reads (Get-WorldFile: the tour's and the census's lists, the cause keys) and the game reads.
+    $world = Get-WorldFile $WtPath
+    $w = Read-Json $world
+    if (-not $w -or -not $w.PSObject.Properties['maps']) { $misses += "${Who}: the game data is missing or unreadable at ${world}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)" }
+    return $misses
+}
+# The builds this command plays a game on, each read before anything is written: (exe, worktree, assets, who). A command that plays no game
+# (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
+# when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
+function Get-PreflightBuilds {
+    $assetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
+    $buildExe = ''; $why = ''
+    try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
+    $own = [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = $assetsDir; who = 'the build'; why = $why }
+    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @($own) }
+    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; $own.who = "the round's build"; return @($own) }
+    if ($Check -or $Prove) {
+        $route = @(Get-Route)
+        $f = $null
+        $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
+        $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
+        if ($Prove -and $f -and -not $checks.Count) { $own.who = "the proof of $Id"; return @($own) }
+        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @($own) }
+    }
+    return @()
+}
+$script:BuildChecked = @{}
+# One build's misses, once per (exe, worktree, assets) in a run.
+function Get-BuildMissesOnce($B) {
+    if ($B.why) { return @("$($B.who): $($B.why)") }
+    $key = "$($B.exe)|$($B.wt)|$($B.assets)"
+    if (-not $script:BuildChecked.ContainsKey($key)) { $script:BuildChecked[$key] = @(Get-BuildMisses "$($B.exe)" "$($B.wt)" "$($B.assets)" "$($B.who)") }
+    return @($script:BuildChecked[$key])
 }
 
 # ---------------------------------------------------------------- jobs of a round
@@ -1295,6 +1408,9 @@ function Invoke-Round {
             # One job's trouble is that job's own: it is refused with its reason and the others go on; the wait below is always reached.
             try {
                 if (Test-Dirty "$($j.commit)") { $refused += [pscustomobject]@{ job = $j; why = "the build $($j.commit) has uncommitted changes; commit and build again" }; continue }
+                # A waiting proof plays its own build (its exe, worktree and assets): that build is checked here, and a miss refuses this job only.
+                $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
+                if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
                 if ($i -gt 0) {
                     Start-Sleep -Seconds 8
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
@@ -1849,7 +1965,8 @@ function Invoke-CensusCommand {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $py = Join-Path $Wt 'rust-prototype\tools\world_gaps_report.py'
     $json = Join-Path $dir 'world-gaps.json'
-    $world = Join-Path $Wt 'rust-prototype\data\world.json'
+    # The same world.json the preflight checked (Get-WorldFile), never the checked-in one behind FR3D_GAME_DATA's back.
+    $world = Get-WorldFile $Wt
     $pyOut = ''
     try { $pyOut = & python.exe -I $py --world $world --assets (Join-Path $script:AssetsDir 'assets') --out (Join-Path $dir 'world-gaps.md') --json $json 2>&1 | Out-String } catch { $pyOut = "$($_.Exception.Message)" }
     $rep = if (Test-Path -LiteralPath $json) { Read-Json $json } else { $null }
@@ -2148,10 +2265,21 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
+}
+# The checks of each build this command plays a game on run before anything is written: a miss exits 3 with its cause and touches nothing.
+if ($Preflight -or $Check -or $Prove -or $Skip -or $Seeds -or $Tour -or $Census -or $Round) {
+    $miss = @()
+    try { foreach ($b in @(Get-PreflightBuilds)) { $miss += @(Get-BuildMissesOnce $b) } } catch { $miss += "the preflight could not read what it checks: $($_.Exception.Message)" }
+    if ($miss.Count) {
+        Write-Host "preflight: $($miss.Count) fault(s) outside the game; no round was played and nothing was written:"
+        $miss | ForEach-Object { Write-Host "  - $_" }
+        exit 3
+    }
+    if ($Preflight) { Write-Host 'preflight: ok'; exit 0 }
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
 foreach ($f in $Folders) { $d = Join-Path $QueueDir $f; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
