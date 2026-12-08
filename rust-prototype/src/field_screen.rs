@@ -614,6 +614,16 @@ impl Field {
         use firered_native_prototype::easy_chat_flow::Run;
         self.easy_chat.as_ref().is_some_and(|f| f.run == Run::Input)
     }
+    /// The Easy Chat screen is open (its script waits for it): its keys are its own, START (Tab) included, so no panel opens over it.
+    pub(super) fn easy_chat_open(&self) -> bool {
+        self.easy_chat.is_some()
+    }
+    /// The Easy Chat screen as a hidden run sees it between two keys (ride_smoke `easychat`): reading the keys (state 1), no press waiting
+    /// for its next game frame, its fade-in over. None while the screen is not up.
+    pub(super) fn easy_chat_settled(&self) -> Option<&firered_native_prototype::easy_chat_flow::Flow> {
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().filter(|f| f.run == Run::Input && self.easy_chat_taps == 0 && !f.fade.active)
+    }
     /// A hidden run gives the Mystery Event Club's woman a profile (ride_smoke `easychat`): FireRed's own EventScript_GiveProfile
     /// (data/scripts/mystery_event_club.inc), which sets the type, fades to black, opens the screen and says what she says after it.
     pub(super) fn easy_chat_script_for_still(&mut self) -> Result<(), String> {
