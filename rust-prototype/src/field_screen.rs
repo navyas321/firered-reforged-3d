@@ -141,6 +141,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The map whose people and layout the field has taken in (set where the field loads them, in `update`): until it is the map the player is on,
+    /// the field will still rebuild the place (its people, the layout reset), so the place is not as it will be drawn (scenery_loaded.rs).
+    pub(super) taken_in: String,
     /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
     /// lands on (BL-3205).
     warps_seen: u32,
@@ -432,6 +435,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            taken_in: String::new(),
             warps_seen: 0,
             stood: None,
             player_walked: false,
@@ -549,6 +553,10 @@ impl Field {
     }
     /// A test's way to have the field mid-entry.
     #[cfg(test)]
+    pub(super) fn take_in(&mut self, map: &str) {
+        self.taken_in = map.to_string();
+    }
+    #[cfg(test)]
     pub(super) fn begin_entering(&mut self) {
         self.entering = true;
     }
@@ -581,6 +589,14 @@ impl Field {
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
+    }
+    /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
+    pub(super) fn vm_place(&self) -> u32 {
+        self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
+    }
+    /// The running script's label, for the softlock watch's line (none with no script).
+    pub(super) fn vm_label(&self) -> String {
+        self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
     }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
@@ -714,6 +730,7 @@ impl Field {
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
+            self.taken_in = map;
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -771,6 +788,7 @@ impl Field {
             // where the player came in and ends on FireRed's cell.
             self.entering = true;
         }
+        self.taken_in = map.clone();
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             // A line that is up when the map loads (the whiteout's, after a lost battle) is answered first: the entry
             // scripts wait behind it, and the hold does not lock the player while it is up, or A could never close it.
@@ -4872,10 +4890,9 @@ pub(super) fn update(
                             }
                             for (var, picture) in &out.gfx {
                                 let table = firered_native_prototype::people_models::table();
-                                let number = table
-                                    .number(picture)
-                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
-                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                // A picture with no number in people-models.json fails and says which (tower_sets::FALLBACK_OBJ_GFX is FireRed's own choice of
+                                // picture for a class with none, made before this; a picture the table cannot number is our data gap, never a stand-in).
+                                let number = table.number(picture).ok_or_else(|| format!("The Tower's picture {picture} has no number in people-models.json (its row has no \"id\")"))?;
                                 let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
                                 session.state.events.var_set(0x4010 + index, number)?;
                             }
@@ -10622,6 +10639,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;

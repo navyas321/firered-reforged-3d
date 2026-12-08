@@ -1475,7 +1475,7 @@ fn typed_damage_core(
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
 /// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
-pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18) | (1 << 22); // bit 22: PHANTOM FORCE (Modern's added moves)
 
 /// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
 /// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
@@ -1757,6 +1757,8 @@ pub struct AiView {
     /// The user's slots CheckMoveLimitations rules out (DISABLE, TORMENT, TAUNT), and whether each of user and
     /// target has a disabled move.
     pub user_limited: [bool; 4],
+    /// The target is grounded (the engine's is_grounded: SMACK DOWN, INGRAIN): LEVITATE no longer keeps GROUND off it, and a FLYING one is no longer immune.
+    pub foe_grounded: bool,
     pub disabled: [bool; 2],
     /// Whether each of user and target is held by ENCORE.
     pub encored: [bool; 2],
@@ -2195,7 +2197,7 @@ pub fn choose_picking_roots<'a>(
                     // considered one's (D-241).
                     "get_how_powerful_move_is" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1])?.into();
+                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1], view.foe_grounded)?.into();
                     }
                     // Cmd_get_ability (battle_ai_script_commands.c 1138-1196) on the new engine (D-241): the AI knows
                     // its own Pokémon's ability; for the player's it reads the battle's record, then a SHADOW TAG,
@@ -2257,7 +2259,7 @@ pub fn choose_picking_roots<'a>(
                     // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1240-1274) (D-241).
                     "if_type_effectiveness" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power)?;
+                        let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power, view.foe_grounded)?;
                         jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
                     }
                     // Cmd_if_side_affecting (703-720): the side's gSideStatuses (REFLECT, LIGHT SCREEN, SAFEGUARD, MIST;
@@ -2895,6 +2897,51 @@ pub struct Battle {
     pub terrain: u8,
     #[serde(default)]
     pub terrain_turns: u8,
+    /// ECHOED VOICE's field condition (moves.ts echoedvoice): its multiplier (1 to 5) and the turns it has left (2 when used; at 0 it is gone).
+    #[serde(default)]
+    pub echoed_multiplier: u8,
+    /// The move being played got past BeforeMove's checks (sleep, paralysis...: the attack canceller); ROUND's onTry asks it.
+    pub try_move_passed: bool,
+    #[serde(default)]
+    pub echoed_duration: u8,
+    /// The simulator's moveThisTurnResult and moveLastTurnResult for each battler (None: no move), STOMPING TANTRUM's test.
+    #[serde(default)]
+    pub move_this_result: Each<Option<bool>>,
+    #[serde(default)]
+    pub move_last_result: Each<Option<bool>>,
+    /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
+    #[serde(default)]
+    pub smacked_down: Each<bool>,
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen, by the Pokemon in battle here: ate_berry_slots keeps it through a switch), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
+    #[serde(default)]
+    pub ate_berry: Each<bool>,
+    /// The party slots (by side) whose Pokemon has eaten a berry this battle: `ateBerry` is on the Pokemon, not the place (pokemon.ts 450, 1826), so
+    /// it stays through a switch out and back in.
+    #[serde(default)]
+    pub ate_berry_slots: Side<u8>,
+    /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
+    #[serde(default)]
+    pub hits_taken: Each<Vec<(usize, u16)>>,
+    #[serde(default)]
+    pub used_moves: Each<u8>,
+    #[serde(default)]
+    pub throat_chop: Each<u8>,
+    /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
+    /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
+    #[serde(default)]
+    pub hurt_this_turn: Each<bool>,
+    #[serde(default)]
+    pub round_boosted: Each<bool>,
+    /// The simulator's attackedBy (thisTurn): `hit_by_this_turn[victim][attacker]`, a move's hit that took HP from the victim this turn. AVALANCHE
+    /// reads the whole list (moves.ts 913-915), not the last hitter FireRed's record keeps.
+    #[serde(default)]
+    pub hit_by_this_turn: [[bool; 4]; 4],
+    /// `queue.cancelMove(pokemon)` (SMACK DOWN on a target in the air, moves.ts 16975-16978): its move this turn is taken off the queue.
+    #[serde(default)]
+    pub cancel_action: Each<bool>,
+    #[serde(default)]
+    pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
@@ -3054,7 +3101,7 @@ impl Battle {
         let (own, foe) = (&self.mons[side], &self.mons[side ^ 1]);
         let ability = match foe.ability {
             23 => crate::engine::shadow_tag_holds(self.modern_abilities, foe, own),
-            71 => own.ability != 26 && !own.types.contains(&2),
+            71 => crate::engine::arena_trap_catches(self, side),
             42 => own.types.contains(&8),
             _ => false,
         };
@@ -3064,7 +3111,7 @@ impl Battle {
         let (own, foe) = (&self.mons[0], &self.mons[1]);
         let ability = match foe.ability {
             23 if crate::engine::shadow_tag_holds(self.modern_abilities, foe, own) => Some("SHADOW TAG"),
-            71 if own.ability != 26 && !own.types.contains(&2) => Some("ARENA TRAP"),
+            71 if crate::engine::arena_trap_catches(self, 0) => Some("ARENA TRAP"),
             42 if own.types.contains(&8) => Some("MAGNET PULL"),
             _ => None,
         };
@@ -3250,6 +3297,22 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            try_move_passed: false,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -3418,6 +3481,22 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            try_move_passed: false,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -3574,6 +3653,22 @@ impl Battle {
             last_resulting_move: Default::default(),
             sure_hit_by: Default::default(),
             physical_dmg: [0; 4],
+            echoed_multiplier: 0,
+            try_move_passed: false,
+            echoed_duration: 0,
+            move_this_result: [None; 4],
+            move_last_result: [None; 4],
+            smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
+            hurt_this_turn: [false; 4],
+            round_boosted: [false; 4],
+            hit_by_this_turn: [[false; 4]; 4],
+            cancel_action: [false; 4],
+            autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
@@ -4087,6 +4182,12 @@ impl Battle {
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
         self.special_dmg = [0; 4];
+        // The simulator's residual: moveLastTurnResult = moveThisTurnResult, then the latter cleared.
+        self.move_last_result = self.move_this_result;
+        self.move_this_result = [None; 4];
+        (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
+        self.hits_taken = Default::default();
+        self.cancel_action = [false; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4188,11 +4289,17 @@ impl Battle {
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
+    /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
+    pub fn record_ate_berry(&mut self, battler: usize) {
+        self.ate_berry[battler] = true;
+        self.ate_berry_slots[side_of(battler)] |= 1 << self.party_active[battler].min(7);
+    }
     /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
     /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
+        self.ate_berry[side] = self.ate_berry_slots[side_of(side)] & (1 << slot.min(7)) != 0;
         if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
@@ -4307,6 +4414,17 @@ impl Battle {
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
+        (self.move_this_result[side], self.move_last_result[side]) = (None, None);
+        (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.used_moves[side], self.throat_chop[side]) = (0, 0);
+        self.ate_berry[side] = false; // set_active gives the party slot's own record back
+        (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hits_taken[side].clear();
+        self.hit_by_this_turn[side] = [false; 4];
+        self.cancel_action[side] = false;
+        for victim in &mut self.hit_by_this_turn {
+            victim[side] = false;
+        }
     }
     /// WS-13: a Pokemon sent in with its line (SWITCHINMON's "Go! X!", or "X sent out Y!"). FireRed prints the line, then
     /// runs switchinanim (battle_scripts_1.s 2868-2870, 2879-2881, 3072-3074); every send-in of the game says its line
@@ -4349,6 +4467,10 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        self.hits_taken[side].push((by, dealt));
+        if dealt != 0 {
+            self.hit_by_this_turn[side][by] = true;
+        }
         if physical {
             self.physical_dmg[side] = dealt;
             self.physical_by[side] = by;
@@ -4388,6 +4510,7 @@ impl Battle {
             }),
             turn: self.turn,
             user_limited: std::array::from_fn(|i| i < self.mons[user].moves.len() && self.is_limited(user, i)),
+            foe_grounded: crate::engine::is_grounded(self, target),
             disabled: ends.map(|b| self.disabled_move[b].is_some()),
             encored: ends.map(|b| self.encored_move[b].is_some()),
             alive_others: sides.map(|side| {
@@ -4535,7 +4658,13 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i) || self.is_belch_or_chop_out(side, i)
+    }
+    /// BELCH before a berry is eaten (moves.ts belch onDisableMove) and a sound move under THROAT CHOP (its condition's onDisableMove).
+    pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
+        let Some(id) = self.mons[side].moves.get(i) else { return false };
+        (id == "MOVE_BELCH" && !self.ate_berry[side])
+            || (self.throat_chop[side] != 0 && crate::engine::active().is_some_and(|all| crate::engine::throat_chop_stops(all, id)))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.
@@ -4902,7 +5031,7 @@ impl Battle {
         let (me, foe) = (&self.mons[1], &self.mons[0]);
         let held = me.status2 & ((1 << 26) | (0b111 << 13)) != 0;
         let shadow_tag = crate::engine::shadow_tag_holds(self.modern_abilities, foe, me);
-        let arena_trap = foe.ability == 71 && me.ability != 26 && !me.types.contains(&2);
+        let arena_trap = foe.ability == 71 && crate::engine::arena_trap_catches(self, 1);
         held || shadow_tag || arena_trap
     }
     pub fn foe_decides(&mut self, data: &Data) -> Result<(), String> {
@@ -5409,6 +5538,9 @@ impl Battle {
             };
             turn.pos += 1;
             let Some(slot) = turn.slots[actor] else { continue };
+            if self.cancel_action[actor] {
+                continue;
+            }
             // A battler that went down earlier this turn does nothing (Cmd_attackcanceler: UNABLE_TO_USE_MOVE, no line).
             if self.mons[actor].hp == 0 {
                 continue;
@@ -5424,10 +5556,26 @@ impl Battle {
             let electric = all.moves.get(&id).is_some_and(|m| m.kind == "TYPE_ELECTRIC");
             let target = self.double_target(actor, &kind, turn.aimed[actor], &id, electric, &turn.order)?;
             self.action_number = turn.pos - 1;
-            let later = target != actor && turn.order[turn.pos..].contains(&target);
+            // queue.willMove (moves.ts 13196): only a battler that still has a move action in the queue (a replacement's, cancelled, has none).
+            let later = target != actor && turn.order[turn.pos..].contains(&target) && turn.slots[target].is_some() && !self.cancel_action[target];
             // A move at its user keeps a single battle's run (the script sets its own target).
             let at = if target == actor { None } else { Some(target) };
+            self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
+            // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
+            if id == "MOVE_ROUND" && self.try_move_passed {
+                let next = (turn.pos..turn.order.len()).find(|&k| {
+                    let who = turn.order[k];
+                    turn.slots[who].is_some_and(|sl| self.mons[who].moves.get(sl).map(String::as_str) == Some("MOVE_ROUND"))
+                });
+                if let Some(k) = next {
+                    let who = turn.order.remove(k);
+                    turn.order.insert(turn.pos, who);
+                    self.round_boosted[who] = true;
+                    self.turn_order = turn.order.clone();
+                }
+            }
             self.report_double_faints(&mut turn.reported);
             // HandleAction_TryFinish: the faints are handled now, not at the turn's end.
             if self.turn_faints(turn)? {
@@ -5708,12 +5856,18 @@ impl Battle {
         };
         // A faint on the engine ends the actions; resolved with the end of the turn after the loop (BL-3144).
         let mut engine_faint: Option<usize> = None;
+        // ROUND's onTry (moves.ts 15518-15525) looks through the whole queue: in a single battle the other side's ROUND, the next action, follows
+        // a ROUND that got past BeforeMove with its power doubled (sourceEffect 'round').
+        let mut round_led = false;
         for actor in [first, opposite(first)] {
             let foe = opposite(actor);
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
                 break;
             }
             if acted && actor == 1 {
+                continue;
+            }
+            if self.cancel_action[actor] {
                 continue;
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
@@ -5727,8 +5881,13 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
+            if round_led && self.mons[actor].moves[slot] == "MOVE_ROUND" {
+                self.round_boosted[actor] = true;
+            }
             if crate::engine::claims(all, &id, self.split) {
+                self.try_move_passed = false;
                 crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
+                round_led = actor == first && self.mons[actor].moves[slot] == "MOVE_ROUND" && self.try_move_passed;
             } else {
                 crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
             }

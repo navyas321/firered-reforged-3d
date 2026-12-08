@@ -410,6 +410,12 @@ jobs:
           # The README's "What doesn't work yet?" list is made from docs/known-faults.json, the one list of known faults.
           python -I tools/test_known_faults.py
           if ($LASTEXITCODE) { throw 'the README lists something docs/known-faults.json does not (test_known_faults.py)' }
+          # The 1.0.0 notes, SUPPORT.md and the issue chooser (LAUNCH-v1 LV-7, LV-10): the notes hold the known problems as the file makes them.
+          python -I tools/test_release_notes.py
+          if ($LASTEXITCODE) { throw 'the 1.0.0 notes, SUPPORT.md or the issue chooser is wrong (test_release_notes.py)' }
+          # The README's "What you need" is made from docs/needs.json, the numbers the setup proof measured (none measured, none written).
+          python -I tools/test_needs_readme.py
+          if ($LASTEXITCODE) { throw 'the README differs from docs/needs.json (test_needs_readme.py)' }
           python -I tools/test_script_songs.py
           if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
@@ -486,6 +492,10 @@ jobs:
       - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-playtest.ps1
+
+      - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-tour-plan.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |

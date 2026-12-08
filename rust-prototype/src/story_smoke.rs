@@ -138,12 +138,18 @@ pub(super) struct Beat {
 }
 
 /// FireRed's order (BL-2872-opening-to-the-pokedex.md; S-3, S-4, S-8).
+/// VAR_MAP_SCENE_ROUTE22 (vars.h 136): 1 once the POKeDEX is given (the early rival waits), 2 after his battle is won
+/// (Route22_EventScript_EarlyRival sets it only after the fight), 3 after GIOVANNI (the second fight).
+const VAR_MAP_SCENE_ROUTE22: u16 = 0x4054;
 const BEATS: &[Beat] = &[
     Beat { name: "Oak's welcome names you and your rival", reached: |w| w.session.state.player_name.is_some(), acts: &[] },
     Beat { name: "Downstairs at home", reached: |w| w.s.game.map == "home", acts: &[Act::Go("home", None)] },
     Beat { name: "Out into Pallet Town", reached: |w| w.s.game.map == "pallet", acts: &[Act::Go("pallet", None)] },
     Beat { name: "Oak stops you at the grass and walks you to his lab", reached: |w| w.s.game.map == "lab", acts: &[Act::Go("route1", None)] },
     Beat { name: "You choose your first Pokémon", reached: |w| !w.session.state.party.is_empty(), acts: &[Act::Talk("lab", "BulbasaurBall")] },
+    // The one battle beat that IS reached when the battle starts: the lab fight is trainerbattle_earlyrival with RIVAL_BATTLE_TUTORIAL (3, which holds
+    // RIVAL_BATTLE_HEAL_AFTER, battle.h 72-73; PalletTown_ProfessorOaksLab scripts.inc 333, 386, 442), so a loss heals the party and FireRed's story
+    // goes on with no whiteout and no rematch.
     Beat { name: "Your rival's first battle", reached: |w| w.battles_in_lab > 0, acts: &[Act::Go("pallet", None)] },
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
@@ -151,9 +157,11 @@ const BEATS: &[Beat] = &[
     // 0.16.0 (LEFT-OUT row 56): the POKéDEX sets the scene in the rival's house: DAISY gives the TOWN MAP, which opens from the BAG.
     Beat { name: "DAISY's TOWN MAP", reached: |w| has_item(w.session, "ITEM_TOWN_MAP"), acts: &[Act::Talk("rival_home", "Daisy")] },
     Beat { name: "The TOWN MAP opened from the BAG", reached: |w| w.town_map_seen, acts: &[Act::TownMap] },
-    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
-    Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
-        acts: &[Act::Go("route22", Some((33, 5)))] },
+    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end. A player trains first
+    // (the rival's highest Pokemon, as for the other rivals), and the beat is the fight WON: Route22_EventScript_EarlyRival sets the scene
+    // variable to 2 only after the battle (trainerbattle_earlyrival with flags 0 whites out on a loss and the rival comes again).
+    Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ROUTE22), Ok(v) if v >= 2),
+        acts: &[Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
     // A player trains before the forest and before Brock, and heals first: so does the smoke, by ONE rule (G-2, Goal).
@@ -305,6 +313,19 @@ fn beaten(session: &persistence::Session, trainer: u16) -> bool {
     session.state.events.flag_get(0x500 + trainer)
 }
 
+/// Whether the trainer of this key has been BEATEN (FireRed sets 0x500 + its number only when the player wins its battle). A battle beat is
+/// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
+pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
+    session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
+}
+
+/// Every trainer of a map has been beaten (their 0x500 + number marks, set only by a win): a beat of "its trainers fought" is reached by this,
+/// never by a battle having started there and never by a count.
+pub(super) fn all_beaten_on(w: &Seen, map: &str) -> bool {
+    let trainers = w.field.stands_on(map, &w.session.state);
+    !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
+}
+
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
 /// way it looks) crosses one of the cells on its map, and has not been beaten. (script, map, highest level).
 fn seen_on(field: &field_screen::Field, session: &persistence::Session, way: &[(String, Cell)]) -> Vec<(String, String, u8)> {
@@ -436,6 +457,8 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
+    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
+    still_beat: Option<usize>,
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
@@ -516,7 +539,16 @@ impl StorySmoke {
                 None => bad_after = Some(format!("FR3D_STORY_AFTER names no beat of the chain ({after:?}): the run could not be read")),
             }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, chain_start, stopped_at: bad_after, ..default() }
+        // A leg the clock cut part-way through a beat plays on at the act it was cut in (FR3D_STORY_ACT, the `act` of its story-progress.json): a cut
+        // mid-Train does not walk the Heal trip again. Only a run from a saved state has an act to resume.
+        let mut act = 0;
+        if let (Some(_), Ok(raw)) = (&from, std::env::var("FR3D_STORY_ACT")) {
+            match resume_act(&raw, beats.first().map_or(0, |b| b.acts.len())) {
+                Ok(a) => act = a,
+                Err(e) => bad_after = Some(e),
+            }
+        }
+        Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, stopped_at: bad_after, ..default() }
     }
     /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
     /// The first fault of a run is the only one.
@@ -924,9 +956,9 @@ pub(super) fn drive(
                 sm.fought.push(s.game.map.clone());
             }
             let foe = &battle.battle.mons[1];
-            sm.note(format!("battle on {}: {} Lv{}{}", s.game.map, foe.name, foe.level, if battle.battle.double { " (a DOUBLE battle)" } else { "" }));
+            sm.note(format!("battle on {} (frame {}): {} Lv{}{}", s.game.map, sm.frames, foe.name, foe.level, if battle.battle.double { " (a DOUBLE battle)" } else { "" }));
         } else {
-            sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+            sm.note(format!("battle over (frame {}): winner {:?}", sm.frames, battle.battle.winner));
             if battle.battle.winner == Some(1) && !battle.battle.is_wild {
                 sm.lost = true;
             }
@@ -996,16 +1028,22 @@ pub(super) fn drive(
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
-    let menus = menu.open || bag.open || team.open;
+    let menus = a_menu_is_up(menu.open, bag.open, team.open, town.blocks_field());
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through).
-    if !busy && !menus && fade.alpha() == 0. && (beat.reached)(&seen) {
-        let name = beat.name;
-        sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
-        sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
+    // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
+    // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
+    let holds = fade.alpha() == 0. && (beat.reached)(&seen);
+    if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.shots.push(shot);
+        sm.still_beat = Some(sm.beat);
+    }
+    if !busy && !menus && holds {
+        let name = beat.name;
+        sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
+        sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
         // Cerulean City: the first half's end leaves its saved state, where the second half starts (story_smoke_cascade).
         // The state after every beat is left beside the result (a run that dies, as a hidden window's graphics can, starts again
         // from the last one: FR3D_STORY_FROM with FR3D_STORY_AFTER naming that beat).
@@ -1728,6 +1766,26 @@ fn teach(
     false
 }
 
+/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
+/// ends the run with the words that say so, not a run from the wrong place.
+fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(0);
+    }
+    match raw.parse::<usize>() {
+        Ok(a) if a < acts => Ok(a),
+        _ => Err(format!("FR3D_STORY_ACT names no act of the beat the run starts at ({raw:?}, the beat has {acts}): the run could not be read")),
+    }
+}
+
+/// Whether a screen the player opened is still up: the start menu, the BAG, the party card, or the town map (open, or closed this
+/// frame). A beat is not reached while one is (K02, BUG-c2b79893: "The TOWN MAP opened from the BAG" counted as reached with the map
+/// still open, the walk to Route 22 began, and its Down presses moved the map's cursor instead of the player).
+fn a_menu_is_up(menu: bool, bag: bool, team: bool, town_map: bool) -> bool {
+    menu || bag || team || town_map
+}
+
 /// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
 /// has been open and pictured and every menu is shut again.
 fn town_map(
@@ -1828,6 +1886,24 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 #[cfg(test)]
 mod tests {
+    /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
+    #[test]
+    fn a_resumed_run_starts_at_its_saved_act() {
+        assert_eq!(resume_act("1", 4), Ok(1));
+        assert_eq!(resume_act("", 4), Ok(0));
+        assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+    }
+
+    /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).
+    #[test]
+    fn a_beat_waits_for_the_town_map_to_close() {
+        assert!(a_menu_is_up(false, false, false, true), "the town map open or just closed is a screen up");
+        assert!(!a_menu_is_up(false, false, false, false), "nothing up: the beat may be reached");
+        for (m, b, t) in [(true, false, false), (false, true, false), (false, false, true)] {
+            assert!(a_menu_is_up(m, b, t, false));
+        }
+    }
+
     /// The rule that answers a named row of a list: from every cursor row of the Rocket Hideout's list (B1F, B2F, B4F, Exit) the keys reach
     /// each row in at most three steps and then A; a name no row has is left to the default.
     #[test]
