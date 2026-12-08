@@ -323,6 +323,12 @@ impl State {
 
 /// The recipe an install without notes (0.2.0) has, worked out from its files; None when the group
 /// is not there at all.
+/// Groups the table added to a source after its first import, each with the group whose files show the install has that source: an
+/// install with those files and none of this group's has it at recipe 0, so an update makes it from the remembered files (as the
+/// rooms, in `inferred`). 0.19.0's item pictures (D-592): Let's Go's with its people (the five balls the game draws are the people's
+/// models), FireRed's with its music (FireRed's first group).
+const ADDED_LATER: [(&str, &str); 2] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music")];
+
 fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     let folder = dir.join(&r.folder);
     let has_files = std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some());
@@ -333,7 +339,9 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
         return scenery.then_some(0);
     }
     if !has_files {
-        return None;
+        // A group added to its source later than the install was made: at recipe 0 when the source is there (ADDED_LATER).
+        let with = ADDED_LATER.iter().find(|(g, _)| *g == r.group).and_then(|(_, w)| recipes().into_iter().find(|x| x.group == *w));
+        return with.filter(|w| std::fs::read_dir(dir.join(&w.folder)).is_ok_and(|mut d| d.next().is_some())).map(|_| 0);
     }
     match r.group.as_str() {
         // 0.2.0 imported two tracks (field themes); recipe 2 added battle and victory music.
@@ -564,6 +572,12 @@ mod tests {
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
         assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into()]));
+        // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
+        // both item groups, every row.
+        for g in ["letsgo_items", "firered_items"] {
+            let r = recipes().into_iter().find(|r| r.group == g).unwrap();
+            assert_eq!(of_after(&dir, g), State::CanBeImproved(r.rows.clone()), "{g}");
+        }
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();

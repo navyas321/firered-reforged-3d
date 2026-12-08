@@ -18,8 +18,10 @@
 //! A camera draws while one of the screens shows its picture, and stops while none does (the picture keeps what it last drew). The one
 //! light of the five (they all light from the same side) is there only while a camera draws: a PC box's ten portraits have a light
 //! each, and Bevy lights a view with ten directional lights at most.
-//! A ball whose model is not in the game, or an install whose Let's Go items were made before 0.19.0 (no `ball_view`), shows
-//! Let's Go's icon of it, the next picture of D-592's order; the log names which.
+//! The balls items.json lists are drawn from their models, and from nothing else: a listed ball whose model this install does not have
+//! (`missing_models`: Setup did not finish, or a file was lost) has a blank picture, never another one in its place, and the game names
+//! the missing model in its start-up line (imports::stale_balls) and in the log. Setup makes it again: the people's group, whose models
+//! the balls are, is "damaged" when a model its list names is gone, and an update or Setup makes the group again (installer notes.rs).
 use super::models::{self, Catalog, Role};
 use bevy::camera::{visibility::RenderLayers, RenderTarget};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -44,10 +46,29 @@ pub(super) struct BallView {
     pub balls: BTreeMap<String, String>,
 }
 
-/// letsgo_items/items.json, the part read here.
+/// letsgo_items/items.json, the part read here (the importer always writes it, from 0.19.0's first recipe on).
 #[derive(serde::Deserialize)]
 struct Listing {
-    ball_view: Option<BallView>,
+    ball_view: BallView,
+}
+
+/// The balls items.json lists whose model this install does not have: no row of models/slice-models.json (the catalog the game reads),
+/// or its file not on disk; each as (the model's key, the file the game looks for). Empty without Let's Go's items (nothing is listed);
+/// an items.json that cannot be read is named itself.
+pub(super) fn missing_models(assets: &std::path::Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(assets.join("letsgo_items/items.json")) else { return Vec::new() };
+    let Ok(listing) = serde_json::from_str::<Listing>(&text) else { return vec![(String::new(), "letsgo_items/items.json".into())] };
+    let rows: Vec<serde_json::Value> = std::fs::read_to_string(assets.join("models/slice-models.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    listing
+        .ball_view
+        .balls
+        .values()
+        .filter_map(|key| match rows.iter().find(|r| r["key"] == key.as_str()).and_then(|r| r["file"].as_str()) {
+            Some(file) if assets.join(file).is_file() => None,
+            Some(file) => Some((key.clone(), file.to_string())),
+            None => Some((key.clone(), format!("models/{key}/{key}.glb"))),
+        })
+        .collect()
 }
 
 /// The balls' pictures, by the item's key (item_picture::key).
@@ -84,28 +105,27 @@ pub(super) fn set_up(mut c: Commands, mut balls: ResMut<BallPictures>, catalog: 
     }
     let Some(catalog) = catalog else { return };
     balls.set_up = true;
-    let path = models::asset_root().join("letsgo_items/items.json");
-    // No Let's Go items made: no Let's Go icons either; FireRed's or the drawn ones show.
+    let root = models::asset_root();
+    let path = root.join("letsgo_items/items.json");
+    // No Let's Go items made: nothing is drawn from a model (FireRed's icons, or the drawn family pictures, D-592's order).
     let Ok(text) = std::fs::read_to_string(&path) else { return };
-    let listing: Listing = match serde_json::from_str(&text) {
-        Ok(l) => l,
+    let view = match serde_json::from_str::<Listing>(&text) {
+        Ok(l) => l.ball_view,
         Err(e) => {
-            eprintln!("[item-balls] {} cannot be read ({e}): the balls show their icons", path.display());
+            eprintln!("[item-balls] {} cannot be read ({e}): open Setup to make the Let's Go items again", path.display());
             return;
         }
     };
-    let Some(view) = listing.ball_view else {
-        eprintln!("[item-balls] {} has no ball_view (made before 0.19.0's Setup): the balls show Let's Go's icons", path.display());
-        return;
-    };
+    let missing = missing_models(&root);
     for (i, (item, key)) in view.balls.iter().enumerate() {
-        if !catalog.has(key) {
-            eprintln!("[item-balls] the game has no model {key}: {item} shows its icon");
+        let image = images.add(Image::new_target_texture(super::portraits::SIZE, super::portraits::SIZE, TextureFormat::Rgba8UnormSrgb));
+        balls.images.insert(item.clone(), image.clone());
+        if let Some((_, file)) = missing.iter().find(|(k, _)| k == key) {
+            eprintln!("[item-balls] this install has no {file}: {item}'s picture stays blank until Setup makes it");
             continue;
         }
         let slot = SLOT_BASE + i;
         let layer = RenderLayers::layer(super::portraits::LAYER_BASE + slot);
-        let image = images.add(Image::new_target_texture(super::portraits::SIZE, super::portraits::SIZE, TextureFormat::Rgba8UnormSrgb));
         let at = super::portraits::origin(slot);
         models::spawn(&mut c, &catalog, key, Role::Portrait(slot), at);
         let centre = at + Vec3::Y * super::battle_stage::BALL_RADIUS;
@@ -122,7 +142,6 @@ pub(super) fn set_up(mut c: Commands, mut balls: ResMut<BallPictures>, catalog: 
             .id();
         balls.layers.push(super::portraits::LAYER_BASE + slot);
         balls.cameras.push((camera, image.id()));
-        balls.images.insert(item.clone(), image);
     }
 }
 
@@ -165,6 +184,22 @@ pub(super) fn draw_while_shown(mut c: Commands, mut balls: ResMut<BallPictures>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A listed ball is missing when the model list has no row for it or its row's file is gone; nothing listed, nothing missing.
+    #[test]
+    fn a_listed_ball_without_its_model_file_is_named() {
+        let root = std::env::temp_dir().join(format!("fr3d-item-balls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("letsgo_items")).unwrap();
+        std::fs::create_dir_all(root.join("models/ball_poke")).unwrap();
+        assert!(missing_models(&root).is_empty());
+        std::fs::write(root.join("letsgo_items/items.json"), r#"{"items": {}, "size": 128, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke", "master_ball": "ball_master"}}}"#).unwrap();
+        std::fs::write(root.join("models/slice-models.json"), r#"[{"key": "ball_poke", "file": "models/ball_poke/ball_poke.glb"}]"#).unwrap();
+        assert_eq!(missing_models(&root), [("ball_poke".to_string(), "models/ball_poke/ball_poke.glb".to_string()), ("ball_master".into(), "models/ball_master/ball_master.glb".into())]);
+        std::fs::write(root.join("models/ball_poke/ball_poke.glb"), b"glb").unwrap();
+        assert_eq!(missing_models(&root), [("ball_master".to_string(), "models/ball_master/ball_master.glb".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// The view the importer reads off Let's Go (test_letsgo_items.py checks these numbers on the real files) puts the camera in front
     /// of the ball, 5 degrees above it (it looks down its own -Z, at the middle).

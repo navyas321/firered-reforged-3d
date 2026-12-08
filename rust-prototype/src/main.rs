@@ -942,6 +942,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
         }
     }
+    // The same for a ball model the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_balls(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
