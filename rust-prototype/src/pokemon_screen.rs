@@ -62,6 +62,7 @@ impl HpShown {
         self.seen.resize(party.len(), (0, 0));
         self.rise.resize(party.len(), None);
         // A new SOFTBOILED starts: the giver's bar at its old HP, SE_USE_ITEM; the taker's holds where it was.
+        let mut soft_started = false;
         if let Some((n, user, target, user_from, target_from)) = run {
             if n != self.soft_seen && user < party.len() && target < party.len() {
                 self.soft_seen = n;
@@ -71,27 +72,29 @@ impl HpShown {
                 self.rise[user] = None;
                 self.rise[target] = None;
                 super::sound_device::ask("item.use");
+                soft_started = true;
             }
         }
         let mut soft_shown: Vec<(usize, u16)> = Vec::new();
         if let Some((n, user, target, user_from, target_from, played, phase)) = self.soft {
-            let played = played + frames;
-            if phase == 0 {
-                let to = party[user].1;
-                let v = firered_native_prototype::show::party_bar_value(user_from, to, played as u32);
-                soft_shown.push((user, v));
-                soft_shown.push((target, target_from));
-                self.soft = Some((n, user, target, user_from, target_from, if v <= to { 0. } else { played }, if v <= to { 1 } else { 0 }));
-                if v <= to {
-                    super::sound_device::ask("item.use");
-                }
-            } else {
-                let to = party[target].1;
-                let v = firered_native_prototype::show::party_bar_value(target_from, to, played as u32);
-                soft_shown.push((user, party[user].1));
-                soft_shown.push((target, v));
-                self.soft = if v >= to { None } else { Some((n, user, target, user_from, target_from, played, 1)) };
+            // One count of frames from the use (fldeff_softboiled.c 57-66, party_menu.c 1674-1704). The use frame only installs the giver's
+            // task (PartyMenuModifyHP), so nothing moves on it; its frames 1..=N take the giver's N HP one a frame (Task_PartyMenuModifyHP);
+            // frame N + 1 is Task_SoftboiledRestoreHealth's own (the second SE_USE_ITEM and the taker's task installed, no bar moves); the
+            // taker's first +1 is frame N + 2.
+            let played = if soft_started { played } else { played + frames };
+            let (user_to, target_to) = (party[user].1, party[target].1);
+            let rest_at = u32::from(user_from.saturating_sub(user_to)) + 1;
+            let at = played as u32;
+            let mut phase = phase;
+            if phase == 0 && at >= rest_at {
+                super::sound_device::ask("item.use");
+                phase = 1;
             }
+            let given = firered_native_prototype::show::party_bar_value(user_from, user_to, at);
+            let taken = firered_native_prototype::show::party_bar_value(target_from, target_to, at.saturating_sub(rest_at));
+            soft_shown.push((user, given));
+            soft_shown.push((target, taken));
+            self.soft = if phase == 1 && taken >= target_to { None } else { Some((n, user, target, user_from, target_from, played, phase)) };
         }
         let mut moving = self.soft.is_some();
         let shown = party
@@ -109,14 +112,21 @@ impl HpShown {
                     self.rise[i] = None;
                     hp
                 } else {
+                    // The frame the HP rises is the use frame: PartyMenuModifyHP only installs the task and the item's code puts the task's
+                    // HP back to the old value (ItemUseCB_Medicine: ResetHPTaskData(taskId, 0, hp), party_menu.c 4514-4515, 1708-1717), so the
+                    // card shows the old HP on it; Task_PartyMenuModifyHP adds the first 1 on the next frame (party_menu.c 1674-1688).
+                    let mut started = false;
                     if hp > was && self.rise[i].is_none_or(|(_, to, _)| to != hp) {
                         self.rise[i] = Some((was, hp, 0.));
+                        started = true;
                     } else if hp <= was {
                         self.rise[i] = None;
                     }
                     match self.rise[i].as_mut() {
                         Some((from, to, played)) => {
-                            *played += frames;
+                            if !started {
+                                *played += frames;
+                            }
                             let v = firered_native_prototype::show::party_bar_value(*from, *to, *played as u32);
                             if v >= *to {
                                 self.rise[i] = None;
@@ -1285,7 +1295,8 @@ mod tests {
     fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
         let mut h = HpShown::default();
         assert_eq!(h.step(&[(25, 10, 100), (4, 50, 100)], 1., None).0, vec![10, 50], "a first sight shows at once");
-        // A POTION: 10 -> 30 on slot 0.
+        // A POTION: 10 -> 30 on slot 0. The use frame shows the old 10 (ResetHPTaskData, party_menu.c 4514-4515); then one HP a frame
+        // (Task_PartyMenuModifyHP, party_menu.c 1678), the 20th frame after the use showing 30.
         let mut seen = Vec::new();
         for _ in 0..60 {
             let (v, moving) = h.step(&[(25, 30, 100), (4, 50, 100)], 1., None);
@@ -1295,17 +1306,37 @@ mod tests {
                 break;
             }
         }
-        assert!(seen.len() >= 5 && seen[0] < 30 && seen[0] > 10, "{seen:?}");
-        assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.last() == Some(&30), "{seen:?}");
+        assert_eq!(seen, (10..=30).collect::<Vec<u16>>());
         // A hit shows at once; so does another Pokemon in the slot.
         assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1., None).0[0], 12);
         assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1., None).0[0], 90);
-        // The party menu moves one HP a frame whatever the maximum (party_menu.c 1678): a REVIVE to 20 of 20 takes 20 frames from 0.
+        // The party menu moves one HP a frame whatever the maximum (party_menu.c 1678): a REVIVE to 20 of 20 from 0. The use frame shows 0
+        // and still moves; frames 1 to 19 after it move; the 20th shows 20 and is the first that does not.
         let mut h = HpShown::default();
         h.step(&[(25, 0, 20)], 1., None);
-        // The frame that shows 20 is the 20th; the bar still moved on 19 of them (it moves while it shows less than the HP).
-        let moving_frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
-        assert_eq!(moving_frames + 1, 20, "a REVIVE to 20 of 20 shows 20 on the 20th frame");
+        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
+        assert_eq!(frames, 20, "a REVIVE to 20 of 20 shows 20 on the 20th frame after the use");
+    }
+
+    /// SOFTBOILED's two bars, frame by frame from the use (fldeff_softboiled.c 57-66, party_menu.c 1674-1704): the use frame moves nothing;
+    /// frames 1 to N take the giver's N (a fifth of its maximum) one HP a frame while the taker holds; frame N + 1 is
+    /// Task_SoftboiledRestoreHealth's and moves nothing; from frame N + 2 the taker rises one a frame until it has N or is full.
+    #[test]
+    fn softboiled_runs_the_givers_bar_then_one_still_frame_then_the_takers() {
+        // CHANSEY 100/100 gives 20 to PIKACHU at 5 of 50: after the use 80 and 25.
+        let mut h = HpShown::default();
+        h.step(&[(113, 100, 100), (25, 5, 50)], 1., None);
+        let after = [(113, 80, 100), (25, 25, 50)];
+        let mut seen = vec![h.step(&after, 1., Some((1, 0, 1, 100, 5))).0];
+        while h.soft.is_some() {
+            seen.push(h.step(&after, 1., Some((1, 0, 1, 100, 5))).0);
+            assert!(seen.len() < 100, "the bars never ended: {seen:?}");
+        }
+        let mut want: Vec<Vec<u16>> = vec![vec![100, 5]];
+        want.extend((1..=20).map(|k| vec![100 - k, 5]));
+        want.push(vec![80, 5]);
+        want.extend((1..=20).map(|k| vec![80, 5 + k]));
+        assert_eq!(seen, want);
     }
 
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only

@@ -3087,25 +3087,24 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
     if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
         return;
     }
-    if scent.t == 0 && scent.failing.is_none() {
-        sound.sounds.effect("SE_M_SWEET_SCENT");
-    }
-    if let Some(f) = scent.failing {
-        // FailSweetScentEncounter: the red fades back (8 to 0), then the script.
-        if f < fm::SCENT_FADE {
-            scent.failing = Some(f + 1);
+    // One frame of fldeff_sweetscent.c and palette.c (`field_move::Scent::frame`).
+    match scent.frame() {
+        fm::ScentFrame::Started => {
+            sound.sounds.effect("SE_M_SWEET_SCENT");
             field.sweet_use = Some(scent);
             return;
         }
-        field.sweet_use = None;
-        simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
-        simulation.game.script_locked = true;
-        return;
-    }
-    if scent.t < fm::SCENT_TRY_AT {
-        scent.t += 1;
-        field.sweet_use = Some(scent);
-        return;
+        fm::ScentFrame::Holding => {
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::FailScript => {
+            field.sweet_use = None;
+            simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
+            simulation.game.script_locked = true;
+            return;
+        }
+        fm::ScentFrame::Try => {}
     }
     let party_slot = session.state.party.iter().position(|p| p.hp > 0);
     let outcome = {
@@ -3131,7 +3130,7 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
             }
         }
         _ => {
-            scent.failing = Some(0);
+            scent.fail();
             field.sweet_use = Some(scent);
         }
     }

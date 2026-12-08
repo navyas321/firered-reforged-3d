@@ -1112,7 +1112,7 @@ pub(super) fn drive(
             }
         }
         Step::Scent(on) => {
-            field.sweet_use = on.then(|| field_move::Scent { t: field_move::SCENT_FADE, failing: None });
+            field.sweet_use = on.then(field_move::Scent::tinted);
             sm.next();
         }
         Step::PlayerDrawn => {
