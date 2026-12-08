@@ -246,7 +246,7 @@ impl RideSmoke {
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
-            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
@@ -260,7 +260,7 @@ impl RideSmoke {
         script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::Check("off the ARCANINE")]);
         for (slot, name, check, listed) in [(2, "ride-06-onix", "on the ONIX", "the ONIX's list reads RIDE"), (3, "ride-07-aerodactyl", "on the AERODACTYL", "the AERODACTYL's list reads RIDE"), (4, "ride-08-rhyhorn", "on the RHYHORN", "the RHYHORN's list reads RIDE")] {
             // Where he stands when the card is opened is where RIDE is asked: open ground of Route 1.
-            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery]);
             script.extend([Step::OpenCard(slot), Step::Check(listed), Step::Pick(3)]);
             script.extend([Step::Wait(90), Step::Check(check), Step::Shot(name)]);
             if slot < 4 {
@@ -271,9 +271,9 @@ impl RideSmoke {
         script.extend([Step::OpenCard(4), Step::Check("the ridden one's list reads GET OFF"), Step::Shot("ride-09-card-get-off"), Step::Pick(3), Step::Wait(40),
             Step::Check("on foot again"), Step::Shot("ride-10-off")]);
         // Indoors the BICYCLE is refused with FireRed's line.
-        script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
+        script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Scenery, Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
         Self { result: enabled.then_some(result), script, min_checks: 14, ..default() }
     }
@@ -315,13 +315,13 @@ fn bicycle_script() -> Vec<Step> {
 /// faces the water and presses A (no menu, no question); he walks on the water and walks at the land; in the Warden's house he walks
 /// at a boulder. Pictures ride-surf-*.png and ride-strength-*.png.
 fn surf_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupSurf, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupSurf, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery];
     v.extend([Step::Check("on foot on the shore"), Step::Shot("ride-surf-01-shore"), Step::Press(KeyCode::Space), Step::Wait(40), Step::Shot("ride-surf-02-pokemon-out")]);
     v.extend([Step::Wait(220), Step::Check("A at the water: on it, on the LAPRAS"), Step::Shot("ride-surf-03-on-the-water")]);
     v.extend([Step::SurfStep(KeyCode::ArrowDown), Step::Check("the water's speed"), Step::Shot("ride-surf-04-out-on-the-pond")]);
     v.extend([Step::HoldUntilLand(KeyCode::ArrowUp), Step::Wait(30), Step::Check("walking at the land takes him off"), Step::Shot("ride-surf-05-back-on-land")]);
     // STRENGTH: the Warden's house, a boulder one cell west of him.
-    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(240), Step::Shot("ride-strength-01-before")]);
+    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Shot("ride-strength-01-before")]);
     v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Wait(40), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
     v
 }
@@ -330,7 +330,7 @@ fn surf_script() -> Vec<Step> {
 /// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(240),
+    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::StandByBen, Step::Scenery,
         Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::ShotMark("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
@@ -338,7 +338,7 @@ fn seeker_script() -> Vec<Step> {
         v.push(Step::SkipIfBenReady(block.len()));
         v.extend(block);
     }
-    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Wait(10), Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
+    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
         Step::Dismiss, Step::Check("the win sets the team's flag and takes his readiness away"), Step::Shot("ride-seeker-05-after"), Step::Wait(10)]);
     v
 }
@@ -359,12 +359,12 @@ fn gym_script() -> Vec<Step> {
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
-    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-daycare-01-room")];
+    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Shot("ride-daycare-01-room")];
     v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-02-man-asks"), Step::Mash, Step::Check("one POKeMON left with the man, CHARMANDER out of the team")]);
     v.extend([Step::WalkUntilSteps(110), Step::Check("one point of experience for every step")]);
     v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
     // The Move Deleter of Fuchsia.
-    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
+    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
     v
 }
 
@@ -397,11 +397,12 @@ fn tower0172_script() -> Vec<Step> {
         ("route17", 12, 80, "ride-tower0172-13-route-17-middle"),
         ("route17", 12, 130, "ride-tower0172-14-route-17-south"),
     ];
-    // (the first room read is a long wait: the first picture of 0.17.2's first try was taken before the room was drawn)
-    let mut v = vec![Step::Wait(240)];
+    // A place is pictured when its scenery reports drawn and on the GPU (Scenery), and the still itself waits for the render side's uploads
+    // (flat_check): the first room's slow first read is waited for by the same signal, never by a count of frames.
+    let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -447,7 +448,7 @@ fn look45_script() -> Vec<Step> {
 /// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (no assertion:
 /// the owner's report is a look).
 fn trainer_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(40), Step::Shot("ride-trainer-01-before")];
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::StandByBen, Step::Scenery, Step::Shot("ride-trainer-01-before")];
     for n in 2..=7 {
         v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
     }
@@ -473,11 +474,11 @@ fn status_script() -> Vec<Step> {
 /// 0.18.0 (play test C01, `FR3D_RIDE_SMOKE=follower`): a PIDGEY follows him; walked on Route 1 (it is drawn just behind him), across the
 /// border from Pallet Town, through a door, down a ledge, and into and out of a wild battle (put away, then back). Pictures ride-follower-*.png.
 fn follower_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
-    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
+    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
         Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(80), Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
         Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
     v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
     v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
@@ -493,18 +494,18 @@ fn follower_script() -> Vec<Step> {
 fn readme_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::SetHour(12.5), Step::Wait(60)];
     v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(150), Step::Check("on the ARCANINE"), Step::WalkThree(KeyCode::ArrowUp), Step::Wait(20), Step::Shot("readme-ride-pokemon")]);
-    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::MakeFollower(1), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::MakeFollower(1), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Shot("readme-follower-pokemon")]);
     v
 }
 
 fn clock_script() -> Vec<Step> {
     let hours: [(f32, &str); 4] = [(3., "night"), (6., "dawn"), (12.5, "day"), (19., "dusk")];
-    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
     for (h, name) in hours {
         v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: outdoors"), Step::Shot(Box::leak(format!("ride-clock-route1-{name}").into_boxed_str())), Step::Wait(10)]);
     }
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(60)]);
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery]);
     for (h, name) in hours {
         v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: indoors"), Step::Shot(Box::leak(format!("ride-clock-home-{name}").into_boxed_str())), Step::Wait(10)]);
     }
@@ -515,8 +516,6 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
-/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
-const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
     v.extend(look8_script());
@@ -531,7 +530,7 @@ fn tour_script() -> Vec<Step> {
     ];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -562,12 +561,12 @@ fn look8_script() -> Vec<Step> {
         ("hall_of_fame", 5, 6, "ride-look8-18-hall-of-fame"),
         ("route23", 12, 10, "ride-look8-19-route-23-plateau-foot"),
     ];
-    // The first read of a place is slow (its pictures and shaders are made on first sight, and a shot before that shows the sky): 240 frames
-    // before the first place, and after each place is loaded and shown 180 more, one rule for all of them.
-    let mut v = vec![Step::Wait(240)];
+    // The first read of a place is slow (its pictures and shaders are made on first sight, and a shot before that shows the sky): the scenery
+    // signal waits for exactly that (the pipelines compiled, every mesh, material and picture on the GPU), and the still waits for the uploads.
+    let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(180), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -576,7 +575,7 @@ fn look8_script() -> Vec<Step> {
 /// stopped by the pond as a walker is; X rises into the sky over the pond; X over the water is refused ("You can't land here yet.", no
 /// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
 fn flight_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery];
     v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
@@ -1313,12 +1312,10 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
-                    // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
-                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
-                    sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
-                    sm.tour_i += 1;
-                    sm.t = 0;
+                } else if sm.t % 600 == 0 {
+                    // No cap: a map fails only when a file of it failed to load (above). One that never settles ends the batch at the runner's
+                    // own time limit, the batch has no result, and a restart makes it again (as the Tour step).
+                    eprintln!("[ride-smoke] still waiting for the scenery of {map}: {:?}", loaded.waiting);
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.

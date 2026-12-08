@@ -71,33 +71,36 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
         Kind::World => (data.map_or(0, |d| distinct_colours(d, width, height)), FLAT_BELOW),
         Kind::Screen => (data.map_or(0, |d| screen_colours(d, width, height)), SCREEN_FLAT_BELOW),
     };
-    if let Ok(mut v) = PICTURES.lock() {
-        v.push((file.to_path_buf(), n, below));
-    }
+    pictures(&format!("the picture {}", file.display())).push((file.to_path_buf(), n, below));
     n < below
 }
 
 /// Whether the picture `file` is captured and saved: `on_captured` notes it after `save_to_disk` (the observer before it) wrote it.
 /// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
 pub fn captured(file: &std::path::Path) -> bool {
-    let v = PICTURES.lock().unwrap_or_else(|e| panic!("world shots: {} waits for its capture, but the pictures list is poisoned: {e}", file.display()));
-    v.iter().any(|p| p.0 == file)
+    pictures(&format!("world shots, waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
 }
 
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
+/// The pictures list, read for a verdict. A poisoned list (a capture observer panicked while holding it) can never say which pictures were flat:
+/// the run stops here, naming what asked, so a broken list never reads as "no flat pictures".
+fn pictures(asked: &str) -> std::sync::MutexGuard<'static, Vec<(PathBuf, usize, usize)>> {
+    PICTURES.lock().unwrap_or_else(|e| panic!("flat check: {asked} reads the pictures list, but it is poisoned: {e}"))
+}
+
 /// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
+    pictures("the flat pictures of the run").iter().filter(|p| p.1 < p.2).map(named).collect()
 }
 
 /// The flat pictures saved in the folder of a result file (or below it): the pictures of the run that wrote it. Another run's pictures, in
 /// another folder, never judge it.
 pub fn flat_pictures_of(report: &std::path::Path) -> Vec<String> {
     let Some(dir) = report.parent() else { return Vec::new() };
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()).unwrap_or_default()
+    pictures(&format!("the verdict of {}", report.display())).iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()
 }
 
 /// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
