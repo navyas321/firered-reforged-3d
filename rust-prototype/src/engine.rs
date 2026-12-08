@@ -1955,7 +1955,14 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
     // SIMPLE (an added ability, Showdown's number 86; data/abilities.ts simple onChangeBoost): every stat change of its holder is
     // doubled, whoever made it (a move's, its own, an item's). The animation reads the doubled change too.
     let change = if b.modern_abilities && ability == 86 { change.saturating_mul(2) } else { change };
-    r.stat.1 = change;
+    // MB-8: the newest games say (and show) the change the stat has room for (sim/battle.ts boost, `getCappedBoost` before the message): +2 at +5
+    // "rose!", +3 at +5 "rose!". With no room the line is "won't go higher/lower", as FireRed's.
+    let shown = {
+        let stage = i16::from(b.mons[active].stages[usize::from(stat) - 1]);
+        let room = (stage + i16::from(change)).clamp(0, 12) - stage;
+        if b.modern_details && room != 0 { room as i8 } else { change }
+    };
+    r.stat.1 = shown;
     let stopped_by = |r: &mut Run, script: &'static str, once: bool| -> (bool, Then) {
         if rest != ALLOW_PTR {
             return (false, Then::Next);
@@ -1992,10 +1999,10 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
         }
-        r.buff2 = format!("{}fell!", if change <= -2 { "harshly " } else { "" });
+        r.buff2 = format!("{}fell!", if shown <= -2 { "harshly " } else { "" });
         r.chooser = if b.mons[active].stages[i] == 0 { 2 } else { usize::from(r.foe == active) };
     } else {
-        r.buff2 = rose_words(i32::from(change));
+        r.buff2 = rose_words(i32::from(shown));
         r.chooser = if b.mons[active].stages[i] == 12 { 2 } else { usize::from(r.foe == active) };
     }
     b.mons[active].stages[i] = (i16::from(b.mons[active].stages[i]) + i16::from(change)).clamp(0, 12) as u8;
@@ -10662,7 +10669,8 @@ mod tests {
     }
 
     /// FLOWER SHIELD (moves.ts 5854-5880 flowershield): each GRASS battler in play (getAllActive's order: the user's side, then the other) has its
-    /// own raise and line, "won't go higher" at +6; no GRASS battler, it fails. COTTON GUARD: one raise of three stages, "drastically rose!".
+    /// own raise and line, "won't go higher" at +6; no GRASS battler, it fails. COTTON GUARD: one raise of three stages, "drastically rose!" (at +5 the one
+    /// stage left, "rose!").
     #[test]
     fn flower_shield_and_cotton_guard_raise_defense() {
         let (d, fire) = data();
@@ -10696,6 +10704,12 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let said: Vec<String> = lines_of(&b).into_iter().filter(|l| l.contains("DEFENSE")).collect();
         assert_eq!((b.mons[0].stages[1], said), (9, vec!["BULBASAUR's DEFENSE drastically rose!".to_string()]), "{:?}", b.log);
+        // At +5 there is room for one stage: "rose!" (sim/battle.ts boost, getCappedBoost).
+        let (mut b, all) = own_battle(&["MOVE_COTTON_GUARD"], "Squirtle");
+        b.mons[0].stages[1] = 11;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let said: Vec<String> = lines_of(&b).into_iter().filter(|l| l.contains("DEFENSE")).collect();
+        assert_eq!((b.mons[0].stages[1], said), (12, vec!["BULBASAUR's DEFENSE rose!".to_string()]), "{:?}", b.log);
     }
 
     /// RAGE POWDER (moves.ts 14603-14630 ragepowder): FOLLOW ME's draw, but not of an attacker `runStatusImmunity('powder')` lets off (GRASS,
