@@ -4523,7 +4523,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     cancel_multi(b, actor);
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
-                    spiky_punish(b, data, &r)?;
+                    // (SPIKY SHIELD's punishment is the accuracy check's own, once: this move goes on to it with the same stop in place)
                 }
             }
             "cancelmultiturnmoves" => {
