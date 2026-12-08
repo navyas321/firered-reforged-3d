@@ -3386,13 +3386,6 @@ pub(super) fn update(
         field.script_label = script.clone();
         field.name_auto = name == SPEAKER_FROM_SCRIPT;
         field.name = if field.name_auto { person_name(simulation.world.map(&simulation.game.map), field.selected).unwrap_or_default() } else { name };
-        // A Cable Club attendant upstairs (own_words::CLOSED_FOR_NOW_SCRIPTS): link play is left out, and the attendant says so in one line.
-        if firered_native_prototype::own_words::CLOSED_FOR_NOW_SCRIPTS.contains(&script.as_str()) {
-            simulation.game.script_locked = false;
-            simulation.game.dialogue = Some((field.name.clone(), vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.into()], 0));
-            field.stop();
-            return;
-        }
         match Vm::start(&field.data, &script) {
             Ok(mut vm) => {
                 // InitScriptContext clears locals/stack, but preserves comparisonResult.
@@ -8729,8 +8722,7 @@ mod chooser_tests {
             // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
             app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
             app.update();
-            // A person whose script is closed for now (own_words::CLOSED_FOR_NOW_SCRIPTS) speaks without starting one: the line is the start.
-            if app.world().resource::<Field>().active() || app.world().resource::<Simulation>().game.dialogue.is_some() {
+            if app.world().resource::<Field>().active() {
                 started = true;
             }
             let black = app.world().resource::<Field>().fade.is_held();
@@ -8831,29 +8823,24 @@ mod chooser_tests {
         assert!(said.contains("I may not look like much now") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
         assert_eq!(app.world().resource::<Session>().state.events.var_get(0x800d).unwrap(), 1, "ValidateEReaderTrainer: 1, no trainer");
     }
-    /// link-rooms-honest-upstairs: the three Cable Club attendants upstairs in every Pokemon Center, by A on each (the game's own talk, the
-    /// person found by their script on the map), say the closed line and nothing else (own_words::CLOSED_FOR_NOW_SCRIPTS: link play is left
-    /// out, AL-3), before and after the POKéDEX, and the field is free again after one A. Every Center's upstairs holds the same three.
+    /// The three attendants upstairs in a Pokemon Center, by A on each, with no link partner and no Wireless Adapter: FireRed's own lines
+    /// (cable_club.inc), never the "closed for now" line, and no script leads the player to the link rooms (whose doors are gone from the
+    /// world). The Direct Corner attendant offers the cable rooms and, on CANCEL, says FireRed's "Please do visit again."
     #[test]
-    fn the_center_attendants_say_the_closed_line_and_nothing_else() {
+    fn the_center_attendants_answer_as_firered_does_with_no_partner_and_no_adapter() {
         const POKEDEX_GET: u16 = 0x829;
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string();
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let ups: Vec<&firered_native_prototype::Map> = world.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_2F")).collect();
-        assert_eq!(ups.len(), 19, "every Center's upstairs is in the world");
-        for m in &ups {
-            let mut scripts: Vec<&str> = m.npcs.iter().map(|n| n.script.as_str()).filter(|s| firered_native_prototype::own_words::CLOSED_FOR_NOW_SCRIPTS.contains(s)).collect();
-            scripts.sort();
-            assert_eq!(scripts, ["Common_EventScript_DirectCornerAttendant", "Common_EventScript_UnionRoomAttendant", "Common_EventScript_WirelessClubAttendant"], "{}", m.source);
-        }
-        for flags in [&[][..], &[POKEDEX_GET][..]] {
-            for script in firered_native_prototype::own_words::CLOSED_FOR_NOW_SCRIPTS {
-                let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], flags, &[]);
-                let said = talk(&mut app, script, &[], Pick::Cancel).said;
-                assert_eq!(said, vec![closed.clone()], "{script} {flags:?}");
-                assert!(!app.world().resource::<Field>().active() && !app.world().resource::<Simulation>().game.script_locked, "{script}: the field is free");
-            }
-        }
+        let said = |script: &str, answers: &[u16]| {
+            let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8), ("SQUIRTLE", 8)], &[POKEDEX_GET], &[]);
+            talk(&mut app, script, answers, Pick::Cancel).said.join("
+")
+        };
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let union = said("Common_EventScript_UnionRoomAttendant", &[]);
+        assert!(union.contains("Wireless") && union.contains("not connected properly") && !union.contains(closed), "{union}");
+        let wireless = said("Common_EventScript_WirelessClubAttendant", &[0]);
+        assert!(wireless.contains("TEALA") && !wireless.contains(closed), "{wireless}");
+        let direct = said("Common_EventScript_DirectCornerAttendant", &[2]);
+        assert!(direct.contains("Welcome to the POKéMON CABLE") && direct.contains("Please do visit again") && !direct.contains(closed), "{direct}");
     }
     /// The wireless link tries, behind the adapter the game never has: with the search ended by no partner (LINKUP_FAILED), FireRed's own
     /// scripts ask for a leader again and, on the third choice, say "Please do visit again."; never the closed line.

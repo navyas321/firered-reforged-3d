@@ -3279,6 +3279,16 @@ mod rail_tests {
         let mut shut = 0;
         for m in ups {
             assert!(built(m), "{} is a built room", m.source);
+            // The three Cable Club attendants stand on every floor (event_scripts.s 1235-1245); what each says with no partner and no
+            // adapter is FireRed's own line (field_screen's the_center_attendants_answer_as_firered_does_with_no_partner_and_no_adapter).
+            let mut attendants: Vec<&str> = m.npcs.iter().map(|n| n.script.as_str()).filter(|s| s.ends_with("Attendant") && s.starts_with("Common_EventScript_")).collect();
+            attendants.sort();
+            assert_eq!(
+                attendants,
+                ["Common_EventScript_DirectCornerAttendant", "Common_EventScript_UnionRoomAttendant", "Common_EventScript_WirelessClubAttendant"],
+                "{}",
+                m.source
+            );
             for warp in &m.warps {
                 assert!(w.maps.iter().any(|n| n.id == warp.map), "{} {:?} leads to {}, which the world does not hold", m.source, warp.at, warp.map);
             }
