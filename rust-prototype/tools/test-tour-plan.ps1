@@ -41,6 +41,18 @@ try {
     Check ($again.plan_id -eq $plan.plan_id) 'the same maps and size read the plan that is there'
     $other = New-TourPlan $dir $maps 2 'stamp-made-by-the-test'
     Check ($other.plan_id -ne $plan.plan_id -and @(Get-MissingTourBatches $dir $other).Count -eq @($other.batches).Count) 'another batch size is a new plan: the old results are not counted'
+    # -TourMaps: a plan of a few named maps of the game's whole list; the game's cut (ride_smoke.rs Step::TourAll, skip(from).take(1)) of the
+    # whole list gives each batch exactly its map, in the game's order whatever order they were named in; a name the game lacks stops it.
+    $all = @('bedroom', 'pewter', 'route2', 'route3', 'viridian')
+    $dir3 = Join-Path $top 'build-maps'
+    $named = New-TourPlanOf $dir3 $all @('route3', 'route2') 'stamp-maps'
+    $cuts = @($named.batches | ForEach-Object { (@($all | Select-Object -Skip ([int]$_.from) -First ([int]$named.batch_size)) -join ',') + '=' + ($_.maps -join ',') })
+    Check (($cuts -join ';') -eq 'route2=route2;route3=route3') "the game's cut of its whole list at each batch's index is that batch's one map ($($cuts -join ';'))"
+    Check ((New-TourPlanOf $dir3 $all @('route2', 'route3') 'stamp-maps').plan_id -eq $named.plan_id) 'the same maps named again read the plan that is there'
+    Check ((New-TourPlanOf $dir3 @('bedroom', 'route2', 'route3') @('route2', 'route3') 'stamp-maps').plan_id -ne $named.plan_id) 'a game whose list moved the maps is a new plan'
+    $refused = $false
+    try { [void](New-TourPlanOf $dir3 $all @('route2', 'route99') 'stamp-maps') } catch { $refused = "$($_.Exception.Message)" -like '*route99*' }
+    Check $refused 'a map the game lacks is named and stops the plan'
     # A result file that is not whole counts as no result.
     Set-Content -Encoding ascii (Get-TourResultPath $dir2 $plan2.batches[0]) '{ "plan_id": '
     Check (@(Get-MissingTourBatches $dir2 $plan2).Count -eq 1) 'a result file that is cut off is no result'

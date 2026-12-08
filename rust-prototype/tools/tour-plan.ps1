@@ -43,6 +43,33 @@ function New-TourPlan([string]$PlanDir, [string[]]$Maps, [int]$BatchSize, [strin
     return $plan
 }
 
+# The plan for a few NAMED maps of the game's whole list ($All, in the game's own order): one batch per map, its `from` the
+# map's index in $All, so the game's cut (ride_smoke.rs Step::TourAll: skip(from).take(count), count 1) is exactly that map.
+# The id is made from each map with its index: a game whose list moved a map is a new plan. A name not in $All stops here.
+function New-TourPlanOf([string]$PlanDir, [string[]]$All, [string[]]$Named, [string]$Build) {
+    $unknown = @($Named | Where-Object { $All -notcontains $_ })
+    if ($unknown.Count) { throw "-TourMaps names no map of the game under test: $($unknown -join ', ')" }
+    $picked = @($All | Where-Object { $Named -contains $_ })
+    $at = @($picked | ForEach-Object { "$_@$([Array]::IndexOf([string[]]$All, "$_"))" })
+    $planFile = Join-Path $PlanDir 'plan.json'
+    $id = Get-TourPlanId $at 1
+    if (Test-Path -LiteralPath $planFile) {
+        try {
+            $old = Get-Content -LiteralPath $planFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ("$($old.plan_id)" -eq $id) { return $old }
+        } catch { }
+    }
+    $batches = @()
+    $n = 0
+    foreach ($m in $picked) {
+        $batches += [pscustomobject]@{ n = $n; name = ('tour-{0:D3}' -f $n); from = [Array]::IndexOf([string[]]$All, "$m"); maps = @("$m") }
+        $n++
+    }
+    $plan = [pscustomobject]@{ plan_id = $id; build = $Build; batch_size = 1; maps_total = $picked.Count; batches = $batches }
+    Write-TourFile $planFile $plan
+    return $plan
+}
+
 # Whole into a file beside it, then renamed over its place.
 function Write-TourFile([string]$Path, $Object) {
     $dir = Split-Path $Path -Parent

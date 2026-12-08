@@ -1917,17 +1917,18 @@ function Invoke-TourCommand {
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
-    # -TourMaps route2,route3: only those maps, as a plan of its own (beside the whole tour's, which keeps its results).
-    if ($TourMaps) { $TourMaps = @($TourMaps | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }); $planDir = $planDir + '-maps' }
+    # -TourMaps route2,route3: only those maps, one batch each at its index in the game's own list (New-TourPlanOf), in a plan folder of its own
+    # beside the whole tour's, which keeps its results.
+    if ($TourMaps) { $TourMaps = @($TourMaps | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }); $planDir = $planDir + '-maps-' + ((@($TourMaps) | Sort-Object) -join '+') }
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
     if ($TourMaps) {
-        $unknown = @($TourMaps | Where-Object { $reachable -notcontains $_ })
-        if ($unknown.Count) { throw "-TourMaps names no map of the game under test: $($unknown -join ', ')" }
-        $reachable = @($reachable | Where-Object { $TourMaps -contains $_ })
+        $plan = New-TourPlanOf $planDir $reachable $TourMaps $stamp
+        $reachable = @($plan.batches | ForEach-Object { "$($_.maps[0])" })
+    } else {
+        $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
     }
-    $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
     $todo = @(Get-MissingTourBatches $planDir $plan)
     Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
     $self = $PSCommandPath
