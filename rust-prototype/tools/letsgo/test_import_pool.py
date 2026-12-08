@@ -186,6 +186,67 @@ def test_a_part_that_fails_stops_the_run():
             raise AssertionError('a failed part must stop the run')
 
 
+def test_parts_run_at_once_while_their_measured_peaks_fit():
+    # receipts 12-06 #20: a part starts while the measured peaks of the parts running and its own fit in the budget; one bigger than the
+    # budget runs alone; the parts start in their order (one that does not fit yet is not passed by a later one).
+    parts = [['p0'], ['p1'], ['p2'], ['p3'], ['p4']]
+    peaks = {'p0': 6, 'p1': 3, 'p2': 3, 'p3': 12, 'p4': 1}
+    budget = 10
+    with tempfile.TemporaryDirectory() as root:
+        out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
+        os.makedirs(out)
+        procs, beside = {}, {}
+
+        def launch(index, part, part_out, part_work, base):
+            name = part[0]
+            beside[name] = sorted(n for n, p in procs.items() if p.poll() is None)
+            procs[name] = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(0.6)'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return procs[name]
+        field_parts.run_parts(parts, {}, out, work, launch, say=lambda line: None, workers=4, peaks=peaks, budget=budget)
+    order = list(beside)
+    assert order == ['p0', 'p1', 'p2', 'p3', 'p4'], 'the parts start in their own order: %s' % order
+    for name, others in beside.items():
+        if others:
+            assert sum(peaks[n] for n in others) + peaks[name] <= budget, '%s started beside %s: over the budget' % (name, others)
+    assert beside['p1'] == ['p0'], 'two parts whose peaks fit run at once (the flat 4 GiB a part ran only one of them beside the other)'
+    assert beside['p3'] == [], 'a part bigger than the budget runs alone'
+    assert beside['p4'] == ['p3'] or beside['p4'] == [], beside
+
+
+def test_the_peak_table_names_every_part_setup_makes():
+    # Every part Setup makes has a measured peak, and the table holds no part Setup no longer makes (a part that gains a map is measured again).
+    import import_letsgo_field as f
+    parts = field_parts.partition(f.setup_order(), f.V1_MAPS)
+    with open(field_parts.PEAKS, encoding='utf-8') as fh:
+        table = json.load(fh)['peaks']
+    assert list(table) == [field_parts.part_key(p) for p in parts], 'field_part_peaks.json is not the parts Setup makes: measure again (field_parts.py --write)'
+    assert all(isinstance(v, int) and v > 0 for v in table.values())
+    assert field_parts.peaks_for(parts) == table
+    try:
+        field_parts.peaks_for(parts + [['no_such_map']])
+    except SystemExit as e:
+        assert 'no_such_map' in str(e)
+    else:
+        raise AssertionError('a part with no measured peak must stop the run')
+
+
+def test_a_part_reads_its_own_peak_and_the_table_is_written_from_the_lines():
+    peak = field_parts.own_peak()
+    assert peak > 1 << 20, 'a Python process holds more than a MiB: %d' % peak
+    with tempfile.TemporaryDirectory() as root:
+        log = os.path.join(root, 'import.log')
+        with open(log, 'w', encoding='utf-8') as fh:
+            fh.write('field: a (1 of 3)\nfield-part-peak: a+b 500\nnoise\nfield-part-peak: c 700\nfield-part-peak: old 9\n')
+        got = field_parts.write_table([log], [['a', 'b'], ['c']], path=os.path.join(root, 'peaks.json'))
+        assert got == {'a+b': 500, 'c': 700}, got
+        try:
+            field_parts.write_table([log], [['a', 'b'], ['d']], path=os.path.join(root, 'peaks.json'))
+        except SystemExit as e:
+            assert "'d'" not in str(e) and 'd' in str(e)
+        else:
+            raise AssertionError('a part the log did not measure must not be written')
+
+
 # ---- the stages ----
 def load(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + '.py'))

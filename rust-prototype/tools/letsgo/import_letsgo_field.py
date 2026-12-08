@@ -2458,6 +2458,13 @@ def write_walls(out, mids=None, log=print):
         log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
 
 
+def setup_order():
+    """The maps a player's Setup makes here (every map of MAPS not released, then the harbours), in the table's order: the order a whole run
+    makes them in, which field_parts.partition cuts into parts."""
+    only = [m for m, v in MAPS.items() if not v.get('released')]
+    return [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -2469,10 +2476,10 @@ def main(romfs, out, work, only=None, log=print):
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
-        only = [m for m, v in MAPS.items() if not v.get('released')]
-        if os.environ.get('FR3D_LETSGO_FIELD_MAPS'):
-            only = [m for m in only if m in os.environ['FR3D_LETSGO_FIELD_MAPS'].split(',')]     # developers: a few maps, to try a change
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only]
+        order = setup_order()
+        subset = os.environ.get('FR3D_LETSGO_FIELD_MAPS')
+        if subset:
+            order = [m for m in order if m in subset.split(',')]     # developers: a few maps, to try a change
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
@@ -2483,7 +2490,16 @@ def main(romfs, out, work, only=None, log=print):
         # the maps are put into parts, and how many parts run at once, changes no file.
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
         parts = field_parts.partition(order, V1_MAPS)
-        count = par.workers(len(parts), field_parts.PART_MEMORY)
+        count = par.workers(len(parts))
+        # Setup's parts start while their measured peaks (field_part_peaks.json) fit in the memory free now (receipts 12-06 #20). A developer's
+        # few maps are not Setup's parts and were never measured: they are made one part at a time, unless FR3D_IMPORT_WORKERS says how many
+        # (a count given by hand is taken as it is, as par.workers takes it).
+        forced = par.forced_workers()
+        peaks = budget = None
+        if subset and forced is None:
+            count = 1
+        elif forced is None:
+            peaks, budget = field_parts.peaks_for(parts), par.memory_budget()
         if count <= 1:
             done = 0
             for part in parts:
@@ -2504,7 +2520,8 @@ def main(romfs, out, work, only=None, log=print):
         # R1: what a part reads of another is the height file and the kept file of each map one of its maps is levelled to or
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
         field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} | set(fill_sources(m, maps_)) for m in order}, out, work, launch,
-                              say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+                              say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
+                              peaks=peaks, budget=budget)
         return
     maps = world()
     models = Models(romfs, work)
@@ -2558,3 +2575,5 @@ def main(romfs, out, work, only=None, log=print):
 if __name__ == '__main__':
     work = os.environ.get('FR3D_LETSGO_WORK') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
     main(sys.argv[1], sys.argv[2], work, only=sys.argv[3:] or None)
+    if sys.argv[3:] and sys.argv[3:] != ['--all']:
+        field_parts.say_peak(sys.argv[3:])      # a part's process: its peak, for field_part_peaks.json and Setup's log

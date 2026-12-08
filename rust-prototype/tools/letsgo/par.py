@@ -17,20 +17,31 @@ def workers(units=None, memory_each=0):
     least 1). `units` caps it at the number of units of work; `memory_each` (bytes one worker may need) caps it at what the
     machine has free (or at most FR3D_IMPORT_MEMORY bytes: import_all.py gives each stage its share, since several run at once), so a PC
     with little memory runs fewer workers instead of swapping."""
-    raw = os.environ.get('FR3D_IMPORT_WORKERS', '').strip()
-    if raw.isdigit() and int(raw) >= 1:
-        n = int(raw)
-    else:
+    n = forced_workers()
+    if n is None:
         n = max(1, (os.cpu_count() or 2) - 1)
         if memory_each:
-            free = free_memory()
-            if os.environ.get('FR3D_IMPORT_MEMORY', '').isdigit():
-                free = min(free, int(os.environ['FR3D_IMPORT_MEMORY'])) if free else int(os.environ['FR3D_IMPORT_MEMORY'])
+            free = memory_budget()
             if free:
                 n = min(n, max(1, int(free // memory_each)))
     if units is not None:
         n = min(n, max(1, units))
     return n
+
+
+def forced_workers():
+    """FR3D_IMPORT_WORKERS when it is a whole number of 1 or more (a count given by hand), else None."""
+    raw = os.environ.get('FR3D_IMPORT_WORKERS', '').strip()
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else None
+
+
+def memory_budget():
+    """The memory this stage's workers may hold together: what the machine has free now, or at most FR3D_IMPORT_MEMORY bytes (import_all.py
+    gives each stage its share); 0 when neither can be read (then nothing is capped by it)."""
+    free = free_memory()
+    if os.environ.get('FR3D_IMPORT_MEMORY', '').isdigit():
+        free = min(free, int(os.environ['FR3D_IMPORT_MEMORY'])) if free else int(os.environ['FR3D_IMPORT_MEMORY'])
+    return free
 
 
 def free_memory():
