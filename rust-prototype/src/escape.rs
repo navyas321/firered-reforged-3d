@@ -64,6 +64,24 @@ pub fn dig(world: &World, game: &Game, _state: &State) -> Result<Destination, Re
     destination(world, game.escape_warp.as_ref()).ok_or(Refusal::NotHere)
 }
 
+/// TELEPORT (the field move, fldeff_teleport.c SetUpFieldMove_Teleport 12-21): where the map's type is a route, a town, a city or an
+/// ocean route (Overworld_MapTypeAllowsTeleportAndFly: not a house, a cave, a gym), the destination is the heal location last used
+/// (`State::respawn`, as saved): Task_DoTeleportFieldEffect calls SetWarpDestinationToLastHealLocation (field_effect.c 2431), which is
+/// gSaveBlock1Ptr->lastHealLocation (overworld.c 622-625), set by SetLastHealLocationWarp to the heal location's own map and cell
+/// (overworld.c 632-637, heal_locations.json): the cell outside the Center's door or the house's, where FLY lands, not the cell inside
+/// where a whiteout wakes. Nothing is used up. Where it is not allowed, FireRed's "Can't use that here." (the card's line); a saved index
+/// with no heal location this game holds is the same refusal, never a warp somewhere else.
+pub fn teleport(world: &World, game: &Game, state: &State) -> Result<Destination, Refusal> {
+    if !crate::town_map::allows_fly(world, &game.map) {
+        return Err(Refusal::NotHere);
+    }
+    let spot = usize::from(state.respawn).checked_sub(1).and_then(|i| world.respawns.get(i)).ok_or(Refusal::NotHere)?;
+    let map = spot.fly_map.as_ref().ok_or(Refusal::NotHere)?;
+    let cell = Cell(spot.fly_x, spot.fly_y);
+    let held = world.maps.iter().find(|m| &m.id == map).is_some_and(|m| m.in_bounds(cell));
+    held.then(|| Destination { map: map.clone(), cell }).ok_or(Refusal::NotHere)
+}
+
 /// ItemUseOutOfBattle_EscapeRope: allowed here and somewhere to go, the rope used up (RemoveUsedItem), the destination. Refused
 /// (nothing used) where the map does not allow it or there is no escape warp to go to.
 pub fn use_rope(data: &Data, world: &World, game: &Game, state: &mut State) -> Result<Destination, Refusal> {
@@ -100,6 +118,41 @@ mod tests {
             }
         }
         game
+    }
+
+    /// TELEPORT takes him to the heal location last used (its own cell outside the door, where FLY lands, not the whiteout's cell inside)
+    /// from a route, a town or a city; a house, a cave and a gym refuse it, and so does a saved index with no heal location.
+    #[test]
+    fn teleport_returns_to_the_last_heal_spot_outdoors_and_refuses_indoors_and_in_caves() {
+        let world = world();
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 3);
+        // A new game's heal location is Pallet Town's (outside the player's house); Viridian City's is another.
+        let route = Game::new(&world, "route1");
+        let home = &world.respawns[usize::from(state.respawn) - 1];
+        assert_eq!(home.fly_map.as_deref(), Some("pallet"));
+        assert_eq!(teleport(&world, &route, &state), Ok(Destination { map: "pallet".into(), cell: Cell(home.fly_x, home.fly_y) }));
+        assert_ne!(teleport(&world, &route, &state).map(|d| d.map), Ok(world.respawn(state.respawn).0), "not the whiteout's cell indoors");
+        let center = world.respawns.iter().position(|r| r.map.as_deref() == Some("viridian_center")).expect("a heal place") as u16 + 1;
+        state.respawn = center;
+        let spot = &world.respawns[usize::from(center) - 1];
+        assert_eq!(spot.fly_map.as_deref(), Some("viridian"));
+        assert_eq!(teleport(&world, &route, &state), Ok(Destination { map: "viridian".into(), cell: Cell(spot.fly_x, spot.fly_y) }), "the heal spot used last, outside the Center");
+        // The same cell FLY lands on for Viridian City.
+        let fly = crate::town_map::fly_destination(&world, crate::town_map::section_of(&world, "viridian").expect("a section"), |_| true);
+        assert_eq!(teleport(&world, &route, &state), Ok(fly.ok().expect("FLY to Viridian City")));
+        // A saved index with no heal location: refused, never a warp somewhere else.
+        let mut lost = state.clone();
+        lost.respawn = world.respawns.len() as u16 + 1;
+        assert_eq!(teleport(&world, &route, &lost), Err(Refusal::NotHere));
+        lost.respawn = 0;
+        assert_eq!(teleport(&world, &route, &lost), Err(Refusal::NotHere));
+        // A town and a city too.
+        assert!(teleport(&world, &Game::new(&world, "pallet"), &state).is_ok());
+        assert!(teleport(&world, &Game::new(&world, "viridian"), &state).is_ok());
+        // Indoors and in a cave: FireRed's refusal.
+        assert_eq!(teleport(&world, &Game::new(&world, "route4_center"), &state), Err(Refusal::NotHere));
+        assert_eq!(teleport(&world, &Game::new(&world, "mt_moon_1f"), &state), Err(Refusal::NotHere));
     }
 
     /// The path a player takes: walk into Mt. Moon from Route 4 (the escape warp is saved where FireRed saves it), use the

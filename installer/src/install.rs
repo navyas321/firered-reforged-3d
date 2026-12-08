@@ -207,13 +207,12 @@ impl Ctx<'_> {
         drop(s);
         (self.repaint)();
     }
-    /// A sign that a helper is working; `printed`: it was a new line of output.
-    fn pulse(&self, printed: bool) {
+    /// A sign that a helper is working; `printed` is how many new lines of output it printed since the last sign (each is
+    /// counted, however many came between two looks).
+    fn pulse(&self, printed: u64) {
         let mut s = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.pulse = s.pulse.wrapping_add(1);
-        if printed {
-            s.lines = s.lines.wrapping_add(1);
-        }
+        s.lines = s.lines.wrapping_add(printed);
     }
     fn fraction(&self, f: f32) {
         self.st.lock().unwrap().fraction = Some(f.clamp(0., 1.));
@@ -580,7 +579,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
         // no-progress watch counts each of these as progress.
         let work = (out.lock().unwrap().lines, tree.as_ref().map_or((0, 0), system::ProcessTree::activity));
         if work != seen_work {
-            cx.pulse(work.0 != seen_work.0);
+            cx.pulse(work.0 - seen_work.0);
             seen_work = work;
         }
         if cx.cancelled() {
@@ -600,6 +599,11 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     };
     for r in readers {
         let _ = r.join();
+    }
+    // The pipes are read to their end now: a step that printed and ended between two looks has its lines counted too.
+    let printed = out.lock().unwrap().lines;
+    if printed != seen_work.0 {
+        cx.pulse(printed - seen_work.0);
     }
     let lines: Vec<String> = std::mem::take(&mut out.lock().unwrap().tail).into();
     for line in &lines {
@@ -670,10 +674,21 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
 /// - `hard`: no new output line and no change of the part texts, the activity or the fraction, however much the
 ///   processor or the disk is used. A helper that spins or writes in a loop and says nothing is not working.
 pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Option<(String, Duration, bool)> {
-    let (mut last, mut since) = (String::new(), std::time::Instant::now());
-    let (mut last_said, mut since_said) = (String::new(), std::time::Instant::now());
-    loop {
+    let began = std::time::Instant::now();
+    watch_clocked(st, limit, hard, || {
         std::thread::sleep(poll);
+        began.elapsed()
+    })
+}
+
+/// `watch` with its clock handed in: `tick` waits for the next look at the job and returns how long the watch has run. The
+/// production clock sleeps and reads the wall clock; a test's `tick` moves the job's own state and a clock of its own one step,
+/// so what it proves does not depend on how busy the machine is.
+pub fn watch_clocked(st: &Shared, limit: Duration, hard: Duration, mut tick: impl FnMut() -> Duration) -> Option<(String, Duration, bool)> {
+    let (mut last, mut since) = (String::new(), Duration::ZERO);
+    let (mut last_said, mut since_said) = (String::new(), Duration::ZERO);
+    loop {
+        let at = tick();
         let s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.finished {
             return None;
@@ -683,14 +698,14 @@ pub fn watch(st: &Shared, limit: Duration, hard: Duration, poll: Duration) -> Op
         let now = format!("{said} {}", s.pulse);
         let doing = || if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() };
         if now != last {
-            (last, since) = (now, std::time::Instant::now());
-        } else if since.elapsed() > limit {
-            return Some((doing(), since.elapsed(), false));
+            (last, since) = (now, at);
+        } else if at - since > limit {
+            return Some((doing(), at - since, false));
         }
         if said != last_said {
-            (last_said, since_said) = (said, std::time::Instant::now());
-        } else if since_said.elapsed() > hard {
-            return Some((doing(), since_said.elapsed(), true));
+            (last_said, since_said) = (said, at);
+        } else if at - since_said > hard {
+            return Some((doing(), at - since_said, true));
         }
     }
 }
@@ -1391,39 +1406,81 @@ mod tests {
         (st, cancel, handle)
     }
 
-    /// The limit is 4 s here; the step below prints a line every second for 12 s, three times past it.
+    /// A clock for `watch_clocked` that runs on the job's own state: each look is one virtual second, and `each` moves the job
+    /// (a line printed, a pulse) at that second. The job ends after `until` looks. Nothing here reads the wall clock.
+    fn virtual_clock<'a>(st: &'a Shared, until: u64, mut each: impl FnMut(&mut Status, u64) + 'a) -> impl FnMut() -> Duration + 'a {
+        let mut second = 0u64;
+        move || {
+            second += 1;
+            let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if second > until {
+                s.finished = true;
+            } else {
+                each(&mut s, second);
+            }
+            Duration::from_secs(second)
+        }
+    }
+
+    /// The limit is 4 s here; the step prints a line every second for 12 s, three times past it.
     #[test]
     fn a_step_that_keeps_printing_past_the_limit_is_never_ended() {
-        let (st, _cancel, handle) = helper_job("1..12 | ForEach-Object { [Console]::Out.WriteLine('line'); Start-Sleep -Seconds 1 }");
-        let began = std::time::Instant::now();
-        let stalled = watch(&st, Duration::from_secs(4), Duration::from_secs(12), Duration::from_millis(100));
-        assert_eq!(stalled, None, "a step that is still printing was ended");
-        assert!(began.elapsed() > Duration::from_secs(8), "the step ended too early to prove anything: {:?}", began.elapsed());
-        handle.join().unwrap();
+        let st: Shared = Default::default();
+        let clock = virtual_clock(&st, 12, |s, _| s.lines += 1);
+        assert_eq!(watch_clocked(&st, Duration::from_secs(4), Duration::from_secs(12), clock), None, "a step that is still printing was ended");
     }
 
     /// A step that writes files and prints nothing is still working (the unpacking step does exactly this).
     #[test]
     fn a_silent_step_that_keeps_writing_files_is_never_ended() {
-        let dir = crate::testdir::TestDir::new("watch-writes");
-        let file = dir.path().join("out.bin").to_string_lossy().replace('\'', "''");
-        let (st, _cancel, handle) = helper_job(&format!("1..12 | ForEach-Object {{ Add-Content -LiteralPath '{file}' -Value 'x'; Start-Sleep -Seconds 1 }}"));
-        assert_eq!(watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)), None, "a step that is still writing was ended");
-        handle.join().unwrap();
+        let st: Shared = Default::default();
+        let clock = virtual_clock(&st, 12, |s, _| s.pulse += 1);
+        assert_eq!(watch_clocked(&st, Duration::from_secs(4), Duration::from_secs(600), clock), None, "a step that is still writing was ended");
     }
 
     #[test]
     fn a_truly_silent_step_is_still_ended() {
-        let (st, cancel, handle) = helper_job("Start-Sleep -Seconds 120");
+        let st: Shared = Default::default();
         st.lock().unwrap().activity = "Building Let's Go models: scenery (1 of 7)".into();
-        let (doing, silent, printed_nothing) = watch(&st, Duration::from_secs(4), Duration::from_secs(600), Duration::from_millis(100)).expect("a silent step was not ended");
+        let clock = virtual_clock(&st, 100, |_, _| {});
+        let (doing, silent, printed_nothing) = watch_clocked(&st, Duration::from_secs(4), Duration::from_secs(600), clock).expect("a silent step was not ended");
         assert!(!printed_nothing, "the first limit is the no-progress one");
         assert_eq!(doing, "building let's go models: scenery (1 of 7)");
-        assert!(silent >= Duration::from_secs(4));
-        // As Setup does on a stall: cancel; the helper's tree is ended and the job finishes.
-        cancel.store(true, Ordering::SeqCst);
-        assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
+        assert_eq!(silent, Duration::from_secs(5), "ended on the first look past the limit");
+    }
+
+    /// A helper that spins the processor and prints nothing moves the pulse for ever: the second, longer limit ends it.
+    #[test]
+    fn a_helper_that_spins_and_says_nothing_is_ended_by_the_hard_limit() {
+        let st: Shared = Default::default();
+        let clock = virtual_clock(&st, 1000, |s, _| s.pulse += 1);
+        let (_, silent, printed_nothing) = watch_clocked(&st, Duration::from_secs(600), Duration::from_secs(5), clock).expect("a spinning step was never ended");
+        assert_eq!(silent, Duration::from_secs(6), "ended on the first look past the hard limit");
+        assert!(printed_nothing, "the hard limit is the printed-nothing one");
+    }
+
+    /// The real path. A helper that prints three lines and ends at once: the job counts all three, however fast it ends (its pipes
+    /// are read to the end, not only at the looks); the test reads the job's state once the job is done, never the clock.
+    #[test]
+    fn a_fast_helper_has_every_line_counted() {
+        let (st, _cancel, handle) = helper_job("1..3 | ForEach-Object { [Console]::Out.WriteLine('line') }");
         handle.join().unwrap();
+        let s = st.lock().unwrap();
+        assert!(s.finished);
+        assert_eq!(s.lines, 3, "a printed line was lost");
+    }
+
+    /// A helper that prints a line and keeps running: the job counts the line (the state is the signal, never the clock), and
+    /// cancelling it, as Setup does on a stall, ends the helper's tree and the job.
+    #[test]
+    fn a_cancel_ends_a_helper_that_is_still_running() {
+        let (st, cancel, handle) = helper_job("[Console]::Out.WriteLine('up'); while ($true) { Start-Sleep -Milliseconds 50 }");
+        while st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).lines == 0 {
+            std::thread::yield_now();
+        }
+        cancel.store(true, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert!(st.lock().unwrap().finished, "the cancelled job never finished");
     }
 
     #[test]
@@ -1442,19 +1499,6 @@ mod tests {
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
         assert!(!note.exists(), "its note was left behind");
-    }
-
-    /// A helper that spins the processor and prints nothing moves the pulse for ever: the second, longer limit ends it.
-    #[test]
-    fn a_helper_that_spins_and_says_nothing_is_ended_by_the_hard_limit() {
-        let (st, cancel, handle) = helper_job("while ($true) { }");
-        let began = std::time::Instant::now();
-        let (_, silent, printed_nothing) = watch(&st, Duration::from_secs(600), Duration::from_secs(5), Duration::from_millis(100)).expect("a spinning step was never ended");
-        assert!(silent >= Duration::from_secs(5) && began.elapsed() < Duration::from_secs(60));
-        assert!(printed_nothing, "the hard limit is the printed-nothing one");
-        cancel.store(true, Ordering::SeqCst);
-        assert!(wait_finished(&st, Duration::from_secs(20)), "the cancelled job never finished");
-        handle.join().unwrap();
     }
 
     #[test]

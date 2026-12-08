@@ -123,6 +123,7 @@ struct FadeData {
     b: vec4<f32>, // xyz the player's head, w the radius round the line from the eye to it
     c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
+    e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -153,6 +154,10 @@ const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
 const F_GRASS: u32 = 524288u;
 const F_BUILDING: u32 = 1048576u;
+// The player's own materials (letsgo_material.rs F_SCENT_KEEP): SWEET SCENT's red leaves out exactly his sprite's palette.
+const F_SCENT_KEEP: u32 = 2097152u;
+// A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
+const F_SCENT_OBJECT: u32 = 4194304u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -320,6 +325,11 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
 // so an eye material has none (and no specular, set where the material is made).
+// The sRGB transfer back, exactly (IEC 61966-2-1): encoded to linear (srgb_encode, above, is the way there).
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
@@ -536,6 +546,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let tile = lg.stripe.z;
         let uv = vec2<f32>(dot(in.world_position.xyz, right) / tile, (lg.stripe.y - in.world_position.y) / tile);
         out.color = vec4<f32>(mix(out.color.rgb, stat_stripes(uv, lg.stripe.w > 0.5), lg.stripe.x), out.color.a);
+    }
+    // SWEET SCENT (fldeff_sweetscent.c): every palette fades toward red but the player's own, which is the materials marked F_SCENT_KEEP.
+    // The people and Pokemon (KIND_CHAR, or a plain material marked F_SCENT_OBJECT) are the object palettes, blended on the pass after the
+    // background's (palette.c 411-437): their value is e.y, the world's e.x.
+    let object = lg.kind == KIND_CHAR || (lg.flags & F_SCENT_OBJECT) != 0u;
+    let scent = select(fade_data.e.x, fade_data.e.y, object);
+    if (scent > 0.0 && (lg.flags & F_SCENT_KEEP) == 0u) {
+        // BlendPalette (palette.c): each channel moves toward the colour by y/16, on the palette's own (sRGB) values, with the exact transfer.
+        let encoded = srgb_encode(max(out.color.rgb, vec3<f32>(0.0)));
+        let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(scent, 0.0, 1.0));
+        out.color = vec4<f32>(srgb_decode(blended), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
