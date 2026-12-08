@@ -191,7 +191,7 @@ pub(super) fn shine(
 ) {
     let l = &look.0;
     // The map's shade (weather.rs: Viridian Forest, the Mansion, Berry Forest, Navel Rock's summit until HO-OH clears it) keeps part of the light.
-    let shade = if weather_shade(&s, &session) { firered_native_prototype::weather::SHADE_LIGHT } else { 1. };
+    let shade = if weather_shade(&s, &session) { firered_native_prototype::weather::shade_light() } else { 1. };
     let dim = dim.0 * shade;
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim);
@@ -234,11 +234,7 @@ pub(super) fn exit_light(
 }
 
 /// The distance haze takes the sky's colour at every hour (TD-7). `presentation::effects` adds and removes the fog; this only colours it.
-pub(super) fn haze(look: Res<DayLook>, s: Res<Simulation>, session: Res<persistence::Session>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
-    // A map with a fog of its own (weather.rs) keeps the fog's colour.
-    if weather_fog(&s, &session) {
-        return;
-    }
+pub(super) fn haze(look: Res<DayLook>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
     let want = look.haze();
     for mut fog in &mut fogs {
         if fog.color != want {

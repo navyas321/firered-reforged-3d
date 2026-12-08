@@ -269,6 +269,40 @@ def town_map_symbols(path):
         if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
+# ---- weather fog (field_weather_effects.c FogHorizontal_*, field_weather.c) ----------------------------------------------------------
+# FOG_HORIZONTAL's picture: one 64 by 64 sprite sheet (gWeatherFogHorizontalTiles, 0x800 bytes of 4 bit tiles in 1D order, left pixel in the
+# low nibble, not compressed) in the weather palette (gDefaultWeatherSpritePalette, colour 0 clear), drawn in 5 columns by 4 rows as an OBJ in
+# alpha blend mode: Weather_SetTargetBlendCoeffs(12, 8, 3), so a pixel shows 12/16 of itself over 8/16 of what is behind it. A straight
+# alpha picture gives 1 - a of the picture behind, so the file holds the sprite at half alpha with its colours 1.5 times (12/16 against
+# 8/16), never over 255: the same sum wherever it does not clip. The screen scrolls the copies (FogHorizontalSpriteCallback).
+FOG_FILE='weather_fog_horizontal.png'
+FOG_SYMBOLS=('gWeatherFogHorizontalTiles','gDefaultWeatherSpritePalette')
+def weather_fog_art(rom,symbols,out):
+    """The fog's picture as a PNG file in `out`: `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
+    where={}
+    for name in FOG_SYMBOLS:
+        found=symbols.get(name,())
+        assert len(found)==1,f'the symbol map has {len(found)} of {name}, not one'
+        where[name]=found[0]
+    palette=struct.unpack_from('<16H',rom,where['gDefaultWeatherSpritePalette'])
+    data=rom[where['gWeatherFogHorizontalTiles']:where['gWeatherFogHorizontalTiles']+0x800]
+    assert len(data)==0x800
+    def colour(v):
+        return tuple(min(255,(((v>>sh)&31)*255//31)*3//2) for sh in (0,5,10))
+    raw=bytearray()
+    for y in range(64):
+        raw.append(0)
+        for x in range(64):
+            tile=(y//8)*8+x//8
+            byte=data[tile*32+(y%8)*4+(x%8)//2]
+            v=(byte>>4) if (x%8)&1 else byte&15
+            raw.extend(colour(palette[v])+(128,) if v else (0,0,0,0))
+    def ch(kind,body):return struct.pack('>I',len(body))+kind+body+struct.pack('>I',zlib.crc32(kind+body))
+    png=b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>2I5B',64,64,8,6,0,0,0))+ch(b'IDAT',zlib.compress(bytes(raw)))+ch(b'IEND',b'')
+    out.mkdir(parents=True,exist_ok=True)
+    (out/FOG_FILE).write_bytes(png)
+    return dict(source='the horizontal fog as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in FOG_SYMBOLS},sha256=hashlib.sha256(png).hexdigest())
+# ---- weather fog end ---------------------------------------------------------------------------------------------------------------
 
 # ---- The Game Corner's slot machines (FireRed's slot machine source and its graphics/slot_machine/firered) ------------------------------------------
 # The machine's pictures are `static const` data of that source, so the symbol map names them (several statics share a name:
@@ -399,7 +433,8 @@ def main():
     slot_path=out/'slot_machine.json';slot_path.write_text(json.dumps(slot,separators=(',',':'))+'\n')
     # BL-3157: every record comes from the player's own file, so the record is untracked (no tracked provenance file).
     town_map=town_map_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
-    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,
+    fog=weather_fog_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,weather_fog=fog,
         slot_machine=dict(symbols=slot['symbols'],output_sha256=hashlib.sha256(slot_path.read_bytes()).hexdigest())),indent=2)+'\n')
     print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures and the town map; transparent native UI art.')
 

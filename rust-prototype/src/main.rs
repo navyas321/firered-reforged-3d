@@ -62,6 +62,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod weather_fog_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -1547,6 +1548,8 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // FireRed's horizontal fog (weather_fog_screen.rs): a layer of sprites over the map on the Pokemon Tower's upper floors and in the Lost Cave.
+        .add_systems(Update, weather_fog_screen::drive.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,

@@ -6,8 +6,8 @@
 //! |---|---|---|
 //! | WEATHER_NONE | 333 | nothing |
 //! | WEATHER_SUNNY | 66 | nothing a player sees (the sun is the game's own light) |
-//! | WEATHER_SHADE | 7: Viridian Forest, Pokemon Mansion 1F 2F 3F B1F, Berry Forest, Navel Rock summit | the map is darker (gamma shift 3) |
-//! | WEATHER_FOG_HORIZONTAL | 19: Pokemon Tower 3F to 7F, Lost Cave rooms 1 to 14 | a fog drifts across the screen |
+//! | WEATHER_SHADE | 7: Viridian Forest, Pokemon Mansion 1F 2F 3F B1F, Berry Forest, Navel Rock summit | every colour of the map's palettes goes through gamma shift 3 (`shade_channel`) |
+//! | WEATHER_FOG_HORIZONTAL | 19: Pokemon Tower 3F to 7F, Lost Cave rooms 1 to 14 | a layer of 20 fog sprites scrolls across the screen, alpha blended 12/16 over 8/16 (`fog_*`) |
 //! | rain, sandstorm, ash, hail, thunderstorm | none | no map has them, and no script sets them |
 //!
 //! `setweather 0 / doweather` is called once, on Navel Rock's summit as HO-OH comes down: it clears the summit's shade.
@@ -18,8 +18,61 @@ pub const NONE: &str = "WEATHER_NONE";
 pub const SUNNY: &str = "WEATHER_SUNNY";
 pub const SHADE: &str = "WEATHER_SHADE";
 pub const FOG: &str = "WEATHER_FOG_HORIZONTAL";
-/// How much of the map's light stays in the shade: FireRed's shade is the palette's gamma shift 3 of its 19 steps, about this fraction.
-pub const SHADE_LIGHT: f32 = 0.78;
+/// WEATHER_SHADE's gamma index (UpdateWeatherGammaShift / SetWeather: `gammaIndex = 3`).
+pub const SHADE_GAMMA_INDEX: u32 = 3;
+
+/// One colour channel (0 to 31) of a normal palette through the shade: BuildGammaShiftTables (field_weather.c 261-326), first table, entry
+/// `SHADE_GAMMA_INDEX - 1` (ApplyGammaShift, 449-451): the channel less a sixteenth of itself three times, in 8.8 fixed point.
+pub fn shade_channel(c: u8) -> u8 {
+    let (mut v4, v5) = (u32::from(c) << 8, (u32::from(c) << 8) / 16);
+    for _ in 0..SHADE_GAMMA_INDEX {
+        v4 = v4.wrapping_sub(v5) & 0xFFFF;
+    }
+    (v4 >> 8) as u8
+}
+
+/// What the shade leaves of a surface's displayed colour: the table keeps 208/256 of every channel (`shade_channel(c)` is `c * 208 / 256`).
+pub const SHADE_OF_COLOUR: f32 = 208. / 256.;
+
+/// The scene's light that gives surfaces `SHADE_OF_COLOUR` of their displayed colour: the picture is drawn in sRGB (a channel is light to the
+/// power of 1/2.2), so the light is the colour's share to the power of 2.2.
+pub fn shade_light() -> f32 {
+    SHADE_OF_COLOUR.powf(2.2)
+}
+
+/// FogHorizontal_Main / Weather_SetTargetBlendCoeffs(12, 8, 3): the fog sprite shows 12/16 of itself over 8/16 of what is behind it.
+pub const FOG_BLEND: (u8, u8) = (12, 8);
+/// FogHorizontal_Main: the scroll goes on by one pixel every this many frames.
+pub const FOG_SCROLL_FRAMES: u32 = 4;
+/// NUM_FOG_HORIZONTAL_SPRITES: 5 columns of 64 by 64 sprites in 4 rows (CreateFogHorizontalSprites), the same picture each.
+pub const FOG_COLUMNS: usize = 5;
+pub const FOG_ROWS: usize = 4;
+
+/// FogHorizontalSpriteCallback: the left edge (screen pixels of FireRed's 240 by 160) of the fog sprite in `column`, when the layer is
+/// at `pos_x` (`fog_pos_x`): its centre `pos_x + 32 + column * 64`, taken round to the left once it passes 272 (the 320 pixels of five columns).
+pub fn fog_left(pos_x: i32, column: usize) -> i32 {
+    let mut centre = pos_x + 32 + column as i32 * 64;
+    if centre >= 272 {
+        centre -= 320;
+    }
+    centre - 32
+}
+
+/// The layer's `fogHScrollPosX`: the camera's sprite offset less the scroll, kept to a byte.
+pub fn fog_pos_x(sprite_offset_x: i32, scroll: i32) -> i32 {
+    (sprite_offset_x - scroll) & 0xFF
+}
+
+/// The top edge of the fog sprite in `row`, for the camera's sprite offset y (`y2 = (u8)gSpriteCoordOffsetY`): the OAM wraps at 256, so a sprite
+/// that reaches past it shows again at the top.
+pub fn fog_top(sprite_offset_y: i32, row: usize) -> i32 {
+    let top = (row as i32 * 64 + (sprite_offset_y & 0xFF)) & 0xFF;
+    if top >= 192 {
+        top - 256
+    } else {
+        top
+    }
+}
 
 /// The weather the map is in now: the header's, unless a script has set another (`weather_set`, `setweather`'s kind: 0 is WEATHER_NONE).
 pub fn current(header: &str, weather_set: Option<u16>) -> &str {
@@ -82,5 +135,25 @@ mod tests {
         assert_eq!(battle_weather("WEATHER_RAIN"), Some("rain"));
         assert_eq!(battle_weather("WEATHER_SANDSTORM"), Some("sandstorm"));
         assert_eq!(battle_weather(SHADE), None);
+    }
+
+    /// The shade is field_weather.c's own table: each channel keeps 208/256 (the three subtractions of a sixteenth, in 8.8), and no channel grows.
+    #[test]
+    fn the_shade_is_the_gamma_table_of_index_three() {
+        assert_eq!((0..32).map(shade_channel).collect::<Vec<_>>(), (0..32u32).map(|c| (c * 208 / 256) as u8).collect::<Vec<_>>());
+        assert_eq!((shade_channel(31), shade_channel(16), shade_channel(1)), (25, 13, 0));
+        assert!((shade_light() - 0.6333).abs() < 0.001, "{}", shade_light());
+    }
+
+    /// The fog layer's places: five columns that wrap together every 320 pixels, rows that wrap at 256, as FogHorizontalSpriteCallback puts them.
+    #[test]
+    fn the_fog_sprites_wrap_as_the_callback_puts_them() {
+        assert_eq!((0..FOG_COLUMNS).map(|c| fog_left(0, c)).collect::<Vec<_>>(), [0, 64, 128, 192, -64]);
+        assert_eq!((0..FOG_COLUMNS).map(|c| fog_left(100, c)).collect::<Vec<_>>(), [100, 164, 228, -28, 36]);
+        assert_eq!(fog_pos_x(-5, 3), 248);
+        assert_eq!(fog_pos_x(10, 20), 246);
+        assert_eq!((0..FOG_ROWS).map(|r| fog_top(0, r)).collect::<Vec<_>>(), [0, 64, 128, -64]);
+        assert_eq!((0..FOG_ROWS).map(|r| fog_top(32, r)).collect::<Vec<_>>(), [32, 96, 160, -32]);
+        assert_eq!(FOG_BLEND, (12, 8));
     }
 }
