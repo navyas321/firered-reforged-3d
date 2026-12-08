@@ -54,8 +54,10 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
             (BADGE_ROCK_SMASH, "ITEM_HM06", 37, "MOVE_ROCK_SMASH", "EventScript_FldEffRockSmash", crate::field_move::rock_visit)
         };
     let mut state = State::new(core, 1, 2);
-    // A kind that cannot learn the move, so that nobody is a better doer than the lent default; a team doer knows it.
-    let mut mon = Pokemon::create(core, &mut state.rng, core.ids["SPECIES_MACHOP"], 20, 31, Some(0), crate::core::OtId::Player, state.trainer_id)?;
+    // A kind that cannot learn CUT or ROCK SMASH (machines 50 and 55: HM01 and HM06), so that nobody is a better doer than the lent default;
+    // a team doer knows the move (D-583: who knows it does it).
+    let kind = *core.tmhm_learnsets.keys().filter(|s| !core.can_learn_tmhm(**s, 50) && !core.can_learn_tmhm(**s, 55)).min().ok_or("a kind that can learn neither CUT nor ROCK SMASH")?;
+    let mut mon = Pokemon::create(core, &mut state.rng, kind, 20, 31, Some(0), crate::core::OtId::Player, state.trainer_id)?;
     mon.nickname = Some("SKY".into());
     state.party = vec![mon];
     if who != Who::NoBadge {
@@ -68,7 +70,10 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
         state.party[0].moves[1] = core.ids[move_name];
     }
     let mut game = Game::new(fixed, map);
-    game.position = DIRECTIONS.iter().map(|d| at.offset(*d)).find(|c| world.map(map).elevation(*c) == crate::surf::LAND).unwrap_or(at.offset(SOUTH));
+    let Some(stand) = DIRECTIONS.iter().map(|d| at.offset(*d)).find(|c| world.map(map).elevation(*c) == crate::surf::LAND) else {
+        return Err("no land cell beside it to stand on".into());
+    };
+    game.position = stand;
     game.facing = Cell(at.0 - game.position.0, at.1 - game.position.1);
     game.field_scripts = true;
     let mut actors = Actors::default();
@@ -95,7 +100,8 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
         };
     }
     let mut out = Visit::default();
-    for _ in 0..200 {
+    // Until the script's own end; a script that runs on without one is stopped by the run's budget and named.
+    loop {
         match vm.run(scripts, core, &mut state, 10_000)? {
             Step::End => break,
             Step::Budget => return Err("the script never ended".into()),
@@ -106,11 +112,9 @@ fn visit(core: &Core, scripts: &Scripts, data: &Data, world: &mut World, fixed: 
             Step::Host(Host::DoFieldEffect(n)) if n == effect_number => out.effect_slot = Some(vm.field_effect_arguments[0]),
             Step::Host(Host::ApplyMovement { id, address, .. }) => actors.apply(id, address, &game),
             Step::Host(Host::WaitMovement { .. }) => {
+                // waitmovement: until the object's own movement is done (`actors.moving`).
                 let hold = Hold { all: true, released: false };
-                for _ in 0..400 {
-                    if !actors.moving(object) {
-                        break;
-                    }
+                while actors.moving(object) {
                     actors.tick(scripts, &mut game, &hold.around(&*world, true, object))?;
                 }
             }
@@ -177,8 +181,10 @@ fn every_tree_and_every_rock_of_the_game_is_cut_or_smashed_and_the_gates_hold() 
     assert!(failures.is_empty(), "{} places fail:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// RockSmashWildEncounter on every map that has a rock: a map whose wild table has rock smash slots can meet one of them (the table's own
-/// rate and slots, wild_encounter.c 446-462); a map with none meets nothing.
+/// RockSmashWildEncounter on every map that has a rock (wild_encounter.c 446-462), against the table's own rate and slots: the rate test is
+/// `Random() % 1600 < rate * 16` on the encounter generator (ISO_RANDOMIZE2: x * 1103515245 + 12345, the high half), so for every seed of that
+/// generator (all 65536) an encounter happens exactly when that holds; then ChooseWildMonIndex_WaterRock picks the slot (a roll under 60, 90,
+/// 95, 99, else the fifth) and ChooseWildMonLevel a level of the slot's range; a map with no table meets nothing for any seed.
 #[test]
 fn every_map_with_a_rock_meets_what_its_own_table_says() {
     let (data, world, core) = (Data::source(), world(), crate::encounter::Data::source());
@@ -191,17 +197,48 @@ fn every_map_with_a_rock_meets_what_its_own_table_says() {
         maps += 1;
         let key = crate::fishing::table_key(&world, map);
         let table = core.encounters.get(&key).and_then(|e| e.rock_smash.as_ref());
-        let mut state = crate::encounter::EncounterState::seeded(7);
-        let mut main = 11u32;
-        let mut draw = || {
-            main = main.wrapping_mul(1664525).wrapping_add(1013904223);
-            main >> 8
+        let ask = |seed: u16, draws: Vec<u32>| {
+            let mut state = crate::encounter::EncounterState::seeded(seed);
+            let mut draws = draws.into_iter();
+            core.rock_smash_step(&key, &mut state, crate::encounter::LandStep::default(), move || draws.next().unwrap_or(0))
         };
-        let hits = (0..3000).filter(|_| core.rock_smash_step(&key, &mut state, crate::encounter::LandStep::default(), &mut draw).is_some()).count();
-        match table {
-            Some(t) if hits == 0 => failures.push(format!("{map} ({key}): a rock smash table of rate {} and no encounter in 3000 smashes", t.rate)),
-            None if hits != 0 => failures.push(format!("{map} ({key}): {hits} encounters with no table")),
-            _ => {}
+        let Some(t) = table else {
+            if let Some(seed) = (0..=u16::MAX).find(|seed| ask(*seed, vec![0, 0]).is_some()) {
+                failures.push(format!("{map} ({key}): an encounter at seed {seed} with no table"));
+            }
+            continue;
+        };
+        if t.slots.len() != 5 {
+            failures.push(format!("{map} ({key}): a rock smash table of {} slots, FireRed's has 5", t.slots.len()));
+            continue;
+        }
+        // The rate: every seed meets the decompilation's inequality.
+        let mut passing = None;
+        for seed in 0..=u16::MAX {
+            let passes = (u32::from(seed).wrapping_mul(1103515245).wrapping_add(12345) >> 16) % 1600 < u32::from(t.rate) * 16;
+            if ask(seed, vec![0, 0]).is_some() != passes {
+                failures.push(format!("{map} ({key}): at seed {seed} the rate {} says {passes}, the encounter says otherwise", t.rate));
+                break;
+            }
+            if passes && passing.is_none() {
+                passing = Some(seed);
+            }
+        }
+        let Some(seed) = passing else {
+            failures.push(format!("{map} ({key}): a rock smash table of rate {} that no seed meets", t.rate));
+            continue;
+        };
+        // The slots: every roll of 0 to 99 picks the slot its range names, at the level range's two ends.
+        for roll in 0..100u32 {
+            let want = [60, 90, 95, 99, 100].iter().position(|end| roll < *end).unwrap();
+            let slot = &t.slots[want];
+            let (lo, hi) = (slot.min_level.min(slot.max_level), slot.min_level.max(slot.max_level));
+            for draw in [0u32, u32::from(hi - lo)] {
+                let got = ask(seed, vec![roll, draw]);
+                if got != Some((slot.species.clone(), lo + (draw % (u32::from(hi - lo) + 1)) as u8)) {
+                    failures.push(format!("{map} ({key}): roll {roll} draw {draw} gives {got:?}, the table says slot {want} {} at {lo}..{hi}", slot.species));
+                }
+            }
         }
     }
     assert!(maps > 0, "the census saw no map with a rock");
@@ -209,8 +246,7 @@ fn every_map_with_a_rock_meets_what_its_own_table_says() {
 }
 
 /// A on every STRENGTH boulder says FireRed's own line (the boulder is too big until STRENGTH is in use, then "made it possible"), and every
-/// boulder can be pushed from some side with STRENGTH on (TryPushBoulder), or the map is named below as one whose boulder FireRed itself
-/// has nowhere to push.
+/// boulder can be pushed from some side with STRENGTH on (TryPushBoulder).
 #[test]
 fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
     let (core, scripts, world) = (Core::source(), Scripts::source(), world());
@@ -230,9 +266,17 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
                     }
                     let mut vm = Vm::start(&scripts, "EventScript_StrengthBoulder").unwrap();
                     let mut lines = Vec::new();
-                    for _ in 0..50 {
+                    loop {
                         match vm.run(&scripts, &core, &mut state, 10_000) {
-                            Ok(Step::End) | Err(_) => break,
+                            Ok(Step::End) => break,
+                            Err(e) => {
+                                failures.push(format!("{tag}: STRENGTH in use {in_use}: the script failed: {e}"));
+                                break;
+                            }
+                            Ok(Step::Budget) => {
+                                failures.push(format!("{tag}: STRENGTH in use {in_use}: the script never ended"));
+                                break;
+                            }
                             Ok(Step::Host(Host::Message(address))) => lines.push(scripts.text(address).unwrap().to_string()),
                             Ok(_) => {}
                         }
@@ -281,17 +325,26 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
 fn surf_boards_from_every_shore_and_lands_back_on_it() {
     let world = world();
     let (mut failures, mut shores, mut pairs, mut walk_in) = (Vec::new(), 0, 0, 0);
+    // The pairs (map, land cell, water cell) the land side boarded, and the ones it names as no landing (a person on the shore, a warp, no cell
+    // to stand on it from, water walked into): the water side below looks for every cell a surfer climbs out onto and finds it in one of them.
+    let (mut boarded, mut named) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let usable = |m: &crate::Map, water: Cell| m.water(water) && m.behavior(water) != crate::surf::MB_FAST_WATER && crate::surf::current_direction(m.behavior(water)).is_none() && !m.npcs.iter().any(|n| n.claims(water));
     for m in &world.maps {
         for y in 0..m.height() {
             for x in 0..m.width() {
                 let water = Cell(x as i32, y as i32);
-                if !m.water(water) || m.behavior(water) == crate::surf::MB_FAST_WATER || crate::surf::current_direction(m.behavior(water)).is_some() || m.npcs.iter().any(|n| n.claims(water)) {
+                if !usable(m, water) {
                     continue;
                 }
                 for d in DIRECTIONS {
                     let shore = Cell(water.0 - d.0, water.1 - d.1);
+                    if !m.in_bounds(shore) || m.water(shore) || m.elevation(shore) != crate::surf::LAND {
+                        continue;
+                    }
+                    let key = (m.id.clone(), shore, water);
                     // A person standing on the shore keeps the surfer on the water (CanStopSurfing), and a door or stairs on it is a warp, not a landing.
-                    if !m.in_bounds(shore) || m.water(shore) || m.elevation(shore) != crate::surf::LAND || m.npcs.iter().any(|n| n.claims(shore)) || m.warps.iter().any(|w| w.at == shore) {
+                    if m.npcs.iter().any(|n| n.claims(shore)) || m.warps.iter().any(|w| w.at == shore) {
+                        named.insert(key);
                         continue;
                     }
                     // A shore is a cell a walking player can stand on: some neighbour on the land steps onto it with no collision (a wall, a roof or
@@ -301,6 +354,7 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                         m.in_bounds(from) && from != water && !m.water(from) && m.elevation(from) == crate::surf::LAND && crate::collision(&world, &m.id, from, crate::surf::LAND, *d2) == crate::Collision::None
                     });
                     if !standable {
+                        named.insert(key);
                         continue;
                     }
                     pairs += 1;
@@ -311,6 +365,7 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                     // IsPlayerFacingSurfableFishableWater asks for SURF only where the step onto the water is an elevation mismatch; water the
                     // land's own level (or elevation 0, which passes any) is walked into, and the land must not ask for SURF there.
                     if crate::collision(&world, &m.id, shore, crate::surf::LAND, d) != crate::Collision::Elevation {
+                        named.insert(key);
                         walk_in += 1;
                         if crate::surf::facing(&world, &g) == Some(crate::surf::Ask::Surf) {
                             failures.push(format!("{} {:?} onto {:?}: SURF is asked where the step onto the water is no elevation mismatch", m.id, shore, water));
@@ -322,13 +377,15 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                         continue;
                     }
                     shores += 1;
+                    boarded.insert(key);
                     let tag = format!("{} {:?} onto {:?}", m.id, shore, water);
                     let who = crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 };
                     if !g.start_surf(&world, who) {
                         failures.push(format!("{tag}: start_surf refused"));
                         continue;
                     }
-                    for _ in 0..crate::surf::JUMP_FRAMES + 8 {
+                    // Until the jump has ended (`busy` is the avatar's own motion).
+                    while g.busy() {
                         g.tick(&world, Input::default());
                     }
                     if g.position != water || g.surf.is_none() {
@@ -341,7 +398,7 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                         failures.push(format!("{tag}: no way back to land"));
                         continue;
                     }
-                    for _ in 0..crate::surf::JUMP_FRAMES + 8 {
+                    while g.busy() {
                         g.tick(&world, Input::default());
                     }
                     if g.position != shore || g.surf.is_some() {
@@ -351,7 +408,38 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
             }
         }
     }
-    eprintln!("shores {shores}, walked into {walk_in}");
+    // From the water: every cell a surfer climbs out onto (CanStopSurfing, `stop_surfing`) is a shore the land boarded back or one it named above.
+    let mut climbs = 0;
+    for m in &world.maps {
+        for y in 0..m.height() {
+            for x in 0..m.width() {
+                let water = Cell(x as i32, y as i32);
+                if !usable(m, water) {
+                    continue;
+                }
+                for d in DIRECTIONS {
+                    let land = water.offset(d);
+                    if !m.in_bounds(land) {
+                        continue;
+                    }
+                    let mut g = Game::new(&world, &m.id);
+                    g.position = water;
+                    g.elevation = m.elevation(water);
+                    g.facing = d;
+                    g.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+                    if !g.stop_surfing(&world, d) {
+                        continue;
+                    }
+                    climbs += 1;
+                    let key = (m.id.clone(), land, water);
+                    if !boarded.contains(&key) && !named.contains(&key) {
+                        failures.push(format!("{} {:?} from {:?}: a surfer climbs out onto it, and the land side neither boards back nor names it", m.id, land, water));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("shores {shores}, walked into {walk_in}, climbs out {climbs}");
     // Every pair of a land cell and the water beside it that the rules above allow was a pair the census took up.
     assert_eq!(shores + walk_in + failures.iter().filter(|f| f.contains("does not ask for SURF")).count(), pairs, "every shore pair was visited");
     assert!(failures.is_empty(), "{} shores fail:\n{}", failures.len(), failures.join("\n"));
