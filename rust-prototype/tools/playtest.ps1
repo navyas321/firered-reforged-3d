@@ -1599,6 +1599,10 @@ function Invoke-TourCommand {
     $todo = @(Get-MissingTourBatches $planDir $plan)
     Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
     $self = $PSCommandPath
+    # A tour that ends says why (it stopped at batch 13 of 33 on 12-07 and said nothing: the line's 20-minute job limit of that day killed the process,
+    # and nothing wrote a line). The line below is written however this function is left; a kill of the whole process leaves "tour: started" with no
+    # "tour: ended" after it, which is itself the sign.
+    Say "tour: started (pid $PID, $(@($todo).Count) batches to make)"
     # No lock held across the tour: each batch's run-smoke takes the heavy slot itself and gives it back, so other jobs run between batches.
     $left = @(Invoke-TourBatches $planDir $plan {
         param($b)
@@ -1650,6 +1654,7 @@ function Invoke-TourCommand {
         [void](Add-Fault $f $c)
         if ($missing.IndexOf($m) -lt 25) { Say "  no sheet: $m" }
     }
+    Say "tour: ended, every batch has had its say; $($missing.Count) maps have no sheet"
 }
 # One batch, in its own process (started by Invoke-TourCommand): the game's tour of the batch's maps, the sheets, the warp-marker
 # faults; the batch's result is written LAST, whole, and only when the game itself ended its list (it wrote tour-result.json).
@@ -1669,10 +1674,17 @@ function Invoke-TourBatchChild {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     # Nothing an earlier try of this batch left is read as this run's: the game's list file and its pictures go first.
     Remove-Item -LiteralPath (Join-Path $dir 'tour-result.json') -Force -ErrorAction SilentlyContinue
+    # A fresh log for every start of the batch: a run refused before the game starts must not be read through an earlier try's "placed: <map>" line
+    # (Get-LastPlaced would file that map as stuck). The earlier try's files are kept under another name, not deleted.
+    $oldStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in 'ride-smoke.log', 'ride-smoke-errors.log', 'ride-smoke-result.json') {
+        $old = Join-Path $dir $f
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($f) + ".before-$oldStamp" + [IO.Path]::GetExtension($f))) -Force -ErrorAction SilentlyContinue }
+    }
     Get-ChildItem -LiteralPath $dir -Filter 'tour-*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $message = ''
     $env:FR3D_RIDE_SMOKE = 'tourall'; $env:FR3D_TOUR_FROM = "$($b.from)"; $env:FR3D_TOUR_COUNT = "$($plan.batch_size)"
-    try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds (120 + 25 * @($b.maps).Count) | Out-Null }
+    try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name "$($b.name)" -TimeoutSeconds 21600 | Out-Null }   # D-707: no time limit on a job; one stuck map is bounded by the game's own per-map frame cap and named, a hung game by this six-hour backstop, which says so in $message
     catch { $message = "$($_.Exception.Message)" }
     finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
     $resultFile = Join-Path $dir 'tour-result.json'
