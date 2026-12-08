@@ -48,6 +48,14 @@ pub(super) struct HpShown {
     soft_seen: u32,
 }
 
+impl PokemonScreen {
+    /// SOFTBOILED's two bars are still running (the screen takes no input meanwhile, and its line waits).
+    /// A use the screen has not taken in yet counts as running, so no key slips in between.
+    pub(super) fn bars_running(&self, team: &Team) -> bool {
+        self.hp_shown.soft.is_some() || team.soft_run.is_some_and(|r| r.0 != self.hp_shown.soft_seen)
+    }
+}
+
 impl HpShown {
     /// One step of `frames` (60 a second) over the party's (kind, HP, maximum) per slot: what each card shows now, and whether any still moves.
     pub(super) fn step(&mut self, party: &[(u16, u16, u16)], frames: f32, run: Option<(u32, usize, usize, u16, u16)>) -> (Vec<u16>, bool) {

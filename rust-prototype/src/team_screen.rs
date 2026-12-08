@@ -768,12 +768,16 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (catalog, mut ride): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>),
+    (catalog, mut ride, bars): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>, Res<super::pokemon_screen::PokemonScreen>),
     hits: Query<(&Interaction, &Hit), Changed<Interaction>>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
     team.ride_entry = super::ride_field::entry(&s.game, &s.world, &session.data, &|dex| catalog.as_ref().and_then(|c| c.land_mount(dex)).map(|r| r.speed), &session.state.party, team.cursor);
+    // FireRed takes no input while SOFTBOILED's two HP bars run (fldeff_softboiled.c 53-60: the tasks hold the menu): the line comes after them.
+    if team.open && bars.bars_running(&team) {
+        return;
+    }
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() && !boxes.viewing() {
         return;
