@@ -1440,13 +1440,11 @@ function Invoke-Round {
             }
         }
         if ($started.Count) {
-            $limit = ($RunTimeout + 600)
-            $null = Wait-Job -Job @($started | ForEach-Object { $_.job }) -Timeout $limit
+            # No limit on the wait for the jobs: a job waits for a game slot and for the start gate as long as it takes (run-smoke.ps1), and the game's own run
+            # is timed by run-smoke's -TimeoutSeconds ($timeout above) only from the moment it holds a slot and has started. A limit here counted the wait for a
+            # slot as run time and could stop a job that had not started its game.
+            $null = Wait-Job -Job @($started | ForEach-Object { $_.job })
             foreach ($s in $started) {
-                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id)) and the game it started"
-                    $pidFile = Join-Path "$($s.spec.dir)" 'playtest-run.pid'
-                    if (Test-Path -LiteralPath $pidFile) { $jp = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim(); if ($jp -match '^\d+$') { & taskkill.exe /PID $jp /T /F | Out-Null } }
-                    Stop-Job -Job $s.job }
                 $null = Receive-Job -Job $s.job -ErrorAction SilentlyContinue
                 Remove-Job -Job $s.job -Force
             }

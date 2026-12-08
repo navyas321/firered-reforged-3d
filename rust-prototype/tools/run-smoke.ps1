@@ -293,13 +293,14 @@ try {
     # had been started close together. With a gap of a second and a half it still happened seven times that
     # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
     # turns through one named lock, held for that long after each start.
+    # A run waits for its turn as long as it takes (each start holds the lock for the gap only): it never starts without the lock.
     # Auto HDR off for this run's own copy (never with -InPlace, which runs a program where it is). A failure
     # to store the preference never fails a run.
     if (!$InPlace -and !$KeepAutoHdr) { try { $null = Set-AutoHdrOff $game } catch { } }
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {
-        try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
+        try { $gateOwned = $gate.WaitOne() } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
         try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
         # Read at once: a process that has ended before its handle is first read gives no exit code, and a
         # game that loses the graphics device ends within a second or two, inside the pause below (found by
