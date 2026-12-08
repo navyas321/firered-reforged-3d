@@ -798,11 +798,10 @@ mod tests {
         assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
         assert_eq!(rows.map(|r| r.step), [1, 3, 5]);
         let radius = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).fold(0., f32::max);
-        let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
         assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
-        // The emitters' counts are capped (MAX_PARTICLES, the budget of MO-30), so the strongest has no fewer particles and the most parts.
-        assert!(count(rows[2]) >= count(rows[0]) && count(rows[2]) >= count(rows[1]), "the step 5 look has the most particles the cap allows");
-        assert!(rows[0].parts.len() < rows[1].parts.len() && rows[1].parts.len() < rows[2].parts.len(), "and the most parts");
+        // The strongest has the most parts (MO-15: a step adds a core, a trail, debris...). Particle totals are not ordered by step: MO-5 may
+        // give a weaker look more particles to tell it from its family (TACKLE from RETURN, both a splat of NORMAL step 1).
+        assert!(rows[0].parts.len() < rows[1].parts.len() && rows[1].parts.len() < rows[2].parts.len(), "the stronger, the more parts");
     }
 
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.
