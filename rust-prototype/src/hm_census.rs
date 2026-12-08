@@ -280,7 +280,7 @@ fn every_strength_boulder_answers_a_and_can_be_pushed_from_some_side() {
 #[test]
 fn surf_boards_from_every_shore_and_lands_back_on_it() {
     let world = world();
-    let (mut failures, mut shores, mut pairs) = (Vec::new(), 0, 0);
+    let (mut failures, mut shores, mut pairs, mut walk_in) = (Vec::new(), 0, 0, 0);
     for m in &world.maps {
         for y in 0..m.height() {
             for x in 0..m.width() {
@@ -308,6 +308,15 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
                     g.position = shore;
                     g.elevation = crate::surf::LAND;
                     g.facing = d;
+                    // IsPlayerFacingSurfableFishableWater asks for SURF only where the step onto the water is an elevation mismatch; water the
+                    // land's own level (or elevation 0, which passes any) is walked into, and the land must not ask for SURF there.
+                    if crate::collision(&world, &m.id, shore, crate::surf::LAND, d) != crate::Collision::Elevation {
+                        walk_in += 1;
+                        if crate::surf::facing(&world, &g) == Some(crate::surf::Ask::Surf) {
+                            failures.push(format!("{} {:?} onto {:?}: SURF is asked where the step onto the water is no elevation mismatch", m.id, shore, water));
+                        }
+                        continue;
+                    }
                     if crate::surf::facing(&world, &g) != Some(crate::surf::Ask::Surf) {
                         failures.push(format!("{} {:?} onto {:?}: the land does not ask for SURF at water it could land from", m.id, shore, water));
                         continue;
@@ -342,9 +351,9 @@ fn surf_boards_from_every_shore_and_lands_back_on_it() {
             }
         }
     }
-    eprintln!("shores {shores}");
+    eprintln!("shores {shores}, walked into {walk_in}");
     // Every pair of a land cell and the water beside it that the rules above allow was a pair the census took up.
-    assert_eq!(shores + failures.iter().filter(|f| f.contains("does not ask for SURF")).count(), pairs, "every shore pair was visited");
+    assert_eq!(shores + walk_in + failures.iter().filter(|f| f.contains("does not ask for SURF")).count(), pairs, "every shore pair was visited");
     assert!(failures.is_empty(), "{} shores fail:\n{}", failures.len(), failures.join("\n"));
 }
 
