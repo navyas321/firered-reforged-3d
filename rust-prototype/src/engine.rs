@@ -2931,7 +2931,7 @@ fn sticky_hold_keeps(b: &mut Battle, data: &BattleData, r: &Run, target: usize) 
     Ok(true)
 }
 
-/// INCINERATE (moves.ts incinerate 9535-9546 onHit, a move at all adjacent foes: onHit runs for each target it hits): the target's BERRY burned up
+/// INCINERATE (moves.ts incinerate 9538-9543 onHit, a move at all adjacent foes: onHit runs for each target it hits): the target's BERRY burned up
 /// (`target.takeItem(source)`, so STICKY HOLD keeps it), whether or not the target has fainted from the hit. Called as each target's first move end
 /// is reached (battle-actions.ts 1146: onHit, before the target's own berry can be eaten); a hit on a SUBSTITUTE damages no target (r.damaged),
 /// as Showdown drops that target before onHit (1123-1125).
@@ -3072,7 +3072,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 say(b, data, "STRINGID_MODERN_SMACK_DOWN", r)?;
             }
         }
-        // BUG BITE and PLUCK (moves.ts bugbite 1920-1932, pluck 13455-13462 onHit: `source.hp && item.isBerry && target.takeItem(source)`): the target's BERRY is
+        // BUG BITE and PLUCK (moves.ts bugbite 1923-1933, pluck 13453-13462 onHit: `source.hp && item.isBerry && target.takeItem(source)`): the target's BERRY is
         // taken and eaten by the user at once; STICKY HOLD (abilities.ts 4624-4631: not when its holder has fainted) keeps it, with its line.
         Some("steal_eat") if worked && r.out.hit && b.mons[r.actor].hp != 0 && r.foe < b.mons.len() => {
             let t = r.foe;
@@ -3120,7 +3120,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                             (b.taunt_timer[t], b.encore_timer[t], b.disable_timer[t]) = (0, 0, 0);
                             (b.encored_move[t], b.disabled_move[t]) = (None, None);
                         }
-                    } else if f.berry && b.mons[t].ability != 60 {
+                    } else if f.berry {
                         eat_berry(b, data, t, &item, &name)?;
                     } else if b.substitute_hp[t] == 0 {
                         let effect = match (f.status.as_deref(), f.flinch) {
@@ -3140,7 +3140,7 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             }
         }
         // THROAT CHOP (moves.ts throatchop secondary, 100%, 19435-19438): two turns without sound moves for the target. A 100% secondary, so SHIELD DUST
-        // (abilities.ts 4229 onModifySecondaries) removes it; and the volatile has no onRestart, so a second hit while it lasts changes nothing
+        // (abilities.ts 4230-4234 onModifySecondaries) removes it; and the volatile has no onRestart, so a second hit while it lasts changes nothing
         // (addVolatile returns false for a volatile already there, pokemon.ts 2006-2007).
         Some("throat_chop")
             if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 && b.mons[r.foe].ability != 19 && b.throat_chop[r.foe] == 0 =>
@@ -3501,7 +3501,7 @@ struct FlingItem {
 /// FLING's entry for a FireRed item key ("ITEM_LIGHT_BALL" is the simulator's "lightball"), or None for an item that cannot be thrown.
 fn fling_of(item: &str) -> Option<FlingItem> {
     static TABLE: std::sync::OnceLock<std::collections::HashMap<String, FlingItem>> = std::sync::OnceLock::new();
-    let table = TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/fling-powers.json")).unwrap_or_default());
+    let table = TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/fling-powers.json")).expect("data/fling-powers.json (tools/gen_fling.py)"));
     let id: String = item.trim_start_matches("ITEM_").chars().filter(|c| *c != '_').collect::<String>().to_lowercase();
     table.get(&id).cloned()
 }
@@ -10576,16 +10576,20 @@ mod tests {
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999, "no item");
         // LIGHT BALL: power 30, paralysis.
         let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
-        b.mons[0].held_item = Some("ITEM_LIGHT_BALL".into());
+        (b.mons[0].held_item, b.mons[0].held_item_name) = (Some("ITEM_LIGHT_BALL".into()), "LIGHT BALL".into());
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[1].hp < 999 && b.mons[0].held_item.is_none(), "{:?}", b.log);
+        assert!(b.mons[1].hp == 999 - 7 && b.mons[0].held_item.is_none(), "{} {:?}", b.mons[1].hp, b.log);
+        assert!(b.log.iter().any(|l| l == "BULBASAUR flung its LIGHT BALL!"), "{:?}", b.log);
         assert!(b.mons[1].status & (1 << 6) != 0, "paralysed: {:?}", b.log);
-        // A berry is eaten by the target.
-        let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
-        (b.mons[0].held_item, b.mons[0].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
-        (b.mons[1].stats[0], b.mons[1].hp) = (999, 500);
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[0].held_item.is_none() && b.ate_berry[1] && b.mons[1].hp > 500, "{:?}", b.log);
+        // A berry is eaten by the target (ORAN BERRY: 10 HP back), STICKY HOLD or not: the flung berry is fed to it, never taken from it, so
+        // onTakeItem does not run (moves.ts fling 5755-5765).
+        for ability in [0u8, 60] {
+            let (mut b, all) = own_battle(&["MOVE_FLING"], "Squirtle");
+            (b.mons[0].held_item, b.mons[0].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+            (b.mons[1].stats[0], b.mons[1].hp, b.mons[1].ability) = (999, 500, ability);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.mons[0].held_item.is_none() && b.ate_berry[1] && b.mons[1].hp == 500 - 3 + 10, "{ability}: {} {:?}", b.mons[1].hp, b.log);
+        }
     }
 
     /// FLING's herbs (items.ts whiteherb and mentalherb fling effects): the target's lowered stages go back, or its attract, taunt, encore, torment
@@ -10622,7 +10626,7 @@ mod tests {
         assert!(b.mons[0].status3 & PHANTOM_BIT != 0 && b.mons[1].hp == 999, "{:?}", b.log);
         assert!(b.log.iter().any(|l| l.contains("vanished instantly")), "{:?}", b.log);
         b.play(&d2, 1).unwrap();
-        assert!(b.mons[1].hp < 999 && b.mons[0].status3 & PHANTOM_BIT == 0, "{:?}", b.log);
+        assert!(b.mons[1].hp == 999 - 23 && b.mons[0].status3 & PHANTOM_BIT == 0, "{} {:?}", b.mons[1].hp, b.log);
     }
 
     /// SMACK DOWN and HURRICANE hit a target in the air (moves.ts fly and bounce onInvulnerability, lines 1732 and 5926): a plain move misses it,
