@@ -63,7 +63,7 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -533,13 +533,13 @@ def _level_once(fm, grid, res, cap, log, free=()):
 
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
-LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+LEDGE_MIN = 0.45   # a drop under this is no ledge: the line world_gaps_report.py (`drop < 0.45`) and world_fill.rs's ledge lip use, Route 1's own step as measured from Let's Go's ground
 
 
 def ledge_stepped(res, grid, x, z, d):
     """R24: a ledge is judged in its own jump direction across its whole jump: the ground at the ledge cell's middle against the
     ground at the middle of the cell it is jumped onto (`LEDGE_DROPS`'s way), a ledge's drop (LEDGE_MIN, the one line under which FireRed's
-    step is no ledge, as world_gaps_report reads it) or more higher. No number of its own."""
+    step is no ledge, the line world_gaps_report uses; measured over the whole jump) or more higher. No number of its own."""
     return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_MIN
 
 
