@@ -38,9 +38,8 @@ pub(super) struct Shown {
     pub powder: Option<u32>,
     /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
     pub mark: Option<Icon>,
-    /// A braille sign's text cursor (special BrailleCursorToggle): its place in GBA screen pixels, and whether this half second shows it.
-    pub braille: Option<(u16, u16)>,
-    pub braille_on: bool,
+    /// A braille sign's text cursor (special BrailleCursorToggle): its place in GBA screen pixels and its bob's lift (`text_cursor_lift`).
+    pub braille: Option<(u16, u16, u16)>,
     /// D-565: SELECT's picker while it is open: the name of the item on each of the D-pad's up, right, down and left (none where nothing is).
     pub picker: Option<[Option<String>; 4]>,
 }
@@ -226,8 +225,7 @@ pub(super) fn draw(
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
         mark: day_mark(&session),
-        braille: field.braille_cursor.filter(|_| !screen_over),
-        braille_on: field.braille_cursor.is_some() && (time.elapsed_secs() * 2.) as u32 % 2 == 0,
+        braille: field.braille_cursor.filter(|_| !screen_over).map(|(x, y)| (x, y, firered_native_prototype::specials_rest::text_cursor_lift(field.braille_frames))),
         picker: picker.open.then(|| {
             let name = |i: usize| picker.items.get(i).map(|id| super::bag_screen::item_name(&session.data, *id));
             [name(0), name(1), name(2), name(3)]
@@ -284,11 +282,15 @@ pub(super) fn draw(
                     }
                 });
             }
-            // The braille sign's text cursor: a small bar at its GBA place (240 by 160) scaled to the 1280 by 720 layout, blinking.
-            if let (Some((x, y)), true) = (shown.braille, shown.braille_on) {
+            // The braille sign's text cursor (text.c 1313-1323 CreateTextCursorSprite): FireRed's down arrow, a 16 by 16 sprite centred at (x + 3,
+            // y + 4) and lifted by its bob, its GBA place (240 by 160) scaled to the 1280 by 720 layout; the game's own pointer turned down.
+            if let Some((x, y, lift)) = shown.braille {
+                let (sx, sy) = (1280. / 240., 720. / 160.);
+                let (cx, cy) = (f32::from(x) + 3., f32::from(y) + 4. + f32::from(lift));
                 root.spawn((
-                    Node { position_type: PositionType::Absolute, left: px(x as f32 * 1280. / 240.), top: px(y as f32 * 720. / 160.), width: px(24.), height: px(6.), ..default() },
-                    BackgroundColor(t::INK),
+                    ImageNode::new(kit.icons.get(Icon::Pointer)),
+                    Node { position_type: PositionType::Absolute, left: px((cx - 8.) * sx), top: px((cy - 8.) * sy), width: px(16. * sx), height: px(16. * sy), ..default() },
+                    UiTransform { rotation: bevy::math::Rot2::degrees(90.), ..default() },
                 ));
             }
             // D-565: SELECT's picker, the D-pad's four directions around the middle of the screen.

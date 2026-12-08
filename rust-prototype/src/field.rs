@@ -1813,10 +1813,10 @@ impl Vm {
             // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
             // built: the text is read and not drawn, and the width is 0 (VAR_0x8004), so FireRed's wait for the button goes on at once.
             "braillemessage" => {
-                self.word(data)?;
+                let _text = self.word(data)?;
             }
             "getbraillestringwidth" => {
-                self.word(data)?;
+                let _text = self.word(data)?;
                 Self::write(state, 0x8004, 0)?;
             }
             // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,

@@ -188,8 +188,10 @@ pub(super) struct Field {
     /// The PC's HALL OF FAME row was taken (hof_pc.c HallOfFamePCBeginFade): when its screen (or its line) is done the PC's list is asked again
     /// (ReshowPCMenuAfterHallOfFamePC: CreatePCMenu and the startup prompt), and its answer is the script's.
     pub(super) hof_reshow: bool,
-    /// A braille sign's text cursor (special BrailleCursorToggle): where it stands in GBA screen pixels, blinking, until the script takes it down.
+    /// A braille sign's text cursor (special BrailleCursorToggle): where it stands in GBA screen pixels until the script takes it down, and the
+    /// frames since it went up (its bob, `specials_rest::text_cursor_lift`).
     pub(super) braille_cursor: Option<(u16, u16)>,
+    pub(super) braille_frames: u32,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -484,6 +486,7 @@ impl Field {
             hof_pc: false,
             hof_reshow: false,
             braille_cursor: None,
+            braille_frames: 0,
             flash_use: false,
             hm_use: None,
             fx_shake: 0.,
@@ -644,6 +647,7 @@ impl Field {
         self.flash_open = None;
         self.money_box = false;
         self.braille_cursor = None;
+        self.braille_frames = 0;
         self.elevator_frames = 0;
         self.ferry_frames = 0;
         self.legend = Default::default();
@@ -3014,7 +3018,7 @@ impl FieldMoveFx {
 }
 /// ReshowPCMenuAfterHallOfFamePC (hof_pc.c): back from the HALL OF FAME's screen the PC's list is asked again under FireRed's startup prompt
 /// ("Which PC should be accessed?"), and the player's pick is what the script's `waitstate` ends with.
-fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut persistence::Session) -> Result<(), String> {
+fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut Session) -> Result<(), String> {
     session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
     let prompt = field.data.labels.get("Text_AccessWhichPC").copied().and_then(|a| field.data.text(a).ok()).map(str::to_string);
     if let Some(prompt) = prompt {
@@ -3333,6 +3337,10 @@ pub(super) fn update(
             let (selected, hold) = (field.selected, field.hold);
             field.pc.tick();
             field.teleporter.tick();
+            // The braille cursor's sprite callback runs once a frame while it is up (SpriteCB_TextCursor).
+            if field.braille_cursor.is_some() {
+                field.braille_frames += 1;
+            }
             let flash_scene = field.flash_use;
             field.fx_shake = field.fx.as_ref().and_then(|fx| firered_native_prototype::field_move::index_of(&session.data, fx.move_id).map(|k| firered_native_prototype::field_fx::shake(k, fx.frames))).unwrap_or(0.);
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
@@ -4736,6 +4744,7 @@ pub(super) fn update(
                         "BrailleCursorToggle" => {
                             let var = |n: u16| session.state.events.var_get(n);
                             field.braille_cursor = firered_native_prototype::specials_rest::braille_cursor(var(0x8004)?, var(0x8005)?, var(0x8006)?);
+                            field.braille_frames = 0;
                         }
                         // The PC's HALL OF FAME row (hof_pc.c, hall_of_fame.c Task_HofPC_CopySaveData): the teams recorded, newest first
                         // (hall_of_fame_screen.rs); with no record the screen's own line (gText_HOFCorrupted) is read and A leaves. Either way the

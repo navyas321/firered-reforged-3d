@@ -111,6 +111,10 @@ STUB_GROUPS = {
     'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
+    'the braille signs (piece braille-signs)': {
+        'braillemessage': "the sign's braille window is not drawn: the text is read and the script goes on",
+        'getbraillestringwidth': "the braille text is not measured: the width (VAR_0x8004) is 0, so the cursor stands at the window's left",
+    },
     'the slot machines': {
         'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
     },
@@ -179,13 +183,13 @@ def block(text):
 
 def noop_names():
     """The commands and specials whose arm in the runner does nothing, read from the source: a command arm that is empty or
-    only reads its operands (field.rs), a special arm that is an empty block or answers one constant (field_screen.rs, and the
+    only reads its operands and writes constants (field.rs), a special arm that is an empty block or answers one constant (field_screen.rs, and the
     specials field.rs answers itself)."""
     out = {}
     field = re.sub(r'//[^\n]*', '', (ROOT / 'src/field.rs').read_text(encoding='utf-8'))
     body = field[field.index('        match name {'):field.index('Unported original command')]
     arms = list(re.finditer(r'\n            ((?:"\w+"\s*\|?\s*)+)=>', body))
-    reads = r'(?:let\s+_\w*\s*=\s*self\.\w+\([^;]*\)\?;|for _ in 0\.\.\d+\s*\{\s*self\.\w+\(data\)\?;\s*\})'
+    reads = r'(?:let\s+_\w*\s*=\s*self\.\w+\([^;]*\)\?;|Self::write\(state,\s*0x[0-9a-fA-F]+,\s*\d+\)\?;|for _ in 0\.\.\d+\s*\{\s*self\.\w+\(data\)\?;\s*\})'
     for i, m in enumerate(arms):
         end = arms[i + 1].start() if i + 1 < len(arms) else len(body)
         if re.fullmatch(r'\{\s*(?:' + reads + r'\s*)*\}\s*,?\s*', body[m.end():end].strip() + ' '):
