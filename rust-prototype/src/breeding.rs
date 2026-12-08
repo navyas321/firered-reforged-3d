@@ -1221,4 +1221,132 @@ mod tests {
             assert!(state.pokedex.caught(data.ids["SPECIES_PIDGEY"]));
         }
     }
+
+    /// Runs one of FireRed's own scripts and gives back what it said, in order, and the object commands it gave (`setobjectxyperm` and the
+    /// like): each question is answered from `answers` in turn (1 YES, 0 NO; YES when they run out), `special EggHatch` makes the hatched
+    /// Pokemon as `run_script` does, any other special answers 0.
+    fn play_script(data: &Data, state: &mut State, label: &str, answers: &[u16]) -> (Vec<String>, Vec<(String, Vec<u16>)>) {
+        use crate::field::{Data as Field, Host, Step, Vm};
+        let field = Field::source();
+        let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let (mut said, mut objects, mut answered) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..4096 {
+            match vm.run(&field, data, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                Step::End => return (said, objects),
+                Step::Host(Host::Message(at)) => said.push(field.text(at).unwrap().replace('\n', " ").trim_end_matches('$').to_string()),
+                Step::Host(Host::Object { command, values, .. }) => objects.push((command, values)),
+                Step::Host(Host::Choice(_)) => {
+                    let yes = answers.get(answered).copied().unwrap_or(1);
+                    answered += 1;
+                    state.events.var_set(0x800D, yes).unwrap();
+                }
+                Step::Host(Host::Special { name, destination }) if name == "EggHatch" => {
+                    let slot = usize::from(state.events.var_get(0x8004).unwrap());
+                    crate::hatch::hatch(data, state, slot).unwrap();
+                    let _ = destination;
+                }
+                Step::Host(Host::Special { destination, .. }) => state.events.var_set(destination.unwrap_or(0x800D), 0).map(drop).unwrap(),
+                _ => {}
+            }
+        }
+        panic!("{label} did not end")
+    }
+
+    /// An egg waits at the Day Care: the number and the flag, as the roll leaves them.
+    fn egg_waits(data: &Data, state: &mut State) {
+        kept(data, state, ("PIDGEY", FEMALE, 7), ("PIDGEY", MALE, 8));
+        state.day_care.offspring = 1234;
+        state.events.flag_set(FLAG_PENDING_DAYCARE_EGG);
+    }
+
+    /// The man's three ways out (FourIsland scripts.inc 70-115): YES takes the egg into a free place (his words, the fanfare, "Take good
+    /// care of it"), YES with six in the team is "You have no room for it" and the egg stays waiting, and NO twice is "Well then, I'll keep
+    /// it" and the egg goes (RejectEggFromDayCare, the flag).
+    #[test]
+    fn the_man_hands_the_egg_over_only_with_a_place_and_keeps_it_when_refused_twice() {
+        let data = Data::source();
+        let mut state = State::new(&data, 77, 2);
+        egg_waits(&data, &mut state);
+        let party = state.party.len();
+        let (said, _) = play_script(&data, &mut state, "FourIsland_EventScript_DaycareMan", &[1]);
+        assert!(said.first().is_some_and(|l| l.starts_with("Ah, it's you!")), "{said:?}");
+        assert!(said.iter().any(|l| l.contains("Take good care")), "{said:?}");
+        assert_eq!(state.party.len(), party + 1);
+        assert!(state.party.last().unwrap().is_egg);
+        assert_eq!((state.day_care.offspring, state.events.flag_get(FLAG_PENDING_DAYCARE_EGG)), (0, false));
+        // Six in the team: no room, nothing taken, the egg still waits.
+        let mut full = State::new(&data, 78, 2);
+        egg_waits(&data, &mut full);
+        while full.party.len() < 6 {
+            let m: Pokemon = mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            full.party.push(m);
+        }
+        let (said, _) = play_script(&data, &mut full, "FourIsland_EventScript_DaycareMan", &[1]);
+        assert!(said.iter().any(|l| l.starts_with("You have no room for it")), "{said:?}");
+        assert_eq!(full.party.len(), 6);
+        assert!(full.party.iter().all(|m| !m.is_egg));
+        assert_ne!(full.day_care.offspring, 0);
+        assert!(full.events.flag_get(FLAG_PENDING_DAYCARE_EGG));
+        // NO, and NO again: he keeps it.
+        let mut refused = State::new(&data, 79, 2);
+        egg_waits(&data, &mut refused);
+        let party = refused.party.len();
+        let (said, _) = play_script(&data, &mut refused, "FourIsland_EventScript_DaycareMan", &[0, 0]);
+        assert!(said.iter().any(|l| l.starts_with("Well then, I'll keep it")), "{said:?}");
+        assert_eq!(refused.party.len(), party);
+        assert_eq!((refused.day_care.offspring, refused.events.flag_get(FLAG_PENDING_DAYCARE_EGG)), (0, false));
+    }
+
+    /// The man steps out when an egg waits (FourIsland_EventScript_TrySetDayCareManPos: `setobjectxyperm` to 16, 14 only with the flag), and
+    /// stays in his house's door otherwise.
+    #[test]
+    fn the_man_steps_out_only_when_an_egg_waits() {
+        let data = Data::source();
+        let mut state = State::new(&data, 80, 2);
+        let (_, none) = play_script(&data, &mut state, "FourIsland_EventScript_TrySetDayCareManPos", &[]);
+        assert!(none.iter().all(|(c, _)| !c.contains("setobjectxyperm")), "{none:?}");
+        state.events.flag_set(FLAG_PENDING_DAYCARE_EGG);
+        let (_, out) = play_script(&data, &mut state, "FourIsland_EventScript_TrySetDayCareManPos", &[]);
+        let placed = out.iter().find(|(c, _)| c.contains("setobjectxyperm")).unwrap_or_else(|| panic!("{out:?}"));
+        assert_eq!(placed.1, vec![16, 14], "{placed:?}");
+    }
+
+    /// The Water Labyrinth's man gives the TOGEPI egg (giveegg, the flag, his words); it is an egg of level 5 that hatches through the same
+    /// hatch script as the Day Care's, into a TOGEPI of level 5 and 120 friendship that the Pokedex has as caught; and a full team gets no egg.
+    #[test]
+    fn the_togepi_egg_is_given_into_a_free_place_and_hatches_like_any_other() {
+        let data = Data::source();
+        let togepi = data.ids["SPECIES_TOGEPI"];
+        let mut state = State::new(&data, 81, 2);
+        let party = state.party.len();
+        play_script(&data, &mut state, "FiveIsland_WaterLabyrinth_EventScript_TryGiveEgg", &[]);
+        assert_eq!(state.party.len(), party + 1);
+        let egg = state.party.last().unwrap();
+        assert!(egg.is_egg && egg.species == togepi && egg.level == 5, "{egg:?}");
+        // Walk its cycles; on the last the hatch script starts, and it hatches.
+        let slot = state.party.len() - 1;
+        let mut hatching = None;
+        for _ in 0..(255 * 260) {
+            if let Some(s) = walk_step(&data, &mut state) {
+                hatching = Some(s);
+                break;
+            }
+        }
+        assert_eq!(hatching, Some(slot));
+        state.events.var_set(0x8004, slot as u16).unwrap();
+        let (said, _) = play_script(&data, &mut state, "EventScript_EggHatch", &[]);
+        assert_eq!(said.first().map(String::as_str), Some("Huh?"), "{said:?}");
+        let mon = &state.party[slot];
+        assert!(!mon.is_egg && mon.species == togepi && mon.level == 5 && mon.friendship == 120 && mon.hp == mon.stats[0], "{mon:?}");
+        assert!(state.pokedex.caught(togepi));
+        // Six in the team: the man gives nothing.
+        let mut full = State::new(&data, 82, 2);
+        while full.party.len() < 6 {
+            let m: Pokemon = self::mon(&data, &mut full, "PIDGEY", FEMALE, 7).into_pokemon(&data).unwrap();
+            full.party.push(m);
+        }
+        let (said, _) = play_script(&data, &mut full, "FiveIsland_WaterLabyrinth_EventScript_TryGiveEgg", &[]);
+        assert_eq!(full.party.len(), 6);
+        assert!(full.party.iter().all(|m| !m.is_egg), "{said:?}");
+    }
 }
