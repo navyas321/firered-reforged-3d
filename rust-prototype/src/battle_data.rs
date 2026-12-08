@@ -239,12 +239,12 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_TRICK_ROOM",
-        "{B_ATK_NAME_WITH_PREFIX} twisted\nthe dimensions!",
+        "{B_ATK_NAME_WITH_PREFIX} twisted\\nthe dimensions!",
         "TRICK ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_TRICK_ROOM_ENDS",
-        "The twisted dimensions\nreturned to normal!",
+        "The twisted dimensions\\nreturned to normal!",
         "TRICK ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
@@ -264,37 +264,37 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_MAGIC_ROOM",
-        "It created a bizarre area in\nwhich POKéMON's held items\nlose their effects!",
+        "It created a bizarre area in\\nwhich POKéMON's held items\\llose their effects!",
         "MAGIC ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_MAGIC_ROOM_ENDS",
-        "Magic Room wore off, and\nheld items' effects\nreturned to normal!",
+        "Magic Room wore off, and\\nheld items' effects\\lreturned to normal!",
         "MAGIC ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_WONDER_ROOM",
-        "It created a bizarre area in\nwhich DEFENSE and SP. DEF\nstats are swapped!",
+        "It created a bizarre area in\\nwhich DEFENSE and SP. DEF\\lstats are swapped!",
         "WONDER ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_WONDER_ROOM_ENDS",
-        "Wonder Room wore off, and\nDEFENSE and SP. DEF stats\nreturned to normal!",
+        "Wonder Room wore off, and\\nDEFENSE and SP. DEF stats\\lreturned to normal!",
         "WONDER ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_TAILWIND",
-        "The Tailwind blew from\nbehind {B_ATK_PREFIX2} team!",
+        "The Tailwind blew from\\nbehind {B_ATK_PREFIX2} team!",
         "TAILWIND set (Modern's added moves, added-moves-rooms-gravity-tailwind): the side named by the user's",
     ),
     (
         "STRINGID_MODERN_TAILWIND_ENDS",
-        "{B_ATK_PREFIX2} team's Tailwind\npetered out!",
+        "{B_ATK_PREFIX2} team's Tailwind\\npetered out!",
         "TAILWIND ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_CANT_GRAVITY",
-        "{B_ACTIVE_NAME_WITH_PREFIX} can't use\n{B_CURRENT_MOVE} because of gravity!",
+        "{B_ACTIVE_NAME_WITH_PREFIX} can't use\\n{B_CURRENT_MOVE} because of gravity!",
         "A move GRAVITY forbids (Modern's added moves, added-moves-rooms-gravity-tailwind): Showdown's 'cant ... move: Gravity'",
     ),
     (
