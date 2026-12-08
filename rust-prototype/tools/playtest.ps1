@@ -38,6 +38,9 @@
 #   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
+#   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
+#                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
+#                                later with an open cause is folded the same way (see Get-CauseKey).
 #   Every picture and video a run takes is copied at the run's end to FB\playtest-media\<leg>\<run time>\ (the record id in
 #   the name) and listed in playtest-media\index.json {leg, beat, map, run, record, path}; nothing removes them.
 #   -Tour [-TourBatch 12]       the map tour as a list of batches (tools\tour-plan.ps1): FB\playtest\tour\<build>\plan.json lists the maps and
@@ -61,7 +64,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -344,6 +347,42 @@ function Get-Signature($F) {
         default { return "$k|$(Get-Dash $map)|$(Get-Dash $label)" }
     }
 }
+# ONE RECORD PER CAUSE. A cause key is the signature with the map names and the numbers taken out, so the same fault met on
+# 216 maps (a ground texture the game does not have, one per map) is one record that lists the maps. The map names are the
+# ids of the game under test's world.json (FR3D_GAME_DATA first, else the checked-in one): missing or unreadable stops with the file named.
+function Get-MapIds {
+    if ($script:MapIds) { return $script:MapIds }
+    $file = if ($env:FR3D_GAME_DATA) { Join-Path $env:FR3D_GAME_DATA 'world.json' } else { Join-Path $Wt 'rust-prototype\data\world.json' }
+    $world = Read-Json $file
+    if (-not $world) { throw "the map names for the cause key are missing or unreadable: $file" }
+    $script:MapIds = @(@($world.maps) | ForEach-Object { "$($_.id)" } | Where-Object { $_ } | Sort-Object { $_.Length } -Descending)
+    return $script:MapIds
+}
+function Get-CauseKey([string]$Signature) {
+    if ($Signature -like 'spike|*') { return $Signature }  # a spike's cause is its map (each map's load is its own work): the map stays in the key
+    $key = $Signature
+    foreach ($id in (Get-MapIds)) {
+        $key = [regex]::Replace($key, '(?<![A-Za-z0-9])' + [regex]::Escape($id) + '(?![A-Za-z0-9])', '<map>', 'IgnoreCase')
+    }
+    # Whole numbers (a cell, a count, a line) go; a name that holds a number (C18, b4f) stays.
+    return [regex]::Replace($key, '(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])', '#')
+}
+function Get-RecCause($Rec) {
+    if ($Rec.PSObject.Properties['cause'] -and "$($Rec.cause)") { return "$($Rec.cause)" }
+    return Get-CauseKey "$($Rec.signature)"
+}
+# One row of a record's seen list: where this fault was met (the signature holds the asset or the map).
+function New-SeenRow($Rec, [string]$When) {
+    [pscustomobject]@{ leg = "$($Rec.leg)"; commit = "$($Rec.commit)"; at = $When; run_dir = "$($Rec.run_dir)"; signature = "$($Rec.signature)"; map = "$($Rec.map)" }
+}
+function Find-OpenCause([string]$Cause) {
+    $d = Join-Path $QueueDir 'open'
+    foreach ($file in Get-ChildItem -LiteralPath $d -Filter 'BUG-*.json' -File | Sort-Object Name) {
+        $r = Read-Json $file.FullName
+        if ($r -and (Get-RecCause $r) -eq $Cause) { return [pscustomobject]@{ Folder = 'open'; Path = $file.FullName; Rec = $r } }
+    }
+    return $null
+}
 function Save-Picture([string]$Png, [string]$Dest) {
     Copy-Item -LiteralPath $Png -Destination $Dest -Force
     try {
@@ -396,6 +435,18 @@ function Add-Fault($F, $Ctx) {
         if ($came) { [void](Move-Record $found 'open') }
         return [pscustomobject]@{ id = $recId; is_new = $false; folder = $(if ($came) { 'open' } else { $found.Folder }); came_back = $came; signature = $sig }
     }
+    $cause = Get-CauseKey $sig
+    $same = Find-OpenCause $cause
+    if ($same) {
+        # The same cause as an open record (another map, the same fault): no new record; the record gains a seen row and a count.
+        $rec = $same.Rec
+        $row = [pscustomobject]@{ leg = "$($Ctx.leg)"; commit = "$($Ctx.commit)"; at = $now; run_dir = "$($Ctx.run_dir)"; signature = $sig; map = "$($F.map)" }
+        Set-Prop $rec 'seen' (@($rec.seen) + @($row))
+        Set-Prop $rec 'count' ([int]$rec.count + 1)
+        Set-Prop $rec 'cause' $cause
+        Save-Json $same.Path $rec
+        return [pscustomobject]@{ id = "$($rec.id)"; is_new = $false; folder = 'open'; came_back = $false; signature = $sig }
+    }
     $files = Join-Path (Join-Path $QueueDir 'files') $recId
     New-Item -ItemType Directory -Force -Path $files | Out-Null
     $before = $Ctx.state_before
@@ -423,11 +474,47 @@ function Add-Fault($F, $Ctx) {
         state_before = $before; state_at = $at; start_made = [bool]$Ctx.start_made
         log_tail = @($F.log_tail | ForEach-Object { Get-Plain "$_" }); picture = $pic
         commit = "$($Ctx.commit)"; run_dir = "$($Ctx.run_dir)"; replay = "playtest.ps1 -Prove $recId"
-        seen = @($seen); count = 1; source = $(if ($Ctx.source) { "$($Ctx.source)" } else { 'play' }); created = $now
+        seen = @($seen); count = 1; cause = $cause; source = $(if ($Ctx.source) { "$($Ctx.source)" } else { 'play' }); created = $now
     })
     if ($Ctx.probe) { Set-Prop $rec 'replay_timeout_seconds' ([int]$Ctx.probe); Set-Prop $rec 'probe' $true }
     Save-Json (Join-Path (Join-Path $QueueDir 'open') "$recId.json") $rec
     return [pscustomobject]@{ id = $recId; is_new = $true; folder = 'open'; came_back = $false; signature = $sig }
+}
+# -Dedup: folds the open queue once. Records of one cause become the oldest of them, with every one's seen rows (each naming its
+# signature, so the maps are listed) and the sum of the counts; the others move to queue\folded\ whole (nothing is removed).
+function Invoke-Dedup {
+    $open = Join-Path $QueueDir 'open'
+    $recs = @(Get-ChildItem -LiteralPath $open -Filter 'BUG-*.json' -File | ForEach-Object { $r = Read-Json $_.FullName; if ($r) { [pscustomobject]@{ Path = $_.FullName; Rec = $r; Cause = (Get-RecCause $r) } } })
+    $before = $recs.Count
+    $folded = 0
+    $dest = Join-Path $QueueDir 'folded'
+    foreach ($g in ($recs | Group-Object Cause)) {
+        $members = @($g.Group | Sort-Object { "$($_.Rec.created)" }, { $_.Rec.id })
+        if ($members.Count -lt 2) { continue }
+        $keep = $members[0]
+        $rec = $keep.Rec
+        $rows = @()
+        foreach ($m in $members) {
+            $r = $m.Rec
+            $mine = @($r.seen)
+            if ($mine.Count -eq 0) { $mine = @(New-SeenRow $r "$($r.created)") }
+            foreach ($row in $mine) {
+                if (-not $row.PSObject.Properties['signature']) { Set-Prop $row 'signature' "$($r.signature)" }
+                $rows += $row
+            }
+        }
+        $total = 0
+        foreach ($m in $members) { $total += [Math]::Max(1, [int]$m.Rec.count) }
+        Set-Prop $rec 'seen' $rows
+        Set-Prop $rec 'count' $total
+        Set-Prop $rec 'cause' $g.Name
+        Set-Prop $rec 'folded' @($members | Select-Object -Skip 1 | ForEach-Object { "$($_.Rec.id)" })
+        Save-Json $keep.Path $rec
+        if (-not (Test-Path -LiteralPath $dest)) { New-Item -ItemType Directory -Force -Path $dest | Out-Null }
+        foreach ($m in ($members | Select-Object -Skip 1)) { Move-Item -LiteralPath $m.Path -Destination (Join-Path $dest (Split-Path $m.Path -Leaf)); $folded++ }
+    }
+    $after = @(Get-ChildItem -LiteralPath $open -Filter 'BUG-*.json' -File).Count
+    Say "dedup: $before open records folded to $after ($folded moved to queue\folded)"
 }
 Function Invoke-AddRead {
     if (-not $File) { $File = Join-Path $Wt 'rust-prototype\playtest-read-faults.json' }  # the committed read list
@@ -2061,9 +2148,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
@@ -2080,6 +2167,7 @@ elseif ($Prove) { Invoke-Prove }
 elseif ($Skip) { Invoke-SkipCommand }
 elseif ($Notes) { Invoke-Notes }
 elseif ($AddRead) { Invoke-AddRead }
+elseif ($Dedup) { Invoke-Dedup }
 elseif ($Seed) { Invoke-Seed }
 elseif ($Seeds) { Invoke-SeedsCommand }
 elseif ($Tour) { Invoke-TourCommand }
