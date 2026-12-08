@@ -41,3 +41,23 @@ def test_model_lines_are_the_two_busiest_fence_columns():
     a, b = lane_fit.model_lines(fences, ground)
     assert (a, b) == (7.5, 21.0) or abs(a - 7.5) <= 0.25 and b == 21.0
     assert round(lane_fit.row_shift(ground, 21), 3) == 0.0
+
+
+def test_the_lane_is_the_corridor_of_runs_that_join_row_to_row():
+    # a separate walkable pocket far to the side, longer than the lane in its row's neighbour, is not the lane
+    rows = ['X.......X..', 'X.......X..', 'X.......X..', 'XX.....XX..']
+    t = lane_fit.rail_table(lane_map(rows), area_rules.walkable)
+    assert t == [(0, 8), (0, 8), (0, 8), (1, 7)]
+    # no walkable cell at all: the flag is wrong, said aloud
+    try:
+        lane_fit.rail_table(lane_map(['XXX', 'XXX']), area_rules.walkable)
+        assert False
+    except ValueError:
+        pass
+
+
+def test_the_second_line_is_the_busiest_of_the_parts_that_are_not_the_first():
+    near = [dict(centre=(7.5, 0), bbox=(0, 0, 0, 0.1)) for _ in range(100)] + [dict(centre=(8.0, 0), bbox=(0, 0, 0, 0.1)) for _ in range(5)]
+    far = [dict(centre=(21.0, 0), bbox=(0, 0, 0, 0.1)) for _ in range(40)]
+    assert lane_fit.model_lines(near + far, [dict(bbox=(0, 30, 0, 20))]) == (7.5, 21.0)
+

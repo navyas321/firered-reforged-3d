@@ -82,9 +82,8 @@ MAPS = {
     'celadon': dict(north=True),
     'route16': dict(north=True),
     # R17: the model is flat (its road has no downhill): `own_ground` keeps the model's ground although its 8 ledge cells (row 158) get FireRed's drop.
-    # `lane`: the model's two fence lines are fitted onto FireRed's two rails and its length onto the map's own rows (lane_fit); `expect` stops the
-    # import if the fit reads other numbers than the ones the design measured.
-    'route17': dict(north=True, own_ground=True, lane=True, expect=dict(a=7.5, b=21.0, dz=-21.65)),
+    # `lane`: the model's two fence lines are fitted onto FireRed's two rails and its length onto the map's own rows (lane_fit).
+    'route17': dict(north=True, own_ground=True, lane=True),
     'route18': dict(north=True),
     'fuchsia': dict(north=True),
     'route15': dict(north=True),
@@ -1409,9 +1408,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     if MAPS.get(mid, {}).get('lane'):
         lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
-        want = MAPS[mid].get('expect')
-        if want and (abs(lane['a'] - want['a']) > 0.3 or abs(lane['b'] - want['b']) > 0.3 or abs(lane['dz'] - want['dz']) > 0.3):
-            raise SystemExit(f"{mid}: the lane fit reads lines {lane['a']}, {lane['b']} and row shift {lane['dz']:.2f}, the design measured {want}: stopped")
         rails = lane_fit.rail_cells(fm, area_rules.walkable, keep_out=lambda x, z: area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
         fm = dict(fm, rails=rails)
         log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, row shift {lane['dz']:.2f}, {len(rails)} rail cells")

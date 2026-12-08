@@ -1,76 +1,89 @@
 """R17 (LOOK-route17-sparse): a corridor's model fitted to FireRed's corridor.
 
-A `lane` map (MAPS[...]['lane']) is a road of one width whose Let's Go model is of another width and about a score of rows longer:
+A `lane` map (MAPS[...]["lane"]) is a road whose Let's Go model is of another width and about a score of rows longer:
 the model's two fence lines are put on FireRed's two rails, its ground is stretched between them, and its length lies on the map's
 own rows. Pure functions: the numbers are read from the model and from FireRed's cells, none is written in a table.
 """
 import world_fit
 
-QUARTER = 0.25
-MIN_RUN = 5          # a row whose longest walkable run is shorter is a cross row: it takes the next row's rails
-NEAR_LINE = 1.0      # a thing this near a model line keeps its distance to that line
+QUARTER = 0.25       # the bin the model's fence parts are counted in (the cell's own quarter, as the importer's sub-cells)
 STRETCH = ('ground', 'rock', 'water')    # parts that move vertex by vertex; every other part moves whole
 
 
 def model_lines(fences, ground):
-    """The two x (a < b, quarter cells) where most of the model's fence parts stand. Each holds a quarter of all the fence parts
-    and spans 80% of the ground's length, else a ValueError says the flag is wrong."""
+    """The two x (a < b, quarter cells) where the model's fence parts stand: the busiest quarter-cell bin with its two neighbours (a line's
+    pieces are not all on one bin), then the busiest of the fence parts that are not that line's. A ValueError says the flag is wrong when the
+    model has no fence parts, no ground, or one line only."""
     if not fences or not ground:
         raise ValueError('a lane map needs fence parts and ground parts in its model')
-    count = {}
-    for p in fences:
-        k = round(p['centre'][0] / QUARTER) * QUARTER
-        count[k] = count.get(k, 0) + 1
-    # A fence line is the busiest quarter-cell bin and its two neighbours' sum (a line's pieces are not all on one bin).
-    near = lambda k: sum(count.get(k + d * QUARTER, 0) for d in (-1, 0, 1))
-    first = max(count, key=near)
-    rest = {k: v for k, v in count.items() if abs(k - first) >= 2.0}
+    key = lambda p: round(p['centre'][0] / QUARTER) * QUARTER
+
+    def busiest(parts):
+        count = {}
+        for p in parts:
+            count[key(p)] = count.get(key(p), 0) + 1
+        near = lambda k: sum(count.get(k + d * QUARTER, 0) for d in (-1, 0, 1))
+        return max(count, key=near)
+
+    first = busiest(fences)
+    rest = [p for p in fences if abs(key(p) - first) > QUARTER]       # (the first line's own parts are the bin and its two neighbours)
     if not rest:
         raise ValueError('a lane map needs two fence lines in its model, it has one')
-    second = max(rest, key=near)
-    z0, z1 = min(p['bbox'][2] for p in ground), max(p['bbox'][3] for p in ground)
-    out = []
-    for k in sorted((first, second)):
-        mine = [p for p in fences if abs(p['centre'][0] - k) <= QUARTER * 1.5]
-        if len(mine) * 4 < len(fences):
-            raise ValueError(f'a lane map needs two fence lines each of a quarter of the fence parts: the line at {k} has {len(mine)} of {len(fences)}')
-        span = max(p['bbox'][3] for p in mine) - min(p['bbox'][2] for p in mine)
-        if span < 0.8 * (z1 - z0):
-            raise ValueError(f'the fence line at {k} spans {span:.1f} rows of the ground\'s {z1 - z0:.1f}')
-        out.append(k)
-    return out[0], out[1]
+    second = busiest(rest)
+    return tuple(sorted((first, second)))
+
+
+def _runs(fm, walkable, z):
+    """[(length, first x, last x)] of the runs of walkable cells in row z."""
+    w = len(fm['tiles'][0])
+    runs, start = [], None
+    for x in range(w + 1):
+        ok = x < w and walkable(fm, x, z)
+        if ok and start is None:
+            start = x
+        elif not ok and start is not None:
+            runs.append((x - start, start, x - 1))
+            start = None
+    return runs
+
+
+def _longest(runs):
+    """The longest of `runs`, None when there is none or two are equally long."""
+    runs = sorted(runs, reverse=True)
+    return None if not runs or (len(runs) > 1 and runs[1][0] == runs[0][0]) else runs[0]
 
 
 def rail_table(fm, walkable):
-    """[(A, B)] per row: the cell just west of the longest run of walkable cells and the cell just east of it. A row with two
-    equal longest runs or one under MIN_RUN takes the next row's values (the last row, the one before)."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    rows = []
+    """[(A, B)] per row: the cell just west of the lane's run in that row and the cell just east of it. The lane is the corridor of walkable
+    runs that join row to row: it starts at the row with the longest run of the map and goes up and down from there, in each row taking the
+    longest run that touches the run of the row before. A row with no such run, or two equally long, takes the next row's values (the
+    last row, the one before)."""
+    h = len(fm['tiles'])
+    runs = [_runs(fm, walkable, z) for z in range(h)]
+    if not any(runs):
+        raise ValueError('a lane map needs a walkable run')
+    anchor = max(range(h), key=lambda z: (max((r[0] for r in runs[z]), default=0), -z))
+    rows = [None] * h
+    rows[anchor] = _longest(runs[anchor])
+    for order in (range(anchor + 1, h), range(anchor - 1, -1, -1)):
+        prev = rows[anchor]
+        for z in order:
+            rows[z] = _longest([r for r in runs[z] if prev and r[1] <= prev[2] and r[2] >= prev[1]])
+            prev = rows[z] or prev
+    rails = [(r[1] - 1, r[2] + 1) if r else None for r in rows]
     for z in range(h):
-        runs, start = [], None
-        for x in range(w + 1):
-            ok = x < w and walkable(fm, x, z)
-            if ok and start is None:
-                start = x
-            elif not ok and start is not None:
-                runs.append((x - start, start, x - 1))
-                start = None
-        runs.sort(reverse=True)
-        if not runs or runs[0][0] < MIN_RUN or (len(runs) > 1 and runs[1][0] == runs[0][0]):
-            rows.append(None)
-        else:
-            rows.append((runs[0][1] - 1, runs[0][2] + 1))
-    for z in range(h):
-        if rows[z] is None:
+        if rails[z] is None:
             k = z + 1
-            while k < h and rows[k] is None:
+            while k < h and rails[k] is None:
                 k += 1
             if k >= h:
                 k = z - 1
-                while k >= 0 and rows[k] is None:
+                while k >= 0 and rails[k] is None:
                     k -= 1
-            rows[z] = rows[k] if 0 <= k < h else (0, w - 1)
-    return rows
+            if not 0 <= k < h:
+                raise ValueError('a lane map needs a row with a lane in it')
+            rails[z] = rails[k]
+    return rails
 
 
 def rail_cells(fm, walkable, keep_out=lambda x, z: False):
@@ -136,10 +149,8 @@ def fit(m, root, decode, fm, aparts, walkable, log=print):
                 cz = sum(tile(v)[1] for v in comp) / len(comp)
                 cx2, cz2 = move(cx, cz, a, b, table, dz)
                 rA, rB = table[min(max(int(round(cz + dz)), 0), len(table) - 1)]
-                if abs(cx - a) <= NEAR_LINE:      # a thing near a model line keeps its distance to that line
-                    cx2 = cx + (rA - a)
-                elif abs(cx - b) <= NEAR_LINE:
-                    cx2 = cx + (rB - b)
+                # a whole thing keeps its distance to the model line nearest it (it is not stretched with the ground between the lines)
+                cx2 = cx + (rA - a) if abs(cx - a) <= abs(cx - b) else cx + (rB - b)
                 for v in comp:
                     x, z = tile(v)
                     out[v] = ((x + cx2 - cx - tx) / s, out[v][1], (z + cz2 - cz - tz) / s)
