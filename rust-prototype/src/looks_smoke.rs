@@ -38,8 +38,9 @@ struct Cost {
     busy: u64,
     total: u64,
 }
+/// None when Windows could not give the numbers (the check then fails, named: a frame's cost is never made up).
 #[cfg(windows)]
-fn read_cost() -> Cost {
+fn read_cost() -> Option<Cost> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
@@ -49,15 +50,12 @@ fn read_cost() -> Cost {
     let (mut c, mut e, mut pk, mut pu, mut idle, mut sk, mut su) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     // SAFETY: both calls fill caller-owned FILETIMEs (8 bytes each, read here as u64) and read nothing else.
     let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut pk, &mut pu) != 0 && GetSystemTimes(&mut idle, &mut sk, &mut su) != 0 };
-    if !ok {
-        return Cost::default();
-    }
     // GetSystemTimes' kernel time includes the idle time.
-    Cost { process: pk + pu, busy: (sk + su).saturating_sub(idle), total: sk + su }
+    ok.then(|| Cost { process: pk + pu, busy: (sk + su).saturating_sub(idle), total: sk + su })
 }
 #[cfg(not(windows))]
-fn read_cost() -> Cost {
-    Cost::default()
+fn read_cost() -> Option<Cost> {
+    None
 }
 /// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy, 0 to 100).
 fn cost_between(before: Cost, now: Cost) -> (f32, f32) {
@@ -134,8 +132,10 @@ pub(super) struct LooksSmoke {
     /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
     outside: Vec<String>,
     look_frame: u32,
-    /// The reading of the last frame's cost, and the cost of every frame while a look played, by whether it was the look's first: (wall ms, process CPU ms, PC busy %).
-    last_cost: Cost,
+    /// The instant this check last ran (once a frame, the start of the game's own frame) and the reading of the cost then; the cost of every frame
+    /// while a look played, by whether it was the look's first: (wall ms, process CPU ms, PC busy %).
+    last_drive: Option<std::time::Instant>,
+    last_cost: Option<Cost>,
     first_frames: Vec<(f32, f32, f32)>,
     other_frames: Vec<(f32, f32, f32)>,
     made_start: u32,
@@ -327,7 +327,6 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
-    real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
@@ -342,8 +341,17 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    // The frame just ended, timed from this check's own run to its run a frame later: its wall time, and its CPU and the PC's from Windows. The
+    // frame's own (Time<Real>'s delta is not: its instants are sent by the render world after it presents, bevy_render 0.17.3 renderer/mod.rs 108-110,
+    // read by bevy_time 0.17.3 lib.rs 154-171, so a frame's delta is an earlier frame's render, not the work this check sees done).
+    let now = std::time::Instant::now();
+    let frame_ms = sm.last_drive.map(|t| (now - t).as_secs_f32() * 1000.);
+    sm.last_drive = Some(now);
     let cost_now = read_cost();
-    let (cpu_ms, pc_busy) = cost_between(sm.last_cost, cost_now);
+    if cfg!(windows) && cost_now.is_none() && !sm.failures.iter().any(|f| f.starts_with("Windows gave no CPU times")) {
+        sm.failures.push("Windows gave no CPU times (GetProcessTimes or GetSystemTimes failed): a slow frame cannot be named".into());
+    }
+    let cost = sm.last_cost.zip(cost_now).map(|(before, now)| cost_between(before, now));
     sm.last_cost = cost_now;
     sm.tasks_played = director.player.tasks_played.clone();
     sm.tasks_inexact = director.player.tasks_inexact;
@@ -743,7 +751,7 @@ pub(super) fn drive(
                             sm.stills = 1;
                         }
                     }
-                    sm.frame_ms.push(real.delta_secs() * 1000.);
+                    sm.frame_ms.extend(frame_ms);
                 } else if sm.move_frames > 12 && director.player.choosing() {
                     if sm.stills == 0 {
                         sm.failures.push(format!("{id}: no status look was played"));
@@ -855,20 +863,23 @@ pub(super) fn drive(
             sm.since += time.delta_secs();
             let mut force_main = false;
             if director.player.look.is_some() {
-                let ms = real.delta_secs() * 1000.;
+                // The game's first frame never has a look: the run starts with the battle.
+                let ms = frame_ms.expect("a frame before the look's");
                 sm.frame_ms.push(ms);
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
                 let made = mats.made - sm.made_seen;
                 sm.made_seen = mats.made;
-                (if sm.look_frame == 1 { &mut sm.first_frames } else { &mut sm.other_frames }).push((ms, cpu_ms, pc_busy));
+                if let Some((cpu_ms, pc_busy)) = cost {
+                    (if sm.look_frame == 1 { &mut sm.first_frames } else { &mut sm.other_frames }).push((ms, cpu_ms, pc_busy));
+                }
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    // Built something in this frame (a shared material, or pieces the look made in it): it fails. Nothing built (a
-                    // look's first frame that made no piece included: 75367773's 29 stalls had 0 parts and 0 drawn, the kit's own
-                    // part 0.03 ms, a busy PC): the stall is outside the kit, reported and not failed.
-                    let built = made > 0 || draw.spawned;
+                    // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
+                    // built: the stall is outside the kit, reported and not failed.
+                    let built = made > 0 || sm.look_frame == 1;
+                    let spent = cost.map_or_else(String::new, |(cpu_ms, pc_busy)| format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy"));
                     let line = format!(
-                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {}; this process used {cpu_ms:.0} ms of CPU in the {ms:.0}, the whole PC was {pc_busy:.0}% busy)",
+                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {}{spent})",
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
                     );
                     if built { sm.slow.push(line) } else { sm.outside.push(line) }
