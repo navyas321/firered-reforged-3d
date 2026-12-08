@@ -1540,8 +1540,20 @@ function Invoke-SeedsCommand {
 # Every map reachable from the map data: the bedroom, the places FLY and a whiteout reach, and the ferry's ports, then every map a warp or a
 # connection of one of them leads into (nothing is listed by hand). The same rule as the tour smoke's own.
 function Get-ReachableMaps {
-    $world = Read-Json (Join-Path $Wt 'rust-prototype\data\world.json')
-    if (-not $world) { throw 'the map data (data\world.json) is not there' }
+    # The map list of the GAME UNDER TEST: the data folder the build was made with (FR3D_GAME_DATA), not the checked-in data\world.json, which holds the maps
+    # of an older import (396 of the 412 the game reaches on 12-08: the tour cut its batches from one list and the game from the other, so every batch
+    # after the first that differed was 'another list of maps than the plan' and made no result).
+    # With a game data folder named, its world.json is the list and nothing else: missing or unreadable stops here and names the file (no quiet
+    # read of the checked-in one). Without one (a dev checkout that runs on its own data folder) the checked-in data\world.json is the game's list.
+    if ($env:FR3D_GAME_DATA) {
+        $file = Join-Path $env:FR3D_GAME_DATA 'world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map list of the game under test is missing or unreadable: $file" }
+    } else {
+        $file = Join-Path $Wt 'rust-prototype\data\world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map data is missing or unreadable: $file" }
+    }
     $byId = @{}
     foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
     $seen = New-Object System.Collections.Generic.List[string]
