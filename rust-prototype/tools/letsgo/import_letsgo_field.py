@@ -549,13 +549,16 @@ def ledge_cells(fm):
     return [(x, z, LEDGE_DROPS[fm['behaviors'][z * w + x]]) for x, z in sorted(area_rules.cells_of(fm, 'L')) if fm['behaviors'][z * w + x] in LEDGE_DROPS]
 
 
+CELL_HALF = 0.5    # a cell is centred on its whole coordinates: it spans half a cell either side of its middle
+
+
 def in_ledge_jump(cells, px, pz):
     """R24 (F3): whether a point lies between a ledge cell's middle and the middle of the cell it is jumped onto (along the jump 0 to 1,
-    across it within half a cell)."""
+    across it within the cell's own width: CELL_HALF either side)."""
     for x, z, d in cells:
         along = (px - x) * d[0] + (pz - z) * d[1]
         across = abs((px - x) * d[1]) + abs((pz - z) * d[0])
-        if 0.0 <= along <= 1.0 and across <= 0.5:
+        if 0.0 <= along <= 1.0 and across <= CELL_HALF:
             return True
     return False
 
