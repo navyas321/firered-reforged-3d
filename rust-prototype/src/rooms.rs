@@ -877,7 +877,8 @@ pub fn plan(map: &Map) -> Plan {
                 });
                 let by_name = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
                 // Stairs point the way they go: where the stairs' own warp leads to a floor above or below this one, that decides.
-                let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
+                // The stairs' own cell and its eight neighbours: Silph Co's stairs have their warp on the diagonal (1F, 3F, 5F and 9F were planned down for a warp that goes up).
+                let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(1, -1), Cell(-1, 1), Cell(-1, -1)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
                 let up = group.iter().copied().filter_map(leads).find_map(|w| level_of(&w.map).zip(level_of(&map.id)).filter(|(a, b)| a != b).map(|(a, b)| a > b)).unwrap_or(by_name);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
