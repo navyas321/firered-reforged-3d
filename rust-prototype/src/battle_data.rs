@@ -246,6 +246,11 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "GRAVITY set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
+        "STRINGID_MODERN_GRAVITY_FALLS",
+        "{B_DEF_NAME_WITH_PREFIX} fell from the sky\\ndue to the gravity!",
+        "GRAVITY bringing a battler in the air down (Modern's added moves, added-moves-rooms-gravity-tailwind; Showdown data/text/default.ts gravity.activate)",
+    ),
+    (
         "STRINGID_MODERN_GRAVITY_ENDS",
         "Gravity returned to normal!",
         "GRAVITY ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",

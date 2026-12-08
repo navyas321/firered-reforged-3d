@@ -2854,9 +2854,9 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     let Some(row) = data.moves.get(&r.move_id) else { return Ok(()) };
     let worked = r.out.result & NO_EFFECT == 0;
     for &i in &r.fell {
-        let n = b.mons[i].name.to_uppercase();
-        let who = if battle::side_of(i) == 0 { n } else if b.is_wild { format!("Wild {n}") } else { format!("Foe {n}") };
-        b.log.push(format!("{who} fell from the sky\ndue to the gravity!")); // battle-line-without-id: Showdown's gravity.activate (data/text/default.ts), no line in FireRed
+        let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+        s.foe = i;
+        say(b, data, "STRINGID_MODERN_GRAVITY_FALLS", &s)?;
     }
     let recoil_effect = matches!(r.mv.effect.as_str(), "EFFECT_RECOIL" | "EFFECT_DOUBLE_EDGE");
     if row.recoil.is_some() && !recoil_effect && worked && r.hp_dealt != 0 && b.mons[r.actor].hp != 0 {
