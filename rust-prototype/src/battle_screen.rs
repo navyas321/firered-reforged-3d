@@ -513,6 +513,19 @@ impl Screen {
                 }
                 return;
             }
+            // BattleUseFunc_PokeDoll (item_use.c 821-831): a wild battle ends at once as RAN and the item is used up; a trainer's battle
+            // is "not the time" (Oak's line), nothing used, no turn.
+            iu::BattleBag::Doll => {
+                let (player, name) = (session.state.player_name().to_string(), super::bag_screen::item_name(&session.data, item));
+                if self.battle.use_escape_item(&player, &name).is_err() {
+                    super::bag_screen::cant_use_line(session.state.player_name())
+                } else {
+                    session.state.bag.remove(&session.data, item, 1);
+                    self.bag = None;
+                    self.error.clear();
+                    return;
+                }
+            }
             // A battle use FireRed has and the engine does not carry out yet: FireRed's "not the time" line (item_use.c
             // PrintNotTheTimeToUseThat); nothing is used.
             iu::BattleBag::NotBuilt => super::bag_screen::cant_use_line(session.state.player_name()),
@@ -4483,6 +4496,52 @@ mod tests {
         assert!(screen.battle.caught && screen.battle.mons[1].poke_ball == s.data.ids["ITEM_GREAT_BALL"]);
     }
 
+    /// BattleUseFunc_PokeDoll through the BAG (item_use.c 821-831, BattleScript_UseFluffyTail): in a wild battle the POKe DOLL and the FLUFFY
+    /// TAIL end it at once as RAN with one of the item used up, no foe turn and one line (the BAG's "{PLAYER} used the {ITEM}."), even where a RUN would be refused (a foe that traps);
+    /// in a trainer's battle nothing is used and the battle goes on.
+    #[test]
+    fn the_poke_doll_and_the_fluffy_tail_are_a_sure_escape_from_a_wild_battle_only() {
+        let mut s = session(Some(0));
+        for name in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL"] {
+            let Sess { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, data.ids[name], 2), "{name}");
+        }
+        let pick = |screen: &mut super::Screen, s: &mut Sess, name: &str| {
+            let at = super::battle_items(s, 0).iter().position(|(i, _)| *i == s.data.ids[name]).unwrap_or_else(|| panic!("{name} is listed in the first pocket"));
+            let b = screen.bag.as_mut().expect("the BAG is open");
+            b.pocket = 0;
+            b.cursors[0] = at;
+            screen.act(Action::BagItem(at % super::BAG_PAGE), s);
+        };
+        for name in ["ITEM_POKE_DOLL", "ITEM_FLUFFY_TAIL"] {
+            // A trainer's battle: not the time.
+            let mut screen = wild_screen(&s, false);
+            screen.battle.is_wild = false;
+            screen.act(Action::Bag, &mut s);
+            let lines = screen.battle.log.len();
+            pick(&mut screen, &mut s, name);
+            assert!(screen.battle.winner.is_none() && !screen.battle.fled && held(&s, name) == 2 && screen.battle.log.len() == lines, "{name}: a trainer's battle goes on");
+            // A wild battle, with a foe that traps its holder: the escape is sure.
+            let mut screen = wild_screen(&s, false);
+            screen.battle.mons[1].ability = 23; // SHADOW TAG
+            screen.act(Action::Bag, &mut s);
+            let lines = screen.battle.log.len();
+            pick(&mut screen, &mut s, name);
+            assert_eq!((screen.battle.winner, screen.battle.fled), (Some(2), true), "{name}: the battle ended as RAN");
+            assert_eq!(held(&s, name), 1, "{name}: one is used up");
+            let shown = crate::bag_screen::item_name(&s.data, s.data.ids[name]);
+            let said = &screen.battle.log[lines..];
+            assert!(screen.bag.is_none() && said.len() == 1 && said[0] == format!("RED used the\n{shown}."), "{name}: the BAG closed, one line: {said:?}");
+            assert!(screen.battle.events.iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::Effect { name } if name == "SE_FLEE")), "{name}: the flee sound plays");
+            let _ = screen.battle.mons[1].ability;
+            // Put the used one back for the next round.
+            let Sess { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, data.ids[name], 1));
+        }
+    }
+
     /// The BAG in a battle (0.10.4), through the real path: every item is listed in the pockets FireRed's battle BAG opens
     /// (item_menu.c GoToBagMenu, OpenContextMenu 1344-1365); the BERRY POUCH opens as its own list; an item with no battle use
     /// is "{item} is selected." (FireRed's menu has CANCEL only); a battle use the engine lacks gets the "not the time" line
@@ -4510,8 +4569,10 @@ mod tests {
         // No battle use: not listed at all (owner's ask 2026-12-07), so there is no row to choose.
         let listed = |s: &Sess, pocket: usize, name: &str| super::battle_items(s, pocket).iter().any(|(i, _)| *i == s.data.ids[name]);
         assert!(!listed(&s, 0, "ITEM_REPEL") && !listed(&s, 0, "ITEM_TM01") && listed(&s, 0, "ITEM_POTION"));
-        // A battle use not built in the engine: FireRed's line, nothing used, no turn.
+        // The POKe DOLL in a trainer's battle: "not the time" (BattleUseFunc_PokeDoll), FireRed's line, nothing used, no turn.
+        screen.battle.is_wild = false;
         pick(&mut screen, &mut s, 0, "ITEM_POKE_DOLL");
+        screen.battle.is_wild = true;
         assert_eq!(note(&screen).as_deref(), Some("OAK: RED! This isn't the time to use that!"));
         assert_eq!((held(&s, "ITEM_POKE_DOLL"), held(&s, "ITEM_REPEL"), screen.battle.turn, screen.battle.log.len(), screen.team.is_none()), (1, 1, turn, lines, true));
         // The KEY ITEMS pocket lists only the BERRY POUCH ("Open"): the TM CASE has no battle use.

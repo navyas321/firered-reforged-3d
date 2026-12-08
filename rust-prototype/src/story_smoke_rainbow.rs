@@ -8,13 +8,7 @@
 //!
 //! Written and never played: the playtest is its proof. The names are all of this file's own (a test reads that they are unique); the first
 //! visit's beats (S01 to S03) are `story_smoke_sevii.rs`'s, which this half follows.
-use super::story_smoke::{Act, Beat, has_item};
-use super::story_smoke::Seen;
-
-/// How many trainer battles the map has seen.
-fn fights(w: &Seen, map: &str) -> usize {
-    w.fought.iter().filter(|m| m.as_str() == map).count()
-}
+use super::story_smoke::{Act, Beat, Seen, has_item, won};
 
 /// A line the game (or a battle) said, lower case, a line break a space.
 fn said(w: &Seen, words: &str) -> bool {
@@ -25,11 +19,14 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P01: OAK's lab, the scene of the National POKeDEX (a player with 60 kinds owned).
     Beat { name: "OAK's lab after the credits: the POKeDEX upgraded", reached: |w| said(w, "was upgraded"), acts: &[Act::Go("lab", None), Act::Talk("lab", "ProfOak")] },
     // ---- P02: the RAINBOW PASS: Mt. Ember's two Rockets, the Ruby Path to its end, the RUBY to CELIO on One Island.
-    Beat { name: "Mt. Ember's Rockets beaten", reached: |w| fights(w, "mt_ember_exterior") >= 2, acts: &[Act::Go("mt_ember_exterior", None), Act::Spar] },
+    Beat { name: "Mt. Ember's Rockets beaten", // MtEmber_Exterior scripts.inc 42 and 78: the two Rockets are trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_43 and _44.
+    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_43") && won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_44"), acts: &[Act::Go("mt_ember_exterior", None), Act::Spar] },
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
     Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
-    Beat { name: "The Icefall Cave's back room, its Rockets beaten", reached: |w| fights(w, "icefall_cave_back") > 0, acts: &[Act::Go("icefall_cave_back", None), Act::Spar] },
+    Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
+    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat.
+    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Go("icefall_cave_back", None), Act::Spar] },
     Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },

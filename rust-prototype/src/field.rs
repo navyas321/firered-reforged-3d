@@ -2398,6 +2398,28 @@ mod tests {
     /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
     /// sign frame and the cry.
     #[test]
+    fn the_link_room_message_runs_and_setwarp_sets_the_way_back() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        // The wireless room's line comes up as a message, with the script's own text address.
+        let mut vm = Vm::start(&field, "CableClub_EventScript_EnterWirelessLinkRoom").unwrap();
+        let first = match vm.run(&field, &core, &mut state, 64).unwrap() {
+            Step::Host(Host::Message(a)) => a,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(field.label("CableClub_Text_DirectYouToYourRoom").unwrap(), first);
+        // The Safari Zone's out-of-balls script sets the way back to the gate (4, 1) and ends; the warp itself comes after it.
+        let mut vm = Vm::start(&field, "SafariZone_EventScript_OutOfBallsMidBattle").unwrap();
+        for _ in 0..50 {
+            if matches!(vm.run(&field, &core, &mut state, 64).unwrap(), Step::End) {
+                break;
+            }
+        }
+        assert!(vm.set_warp.is_some_and(|(_, x, y)| (x, y) == (4, 1)), "{:?}", vm.set_warp);
+    }
+
+    #[test]
     fn the_first_part_s_missing_commands_run() {
         let field = Data::source();
         let core = crate::core::Data::source();
@@ -2469,6 +2491,19 @@ mod tests {
         for row in &rows {
             let filled = crate::own_words::fill(&row.line, &|_| Some("X".to_string())).unwrap();
             assert!(!filled.contains("{BUTTON"), "{}", row.label);
+        }
+    }
+
+    /// The MACH BIKE and the ACRO BIKE do not exist in FireRed's play: no script of the game gives either one (an `additem` or a
+    /// `giveitem`'s item variable set to it), so a player can never hold them.
+    #[test]
+    fn nobody_gives_the_mach_bike_or_the_acro_bike() {
+        let (field, core) = (Data::source(), crate::core::Data::source());
+        for bike in ["ITEM_MACH_BIKE", "ITEM_ACRO_BIKE"] {
+            let id = core.ids[bike].to_le_bytes();
+            let additem = field.bytes.windows(3).any(|w| w[0] == 0x44 && w[1..] == id);
+            let giveitem = field.bytes.windows(5).any(|w| w[0] == 0x16 && w[1] == 0x00 && w[2] == 0x80 && w[3..] == id);
+            assert!(!additem && !giveitem, "{bike} is given by a script");
         }
     }
 

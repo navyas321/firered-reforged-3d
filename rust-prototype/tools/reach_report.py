@@ -8,7 +8,9 @@ a wild table, a gift or fixed battle in a script, an in-game trade, a roamer, a 
 choice). Writes tools/reach-allow.json (the lists the Rust test src/reach.rs compares the game's own data against) with --write;
 without it, prints both lists and checks the design's own count of what FireRed cannot give.
 
-usage: python -I tools/reach_report.py [--write]   (needs data/encounters.json and reference/pokefirered)
+--reasons prints, for every kind a view cannot reach, why (its line has no source here, or its evolution needs a trade, the clock or beauty).
+
+usage: python -I tools/reach_report.py [--write] [--reasons]   (needs data/encounters.json and reference/pokefirered)
 """
 import json
 import os
@@ -154,19 +156,67 @@ def reach(view, data, all_kinds, evo, eggs):
     return got
 
 
+def why_not(view, got, all_kinds, evo):
+    """For every kind of `all_kinds` not in `got`: the reason it is out of reach in this view, from the same tables `reach` used."""
+    parents = {}
+    for sid, rows in evo.items():
+        for method, arg, target in rows:
+            parents.setdefault(target, []).append((sid, method))
+    memo = {}
+
+    def home(kind):
+        n = all_kinds[kind]
+        return 'Kanto' if n <= 151 else 'Johto' if n <= 251 else 'Hoenn'
+
+    def reason(kind):
+        if kind in memo:
+            return memo[kind]
+        memo[kind] = '(loop)'
+        notes = []
+        for parent, method in parents.get(kind, []):
+            if parent in got:
+                if method in TRADE and view != 'modern':
+                    notes.append('evolves from %s by trade, which one cartridge cannot do' % parent[8:])
+                elif method == 'EVO_BEAUTY' and view != 'modern':
+                    notes.append('evolves from %s by beauty, which has no source here' % parent[8:])
+                elif method in NEVER_HERE:
+                    notes.append('evolves from %s by friendship at %s, which needs the clock' % (parent[8:], 'night' if method.endswith('NIGHT') else 'day'))
+                else:
+                    notes.append('evolves from %s by %s, which this game does not do' % (parent[8:], method[4:].lower()))
+            else:
+                first = parent
+                while first in parents and parents[first][0][0] not in got and parents[first][0][0] != first:
+                    first = parents[first][0][0]
+                    if first in memo and memo[first] == '(loop)':
+                        break
+                notes.append('its line starts at %s, which has none: %s' % (first[8:], reason(first) if first not in parents else 'a stage before it has no source here'))
+        if not notes:
+            notes.append('no wild slot, gift, fixed battle, trade, roamer or Day Care route in this game (a %s kind)' % home(kind))
+        memo[kind] = notes[0] if len(notes) == 1 else '; '.join(sorted(set(notes)))
+        return memo[kind]
+
+    return {k[8:]: reason(k) for k in all_kinds if k not in got}
+
+
 def main():
     data = json.loads(ENCOUNTERS.read_text(encoding='utf-8'))
     all_kinds, evo, eggs = kinds(), evolutions(), egg_groups()
     out = {}
+    reasons = {}
     for view in ('firered', 'modern'):
         got = reach(view, data, all_kinds, evo, eggs)
         out[view] = sorted((n for k, n in all_kinds.items() if k not in got))
         names = sorted(k for k in all_kinds if k not in got)
         print(f'{view}: {len(got)} reachable, {len(names)} not')
         print('  ' + ' '.join(n[8:] for n in names))
+        reasons[view] = why_not(view, got, all_kinds, evo)
+        if '--reasons' in sys.argv:
+            for name, text in sorted(reasons[view].items(), key=lambda kv: all_kinds['SPECIES_' + kv[0]]):
+                print('    %s: %s' % (name, text))
     result = {
         '_about': 'PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game\'s own data and compares: FireRed\'s list must be equal, Modern\'s may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the 13 kinds of a choice made once (design section 1) (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217. Modern counts the Johto and Hoenn visitors (src/visitors.rs), the ALTERING CAVE\'s nine tables, the later games\' legends and LATIAS and LATIOS. Modern also counts the LeafGreen half of every wild table (PX-1), PINSIR (LeafGreen\'s Safari Zone slot and the Game Corner, PX-4) and MILOTIC by the PRISM SCALE (PX-3). The 2 kinds left, ESPEON and UMBREON, wait for the clock (TD-12).',
         'firered': out['firered'], 'modern': out['modern'],
+        'reasons': reasons,
     }
     if '--write' in sys.argv:
         (ROOT / 'tools/reach-allow.json').write_text(json.dumps(result, indent=1) + '\n', encoding='utf-8')

@@ -169,13 +169,13 @@ def test_nothing_of_the_ground_or_border_is_above_the_horizon_band():
         assert area_rules.in_the_sky(kind, top + area_rules.SKY_REACH + 0.01, top)
     assert not area_rules.in_the_sky('building', top + 100, top) and not area_rules.in_the_sky('tree', top + 100, top)
 
-def test_the_harbour_rules_of_a_fill_are_the_harbour_maps_only():
-    # D-629: a shore boulder cell and a wide fill import as they did on every map but the harbour (R6 is Vermilion's and the dock's).
+def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell_on_every_map():
+    # D-629: a shore boulder cell imports as it did on every map but the harbour; R6's fit to the cell (at most 1.5 across) is every map's now.
     shore = made_map(['XW'], tree_metatiles=[])
     shore['cells'] = [0, 0]
     assert area_rules.fill_kind(shore, 0, 0) == 'rock' and area_rules.fill_kind(dict(shore, id='vermilion'), 0, 0) == 'fence'
     fm = made_map(['X.'], tree_metatiles=[5])
     fm['cells'] = [5, 0]
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
-    other = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
-    assert other[0].get('dropped') and area_rules.fill(dict(fm, id='vermilion'), [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54, other      # as before R6: no scaling to the cell, so the wide tree is dropped; Vermilion's scales it
+    for m in (fm, dict(fm, id='vermilion')):
+        assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
