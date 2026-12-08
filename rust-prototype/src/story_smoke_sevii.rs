@@ -12,7 +12,7 @@
 //! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (to Vermilion again). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
-use super::story_smoke::{Act, Beat, Seen, has_item};
+use super::story_smoke::{Act, Beat, Seen, beaten_on, has_item};
 
 /// A beat that is a way into a map, walked on foot.
 macro_rules! into {
@@ -57,7 +57,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "three_island_harbor" || w.s.game.map == "three_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "Three Island")],
     },
-    Beat { name: "Three Island's bikers fought", reached: |w| w.fought.iter().filter(|m| m.as_str() == "three_island").count() >= 2, acts: &[Act::Go("three_island", None), Act::Spar] },
+    Beat { name: "Three Island's bikers fought", reached: |w| beaten_on(w, "three_island") >= 2, acts: &[Act::Go("three_island", None), Act::Spar] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| said(w, "hypno"), acts: &[Act::Talk("berry_forest", "Lostelle")] },
     Beat {
@@ -71,7 +71,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "One Island")],
     },
-    Beat { name: "Kindle Road walked and its trainers fought", reached: |w| w.fought.iter().filter(|m| m.as_str() == "kindle_road").count() >= 5, acts: &[Act::Go("kindle_road", None), Act::Spar] },
+    Beat { name: "Kindle Road walked and its trainers fought", reached: |w| beaten_on(w, "kindle_road") >= 5, acts: &[Act::Go("kindle_road", None), Act::Spar] },
     into!("Into Mt. Ember's exterior", "mt_ember_exterior"),
     Beat {
         name: "MOLTRES fought on Mt. Ember's summit",

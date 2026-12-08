@@ -144,6 +144,9 @@ const BEATS: &[Beat] = &[
     Beat { name: "Out into Pallet Town", reached: |w| w.s.game.map == "pallet", acts: &[Act::Go("pallet", None)] },
     Beat { name: "Oak stops you at the grass and walks you to his lab", reached: |w| w.s.game.map == "lab", acts: &[Act::Go("route1", None)] },
     Beat { name: "You choose your first Pokémon", reached: |w| !w.session.state.party.is_empty(), acts: &[Act::Talk("lab", "BulbasaurBall")] },
+    // The one battle beat that IS reached when the battle starts: the lab fight is trainerbattle_earlyrival with RIVAL_BATTLE_TUTORIAL (3, which holds
+    // RIVAL_BATTLE_HEAL_AFTER, battle.h 72-73; PalletTown_ProfessorOaksLab scripts.inc 333, 386, 442), so a loss heals the party and FireRed's story
+    // goes on with no whiteout and no rematch.
     Beat { name: "Your rival's first battle", reached: |w| w.battles_in_lab > 0, acts: &[Act::Go("pallet", None)] },
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
@@ -311,6 +314,12 @@ fn beaten(session: &persistence::Session, trainer: u16) -> bool {
 /// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
 pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
     session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
+}
+
+/// How many of a map's trainers have been beaten (their 0x500 + number marks): a beat of fights on a map is reached by this, never by a battle
+/// having started there.
+pub(super) fn beaten_on(w: &Seen, map: &str) -> usize {
+    w.field.stands_on(map, &w.session.state).iter().filter(|t| w.session.state.events.flag_get(0x500 + t.trainer)).count()
 }
 
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
