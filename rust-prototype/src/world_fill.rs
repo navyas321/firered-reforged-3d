@@ -1096,9 +1096,10 @@ mod tests {
         assert_eq!(f.iter().filter(|c| c.1 == Filler::Bush).count(), 4, "{f:?}");
     }
 
-    /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block
-    /// (a secondary anchor is matched in its own tileset alone), and the general tileset's round bush (5) and post (238) are a bush and a
-    /// fence only where the map's primary tileset is the general one.
+    /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block,
+    /// and the general tileset's round bush (5) and post (238) are a bush and a fence only where the map's primary tileset is the general one.
+    /// A number is a kind by its picture, not by the number: the Cerulean tileset's 736 and 740 draw the general tileset's wall pieces 60 and
+    /// 63 tile for tile (metatiles.bin), so Route 4 has them as the block, and its 737 and 739, its own pictures no anchor draws, are none.
     #[test]
     fn the_world_data_has_the_kinds_the_importer_found() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -1106,11 +1107,12 @@ mod tests {
         for panel in [736, 737, 738, 739, 740, 761] {
             assert!(celadon.stone_metatiles.contains(&panel), "{panel} is a wall panel of the Celadon tileset");
         }
-        // A secondary anchor is matched in its own tileset alone, and a primary anchor in maps of its own primary tileset alone.
+        let route4 = world.maps.iter().find(|m| m.id == "route4").expect("route4");
+        assert_eq!(route4.tilesets, ["primary/general", "secondary/cerulean_city"]);
+        assert!(route4.stone_metatiles.contains(&736) && route4.stone_metatiles.contains(&740), "the general wall pieces' pictures");
+        assert!(!route4.stone_metatiles.contains(&737) && !route4.stone_metatiles.contains(&739), "Cerulean's own pictures no anchor draws");
+        // A primary anchor is matched in maps of its own primary tileset alone.
         for m in &world.maps {
-            if !m.tilesets.iter().any(|t| t == "secondary/celadon_city") {
-                assert!(![736, 737, 738, 739, 740, 761].iter().any(|p| m.stone_metatiles.contains(p)), "{}: Celadon's panels are in another tileset's stone", m.id);
-            }
             if m.tilesets.first().is_some_and(|t| t != "primary/general") {
                 for (kind, list) in [("stone", &m.stone_metatiles), ("bush", &m.bush_metatiles), ("fence", &m.fence_metatiles)] {
                     assert!(list.iter().all(|&n| n >= 640), "{}: a primary/general {kind} anchor matched in tileset {:?}", m.id, m.tilesets);
