@@ -771,12 +771,13 @@ impl Heights {
     /// nothing is chosen (no width, no weight). `ties`: pairs of samples FireRed holds one step apart (a ledge's lip and its foot,
     /// `step_ties`); a tied pair moves by the same c, so the step keeps its height. A tie that would join a given sample is left out (the
     /// border's own ground first). Solved by conjugate gradients on the tied samples (one unknown per tied group), to the fixed point: the
-    /// solve stops when a step changes no sample's correction as an f32. A given sample is its target itself, bit for bit.
-    pub fn harmonic(&mut self, targets: &[Vec<Option<f32>>; 4], ties: &[(usize, usize)]) {
+    /// solve stops when a step changes no sample's correction as an f32. A given sample is its target itself, bit for bit. Returns the
+    /// correction each free sample took, as the f32 added to it (a tied group's one number; 0 for a given sample, which is set, not moved).
+    pub fn harmonic(&mut self, targets: &[Vec<Option<f32>>; 4], ties: &[(usize, usize)]) -> Vec<f32> {
         let (nx, nz) = (self.columns(), self.rows());
         let n = nx * nz;
         if nx < 2 || nz < 2 {
-            return;
+            return vec![0.; n];
         }
         let place = |e: usize, k: usize| match e { 0 => (k, 0), 1 => (k, nz - 1), 2 => (0, k), _ => (nx - 1, k) };
         // The given samples (a corner both of its edges give takes the up or down edge's: they come first).
@@ -790,7 +791,7 @@ impl Heights {
             }
         }
         if given.iter().all(Option::is_none) {
-            return;
+            return vec![0.; n];
         }
         // The groups the ties make (union by the lower index), given samples never joined.
         let mut parent: Vec<usize> = (0..n).collect();
@@ -898,12 +899,17 @@ impl Heights {
                 p[k] = z[k] + beta * p[k];
             }
         }
+        let mut took = vec![0f32; n];
         for s in 0..n {
             self.grid[s] = match given[s] {
                 Some(t) => t,
-                None => self.grid[s] + x[unknown[s]] as f32,
+                None => {
+                    took[s] = x[unknown[s]] as f32;
+                    self.grid[s] + took[s]
+                }
             };
         }
+        took
     }
     /// D-741: the sample pairs FireRed holds one step apart on map `m` (`harmonic`'s ties): in each ledge cell (`world_fill::ledge_drop`, the
     /// cell's behaviour), every sample with the next one toward the drop, so a column of the cell, from its upper side over the lip to the first
@@ -4177,14 +4183,14 @@ mod tests {
     }
 
     /// D-741, why it replaced the Coons patch (the stills of 12-08: Route 2's ledge row wavy by Viridian): a correction that changes sign
-    /// sample by sample along the up edge (the bumps of a neighbour's ground) fades row by row into the map, where the Coons patch carried it
-    /// whole to the far edge; with the down edge held at 0 every row's largest move is smaller than the row before it, and the middle row's
-    /// is smaller than a hundredth of the edge's.
+    /// sample by sample along the up edge (the bumps of a neighbour's ground: the sharpest wave an edge with free sides holds,
+    /// cos(pi (n-1) (i+1/2) / n)) fades row by row into the map, where the Coons patch carried it whole to the far edge; with the down edge
+    /// held at 0 every row's largest move is smaller than the row before it, and the middle row's is smaller than a hundredth of the edge's.
     #[test]
     fn a_bump_of_the_border_fades_into_the_map() {
-        let (nx, nz) = (16usize, 17usize);
+        let (nx, nz) = (16usize, 9usize);
         let mut h = Heights::new(1, nx, nz, vec![0.; nx * nz]);
-        let up: Vec<Option<f32>> = (0..nx).map(|i| Some(if i % 2 == 0 { 1. } else { -1. })).collect();
+        let up: Vec<Option<f32>> = (0..nx).map(|i| Some((std::f32::consts::PI * (nx - 1) as f32 * (i as f32 + 0.5) / nx as f32).cos())).collect();
         h.harmonic(&[up, vec![Some(0.); nx], vec![None; nz], vec![None; nz]], &[]);
         let most = |j: usize| h.grid[j * nx..(j + 1) * nx].iter().fold(0f32, |m, v| m.max(v.abs()));
         for j in 1..nz {
@@ -4208,13 +4214,15 @@ mod tests {
         assert!(cells > 0 && !ties.is_empty(), "Route 1 has ledges");
         let up: Vec<Option<f32>> = (0..nx).map(|i| Some(old[i] + 1.)).collect();
         let down: Vec<Option<f32>> = (0..nx).map(|i| Some(old[(nz - 1) * nx + i])).collect();
-        h.harmonic(&[up, down, vec![None; nz], vec![None; nz]], &ties);
-        let moved = |s: usize| h.grid[s] - old[s];
+        let took = h.harmonic(&[up, down, vec![None; nz], vec![None; nz]], &ties);
+        for s in nx..(nz - 1) * nx {
+            assert_eq!(h.grid[s].to_bits(), (old[s] + took[s]).to_bits(), "sample {s} is its old height and the correction it took");
+        }
         for &(a, b) in &ties {
-            assert_eq!(moved(a).to_bits(), moved(b).to_bits(), "tied samples {a} and {b}");
+            assert_eq!(took[a].to_bits(), took[b].to_bits(), "tied samples {a} and {b}");
         }
         let (a, _) = ties[0];
-        assert_ne!(moved(a - 2 * nx).to_bits(), moved(a + 2 * nx).to_bits(), "the ground up and down from a ledge is not held to one");
+        assert_ne!(took[a - 2 * nx].to_bits(), took[a + 2 * nx].to_bits(), "the ground up and down from a ledge is not held to one");
     }
 
     /// C32 (map-seam-lines): Route 1, a map whose ground the game draws, between Pallet Town and Viridian City (drawn by their models), with made-up
@@ -4240,7 +4248,7 @@ mod tests {
         let given = sc.edge_targets(&world, "route1");
         let g = &sc.heights["route1"];
         let (nx, nz) = (g.columns(), g.rows());
-        let mut looked = 0;
+        let mut looked = [0; 2];
         for c in &r1.connections {
             let nb = world.map(&c.map);
             let (wb, hb, o) = (nb.width() as f32, nb.height() as f32, c.offset as f32);
@@ -4256,10 +4264,10 @@ mod tests {
                 let stood = sc.ground(true, "route1", x, edge);
                 let drawn = sc.level("route1") + drawn_height(r1, g, &|_, _| None, x, edge);
                 assert_eq!((stood.to_bits(), drawn.to_bits()), (theirs.to_bits(), theirs.to_bits()), "{} at {x}: stood {stood}, drawn {drawn}, theirs {theirs} (sample {z})", nb.id);
-                looked += 1;
+                looked[if c.direction == "up" { 0 } else { 1 }] += 1;
             }
         }
-        assert!(looked > nx, "both edges give where one walks across ({looked} samples)");
+        assert!(looked[0] > 0 && looked[1] > 0, "both edges give where one walks across ({looked:?} samples up, down)");
         // The level is in the grid: the map's origin stands at 0, its scenes at the fitted level.
         assert_eq!((sc.level("route1"), sc.scene_level("route1"), sc.heights["route1"].lift), (0., 0.7, 0.7));
     }
