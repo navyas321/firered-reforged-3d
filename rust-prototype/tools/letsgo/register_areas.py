@@ -258,10 +258,8 @@ def carry(mdl, placed, maps):
 
 
 def settle(r, fm, start, cave, reach=SETTLE):
-    """SF-2b: the best registration within 
-each cells of a chained starting place: at 1 cell, then at a quarter
-    cell round the best, never further than 
-each from the start."""
+    """SF-2b: the best registration within `reach` cells of a chained starting place: at 1 cell, then at a quarter
+    cell round the best, never further than `reach` from the start."""
     sx, sz = start
     best = (score(r, fm, start, cave), sx, sz)
     steps = np.arange(-reach, reach + 1e-9, 1.0)
