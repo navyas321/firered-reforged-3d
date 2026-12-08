@@ -316,6 +316,10 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     col = _tex_env(mt, '_Col0Tex')
     masks = [s for s in ('_Blend0Tex', '_Blend1Tex', '_LerpTex', '_Mask0Tex', '_Mask1Tex') if (_tex_env(mt, s) or {}).get('m_Texture', {}).get('m_PathID')]
     name = mt['m_Name'].split('-', 1)[-1]
+    if col is None and _tex_env(mt, '_MainTex') is not None:
+        shader = shader_of(ctx['shaders'], mo, mt)
+        if shader.name == DELPHIS_STANDARD:
+            return _delphis_material(B, mo, mt, shader, name, cache, report, renderer, raw_uv)
     if masks or not col or not col['m_Texture']['m_PathID']:
         report.append(dict(renderer=renderer, material=name, written='left out (flame, smoke, depth or no colour picture)'))
         return None
@@ -391,6 +395,57 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     report.append(rec)
     out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap,
                double=flo['_CullMode'] == 0.0, alpha=alpha, blend=blend, alpha_factor=alpha_factor, shader=shader.name, colours=colours, shade_pngs=shade)
+    cache[key] = (out, uvs)
+    return cache[key]
+
+
+DELPHIS_STANDARD = 'Delphis/Character/Standard'
+# What a Delphis/Character/Standard material (the balls ob0205-ob0211) must hold to be written as its base picture alone; anything else raises,
+# named. Read from the shader (shared `shaders` bundle, 12-08): pass 0 "Standard" blends [_SrcBlend] [_DstBlend], writes depth by [_ZWrite],
+# culls back faces (culling 2); pass 1 is its ShadowCaster. With no keyword (no _ALPHATEST_ON, _ENVMAP_ON, _LIGHTING_ANISOTROPIC or
+# _LIGHTING_HAIR) its fragment programs have no discard (bdsp_shader_facts.py "Delphis/Character/Standard": fragments 24 and 25, KIL 0).
+DELPHIS_OPAQUE = {'_SrcBlend': 1.0, '_DstBlend': 0.0, '_ZWrite': 1.0, '_Mode': 0.0, '_AlphaClip': 0.0, '_Lighting': 0.0, '_ColorIntensity': 1.0,
+                  '_EmissionColorIntensity': 0.0, '_EnvironmentMapEnable': 0.0, '_AnisotropicLightingEnable': 0.0}
+DELPHIS_UNBOUND = ('_BumpTex', '_MaskTex')
+
+
+def _delphis_material(B, mo, mt, shader, name, cache, report, renderer, raw_uv):
+    """A glTF material and this primitive's glTF UVs from a Delphis/Character/Standard material (the balls): the base picture (_MainTex, times
+    _Color, which must be white) through its scale and offset, opaque, back faces culled. Not carried, and recorded as such: _ComplexTex's
+    specular (G) and ambient occlusion (B), whose emission (R) is off (_EmissionColorIntensity 0), and the rim (_RimColor black adds nothing).
+    The shaded side has no tint of its own (the shader lights the picture, with no shadow colour), so the written shadow colour is white."""
+    key = (cab_of(mo.assets_file.name), mo.path_id, renderer)
+    if key in cache:
+        return cache[key]
+    own = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
+    flo = dict(shader.floats, **own)
+    colours = dict(shader.colours, **{k: (v['r'], v['g'], v['b'], v['a']) for k, v in mt['m_SavedProperties']['m_Colors']})
+    keywords = (mt.get('m_ShaderKeywords') or '').split()
+    if keywords:
+        raise ValueError('%s: keywords %s: only the plain Standard pass (no keyword) is read' % (name, keywords))
+    wrong = {k: flo.get(k) for k, want in DELPHIS_OPAQUE.items() if flo.get(k) != want}
+    if wrong:
+        raise ValueError('%s: %s: only an opaque, plainly lit material with no emission is read' % (name, wrong))
+    for prop in DELPHIS_UNBOUND:
+        if (_tex_env(mt, prop) or {}).get('m_Texture', {}).get('m_PathID'):
+            raise ValueError('%s: it binds a %s picture, which is not read' % (name, prop))
+    if tuple(colours['_Color']) != (1.0, 1.0, 1.0, 1.0):
+        raise ValueError('%s: _Color %r: only white (the picture as it is) is read' % (name, colours['_Color']))
+    if tuple(colours['_RimColor'][:3]) != (0.0, 0.0, 0.0):
+        raise ValueError('%s: _RimColor %r: only black (no rim) is read' % (name, colours['_RimColor']))
+    got = _read_tex(B, mo, mt, '_MainTex')
+    if got is None:
+        raise ValueError('%s: it binds no _MainTex picture' % name)
+    tex, img, te = got
+    cs, ct = (te['m_Scale']['x'], te['m_Scale']['y']), (te['m_Offset']['x'], te['m_Offset']['y'])
+    uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
+    complex_bound = bool((_tex_env(mt, '_ComplexTex') or {}).get('m_Texture', {}).get('m_PathID'))
+    report.append(dict(renderer=renderer, material=name, shader=shader.name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs),
+                       uv_offset=list(ct), animated=[], written='OPAQUE', shading=[], unity_render_queue=mt['m_CustomRenderQueue'], double_sided=False,
+                       not_carried=['_ComplexTex specular (G) and ambient occlusion (B)'] if complex_bound else []))
+    lg_colours = dict(colours, _ConstantColorSd0=(1.0, 1.0, 1.0, 1.0))
+    out = dict(name=name, png=_png(img), wrap=_gl_wrap(tex), double=False, alpha='OPAQUE', blend=None, alpha_factor=1.0, shader=shader.name,
+               colours=lg_colours, shade_pngs={})
     cache[key] = (out, uvs)
     return cache[key]
 
