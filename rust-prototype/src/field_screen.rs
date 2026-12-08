@@ -3130,13 +3130,42 @@ fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &m
 }
 
 /// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
-/// world's materials read one shared value (`FadeParams::e`, with where the player stands, `f`, the one place the field shader leaves out),
-/// and no layer is drawn over the picture. Other people and Pokemon are faded as the world is.
-pub(super) fn sweet_tint(field: Res<Field>, simulation: Res<Simulation>, mut line: ResMut<super::letsgo_material::FadeLine>) {
+/// world's materials read one shared value (`FadeParams::e`) and no layer is drawn over the picture. Other people and Pokemon are faded as
+/// the world is; the player's own materials are marked and the shader leaves them out (`sweet_keep_player`).
+pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
     let red = field.sweet_use.map_or(0., |s| s.red());
-    if line.0.e.x != red || (red > 0. && line.0.f.truncate() != simulation.displayed) {
+    if line.0.e.x != red {
         line.0.e = Vec4::new(red, 0., 0., 0.);
-        line.0.f = simulation.displayed.extend(0.);
+    }
+}
+
+/// A material of the player's own model that has been marked as his (SWEET SCENT leaves it out).
+#[derive(Component)]
+pub(super) struct ScentKept;
+
+/// FireRed leaves out exactly the player's own sprite palette. While the scent is on, each piece of the player's model gets its own copy of
+/// its material with the shader's "player's own" flag set (a copy, so no other person who wears the same material is spared), once.
+pub(super) fn sweet_keep_player(
+    mut c: Commands,
+    field: Res<Field>,
+    mut materials: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    people: Query<(Entity, &super::models::Character)>,
+    children: Query<&Children>,
+    pieces: Query<&MeshMaterial3d<super::letsgo_material::FieldMaterial>, Without<ScentKept>>,
+) {
+    if field.sweet_use.is_none() {
+        return;
+    }
+    for (root, who) in &people {
+        if !who.is_player() {
+            continue;
+        }
+        for e in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok(m) = pieces.get(e) else { continue };
+            let Some(mut own) = materials.get(&m.0).cloned() else { continue };
+            own.extension.keep_from_scent();
+            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+        }
     }
 }
 

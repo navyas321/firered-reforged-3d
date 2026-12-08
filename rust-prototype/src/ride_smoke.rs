@@ -1119,7 +1119,10 @@ pub(super) fn drive(
             let now = camera.single().ok().map(|t| t.translation);
             sm.cam_still = if now.is_some() && now == sm.cam_last { sm.cam_still + 1 } else { 0 };
             sm.cam_last = now;
-            if sm.cam_still >= 15 || sm.t > 1500 {
+            if sm.cam_still >= 15 {
+                sm.next();
+            } else if sm.t > 1500 {
+                sm.check("the camera is steady", false, format!("still moving after 1500 frames at {now:?}"));
                 sm.next();
             }
         }

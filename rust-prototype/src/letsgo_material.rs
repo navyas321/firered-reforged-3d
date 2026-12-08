@@ -44,6 +44,8 @@ const F_PAINTED_DARKS: u32 = 262144;
 const F_GRASS: u32 = 524288;
 /// A building's own pieces (the importer's `building` extra): the camera's fade thins them by the building's rule (cutaway.rs, C41).
 const F_BUILDING: u32 = 1048576;
+/// The player's own materials: SWEET SCENT's red leaves out exactly his sprite's palette (`field_screen::sweet_keep_player`).
+const F_SCENT_KEEP: u32 = 2097152;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -227,6 +229,10 @@ fn upload_fade(
 }
 
 impl LgExt {
+    /// Marks this material as the player's own (SWEET SCENT's red does not touch it).
+    pub(super) fn keep_from_scent(&mut self) {
+        self.p.flags |= F_SCENT_KEEP;
+    }
     /// The pictures the material draws with (the ones it has): a material whose picture has not landed draws with the missing-texture fallback or not at all.
     pub(super) fn pictures(&self) -> impl Iterator<Item = &Handle<Image>> {
         [&self.t0, &self.t1, &self.t2, &self.t3, &self.t4, &self.t5, &self.cloud].into_iter().flatten()

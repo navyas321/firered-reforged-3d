@@ -41,18 +41,60 @@ pub(super) struct HpShown {
     seen: Vec<(u16, u16)>,
     /// Per slot: (from, to, frames played) of a rise on the way.
     rise: Vec<Option<(u16, u16, f32)>>,
+    /// A SOFTBOILED being played (fldeff_softboiled.c 53-60): the use's number, giver, taker, the HP each had, frames played in the phase, and the
+    /// phase (0: the giver's bar runs down, the taker's holds; 1: the taker's runs up). None when none is.
+    soft: Option<(u32, usize, usize, u16, u16, f32, u8)>,
+    /// The number of the last SOFTBOILED taken in, so each is played once.
+    soft_seen: u32,
 }
 
 impl HpShown {
     /// One step of `frames` (60 a second) over the party's (kind, HP, maximum) per slot: what each card shows now, and whether any still moves.
-    pub(super) fn step(&mut self, party: &[(u16, u16, u16)], frames: f32) -> (Vec<u16>, bool) {
+    pub(super) fn step(&mut self, party: &[(u16, u16, u16)], frames: f32, run: Option<(u32, usize, usize, u16, u16)>) -> (Vec<u16>, bool) {
         self.seen.resize(party.len(), (0, 0));
         self.rise.resize(party.len(), None);
-        let mut moving = false;
+        // A new SOFTBOILED starts: the giver's bar at its old HP, SE_USE_ITEM; the taker's holds where it was.
+        if let Some((n, user, target, user_from, target_from)) = run {
+            if n != self.soft_seen && user < party.len() && target < party.len() {
+                self.soft_seen = n;
+                self.soft = Some((n, user, target, user_from, target_from, 0., 0));
+                self.seen[user] = (party[user].0, user_from);
+                self.seen[target] = (party[target].0, target_from);
+                self.rise[user] = None;
+                self.rise[target] = None;
+                super::sound_device::ask("item.use");
+            }
+        }
+        let mut soft_shown: Vec<(usize, u16)> = Vec::new();
+        if let Some((n, user, target, user_from, target_from, played, phase)) = self.soft {
+            let played = played + frames;
+            if phase == 0 {
+                let to = party[user].1;
+                let v = firered_native_prototype::show::bar_value(party[user].2, user_from, to, played as u32);
+                soft_shown.push((user, v));
+                soft_shown.push((target, target_from));
+                self.soft = Some((n, user, target, user_from, target_from, if v <= to { 0. } else { played }, if v <= to { 1 } else { 0 }));
+                if v <= to {
+                    super::sound_device::ask("item.use");
+                }
+            } else {
+                let to = party[target].1;
+                let v = firered_native_prototype::show::bar_value(party[target].2, target_from, to, played as u32);
+                soft_shown.push((user, party[user].1));
+                soft_shown.push((target, v));
+                self.soft = if v >= to { None } else { Some((n, user, target, user_from, target_from, played, 1)) };
+            }
+        }
+        let mut moving = self.soft.is_some();
         let shown = party
             .iter()
             .enumerate()
             .map(|(i, &(species, hp, max))| {
+                if let Some(&(_, v)) = soft_shown.iter().find(|(slot, _)| *slot == i) {
+                    self.seen[i] = (species, v);
+                    moving |= v != hp;
+                    return v;
+                }
                 let (was_species, was) = self.seen[i];
                 let now = if was_species != species || self.seen[i] == (0, 0) || hp <= was && self.rise[i].is_none() {
                     // A first sight, another Pokemon, or HP that did not rise: shown at once.
@@ -774,7 +816,8 @@ pub(super) fn draw(
             .map(|(i, p)| (super::battle_screen::party_name_of(data, p), p.hp == 0, lead == Some(i), i == team.cursor, team.picked == Some(i)))
             .collect(),
         panel: panel_lines(&team, data, m, session.state.player_name()),
-        help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
+        // The line says what was done once the bars have run (a SOFTBOILED's two bars, one after the other).
+        help: team.note.clone().filter(|_| screen.hp_shown.soft.is_none()).unwrap_or_else(|| help(&team, data, party)),
         prompts: prompts(&team, pad_ui, &pad, rules, judge_ready, !m.is_egg, team_screen::known_slots(m).len()),
         judge: if on_skills && team.judge && judge_ready {
             firered_native_prototype::judge::STAT_LABELS.iter().zip(firered_native_prototype::judge::words(m.ivs)).map(|(label, word)| (label.to_string(), word.to_string())).collect()
@@ -790,7 +833,7 @@ pub(super) fn draw(
     };
     let swapping = team.swapping;
     let frames = time.map_or(1., |t| t.delta_secs() * 60.);
-    let (hps, moving) = screen.hp_shown.step(&party.iter().map(|p| (p.species, p.hp, p.stats[0])).collect::<Vec<_>>(), frames);
+    let (hps, moving) = screen.hp_shown.step(&party.iter().map(|p| (p.species, p.hp, p.stats[0])).collect::<Vec<_>>(), frames, team.soft_run);
     let state = format!("{shown:?} {swapping:?} {hps:?} {moving} {:?} {:?} {} {}", team.mode, team.actions, portraits.done, party.iter().map(|p| format!("{}/{}/{}", p.species, p.held_item, p.follows)).collect::<Vec<_>>().join(","));
     if screen.drawn.as_ref() == Some(&state) {
         return;
@@ -1233,11 +1276,11 @@ mod tests {
     #[test]
     fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
         let mut h = HpShown::default();
-        assert_eq!(h.step(&[(25, 10, 100), (4, 50, 100)], 1.).0, vec![10, 50], "a first sight shows at once");
+        assert_eq!(h.step(&[(25, 10, 100), (4, 50, 100)], 1., None).0, vec![10, 50], "a first sight shows at once");
         // A POTION: 10 -> 30 on slot 0.
         let mut seen = Vec::new();
         for _ in 0..60 {
-            let (v, moving) = h.step(&[(25, 30, 100), (4, 50, 100)], 1.);
+            let (v, moving) = h.step(&[(25, 30, 100), (4, 50, 100)], 1., None);
             seen.push(v[0]);
             assert_eq!(v[1], 50);
             if !moving {
@@ -1247,12 +1290,12 @@ mod tests {
         assert!(seen.len() >= 5 && seen[0] < 30 && seen[0] > 10, "{seen:?}");
         assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.last() == Some(&30), "{seen:?}");
         // A hit shows at once; so does another Pokemon in the slot.
-        assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1.).0[0], 12);
-        assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1.).0[0], 90);
+        assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1., None).0[0], 12);
+        assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1., None).0[0], 90);
         // A small maximum runs a 48th of it a frame: a REVIVE of 20 takes 48 frames from 0.
         let mut h = HpShown::default();
-        h.step(&[(25, 0, 20)], 1.);
-        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1.).1).count();
+        h.step(&[(25, 0, 20)], 1., None);
+        let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
         assert!(frames >= 40, "{frames}");
     }
 

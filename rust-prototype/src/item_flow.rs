@@ -119,7 +119,7 @@ fn cord_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
 /// Task_TryUseSoftboiledOnPartyMon (fldeff_softboiled.c 44-64): a Pokemon that has fainted, is the user itself or is at full HP cannot be
 /// used on ("This can't be used on that POKeMON."); else the user gives up a fifth of its maximum HP and the chosen one gains it (up to
 /// its maximum) -- the card's bar runs up at FireRed's pace as it does for a POTION -- and "{name}'s HP was restored by {n} point(s)."
-/// (the amount asked for, as FireRed says it); the chooser stays up, the cursor on the one healed (Task_FinishSoftboiled).
+/// (the HP actually gained, as FireRed says it); the chooser stays up, the cursor on the one healed (Task_FinishSoftboiled).
 fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot: usize) {
     let Some(target) = state.party.get(slot) else { return };
     if target.hp == 0 || slot == user || target.hp == target.stats[0] {
@@ -129,12 +129,17 @@ fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot
         return;
     }
     let amount = state.party[user].stats[0] / 5;
+    let (user_before, target_before) = (state.party[user].hp, state.party[slot].hp);
+    team.soft_run = Some((team.soft_run.map_or(1, |r| r.0 + 1), user, slot, user_before, target_before));
     state.party[user].hp = state.party[user].hp.saturating_sub(amount);
     let max = state.party[slot].stats[0];
-    state.party[slot].hp = (state.party[slot].hp + amount).min(max);
+    let before = state.party[slot].hp;
+    state.party[slot].hp = (before + amount).min(max);
+    // Task_DisplayHPRestoredMessage (party_menu.c 1686): the HP actually gained (tHP - tStartHP), not the fifth asked for.
+    let gained = state.party[slot].hp - before;
     let name = name_of(data, &state.party[slot]);
     team.after_note = Some(Mode::UseItem);
-    say(team, vec![iu::hp_line(data, &name, amount)]);
+    say(team, vec![iu::hp_line(data, &name, gained)]);
 }
 
 /// What the screen does when the item is done: the BAG comes back, or, for a GIVE begun on a card's ITEM menu, the party list does.
@@ -675,6 +680,8 @@ mod tests {
         // One more time: 22 + 10 passes the maximum 30 and stops there, the user pays its fifth again.
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
         assert_eq!((state.party[0].hp, state.party[1].hp), (30, 30));
+        // FireRed says the HP actually gained: 8 of the fifth's 10 (22 to 30).
+        assert_eq!(team.note.clone(), Some(iu::hp_line(&data, &name, 8)));
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
         // Full now: refused, nothing moves.
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);

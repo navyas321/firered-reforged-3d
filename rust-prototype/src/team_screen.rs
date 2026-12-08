@@ -151,6 +151,10 @@ pub(super) struct Team {
     /// SOFTBOILED or MILK DRINK chosen on this card (the party slot of the user): the screen is the item flow's chooser with `SOFTBOILED_ITEM`;
     /// a fifth of the user's maximum HP goes to the Pokemon chosen (item_flow.rs `softboiled`).
     pub softboiled: Option<usize>,
+    /// The last SOFTBOILED made (item_flow.rs `softboiled`): its number (counts up with each use), the giver's slot and the taker's, and
+    /// the HP each had before. The screen's bars play it in FireRed's order (fldeff_softboiled.c 53-60): the giver's runs down with
+    /// SE_USE_ITEM, then the taker's runs up with SE_USE_ITEM again, and only then is the line said.
+    pub soft_run: Option<(u32, usize, usize, u16, u16)>,
     /// FireRed's Cape Brink tutor (tutor numbers 15 to 17 under FireRed original, party_menu.c 5793-5815): no choice is made; the lesson goes straight
     /// to the lead Pokemon the script named (`gPartyMenu.slotId = gSpecialVar_0x8007`, TryTutorSelectedMon). The screen presses A once for it.
     pub auto_pick: bool,
