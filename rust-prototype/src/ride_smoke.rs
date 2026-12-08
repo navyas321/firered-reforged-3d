@@ -642,14 +642,23 @@ pub(super) fn growth_log(
     }
     *last = time.elapsed_secs();
     let bytes: usize = images.iter().map(|(_, i)| i.data.as_ref().map_or(0, Vec::len)).sum();
+    // Pixels still held in the main world by an image the render world also has (BL-3287 drops them once a texture is on the GPU), and the biggest one.
+    let (held, held_n, biggest) = images.iter().fold((0usize, 0usize, 0usize), |(b, n, big), (_, i)| {
+        let len = i.data.as_ref().map_or(0, Vec::len);
+        let main = i.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD);
+        (b + if main { len } else { 0 }, n + usize::from(main && len > 0), big.max(len))
+    });
     println!(
-        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} standard {} field {} gltf {} scenes {}",
+        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} main_held_mb {} main_held_n {} biggest_mb {} standard {} field {} gltf {} scenes {}",
         time.elapsed_secs(),
         sm.at,
         entities.iter().count(),
         meshes.len(),
         images.len(),
         bytes / 1_048_576,
+        held / 1_048_576,
+        held_n,
+        biggest / 1_048_576,
         standard.len(),
         field.len(),
         gltfs.len(),
