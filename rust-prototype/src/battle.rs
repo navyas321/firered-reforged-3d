@@ -2912,10 +2912,14 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
-    /// BELCH's `ateBerry` (a berry eaten, its own or stolen; kept until the Pokemon leaves), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen, by the Pokemon in battle here: ate_berry_slots keeps it through a switch), LAST RESORT's `moveSlot.used` (a bit for each slot used
     /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
     #[serde(default)]
     pub ate_berry: Each<bool>,
+    /// The party slots (by side) whose Pokemon has eaten a berry this battle: `ateBerry` is on the Pokemon, not the place (pokemon.ts 450, 1826), so
+    /// it stays through a switch out and back in.
+    #[serde(default)]
+    pub ate_berry_slots: Side<u8>,
     /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
     #[serde(default)]
     pub hits_taken: Each<Vec<(usize, u16)>>,
@@ -3326,6 +3330,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -3518,6 +3523,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -3698,6 +3704,7 @@ impl Battle {
             move_last_result: [None; 4],
             smacked_down: [false; 4],
             ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -4337,11 +4344,17 @@ impl Battle {
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
+    /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
+    pub fn record_ate_berry(&mut self, battler: usize) {
+        self.ate_berry[battler] = true;
+        self.ate_berry_slots[side_of(battler)] |= 1 << self.party_active[battler].min(7);
+    }
     /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
     /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
+        self.ate_berry[side] = self.ate_berry_slots[side_of(side)] & (1 << slot.min(7)) != 0;
         if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
@@ -4460,7 +4473,8 @@ impl Battle {
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
-        (self.ate_berry[side], self.used_moves[side], self.throat_chop[side]) = (false, 0, 0);
+        (self.used_moves[side], self.throat_chop[side]) = (0, 0);
+        self.ate_berry[side] = false; // set_active gives the party slot's own record back
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
         self.hits_taken[side].clear();
         self.hit_by_this_turn[side] = [false; 4];
@@ -4707,8 +4721,7 @@ impl Battle {
     pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
         let Some(id) = self.mons[side].moves.get(i) else { return false };
         (id == "MOVE_BELCH" && !self.ate_berry[side])
-            || (self.throat_chop[side] != 0
-                && crate::engine::active().and_then(|all| all.moves.get(id)).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND")))
+            || (self.throat_chop[side] != 0 && crate::engine::active().is_some_and(|all| crate::engine::throat_chop_stops(all, id)))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.
