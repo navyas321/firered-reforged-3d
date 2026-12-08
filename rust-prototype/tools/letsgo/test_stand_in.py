@@ -78,6 +78,26 @@ def test_a_made_face_repeats_its_picture_as_often_as_on_the_donor():
     assert abs(stand_in.picture_rate(faces, 'rock') - 0.5) < 1e-9
 
 
+def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_height():
+    import tempfile
+    fm = made(['XXX', 'X.X', 'XXX'], 'secondary/cave')
+    is_wall = lambda x, z: fm['tiles'][z][x] == 'X'
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), is_wall)
+    assert len(faces['floor']) == 1 and all(p[1] == 0.0 for p in faces['floor'][0])
+    tops = [q for q in faces['wall'] if all(p[1] == 2.0 for p in q)]
+    sides = [q for q in faces['wall'] if q not in tops]
+    assert len(tops) == 8 and len(sides) == 4                      # each wall cell's top, and the four sides round the floor
+    path = os.path.join(tempfile.mkdtemp(), 'm.glb')
+    stand_in.write_faces(path, faces, dict(floor=None, wall=None), dict(floor=0.5, wall=0.5))
+    made_back = stand_in.glb_faces(path)
+    assert len(made_back) == 2 * (1 + 8 + 4)
+    def facing_y(t):                                               # the y of the side a triangle shows (its winding)
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+        return (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+    assert all(facing_y(t) > 0 for m, t, _ in made_back if m == 'sevii_floor')        # the floor shows its top
+    assert sum(1 for m, t, _ in made_back if m == 'sevii_wall' and facing_y(t) > 0) == 16   # each wall top shows its top
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):

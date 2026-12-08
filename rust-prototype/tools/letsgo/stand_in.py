@@ -214,3 +214,93 @@ def picture_rate(faces, material):
     if not ratios:
         raise SeviiError(f"the donor draws nothing in {material}")
     return statistics.median(ratios)
+
+
+def material_picture(path, material, dest):
+    """The picture (png) a glb's material `material` wears, written to `dest`; the path, or None when it wears none."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    start = 20 + n + 8
+    for mat in j.get('materials', []):
+        if mat.get('name', '').split('|')[0] != material:
+            continue
+        tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if tex is None:
+            return None
+        view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
+        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        return dest
+    return None
+
+
+def made_faces(fm, ground, looks, is_wall):
+    """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
+    order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
+    every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
+    names a quad from the ground up to its top."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    floor, wall = [], []
+    for z in range(h):
+        for x in range(w):
+            if is_wall(x, z) or fm['tiles'][z][x] == 'W':
+                continue
+            floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for x, z, side in wall_runs(fm, is_wall):
+        top = ground(x, z) + looks['wall_height']
+        if side is None:
+            wall.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+            continue
+        sx, sz = side
+        # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
+        a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+        b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+        wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    return dict(floor=floor, wall=wall)
+
+
+def write_faces(path, faces, pictures, rates):
+    """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
+    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
+    from gf2glb import GLB
+    g = GLB()
+    g.j['nodes'].append(dict(name='sevii', children=[]))
+    for kind, quads in sorted(faces.items()):
+        if not quads:
+            continue
+        pos, nrm, uv, idx = [], [], [], []
+        r = rates[kind]
+        for q in quads:
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = q[0], q[1], q[2]
+            ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+            if kind == 'wall' and ny / ln >= FLOOR_NORMAL:
+                n = (nx / ln, ny / ln, nz / ln)
+                tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
+            elif kind == 'floor':
+                ny_up = -1.0 if ny / ln < 0 else 1.0          # a floor faces up
+                n = (nx / ln * ny_up, ny / ln * ny_up, nz / ln * ny_up)
+                tex = [(p[0] * r, p[2] * r) for p in q]
+            else:
+                n = (nx / ln, ny / ln, nz / ln)
+                tex = [((p[0] + p[2]) * r, -p[1] * r) for p in q]      # a side runs along x or z: x + z is the length along it
+            k = len(pos)
+            pos += q
+            nrm += [n] * 4
+            uv += tex
+            idx += [k, k + 2, k + 1, k, k + 3, k + 2] if kind == 'floor' else [k, k + 1, k + 2, k, k + 2, k + 3]
+        mid = g.material('sevii_' + kind, pictures[kind], False, False)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        g.j['meshes'].append(dict(name=kind, primitives=[prim]))
+        g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
+        g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
+    g.j['scenes'][0]['nodes'] = [0]
+    for k in ('textures', 'images'):
+        if not g.j[k]:
+            del g.j[k]
+    g.save(path)
+    return path
