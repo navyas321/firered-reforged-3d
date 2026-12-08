@@ -647,69 +647,6 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
-/// One `[growth]` line a second while a ride smoke runs: what could be growing without end (the PC's memory spikes of 2026-12-07: a ride smoke game
-/// reached 9 GB): the step, every entity, and each asset kind's count (images with their bytes held). A job reads these beside the process's own
-/// working set to say which one climbs.
-pub(super) fn growth_log(
-    sm: Res<RideSmoke>,
-    time: Res<Time<Real>>,
-    mut last: Local<f32>,
-    entities: Query<Entity>,
-    (meshes, images, standard, field): (Res<Assets<Mesh>>, Res<Assets<Image>>, Res<Assets<StandardMaterial>>, Res<Assets<super::letsgo_material::FieldMaterial>>),
-    gltfs: Res<Assets<bevy::gltf::Gltf>>,
-    scenes: Res<Assets<Scene>>,
-) {
-    if sm.result.is_none() || time.elapsed_secs() - *last < 1. {
-        return;
-    }
-    *last = time.elapsed_secs();
-    let bytes: usize = images.iter().map(|(_, i)| i.data.as_ref().map_or(0, Vec::len)).sum();
-    // Pixels still held in the main world by an image the render world also has (BL-3287 drops them once a texture is on the GPU), and the biggest one.
-    let (held, held_n, biggest) = images.iter().fold((0usize, 0usize, 0usize), |(b, n, big), (_, i)| {
-        let len = i.data.as_ref().map_or(0, Vec::len);
-        let main = i.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD);
-        (b + if main { len } else { 0 }, n + usize::from(main && len > 0), big.max(len))
-    });
-    // What the meshes weigh (vertex and index bytes, `mesh_mb`; `mesh_main_mb` of it kept in the main world by the asset's usage) and what the
-    // images weigh on the GPU with their mip chains (`gpu_image_mb`: size x block bytes x levels), so a process peak can be split.
-    let (mesh_all, mesh_main) = meshes.iter().fold((0usize, 0usize), |(a, m), (_, mesh)| {
-        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
-        (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
-    });
-    let gpu_images: usize = images.iter().map(|(_, i)| {
-        let d = &i.texture_descriptor;
-        let block = d.format.block_copy_size(None).unwrap_or(4) as usize;
-        let mut total = 0usize;
-        for level in 0..d.mip_level_count.max(1) {
-            let (w, h) = ((d.size.width >> level).max(1) as usize, (d.size.height >> level).max(1) as usize);
-            total += w * h * d.size.depth_or_array_layers as usize * block;
-        }
-        total
-    }).sum();
-    println!(
-        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {}",
-        mesh_all / 1_048_576,
-        mesh_main / 1_048_576,
-        gpu_images / 1_048_576
-    );
-    println!(
-        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} main_held_mb {} main_held_n {} biggest_mb {} standard {} field {} gltf {} scenes {}",
-        time.elapsed_secs(),
-        sm.at,
-        entities.iter().count(),
-        meshes.len(),
-        images.len(),
-        bytes / 1_048_576,
-        held / 1_048_576,
-        held_n,
-        biggest / 1_048_576,
-        standard.len(),
-        field.len(),
-        gltfs.len(),
-        scenes.len()
-    );
-}
-
 /// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
 /// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
 /// One `[shot-log]` line per still, written the frame it is asked for.
