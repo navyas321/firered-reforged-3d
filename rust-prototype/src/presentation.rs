@@ -3634,13 +3634,16 @@ pub(super) fn effects(
     s: Res<Simulation>,
     camera: Single<Entity, With<SceneCamera>>,
     mut tonemap: Query<&mut Tonemapping, With<SceneCamera>>,
-    mut state: Local<Option<(bool, bool)>>,
+    mut state: Local<Option<(bool, bool, bool)>>,
     look: Res<super::daynight_scene::DayLook>,
+    session: Res<super::persistence::Session>,
 ) {
     let m = s.world.map(&s.game.map);
-    // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
+    // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it). A map with a fog of its own (FireRed's
+    // WEATHER_FOG_HORIZONTAL: the Pokemon Tower's upper floors, the Lost Cave) has it close and grey, closed over or not.
+    let fog = super::daynight_scene::weather_fog(&s, &session);
     let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
-    let want = (p.effects, haze.is_some());
+    let want = (p.effects, haze.is_some(), fog);
     if *state == Some(want) {
         return;
     }
@@ -3655,7 +3658,9 @@ pub(super) fn effects(
             bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
             bevy::anti_alias::fxaa::Fxaa::default(),
         ));
-        if let Some(color) = haze {
+        if fog {
+            e.insert(DistanceFog { color: Color::srgb(0.80, 0.82, 0.86), falloff: FogFalloff::Linear { start: 5., end: 34. }, ..default() });
+        } else if let Some(color) = haze {
             e.insert(DistanceFog { color, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() });
         } else {
             e.remove::<DistanceFog>();

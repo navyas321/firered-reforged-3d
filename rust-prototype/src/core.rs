@@ -1698,6 +1698,9 @@ pub struct State {
     /// 50). Absent in a save made before 0.21.0 (the game could not be cleared): empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hall_of_fame: Vec<HofRecord>,
+    /// The field's weather a script has set on this map (`setweather`, scrcmd.c 1100-1120), until the player leaves it: weather.rs reads it. Not saved.
+    #[serde(skip)]
+    pub weather: Option<u16>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2683,6 +2686,7 @@ impl State {
             met_here: Default::default(),
             stood_on: Default::default(),
             hall_of_fame: Vec::new(),
+            weather: None,
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,

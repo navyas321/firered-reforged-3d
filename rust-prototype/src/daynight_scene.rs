@@ -105,13 +105,37 @@ pub(super) fn gate(
 }
 
 /// TD-10: a room, a place under the ground and a cave (the same test as the sky's, letsgo_material::sky) keep the day's light.
-pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>) {
+pub(super) fn where_am_i(
+    s: Res<Simulation>,
+    p: Res<Preferences>,
+    scenery: Option<Res<super::models::Scenery>>,
+    mut indoors: ResMut<Indoors>,
+    mut session: ResMut<persistence::Session>,
+    mut last: Local<String>,
+) {
+    // A script's weather (`setweather`) lasts until the player is on another map.
+    if *last != s.game.map {
+        *last = s.game.map.clone();
+        if session.state.weather.is_some() {
+            session.state.weather = None;
+        }
+    }
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
     let now = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND" || cave;
     if indoors.0 != now {
         indoors.0 = now;
     }
+}
+
+/// The map is in the shade now (weather.rs).
+pub(super) fn weather_shade(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::shaded(&s.world.map(&s.game.map).weather, session.state.weather)
+}
+
+/// A fog drifts over the map now (weather.rs).
+pub(super) fn weather_fog(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::foggy(&s.world.map(&s.game.map).weather, session.state.weather)
 }
 
 /// Moves the game's clock while the player can walk (GAME TIME only: PC CLOCK follows the PC and ALWAYS DAY stands at noon) and works
@@ -160,17 +184,22 @@ const SUN_AT: f32 = 27.8;
 pub(super) fn shine(
     look: Res<DayLook>,
     dim: Res<LightDim>,
+    s: Res<Simulation>,
+    session: Res<persistence::Session>,
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<presentation::SceneSun>>,
 ) {
     let l = &look.0;
+    // The map's shade (weather.rs: Viridian Forest, the Mansion, Berry Forest, Navel Rock's summit until HO-OH clears it) keeps part of the light.
+    let shade = if weather_shade(&s, &session) { firered_native_prototype::weather::SHADE_LIGHT } else { 1. };
+    let dim = dim.0 * shade;
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
-    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim.0);
+    let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * dim);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;
         ambient.brightness = a_brightness;
     }
-    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * dim.0);
+    let (s_colour, s_lux) = (colour(l.light_colour), l.light_illuminance * dim);
     let place = Transform::from_translation(Vec3::from(l.light_dir) * SUN_AT).looking_at(Vec3::ZERO, Vec3::Y);
     for (mut sun, mut at) in &mut suns {
         if sun.color != s_colour || sun.illuminance != s_lux {
@@ -205,7 +234,11 @@ pub(super) fn exit_light(
 }
 
 /// The distance haze takes the sky's colour at every hour (TD-7). `presentation::effects` adds and removes the fog; this only colours it.
-pub(super) fn haze(look: Res<DayLook>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
+pub(super) fn haze(look: Res<DayLook>, s: Res<Simulation>, session: Res<persistence::Session>, mut fogs: Query<&mut DistanceFog, With<super::SceneCamera>>) {
+    // A map with a fog of its own (weather.rs) keeps the fog's colour.
+    if weather_fog(&s, &session) {
+        return;
+    }
     let want = look.haze();
     for mut fog in &mut fogs {
         if fog.color != want {

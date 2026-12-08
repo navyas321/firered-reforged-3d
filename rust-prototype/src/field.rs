@@ -1132,10 +1132,10 @@ impl Vm {
                     map,
                 }));
             }
-            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
-            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The kind it is told is kept (weather.rs): the
+            // Navel Rock summit's HO-OH scene clears the summit's shade with it. `doweather` has nothing more to do: the light follows at once.
             "setweather" => {
-                let _kind = self.half(data)?;
+                state.weather = Some(self.half(data)?);
             }
             "doweather" => {}
             "setworldmapflag" => {
