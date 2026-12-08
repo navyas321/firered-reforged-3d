@@ -21,12 +21,14 @@ import re
 import sys
 from pathlib import Path
 
-# added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_SPECIAL_ATTACK_DOWN_2'}
 # Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
 NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
+# Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
+# added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
+# EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -135,8 +137,7 @@ def effect_of(m, raw_keys=()):
             return None, 'a status move with more than one stat change'
         if not boosts:
             return None, 'a status move without a stat change'
-        limit = 3 if m.get('name') == 'Cotton Guard' else 2  # COTTON GUARD's +3: DEFENSE UP 2 and one more stage after it
-        if any(k not in STAT or abs(v) > limit or v == 0 for k, v in boosts.items()):
+        if any(k not in STAT or v == 0 or abs(v) > (3 if len(boosts) == 1 and v > 0 else 2) for k, v in boosts.items()):
             return None, f'a stat change FireRed has no effect for ({boosts})'
         first = next(k for k in BOOST_ORDER if k in boosts)
         if len(boosts) > 1:
@@ -151,10 +152,7 @@ def effect_of(m, raw_keys=()):
             return None, f'a stat change FireRed has no effect for ({stat} {n})'
         if (n > 0) != (m.get('target') == 'self'):
             return None, 'a raise on the foe or a drop on the user'
-        if abs(n) == 3:
-            m['_extras'] = stat_extras({stat: 1}, True)
-            return f"EFFECT_{STAT[stat]}_UP_2", None
-        return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
+        return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_' + str(abs(n)) if abs(n) > 1 else ''}", None
     if boosts or m.get('status'):
         return None, "a damaging move with a status move's fields"
     # Damaging: at most one extra; a raised critical ratio alone, or with a poison chance (POISON TAIL's shape).
@@ -438,12 +436,12 @@ SPECIALS = [
     (r"volatileStatus: 'spikyshield'", 'EFFECT_PROTECT', ('after', 'spiky_shield')),
     (r"sideCondition: 'quickguard'", 'EFFECT_MODERN_OWN', (('own', 'quick_guard'), ('line', 'STRINGID_MODERN_QUICK_GUARD'))),
     (r"sideCondition: 'wideguard'", 'EFFECT_MODERN_OWN', (('own', 'wide_guard'), ('line', 'STRINGID_MODERN_WIDE_GUARD'))),
-    (r"This move affects every Grass-type Pokemon in play", 'EFFECT_MODERN_OWN', (('own', 'flower_shield'), ('line', 'STRINGID_MODERN_FLOWER_SHIELD'))),
+    (r"This move affects every Grass-type Pokemon in play", 'EFFECT_MODERN_FLOWER_SHIELD', ('own', 'flower_shield')),
     (r"volatileStatus: 'ragepowder'", 'EFFECT_FOLLOW_ME', ('own', 'rage_powder')),
     (r"sideCondition: 'auroraveil'", 'EFFECT_MODERN_OWN', (('own', 'aurora_veil'), ('line', 'STRINGID_MODERN_AURORA_VEIL'))),
     (r"sideCondition: 'stickyweb'", 'EFFECT_SPIKES', (('side_condition', 'stickyweb'), ('line', 'STRINGID_MODERN_STICKY_WEB'))),
     (r"sideCondition: 'toxicspikes'", 'EFFECT_SPIKES', (('side_condition', 'toxicspikes'), ('line', 'STRINGID_MODERN_TOXIC_SPIKES'))),
-    (r"const removeTarget = \['reflect'", 'EFFECT_EVASION_DOWN', ('after', 'defog')),
+    (r"const removeTarget = \['reflect'", 'EFFECT_MODERN_DEFOG', ('own', 'defog')),
     (r"volatileStatus: 'laserfocus'", 'EFFECT_MODERN_OWN', (('own', 'laser_focus'), ('line', 'STRINGID_MODERN_LASER_FOCUS'))),
     (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
     # added-moves-rest: the heals, the one-stage moves and the slot condition.
