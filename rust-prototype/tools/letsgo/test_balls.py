@@ -89,6 +89,7 @@ def test_recolouring_a_glb_keeps_everything_but_the_picture():
     pic = np.zeros((4, 4, 4), dtype=np.uint8)
     pic[..., 3] = 255
     pic[..., :3] = (240, 200, 20)
+    pic[3, 3, :3] = (240, 240, 240)       # a white texel: the picture has a coloured part and a grey one
     png = io.BytesIO()
     Image.fromarray(pic, 'RGBA').save(png, 'PNG')
     other = bytes(range(10))       # a view of something else, before the picture, of a length that is not a multiple of four

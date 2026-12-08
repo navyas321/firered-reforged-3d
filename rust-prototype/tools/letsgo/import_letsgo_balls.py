@@ -127,7 +127,9 @@ def recolour_texels(rgba, target):
     mx, mn = rgb.max(-1), rgb.min(-1)
     sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1e-9), 0.0)
     cut = otsu(sat)
-    pick = (sat > 0) if cut is None else (sat >= cut)      # one saturation in the whole picture: all of it is coloured, or none
+    if cut is None:
+        raise ValueError('the ball picture has one saturation all over: there is no coloured part to turn')
+    pick = sat >= cut
     if not pick.any():
         return rgba
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]

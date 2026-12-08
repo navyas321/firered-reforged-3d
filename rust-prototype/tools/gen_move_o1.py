@@ -479,7 +479,7 @@ def steps_of(mid, fact):
     """The steps of the bodies a move's script runs: the lunges, dips, fades and turns (tools/move_tasks.py's tables), by name."""
     import move_tasks as mt
     if mid in ADDED:
-        return ['showdown_attacker_moves'] if ADDED[mid]['steps'] else []
+        return []          # the game plays no body step for a move FireRed has no script for: nothing to count
     names = [t for t, _ in fact['templates'] if t in mt.BODY_TEMPLATES or t in mt.BALL_TEMPLATES]
     names += [t for t, _ in fact['tasks'] if t in mt.BODY_TASKS or t in mt.HIDE_TASKS]
     return sorted(set(names))
@@ -515,6 +515,9 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         order = [('glow', '')]
         seen[('glow', '')] = ['', 0, 1, [0]]
     STEPS[mid] = steps_of(mid, fact)
+    first_fr = min([fr for _, fr in fact['templates']] or [0])
+    splats = [fr for t, fr in fact['templates'] if form_row.get(t, {}).get('form') == 'splat']
+    hit_fr = max(splats) if splats else last
     plain = all(key[0] == 'splat' for key in order) or order == [('glow', '')]
     if mid in ADDED:
         names = ADDED[mid]['forms'] or ['splat']
@@ -530,7 +533,9 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
                 order.append(kept[f])
                 continue
             key = (f, json.dumps(forms[f], sort_keys=True))
-            fr = 0 if forms[f]['path'] in ('travel', 'arc', 'homing', 'at_user', 'inward') else max(1, last // 4)
+            # The script's own timing: a form that goes out from the user starts when the script first draws anything; a form that lands
+            # comes when the script draws its hit (its splat), the last picture of the script when it draws none.
+            fr = first_fr if forms[f]['path'] in ('travel', 'arc', 'homing', 'at_user', 'inward') else hit_fr
             seen[key] = ['', fr, 1, [fr]]
             order.append(key)
         if mid not in ADDED:       # what the script draws of its own (its splat) stays, after the forms of its graphics

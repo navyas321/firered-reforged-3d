@@ -93,6 +93,18 @@
     0.3
    ]
   },
+  "shadow": {
+   "kind": "mesh",
+   "shape": "ring",
+   "path": "at_user",
+   "r": 0.3,
+   "life": 24,
+   "white": 0.0,
+   "grow": [
+    1.0,
+    1.0
+   ]
+  },
   "ring_user": {
    "kind": "mesh",
    "shape": "ring",
@@ -593,33 +605,29 @@
   "ANIM_TAG_ROCKS": "rocks",
   "ANIM_TAG_MUD_SAND": "dust",
   "ANIM_TAG_SWEAT_DROP": "drops",
-  "ANIM_TAG_ROUND_SHADOW": "smoke"
+  "ANIM_TAG_ROUND_SHADOW": "shadow"
  },
  "added": {
   "MOVE_CIRCLE_THROW": {
    "forms": [
     "glow",
     "fist"
-   ],
-   "steps": 3
+   ]
   },
   "MOVE_DOUBLE_HIT": {
    "forms": [
     "glow"
-   ],
-   "steps": 5
+   ]
   },
   "MOVE_FORCE_PALM": {
    "forms": [
     "fist"
-   ],
-   "steps": 3
+   ]
   },
   "MOVE_LOW_SWEEP": {
    "forms": [
     "foot"
-   ],
-   "steps": 3
+   ]
   },
   "MOVE_PLAY_ROUGH": {
    "forms": [
@@ -628,12 +636,10 @@
     "foot",
     "hearts",
     "mist"
-   ],
-   "steps": 5
+   ]
   },
   "MOVE_ROCK_CLIMB": {
-   "forms": [],
-   "steps": 3
+   "forms": []
   }
  },
  "templates": {

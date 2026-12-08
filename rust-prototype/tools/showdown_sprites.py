@@ -60,18 +60,17 @@ def main(argv):
     moves_text = Path(argv[0]).read_text(encoding='utf-8')
     other_text = Path(argv[1]).read_text(encoding='utf-8')
     out = Path(argv[2]) if len(argv) > 2 else ROOT / 'move-showdown.json'
-    doc = {'about': "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only; `attacker_moves` counts how often the animation moves the attacker's own body), "
+    doc = {'about': "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only), "
                     'made by tools/showdown_sprites.py; never edited by hand.', 'moves': {}}
     for mid in MOVES:
         key = mid[5:].replace('_', '').lower()
         got = resolve(key, moves_text, other_text)
         if got is None:
             raise SystemExit(f'no Showdown animation for {mid} ({key})')
-        doc['moves'][mid] = {'showdown': key, 'drawn_by': got[0], 'sprites': sprites_of(got[1]),
-                             'attacker_moves': len(re.findall(r'attacker\.anim\(', got[1]))}
+        doc['moves'][mid] = {'showdown': key, 'drawn_by': got[0], 'sprites': sprites_of(got[1])}
     out.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8', newline='\n')
     for mid, v in doc['moves'].items():
-        print(mid, v['drawn_by'], v['sprites'], v['attacker_moves'])
+        print(mid, v['drawn_by'], v['sprites'])
     return 0
 
 

@@ -434,14 +434,14 @@
    "power": 85,
    "by_damage": false,
    "forms": [
-    "smoke",
+    "shadow",
     "splat"
    ],
    "steps": [
     "gBounceBallLandSpriteTemplate"
    ],
    "settled_at": 2,
-   "signature": "e53bdbc405b4"
+   "signature": "6eea1bb9e400"
   },
   "MOVE_BRICK_BREAK": {
    "type": "FIGHTING",
@@ -1122,7 +1122,7 @@
     "AnimTask_SquishAndSweatDroplets"
    ],
    "settled_at": 1,
-   "signature": "d7db0407d507"
+   "signature": "b3343b9fb730"
   },
   "MOVE_ENDURE": {
    "type": "NORMAL",
@@ -1398,14 +1398,14 @@
    "power": 90,
    "by_damage": false,
    "forms": [
-    "smoke",
+    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 2,
-   "signature": "e6fda9aae520"
+   "signature": "15be2840260a"
   },
   "MOVE_FOCUS_ENERGY": {
    "type": "NORMAL",
@@ -2991,7 +2991,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "2010ad57b3b8"
+   "signature": "09c58aa98ac5"
   },
   "MOVE_RAZOR_LEAF": {
    "type": "GRASS",
@@ -3230,7 +3230,7 @@
     "gSlideMonToOriginalPosSpriteTemplate"
    ],
    "settled_at": 1,
-   "signature": "22a015669745"
+   "signature": "8b096917c013"
   },
   "MOVE_ROLLOUT": {
    "type": "ROCK",
@@ -3244,7 +3244,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "2db76fbea8ac"
+   "signature": "66cace0f0a37"
   },
   "MOVE_SACRED_FIRE": {
    "type": "FIRE",
@@ -4812,7 +4812,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "2415e238e368",
+   "signature": "a6cb3d369ca2",
    "like": "MOVE_AEROBLAST"
   },
   "MOVE_ALLY_SWITCH": {
@@ -4979,14 +4979,14 @@
    "power": 120,
    "by_damage": false,
    "forms": [
-    "smoke",
+    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 7,
-   "signature": "20c06219e39c",
+   "signature": "9bf98f8d794a",
    "like": "MOVE_FLY"
   },
   "MOVE_BRINE": {
@@ -5110,11 +5110,9 @@
     "glow",
     "fist"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 1,
-   "signature": "1e0749ad8189",
+   "signature": "e4d536e0f887",
    "like": "MOVE_ROLLING_KICK"
   },
   "MOVE_CLEAR_SMOG": {
@@ -5281,9 +5279,7 @@
    "forms": [
     "glow"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 2,
    "signature": "05a3739e60f2",
    "like": "MOVE_POUND"
@@ -5307,14 +5303,14 @@
    "power": 120,
    "by_damage": false,
    "forms": [
-    "smoke",
+    "shadow",
     "splat"
    ],
    "steps": [
     "gFlyBallAttackSpriteTemplate"
    ],
    "settled_at": 7,
-   "signature": "a6731cb51f24",
+   "signature": "04c9ede42357",
    "like": "MOVE_FLY"
   },
   "MOVE_DRAGON_HAMMER": {
@@ -5706,11 +5702,9 @@
    "forms": [
     "fist"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 1,
-   "signature": "c76c330e2bd6",
+   "signature": "fe544e921c5f",
    "like": "MOVE_ROLLING_KICK"
   },
   "MOVE_FOUL_PLAY": {
@@ -5911,7 +5905,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "ef35a67bba36",
+   "signature": "238db2d43efb",
    "like": "MOVE_ROLLOUT"
   },
   "MOVE_HEALING_WISH": {
@@ -6237,11 +6231,9 @@
    "forms": [
     "foot"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 1,
-   "signature": "0bf7424d0a76",
+   "signature": "37baed819ad9",
    "like": "MOVE_ROLLING_KICK"
   },
   "MOVE_LUNGE": {
@@ -6485,9 +6477,7 @@
     "hearts",
     "mist"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 1,
    "signature": "de4bac9a3618",
    "like": "MOVE_FLY"
@@ -6766,9 +6756,7 @@
    "forms": [
     "splat"
    ],
-   "steps": [
-    "showdown_attacker_moves"
-   ],
+   "steps": [],
    "settled_at": 7,
    "signature": "2ee4199aebd9",
    "like": "MOVE_TAKE_DOWN"

@@ -10431,7 +10431,31 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "slash",
+     "shape": "ring",
+     "from": "start",
+     "to": "start",
+     "t0": 0.018,
+     "t1": 0.366,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "ground",
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
      "from": "start",
      "to": "end",
      "t0": 0.046,
@@ -10452,13 +10476,11 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.06
     },
     {
      "kind": "mesh",
-     "shape": "streak",
+     "shape": "cylinder",
      "from": "start",
      "to": "end",
      "t0": 0.046,
@@ -10479,10 +10501,7 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.025
     },
     {
      "kind": "mesh",
@@ -10507,10 +10526,7 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.06
     },
     {
      "kind": "mesh",
@@ -10535,10 +10551,7 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.06
     },
     {
      "kind": "mesh",
@@ -10563,10 +10576,7 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.06
     },
     {
      "kind": "mesh",
@@ -10590,10 +10600,7 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "min_screen": 0.06
     },
     {
      "kind": "emitter",
@@ -10601,7 +10608,7 @@
      "to": "end",
      "t0": 0.41,
      "t1": 0.475,
-     "count": 15,
+     "count": 12,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -10655,7 +10662,7 @@
    "num": 340,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "e53bdbc405b4"
+   "signature": "6eea1bb9e400"
   },
   "MOVE_BRICK_BREAK": {
    "recipe": "kick",
@@ -22226,7 +22233,7 @@
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
+     "t0": 0.1,
      "t1": 0.5,
      "count": 3,
      "life": 0.35,
@@ -22431,7 +22438,7 @@
    "num": 283,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d7db0407d507"
+   "signature": "b3343b9fb730"
   },
   "MOVE_ENDURE": {
    "recipe": "protect",
@@ -27658,7 +27665,7 @@
    "body": "lunge",
    "fast": false,
    "hit": 30,
-   "length": 71,
+   "length": 63,
    "dir": 1,
    "multi": false,
    "two_turn": true,
@@ -27669,9 +27676,33 @@
      "kind": "mesh",
      "shape": "ring",
      "from": "start",
+     "to": "start",
+     "t0": 0.02,
+     "t1": 0.401,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "ground",
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.422,
+     "t0": 0.05,
+     "t1": 0.476,
      "r": 0.675,
      "ref": "target",
      "grow": [
@@ -27692,11 +27723,11 @@
     },
     {
      "kind": "mesh",
-     "shape": "cylinder",
+     "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.422,
+     "t0": 0.05,
+     "t1": 0.476,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -27720,8 +27751,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -27745,8 +27776,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -27770,8 +27801,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.529,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -27795,8 +27826,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.393,
-     "t1": 0.511,
+     "t0": 0.446,
+     "t1": 0.576,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -27818,8 +27849,8 @@
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.398,
-     "t1": 0.462,
+     "t0": 0.451,
+     "t1": 0.516,
      "count": 12,
      "life": 0.2,
      "speed": 2.4,
@@ -27874,7 +27905,7 @@
    "num": 19,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "e6fda9aae520"
+   "signature": "15be2840260a"
   },
   "MOVE_FOCUS_ENERGY": {
    "recipe": "aura",
@@ -57468,7 +57499,7 @@
      "from": "end",
      "to": "end",
      "t0": 0.675,
-     "t1": 0.953,
+     "t1": 0.97,
      "count": 4,
      "life": 0.36,
      "speed": 0.68,
@@ -57524,7 +57555,7 @@
    "num": 229,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2010ad57b3b8"
+   "signature": "09c58aa98ac5"
   },
   "MOVE_RAZOR_LEAF": {
    "recipe": "slice",
@@ -61467,7 +61498,7 @@
      "shape": "cone",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
+     "t0": 0.186,
      "t1": 0.48,
      "r": 0.25,
      "ref": "user",
@@ -61670,7 +61701,7 @@
    "num": 27,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "22a015669745"
+   "signature": "8b096917c013"
   },
   "MOVE_ROLLOUT": {
    "recipe": "strike",
@@ -61693,7 +61724,7 @@
      "kind": "emitter",
      "from": "over",
      "to": "end",
-     "t0": 0.3,
+     "t0": 0.05,
      "t1": 0.5,
      "count": 2,
      "life": 0.5,
@@ -61873,7 +61904,7 @@
    "num": 205,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "2db76fbea8ac"
+   "signature": "66cace0f0a37"
   },
   "MOVE_SACRED_FIRE": {
    "recipe": "projectile",
@@ -89809,10 +89840,12 @@
      "white": 0.2,
      "plane": "screen",
      "count": 2,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -89833,11 +89866,14 @@
      ],
      "tail": 0.5,
      "white": 0.3,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -89862,7 +89898,10 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -89887,7 +89926,10 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -89912,7 +89954,10 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "mesh",
@@ -89936,7 +89981,10 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     },
     {
      "kind": "emitter",
@@ -89944,7 +89992,7 @@
      "to": "end",
      "t0": 0.174,
      "t1": 0.24,
-     "count": 12,
+     "count": 15,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -90069,7 +90117,7 @@
      "to": "end",
      "t0": 0.448,
      "t1": 0.514,
-     "count": 12,
+     "count": 15,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -90150,7 +90198,7 @@
    "num": 403,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "2415e238e368"
+   "signature": "a6cb3d369ca2"
   },
   "MOVE_ALLY_SWITCH": {
    "recipe": "aura",
@@ -93185,6 +93233,30 @@
    "parts": [
     {
      "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
+     "to": "start",
+     "t0": 0.02,
+     "t1": 0.306,
+     "r": 0.66,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "ground",
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
      "shape": "slash",
      "from": "start",
      "to": "end",
@@ -93466,7 +93538,7 @@
    "num": 413,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "20c06219e39c"
+   "signature": "9bf98f8d794a"
   },
   "MOVE_BRINE": {
    "recipe": "stream",
@@ -95604,7 +95676,7 @@
      "shape": "glow",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
+     "t0": 0.163,
      "t1": 0.421,
      "r": 0.2,
      "ref": "user",
@@ -95808,7 +95880,7 @@
    "num": 509,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "1e0749ad8189"
+   "signature": "e4d536e0f887"
   },
   "MOVE_CLEAR_SMOG": {
    "recipe": "stream",
@@ -99446,6 +99518,30 @@
      "kind": "mesh",
      "shape": "ring",
      "from": "start",
+     "to": "start",
+     "t0": 0.018,
+     "t1": 0.279,
+     "r": 0.66,
+     "ref": "user",
+     "grow": [
+      1.0,
+      1.0
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "ground",
+     "blend": "add",
+     "min_screen": 0.015
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "start",
      "to": "end",
      "t0": 0.046,
      "t1": 0.413,
@@ -99725,7 +99821,7 @@
    "num": 620,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "a6731cb51f24"
+   "signature": "04c9ede42357"
   },
   "MOVE_DRAGON_HAMMER": {
    "recipe": "strike",
@@ -106209,7 +106305,7 @@
      "shape": "sphere",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
+     "t0": 0.186,
      "t1": 0.48,
      "r": 0.2,
      "ref": "user",
@@ -106437,7 +106533,7 @@
    "num": 395,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c76c330e2bd6"
+   "signature": "fe544e921c5f"
   },
   "MOVE_FOUL_PLAY": {
    "recipe": "strike",
@@ -109743,7 +109839,7 @@
      "kind": "emitter",
      "from": "over",
      "to": "end",
-     "t0": 0.3,
+     "t0": 0.05,
      "t1": 0.452,
      "count": 4,
      "life": 0.5,
@@ -110047,7 +110143,7 @@
    "num": 457,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "ef35a67bba36"
+   "signature": "238db2d43efb"
   },
   "MOVE_HEALING_WISH": {
    "recipe": "blast",
@@ -116136,7 +116232,7 @@
      "shape": "sphere",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
+     "t0": 0.163,
      "t1": 0.421,
      "r": 0.25,
      "ref": "user",
@@ -116364,7 +116460,7 @@
    "num": 490,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0bf7424d0a76"
+   "signature": "37baed819ad9"
   },
   "MOVE_LUNGE": {
    "recipe": "strike",

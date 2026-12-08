@@ -37,6 +37,7 @@ FORMS = {
     'bolt':      dict(kind='mesh', shape='streak', path='fall', r=0.06, life=8, white=0.7, tail=1.0),
     'ring':      dict(kind='mesh', shape='ring', path='at_target', r=0.3, life=16, white=0.2, grow=[0.3, 1.7]),
     'ring_in':   dict(kind='mesh', shape='ring', path='at_target', r=0.5, life=16, white=0.2, grow=[1.7, 0.3]),
+    'shadow':    dict(kind='mesh', shape='ring', path='at_user', r=0.3, life=24, white=0.0, grow=[1.0, 1.0]),   # a round mark flat on the ground at the user
     'ring_user': dict(kind='mesh', shape='ring', path='at_user', r=0.35, life=18, white=0.2, grow=[0.4, 1.6]),
     'wave_ring': dict(kind='mesh', shape='ring', path='travel', r=0.28, life=18, white=0.2, grow=[0.6, 1.4]),
     'slash':     dict(kind='mesh', shape='slash', path='at_target', r=0.5, life=10, white=0.5),
@@ -192,10 +193,11 @@ def row_of(template):
 
 # What a sprite graphics tag a script loads (`loadspritegfx ANIM_TAG_*`) stands for in our kit: the form a move whose script draws only
 # the plain hit splat takes from the graphics it loads (#698: FireRed's own script decides, not a hand table). Tags with no entry give
-# no form (ANIM_TAG_IMPACT is the splat itself). ROUND_SHADOW is the dark round blot of FLY and BOUNCE: our nearest kit form is smoke.
+# no form (ANIM_TAG_IMPACT is the splat itself). ROUND_SHADOW is the dark round shadow on the ground under FLY and BOUNCE: the kit form
+# `shadow` is that: a round mark flat on the ground at the user (the kit's ground ring, not growing).
 TAG_FORMS = {
     'ANIM_TAG_HANDS_AND_FEET': 'foot', 'ANIM_TAG_RAPID_SPIN': 'whirl', 'ANIM_TAG_ROCKS': 'rocks', 'ANIM_TAG_MUD_SAND': 'dust',
-    'ANIM_TAG_SWEAT_DROP': 'drops', 'ANIM_TAG_ROUND_SHADOW': 'smoke',
+    'ANIM_TAG_SWEAT_DROP': 'drops', 'ANIM_TAG_ROUND_SHADOW': 'shadow',
 }
 # The same for the effect sprites Pokemon Showdown's battle animation names (tools/showdown_sprites.py): the parts of the moves FireRed
 # has no script for.
@@ -203,15 +205,14 @@ SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': '
 
 
 def added_of(path):
-    """move-showdown.json -> {move: {'forms': [...], 'steps': n}}: the forms of the sprites of its Showdown animation, in the order they
-    first appear, and how many times that animation moves the attacker's body."""
+    """move-showdown.json -> {move: {'forms': [...]}}: the forms of the sprites of its Showdown animation, in the order they first appear."""
     if not Path(path).exists():
-        return {}
+        raise SystemExit(f'{path} is missing: run tools/showdown_sprites.py first (the six added moves take their parts from it)')
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     out = {}
     for mid, m in doc['moves'].items():
         forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
-        out[mid] = {'forms': forms, 'steps': m['attacker_moves']}
+        out[mid] = {'forms': forms}
     return out
 
 
