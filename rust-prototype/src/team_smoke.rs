@@ -1466,7 +1466,12 @@ pub(super) fn drive(
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
             sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
-            // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+            // The still is taken a few frames after it is asked for: the card stays as it is until it has been taken, then turns over.
+            sm.step = 761;
+            sm.wait = 30;
+        }
+        // The card's back page (R-9): A turns it over, to the photo icons (none printed yet).
+        761 => {
             keys.press(KeyCode::Space);
             sm.step = 760;
             sm.wait = 20;
