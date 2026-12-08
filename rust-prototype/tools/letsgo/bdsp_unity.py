@@ -444,6 +444,32 @@ def visibility_nodes(trs, idle0):
     return vis
 
 
+def prefab_context(romfs, B, cab, trs, idle0):
+    """What the materials and meshes of the prefab in bundle `cab` are read with (read_meshes' ctx), at the first frame of its resting clip
+    `idle0`: cn (its material animation nodes), idle0, shaders (shader_table) and hidden (the renderers its visibility nodes hide)."""
+    # The material animation at the idle's first frame (BD-21): each property's CusAnimMat node, named by its GameObject in the prefab's
+    # mCustomNodeMaterials.
+    tr_of_go = {t['go']: pid for pid, t in trs.items()}
+    cn = {}
+    for o in B.of_type('MonoBehaviour'):
+        if cab_of(o.assets_file.name) != cab:
+            continue
+        for e in B.typetree(o).get('mCustomNodeMaterials') or []:
+            mo_ = B.ref(o, e['mp']['mat'])
+            if mo_ is None:
+                raise ValueError('mCustomNodeMaterials names a material in a bundle that is not loaded')
+            mname = B.typetree(mo_)['m_Name']
+            for prop in e.get('cnProperties') or []:
+                go = B.ref(o, prop['bone'])
+                if go is None or go.type.name != 'GameObject' or cab_of(go.assets_file.name) != cab or go.path_id not in tr_of_go:
+                    raise ValueError('%s: the node of its animated %s is not a GameObject of the prefab' % (mname, prop['propertyName']))
+                pid = tr_of_go[go.path_id]
+                cn.setdefault((cab_of(mo_.assets_file.name), mo_.path_id), {})[prop['propertyName']] = (
+                    bc.crc_path(br.tpath(trs, pid)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[pid]['t'], prop['pType'])
+    hidden = ey.hidden_renderers(visibility_nodes(trs, idle0))
+    return dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
+
+
 def read_meshes(B, cab, sk, ctx, report):
     """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
     A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
@@ -465,15 +491,19 @@ def read_meshes(B, cab, sk, ctx, report):
         if any(b not in sk.node_of for b in bones):
             raise ValueError('%s: a bone outside the Origin tree' % rname)
         n = h.m_VertexCount
-        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0), ('bone weights', h.m_BoneWeights), ('bone indices', h.m_BoneIndices)) if n and not have]
+        # A mesh whose every vertex follows one bone (the balls' halves) stores one bone index a vertex and no weight channel: that vertex
+        # follows its bone in full.
+        one_bone = bool(n and h.m_BoneIndices and not h.m_BoneWeights and all(len(i) == 1 for i in h.m_BoneIndices))
+        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0), ('bone weights', h.m_BoneWeights or one_bone), ('bone indices', h.m_BoneIndices)) if n and not have]
         if lacking:
             raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
+        bone_weights = [(1.0,)] * n if one_bone else h.m_BoneWeights
         pos = [br.convert_vertex(v) for v in h.m_Vertices]
         nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
         raw_uv = list(h.m_UV0)
         raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
         uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(h.m_BoneIndices, h.m_BoneWeights)]) if n else ((), ())
+        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(h.m_BoneIndices, bone_weights)]) if n else ((), ())
         ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
         step = 2 if h.m_Use16BitIndices else 4
         prims = []
@@ -547,27 +577,7 @@ def read_kind(romfs, row):
     idle = chosen['Idle'][1]
     idle0 = idle.sample(idle.start)
     sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
-    # The material animation at the idle's first frame (BD-21): each property's CusAnimMat node, named by its GameObject in the prefab's
-    # mCustomNodeMaterials.
-    tr_of_go = {t['go']: pid for pid, t in trs.items()}
-    cn = {}
-    for o in B.of_type('MonoBehaviour'):
-        if cab_of(o.assets_file.name) != battle_cab:
-            continue
-        for e in B.typetree(o).get('mCustomNodeMaterials') or []:
-            mo_ = B.ref(o, e['mp']['mat'])
-            if mo_ is None:
-                raise ValueError('mCustomNodeMaterials names a material in a bundle that is not loaded')
-            mname = B.typetree(mo_)['m_Name']
-            for prop in e.get('cnProperties') or []:
-                go = B.ref(o, prop['bone'])
-                if go is None or go.type.name != 'GameObject' or cab_of(go.assets_file.name) != battle_cab or go.path_id not in tr_of_go:
-                    raise ValueError('%s: the node of its animated %s is not a GameObject of the battle prefab' % (mname, prop['propertyName']))
-                pid = tr_of_go[go.path_id]
-                cn.setdefault((cab_of(mo_.assets_file.name), mo_.path_id), {})[prop['propertyName']] = (
-                    bc.crc_path(br.tpath(trs, pid)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[pid]['t'], prop['pType'])
-    hidden = ey.hidden_renderers(visibility_nodes(trs, idle0))
-    ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
+    ctx = prefab_context(romfs, B, battle_cab, trs, idle0)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
     meshes, materials = read_meshes(B, battle_cab, sk, ctx, report)
     return sk, meshes, materials, chosen, report
