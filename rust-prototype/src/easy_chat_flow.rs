@@ -819,14 +819,10 @@ mod tests {
         press(&mut f, &[Key::Up, Key::Up, Key::Up, Key::Up], &data, &state);
         assert_eq!((f.gy, f.g_above), (0, 0), "and up again");
         // The last row (the 11th) holds one group: the cursor's column is pulled back to it.
-        for _ in 0..10 {
-            press(&mut f, &[Key::Right, Key::Down, Key::Left], &data, &state);
-            f.gx = 1;
-            f.press(Key::Down, &data, &state);
-            if f.gy + f.g_above >= 10 {
-                break;
-            }
-        }
+        press(&mut f, &[Key::Down; 9], &data, &state);
+        assert_eq!(f.gy + f.g_above, 9);
+        f.gx = 1;
+        f.press(Key::Down, &data, &state);
         assert_eq!(f.gy + f.g_above, 10);
         assert_eq!(f.gx, 0, "the eleventh row has one group, in the left column");
         // Left of the grid is the blue box, on the row above the one the cursor was on.
@@ -877,7 +873,10 @@ mod tests {
         f.gy = 0;
         press(&mut f, &[Key::A], &data, &state);
         assert_eq!(f.phase, Phase::Word);
-        assert_eq!(f.list.len(), 10, "OTHERS lists FireRed's ten marks");
+        // FireRed's ten marks (sEasyChatWordsByLetter_Others), less EC_WORD_1_HIT_KO_EXCL: it is in EC_GROUP_TRENDY_SAYING, which IsECGroupUnlocked
+        // never unlocks (easy_chat.c), so PopulateAlphabeticalGroups leaves it out in every state.
+        assert!(f.list.iter().all(|v| v >> 9 != 20), "no word of TRENDY SAYING");
+        assert_eq!(f.list.len(), 9, "OTHERS lists the marks of the groups offered");
         press(&mut f, &[Key::A], &data, &state);
         assert_eq!(f.phase, Phase::Field);
         assert_eq!(f.words[0], f.table.value("EC_WORD_EXCL"));
