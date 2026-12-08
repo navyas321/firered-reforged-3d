@@ -524,6 +524,8 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// POWER TRICK is up (its ATTACK and DEFENSE are swapped in `stats`; a second use swaps them back, leaving the field or the battle swaps them back too).
+    pub power_trick: bool,
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
     /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
     pub badges: u8,
@@ -643,6 +645,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
@@ -676,10 +679,11 @@ impl Mon {
             .unwrap_or(&data.experience);
         let mut reached = Vec::new();
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
-            let before = self.stats;
+            // The window shows the party Pokemon's own stats (Cmd_drawlvlupbox reads GetMonData), POWER TRICK's swap undone.
+            let before = self.unswapped_stats();
             self.level += 1;
             self.recalculate(data, index);
-            reached.push((self.level, self.hp, self.stats[0], before, self.stats));
+            reached.push((self.level, self.hp, self.stats[0], before, self.unswapped_stats()));
         }
         reached
     }
@@ -699,6 +703,10 @@ impl Mon {
                     * (100 + 10 * data.natures[(self.personality % 25) as usize][i - 1] as i32)
                     / 100) as u16
             };
+        }
+        // POWER TRICK stays up through a level gained: its ATTACK and DEFENSE stay swapped (the volatile holds until it leaves the field).
+        if self.power_trick {
+            self.stats.swap(1, 2);
         }
         if self.hp != 0 {
             self.hp = self.hp + self.stats[0] - old_max;
@@ -823,12 +831,28 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
             castform: 0,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
+    }
+    /// The stats as the party Pokemon has them: POWER TRICK's swap undone (Showdown's clearVolatile sets the species again on leaving).
+    pub fn unswapped_stats(&self) -> [u16; 6] {
+        let mut s = self.stats;
+        if self.power_trick {
+            s.swap(1, 2);
+        }
+        s
+    }
+    /// This Pokemon as it goes back to the party or the foe's bench: POWER TRICK ends with the switch (Showdown's clearVolatile sets the species
+    /// again, sim/pokemon.ts 1530 and 1581), so its own ATTACK and DEFENSE are back.
+    pub fn leaving(&self) -> Mon {
+        let mut m = self.clone();
+        (m.stats, m.power_trick) = (self.unswapped_stats(), false);
+        m
     }
     /// What a Pokemon keeps when it leaves the field, by any way (a chosen switch, a forced one, back to a trainer's
     /// bench): FireRed keeps only its party data, so when it comes in again Cmd_switchindataupdate (battle_script_
@@ -843,7 +867,7 @@ impl Mon {
         (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed && self.mega.is_none() {
-            (m.level, m.stats) = (self.level, self.stats);
+            (m.level, m.stats) = (self.level, self.unswapped_stats());
         }
         // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
         let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
@@ -871,7 +895,7 @@ impl Mon {
         let transformed = self.status2 & (1 << 21) != 0;
         // A Mega Evolution is a state of the battle (MG-15): the party Pokemon keeps its own stats.
         if !transformed && self.mega.is_none() {
-            pokemon.stats = self.stats;
+            pokemon.stats = self.unswapped_stats();
         }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
@@ -1475,7 +1499,7 @@ fn typed_damage_core(
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
 /// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
-pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18) | (1 << 22); // bit 22: PHANTOM FORCE (Modern's added moves)
 
 /// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
 /// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
@@ -2538,6 +2562,8 @@ pub struct DoubleTurn {
     reported: [bool; 4],
     /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
     faints_pending: bool,
+    /// QUASH took the battler's action to the end of the turn (Showdown's action.order = 201).
+    quashed: [bool; 4],
 }
 /// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2706,6 +2732,11 @@ pub struct Battle {
     pub turn_order: Vec<usize>,
     /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
     pub action_number: usize,
+    /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
+    /// loop takes it after the move and moves the action.
+    pub reorder: Option<(usize, bool)>,
+    /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
+    pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -2912,6 +2943,21 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen, by the Pokemon in battle here: ate_berry_slots keeps it through a switch), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
+    #[serde(default)]
+    pub ate_berry: Each<bool>,
+    /// The party slots (by side) whose Pokemon has eaten a berry this battle: `ateBerry` is on the Pokemon, not the place (pokemon.ts 450, 1826), so
+    /// it stays through a switch out and back in.
+    #[serde(default)]
+    pub ate_berry_slots: Side<u8>,
+    /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
+    #[serde(default)]
+    pub hits_taken: Each<Vec<(usize, u16)>>,
+    #[serde(default)]
+    pub used_moves: Each<u8>,
+    #[serde(default)]
+    pub throat_chop: Each<u8>,
     /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
     /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
     #[serde(default)]
@@ -2925,6 +2971,10 @@ pub struct Battle {
     /// `queue.cancelMove(pokemon)` (SMACK DOWN on a target in the air, moves.ts 16975-16978): its move this turn is taken off the queue.
     #[serde(default)]
     pub cancel_action: Each<bool>,
+    /// The double turn's battlers that chose a move this turn and are still the one that chose it (`DoubleTurn::slots`, read while the turn runs):
+    /// one sent in this turn has no move action (Showdown's queue holds the action of the Pokemon that chose it, sim/battle-queue.ts 324-332).
+    #[serde(default)]
+    pub acting: Each<bool>,
     #[serde(default)]
     pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
@@ -3205,6 +3255,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3288,10 +3340,16 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3385,6 +3443,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3467,10 +3527,16 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -3552,6 +3618,8 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
@@ -3634,10 +3702,16 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
@@ -4156,6 +4230,7 @@ impl Battle {
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
         (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
+        self.hits_taken = Default::default();
         self.cancel_action = [false; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
@@ -4258,11 +4333,17 @@ impl Battle {
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
+    /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
+    pub fn record_ate_berry(&mut self, battler: usize) {
+        self.ate_berry[battler] = true;
+        self.ate_berry_slots[side_of(battler)] |= 1 << self.party_active[battler].min(7);
+    }
     /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
     /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
+        self.ate_berry[side] = self.ate_berry_slots[side_of(side)] & (1 << slot.min(7)) != 0;
         if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
@@ -4270,12 +4351,21 @@ impl Battle {
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    /// Showdown's queue.willMove(battler) (sim/battle-queue.ts 324-332): the battler has an action still to come this turn (one sent in this turn has none).
+    /// Not fainted, its move action not cancelled (queue.cancelMove) and still to come in the turn's order.
+    pub fn will_move(&self, battler: usize) -> bool {
+        self.mons[battler].hp != 0
+            && self.acting[battler]
+            && !self.cancel_action[battler]
+            && self.turn_order.get(self.action_number + 1..).is_some_and(|rest| rest.contains(&battler))
+    }
     /// SwitchInClearSetData after BATON PASS (battle_main.c 2380-2440): the newcomer keeps the stat stages, CONFUSION,
     /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
     /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let power_trick = self.mons[side].power_trick;
         let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
@@ -4286,6 +4376,11 @@ impl Battle {
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
+        if power_trick {
+            // Baton Pass copies the volatile and its onCopy swaps the incoming Pokemon's stats (moves.ts powertrick).
+            new.stats.swap(1, 2);
+            new.power_trick = true;
+        }
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
@@ -4365,6 +4460,7 @@ impl Battle {
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
+        self.acting[side] = false;
         self.last_resulting_move[side] = None;
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
@@ -4379,7 +4475,10 @@ impl Battle {
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.used_moves[side], self.throat_chop[side]) = (0, 0);
+        self.ate_berry[side] = false; // set_active gives the party slot's own record back
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hits_taken[side].clear();
         self.hit_by_this_turn[side] = [false; 4];
         self.cancel_action[side] = false;
         for victim in &mut self.hit_by_this_turn {
@@ -4427,6 +4526,7 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        self.hits_taken[side].push((by, dealt));
         if dealt != 0 {
             self.hit_by_this_turn[side][by] = true;
         }
@@ -4617,7 +4717,13 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i) || self.is_belch_or_chop_out(side, i)
+    }
+    /// BELCH before a berry is eaten (moves.ts belch onDisableMove) and a sound move under THROAT CHOP (its condition's onDisableMove).
+    pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
+        let Some(id) = self.mons[side].moves.get(i) else { return false };
+        (id == "MOVE_BELCH" && !self.ate_berry[side])
+            || (self.throat_chop[side] != 0 && crate::engine::active().is_some_and(|all| crate::engine::throat_chop_stops(all, id)))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.
@@ -5174,7 +5280,7 @@ impl Battle {
         // The one that fell goes back to its party place as it is (down), so it is never offered again (`reserve`).
         let out = self.party_active[battler];
         if let Some(place) = self.party_order[side].get_mut(out) {
-            *place = self.mons[battler].clone();
+            *place = self.mons[battler].leaving();
         }
         self.say(line, Some("STRINGID_SWITCHINMON"));
         self.enter(battler, mon);
@@ -5194,6 +5300,7 @@ impl Battle {
         if let Some(turn) = self.double_turn.as_mut() {
             turn.slots[battler] = None;
         }
+        self.acting[battler] = false;
         self.case6_due = true;
         crate::engine::replacement_effects(self, engine_data()?, battler)
     }
@@ -5440,7 +5547,7 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
         let order = crate::engine::action_order(self, all, [false; 4]);
-        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false })
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4] })
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
     /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
@@ -5466,6 +5573,7 @@ impl Battle {
     fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
         let all = engine_data()?;
         self.turn_order = turn.order.clone();
+        self.acting = turn.slots.map(|s| s.is_some());
         let out = self.double_turn_steps(all, &mut turn);
         let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
         if out.is_err() && stopped && self.winner.is_none() {
@@ -5515,6 +5623,26 @@ impl Battle {
             let at = if target == actor { None } else { Some(target) };
             self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // AFTER YOU: the target's action goes to the front of what is left (queue.prioritizeAction, sim/battle-queue.ts 282-292).
+            // QUASH: it goes after every other action (order 201, moves.ts 14473), at the end of what is left.
+            if let Some((t, first)) = self.reorder.take() {
+                if let Some(i) = turn.order[turn.pos..].iter().position(|&x| x == t) {
+                    let v = turn.order.remove(turn.pos + i);
+                    turn.quashed[v] = !first;
+                    turn.order.insert(if first { turn.pos } else { turn.order.len() }, v);
+                    self.turn_order = turn.order.clone();
+                }
+            }
+            // After each action the queue sorts again by the speeds as they are now (sim/battle.ts 2978-2985: updateSpeed, then getActionSpeed on
+            // every queued action, then sort by comparePriority 409-416). The quashed actions all have order 201, so among themselves only their
+            // priority and their speed now decide (a battler slowed this turn goes later). They are the end of the order (nothing is put after them).
+            let tail = (turn.pos..turn.order.len()).find(|&k| turn.quashed[turn.order[k]]).unwrap_or(turn.order.len());
+            if turn.order.len() - tail > 1 {
+                let sorted = crate::engine::order_by_strike(self, all, turn.order[tail..].to_vec());
+                turn.order.truncate(tail);
+                turn.order.extend(sorted);
+                self.turn_order = turn.order.clone();
+            }
             // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
             // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
             if id == "MOVE_ROUND" && self.try_move_passed {
@@ -5623,7 +5751,7 @@ impl Battle {
             self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
-            let old = self.mons[1].clone();
+            let old = self.mons[1].leaving();
             let new = std::mem::replace(&mut self.foe_bench[pick], old);
             let line = format!("{label} sent out {}!", new.shown_name());
             self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
@@ -7082,6 +7210,24 @@ mod tests {
         b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
         b.mons[1].status2 |= 1 << 26; // MEAN LOOK
         assert!(!b.foe_acts(&data).unwrap());
+    }
+
+    /// POWER TRICK ends when its Pokemon goes back to the trainer's bench (Showdown's clearVolatile sets the species again, sim/pokemon.ts 1530
+    /// and 1581): the bench keeps its own ATTACK and DEFENSE.
+    #[test]
+    fn a_foe_that_withdraws_goes_back_with_its_own_attack_and_defense() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        let own = b.mons[1].stats;
+        assert_ne!(own[1], own[2]);
+        b.mons[1].stats.swap(1, 2);
+        b.mons[1].power_trick = true;
+        assert!(b.foe_acts(&data).unwrap());
+        assert_eq!((b.foe_bench[0].species.as_str(), b.foe_bench[0].stats, b.foe_bench[0].power_trick), ("Pikachu", own, false));
     }
 
     /// TA-10, TA-13 (comparison cases for FireRed's AI_TrySwitchOrUseItem): an expert whose only move cannot touch the foe leaves for the team

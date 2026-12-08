@@ -131,6 +131,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod people_spacing;
+pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;

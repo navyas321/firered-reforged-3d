@@ -487,6 +487,43 @@ pub fn move_end(mon: &mut Mon, held: &Held) -> Option<Used> {
     cure(mon, held, false)
 }
 
+/// A berry eaten at once, its trigger not asked (BUG BITE and PLUCK give the eater the berry's effect whatever its HP): the same effects and
+/// the same scripts (so the same lines) as `normal` gives a holder, without its HP, move-turn and status tests' being met first. As there, the
+/// stat berries' stage is raised by their script, not here. None when the berry has nothing to do.
+pub fn eat_now(mon: &mut Mon, held: &Held, max_pp: impl Fn(usize) -> u8) -> Option<Used> {
+    let max_hp = mon.stats[0];
+    match held.effect.as_str() {
+        "HOLD_EFFECT_RESTORE_HP" if mon.hp != 0 && mon.hp < max_hp => {
+            let heal = u16::from(held.param).min(max_hp - mon.hp);
+            mon.hp += heal;
+            Some(Used { healed: heal, ..Used::script("BattleScript_ItemHealHP_RemoveItem") })
+        }
+        "HOLD_EFFECT_RESTORE_PP" => {
+            let n = mon.moves.len().min(4);
+            let slot = (0..n).find(|&i| mon.pp.get(i) == Some(&0)).or_else(|| (0..n).find(|&i| mon.pp.get(i).is_some_and(|&p| p < max_pp(i))))?;
+            let to = mon.pp[slot].saturating_add(held.param).min(max_pp(slot));
+            mon.pp[slot] = to;
+            Some(Used { pp: Some((slot, to)), ..Used::script("BattleScript_BerryPPHealEnd2") })
+        }
+        e if e.starts_with("HOLD_EFFECT_CONFUSE_") && held.param != 0 && mon.hp != 0 && mon.hp < max_hp => {
+            let flavor = ["SPICY", "DRY", "SWEET", "BITTER", "SOUR"].iter().position(|f| e.ends_with(f))?;
+            let heal = (max_hp / u16::from(held.param)).max(1).min(max_hp - mon.hp);
+            mon.hp += heal;
+            let script = if dislikes(mon.personality, flavor) { "BattleScript_BerryConfuseHealEnd2" } else { "BattleScript_ItemHealHP_RemoveItem" };
+            Some(Used { healed: heal, ..Used::script(script) })
+        }
+        e if stat_up_stage(e).is_some() => {
+            let stage = stat_up_stage(e)?;
+            (mon.stages[stage] < 12).then(|| Used { raise: Some((stage, 1)), ..Used::script("BattleScript_BerryStatRaiseEnd2") })
+        }
+        "HOLD_EFFECT_CRITICAL_UP" if mon.status2 & STATUS2_FOCUS_ENERGY == 0 => {
+            mon.status2 |= STATUS2_FOCUS_ENERGY;
+            Some(Used::script("BattleScript_BerryFocusEnergyEnd2"))
+        }
+        _ => cure(mon, held, true),
+    }
+}
+
 /// The status-curing berries, shared by both cases; `end2` picks the End2 script (ITEMEFFECT_NORMAL) or the Ret
 /// one (ITEMEFFECT_MOVE_END). The original's ITEMEFFECT_MOVE_END does not check HP; the normal case does (above).
 fn cure(mon: &mut Mon, held: &Held, end2: bool) -> Option<Used> {

@@ -345,6 +345,49 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    # -Preflight: a fault outside the game stops the round with its cause, exit 3, and writes nothing (no table, no record, no log).
+    # The exe's build is a commit of a worktree; the recipes it carries are that commit's (the worktree's file moved on after it: not read).
+    $pfDir = Join-Path $top 'pf-playtest'
+    $pfWt = Join-Path $top 'pf-wt'; $pfAssets = Join-Path $top 'pf-assets'; $pfData = Join-Path $top 'pf-data'; $pfNoData = Join-Path $top 'pf-no-data'
+    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
+    $pfRecipes = Join-Path $pfWt 'installer\recipes.json'
+    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
+    $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
+    & git -C $pfWt init -q
+    & git -C $pfWt add installer/recipes.json rust-prototype/playtest-route.json
+    & git @pfGit commit -q -m 'the build'
+    $pfSha = (& git -C $pfWt rev-parse HEAD).Trim()
+    # After the build: the worktree's table gains a row the exe does not carry.
+    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3},{"id":"r4","was":4,"gains":"GAINS-FOUR"}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    # The map data the runner reads is FR3D_GAME_DATA's (the worktree has no checked-in data at all).
+    '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfData 'world.json')
+    $pfNote = Join-Path $pfAssets 'assets\grp\import.json'
+    '[{"group":"g1","recipe":1,"rows":["r1"]}]' | Set-Content -Encoding ascii $pfNote
+    $pfExe = Join-Path $top 'pf-game.exe'
+    [IO.File]::WriteAllBytes($pfExe, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$pfSha] padding --make-state padding"))
+    $keepDir = $env:FR3D_PLAYTEST_DIR; $keepStand = $env:FR3D_PLAYTEST_STANDIN; $keepData = $env:FR3D_GAME_DATA
+    $env:FR3D_PLAYTEST_DIR = $pfDir; $env:FR3D_PLAYTEST_STANDIN = $null; $env:FR3D_GAME_DATA = $pfData
+    $shellPf = (Get-Command powershell.exe).Source
+    $pfOut1 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfCode1 = $LASTEXITCODE
+    Check ($pfCode1 -eq 3 -and $pfOut1 -match 'GAINS-TWO' -and $pfOut1 -notmatch 'GAINS-FOUR' -and -not (Test-Path -LiteralPath $pfDir)) "a round on assets that lack a gain of the exe's own recipes stops with exit 3, names that gain (not one the worktree added after the build) and writes nothing (exit $pfCode1)"
+    # The game's rule: a row the import lacks with no gains (r3) says nothing.
+    '[{"group":"g1","recipe":2,"rows":[]}]' | Set-Content -Encoding ascii $pfNote
+    $pfOut2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight: ok') "-Preflight passes on a clean exe with --make-state, an import that lacks only a row with no gains, and FR3D_GAME_DATA's map data ($($pfOut2.Trim()))"
+    $env:FR3D_GAME_DATA = $pfNoData
+    $pfOut3 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOut3 -match [regex]::Escape((Join-Path $pfNoData 'world.json'))) "FR3D_GAME_DATA on a folder with no world.json is a miss that names the file the runner reads"
+    $env:FR3D_GAME_DATA = $pfData
+    # A run that plays no build of its own is not stopped: a check of the made models (no exe), a round with no -Exe (waiting proofs only).
+    $pfOut4 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfCode4 = $LASTEXITCODE
+    Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
+    $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfCode5 = $LASTEXITCODE
+    Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"
+    $env:FR3D_PLAYTEST_DIR = $keepDir; $env:FR3D_PLAYTEST_STANDIN = $keepStand; $env:FR3D_GAME_DATA = $keepData
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
