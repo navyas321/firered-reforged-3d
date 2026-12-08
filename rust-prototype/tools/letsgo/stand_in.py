@@ -37,6 +37,15 @@ DONORS = (
     (('secondary/digletts_cave',), None, ('r011d01', 'r011d0101_00')),
 )
 
+# SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never
+# searched: a map its sea covers nowhere stops the import). map id: (area, sea file), with the reason.
+SEAS = {
+    # area02's sea_00 (the islands' donor area) covers Kindle Road (24 x 140 cells, 1393 of them water) nowhere; the only seas that
+    # cover it are area05's and area08's sea_00; area05 picked. Its donor stays area02's town009_00: area05's models have no sand
+    # picture, and Kindle Road has 343 sand cells.
+    'kindle_road': ('area05', 'sea_00'),
+}
+
 # SV-7: the secondary tilesets drawn under the open sky (the map type does not decide: Mt. Ember's summit is UNDERGROUND on one).
 SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
                 'secondary/berry_forest', 'secondary/viridian_forest')

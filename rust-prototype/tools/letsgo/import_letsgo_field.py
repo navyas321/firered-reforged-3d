@@ -2222,28 +2222,30 @@ K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by ma
 
 
 def sevii_sea(mid, fm, models, area):
-    """SV-8: the sea a Sevii island map lies on and the root that lays the map on it: every water cell of the map on a tile the sea's
-    own water faces cover (stand_in.sea_offset over the tiles its water covers at root 0). The donor area's own sea first; a map it
-    covers nowhere (Kindle Road, 140 cells long) takes the first other Let's Go area's sea that covers it, the areas in their order.
-    Returns ((area, sea file) or None for a map with no water, root); a map no sea covers stops the import."""
+    """SV-8: the sea a Sevii island map lies on, its donor area's (`area`) sea file or the one stand_in.SEAS names for the map, and
+    the root that lays the map on it: every water cell of the map on a tile the sea's own water faces cover (stand_in.sea_offset over
+    the tiles its water covers at root 0). Returns ((area, sea file) or None for a map with no water, root). A map its sea covers
+    nowhere, or whose area has no sea, stops the import, naming the map; no other sea is tried."""
     wet = area_rules.cells_of(fm, 'W')
     if not wet:
         return None, (0.0, 0.0, SCALE)
-    areas = [area] + sorted(a for a in os.listdir(models.field) if re.fullmatch(r'area\d+', a) and a != area and os.path.isdir(os.path.join(models.field, a)))
-    tried = []
-    for a in areas:
-        for name in water_files(models.field, a):
-            rec = models.get(a, name, (0.0, 0.0, SCALE))
-            vs = [v for p in rec['wparts'] for v in p['verts']]
-            x0, x1 = math.floor(min(v[0] for v in vs)), math.ceil(max(v[0] for v in vs)) + 1
-            z0, z1 = math.floor(min(v[2] for v in vs)), math.ceil(max(v[2] for v in vs)) + 1
-            mask = terrain.water_mask([rec['m']], (-x0, -z0, SCALE), x1 - x0, z1 - z0, 1)
-            covered = {(i + x0, j + z0) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
-            off = stand_in.sea_offset(set(wet), covered)
-            if off is not None:
-                return (a, name), (float(-off[0]), float(-off[1]), SCALE)
-            tried.append(f'{a}/{name}')
-    raise stand_in.SeviiError(f'{mid}: no place of any sea ({", ".join(tried) or "none"}) covers its {len(wet)} water cells (SV-8)')
+    if mid in stand_in.SEAS:
+        area, name = stand_in.SEAS[mid]
+    else:
+        seas = water_files(models.field, area)
+        if not seas:
+            raise stand_in.SeviiError(f'{mid}: {len(wet)} water cells and no sea file in its donor area {area} (SV-8)')
+        name = seas[0]
+    rec = models.get(area, name, (0.0, 0.0, SCALE))
+    vs = [v for p in rec['wparts'] for v in p['verts']]
+    x0, x1 = math.floor(min(v[0] for v in vs)), math.ceil(max(v[0] for v in vs)) + 1
+    z0, z1 = math.floor(min(v[2] for v in vs)), math.ceil(max(v[2] for v in vs)) + 1
+    mask = terrain.water_mask([rec['m']], (-x0, -z0, SCALE), x1 - x0, z1 - z0, 1)
+    covered = {(i + x0, j + z0) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
+    off = stand_in.sea_offset(set(wet), covered)
+    if off is None:
+        raise stand_in.SeviiError(f'{mid}: no place of {area}/{name} covers its {len(wet)} water cells: name its sea in stand_in.SEAS (SV-8)')
+    return (area, name), (float(-off[0]), float(-off[1]), SCALE)
 
 
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
