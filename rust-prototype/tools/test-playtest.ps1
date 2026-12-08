@@ -48,6 +48,12 @@ if ($args -contains '--make-state') {
 }
 ("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
+if ($env:FR3D_TEST_GPU_LOST) {
+    # The graphics device lost under the game (a driver reset of the whole PC), then the swap chain's panic: the game's watch writes the first line.
+    Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-errors.log') @('[gpu] device lost at 1234 ms: Unknown: Unexpected error variant (driver implementation is at fault)', 'thread panicked: Couldn''t get swap chain texture')
+    Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"panic","text":"Couldn''t get swap chain texture","map":"m1","cell":[1,1],"beat":"D1","act":0,"act_text":"Go","signature":"panic|window/mod.rs:270"}'
+    exit 101
+}
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
     Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
@@ -204,6 +210,21 @@ try {
     $k3 = @($t.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k2.state -eq 'reached' -and $k2.end_made -eq $false) 'K02 is reached from its real start after the fix'
     Check ($k3.start_made -eq $false -and $k3.state -eq 'not-run') 'K03 now starts from the real state, not the made one'
+    # A leg that ran from a made start and was cut by the clock plays again from the real start once there is one (12-08, K04); and a run in
+    # which the graphics device was lost is no result and no record, whatever the game did after it (12-08, K04.2's swap chain panic).
+    $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tc = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3c = @($tc.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3c.state = 'partial'; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
+    (ConvertTo-Json -InputObject $tc -Depth 12) | Set-Content -Encoding ascii $tp
+    $openBefore = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json').Count
+    $env:FR3D_TEST_GPU_LOST = 'yes'
+    $g1 = Run-Playtest @('-Round', '-Only', 'K03')
+    $env:FR3D_TEST_GPU_LOST = $null
+    $tg = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3g = @($tg.rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($k3g.start_made -eq $false -and "$($k3g.start_state)" -eq "$($k2.end_state)" -and -not $k3g.resume_state) "a cut leg from a made start plays again from the real start ($($k3g.start_state))"
+    Check ($g1 -match 'NOT A RESULT' -and $g1 -match 'graphics device was lost' -and @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json').Count -eq $openBefore -and $k3g.state -ne 'bug') "a run whose graphics device was lost is no result and files no record ($($k3g.state))"
     # A fault outside the game twice in a row (a dirty build) holds the row; -Release -Leg frees it.
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $dirtyFile
     $h1 = Run-Playtest @('-Round', '-Only', 'K03')

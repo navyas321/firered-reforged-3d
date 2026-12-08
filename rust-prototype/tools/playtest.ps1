@@ -260,12 +260,26 @@ function Get-ChainAfter($Route, [string]$LegId) {
 }
 function Update-Starts($T) {
     foreach ($r in @($T.rows)) {
-        if ($r.kind -ne 'leg' -or $r.state -ne 'not-run' -or $r.start_state -or -not $r.start_leg) { continue }
-        $src = Get-StartSource $T $r
-        if ($src -and $src.end_state -and (Test-Path -LiteralPath $src.end_state)) {
-            Set-Prop $r 'start_state' $src.end_state
-            Set-Prop $r 'start_after' $src.end
-            Set-Prop $r 'start_made' ([bool]$src.end_made)
+        if ($r.kind -ne 'leg' -or -not $r.start_leg) { continue }
+        if ($r.state -eq 'not-run' -and -not $r.start_state) {
+            $src = Get-StartSource $T $r
+            if ($src -and $src.end_state -and (Test-Path -LiteralPath $src.end_state)) {
+                Set-Prop $r 'start_state' $src.end_state
+                Set-Prop $r 'start_after' $src.end
+                Set-Prop $r 'start_made' ([bool]$src.end_made)
+            }
+            continue
+        }
+        # A leg that started from a made state and is not reached plays again from the real state once the leg before it has one, whether it
+        # stopped on a bug (Spread-End does it then) or was cut by the clock and plays on (12-08: K04 ran from K03.made, was cut, and kept
+        # playing on from that start after K03 was reached; the made start had the new game's whiteout place).
+        if ($r.start_made -and $r.state -in @('partial', 'bug')) {
+            $src = Get-StartSource $T $r
+            if ($src -and $src.end_state -and -not $src.end_made -and (Test-Path -LiteralPath $src.end_state)) {
+                Set-Prop $r 'start_state' $src.end_state; Set-Prop $r 'start_after' $src.end; Set-Prop $r 'start_made' $false
+                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
+                Set-Prop $r 'note' "runs again from the real state after $($src.id) was reached"
+            }
         }
     }
 }
@@ -659,6 +673,12 @@ function Get-LogTail($Dir, $Result) {
     if (Test-Path -LiteralPath $p) { return @(Get-Content -LiteralPath $p -Tail 40 | ForEach-Object { Get-Plain $_ }) }
     return @()
 }
+# The lines in which the game's watch says the graphics device was lost (gpu_watch.rs), from the run's error log.
+function Get-DeviceLost($Dir) {
+    $p = Join-Path $Dir 'story-smoke-errors.log'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    return @(Select-String -LiteralPath $p -Pattern '^\[gpu\] device lost at ' | ForEach-Object { Get-Oneline $_.Line 200 })
+}
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
     $dir = $Job.dir
@@ -690,6 +710,10 @@ function Get-RunOutcome($Job) {
     # A result of another build (the exe was not built from this worktree) or from before the run is no result of this one.
     if ($msg -match '(?i)the result is from build|older than this run|the result''s run started') { $o.env_fault = $msg; return [pscustomobject]$o }
     if ($res -and $res.stopped_at -and "$($res.stopped_at)" -match 'could not be read') { $o.env_fault = "the start state could not be read: $($res.stopped_at)"; return [pscustomobject]$o }
+    # The game's own watch saw the graphics device lost (gpu_watch.rs: "[gpu] device lost at <ms> ms: <reason>"): what the game did after it
+    # (12-08 K04.2: a panic on the swap chain, after nvlddmkm 13 and 153 reset the driver for the whole PC) is no result of the game.
+    $lost = @(Get-DeviceLost $dir)
+    if ($lost.Count) { $o.env_fault = "the graphics device was lost: $($lost[0])"; return [pscustomobject]$o }
     if ($ending.Count) {
         $f = $ending[0]
         if (-not $f.beat) { $f.beat = $beatNow }
