@@ -2155,7 +2155,7 @@ pub(super) fn update(
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
     // The person a script is speaking for, while the page they say is printing (talk.rs).
     let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
+    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::frames_per_letter(firered_native_prototype::talk::speed()));
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }

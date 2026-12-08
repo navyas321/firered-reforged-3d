@@ -40,6 +40,27 @@ pub fn speed_label(speed: u8) -> &'static str {
     SPEEDS[usize::from(speed).min(SPEEDS.len() - 1)].0
 }
 
+/// What the boxes are doing now, for the parts that must agree with them: the TEXT SPEED in force (set by the game each frame from the rule), and
+/// whether the field's box or the battle's is still printing a line. A smoke's picture of a box waits for `printing()` to be false (the
+/// printer's own done state), never for a frame count.
+static SPEED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+static FIELD_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BATTLE_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_speed(speed: u8) {
+    SPEED.store(speed, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn speed() -> u8 {
+    SPEED.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_printing(field: bool, now: bool) {
+    let flag = if field { &FIELD_PRINTING } else { &BATTLE_PRINTING };
+    flag.store(now, std::sync::atomic::Ordering::Relaxed);
+}
+/// Whether a box is still printing a line.
+pub fn printing() -> bool {
+    FIELD_PRINTING.load(std::sync::atomic::Ordering::Relaxed) || BATTLE_PRINTING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A page being printed a letter at a time (the field's talk box and the battle's message box): `show` gives what is on the box now. A
 /// new page starts again; holding A prints at FAST at least, as FireRed's A or B held does.
 #[derive(Clone, Debug, Default)]

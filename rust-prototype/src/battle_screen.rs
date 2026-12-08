@@ -2770,7 +2770,10 @@ pub(super) fn draw(
             // (A flow screen's question clears the box: BL-3288.)
             let line = director.player.box_line();
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
-            typed.show(&line, time.delta_secs(), session.state.rules().text_speed(), held)
+            let speed = session.state.rules().text_speed();
+            let shown = typed.show(&line, time.delta_secs(), speed, held);
+            firered_native_prototype::talk::set_printing(false, !typed.done(speed));
+            shown
         } else {
             screen.battle.log.join("\n")
         };

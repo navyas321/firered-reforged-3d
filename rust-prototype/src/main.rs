@@ -2521,8 +2521,13 @@ fn hud(
     // longer texts (the hint, a notice) show whole.
     let body = if box_of_a_line {
         let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
-        typed.show(&body, time.delta_secs(), session.state.rules().text_speed(), held)
+        let speed = session.state.rules().text_speed();
+        firered_native_prototype::talk::set_speed(speed);
+        let shown = typed.show(&body, time.delta_secs(), speed, held);
+        firered_native_prototype::talk::set_printing(true, !typed.done(speed));
+        shown
     } else {
+        firered_native_prototype::talk::set_printing(true, false);
         body
     };
     if text.0 != body {
