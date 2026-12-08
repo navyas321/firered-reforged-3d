@@ -256,6 +256,66 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "MISTY TERRAIN keeping a grounded battler from a status (Modern's added moves, added-moves-terrains)",
     ),
     (
+        "STRINGID_MODERN_TRICK_ROOM",
+        "{B_ATK_NAME_WITH_PREFIX} twisted\\nthe dimensions!",
+        "TRICK ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_TRICK_ROOM_ENDS",
+        "The twisted dimensions\\nreturned to normal!",
+        "TRICK ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_GRAVITY",
+        "Gravity intensified!",
+        "GRAVITY set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_GRAVITY_FALLS",
+        "{B_DEF_NAME_WITH_PREFIX} fell from the sky\\ndue to the gravity!",
+        "GRAVITY bringing a battler in the air down (Modern's added moves, added-moves-rooms-gravity-tailwind; moves.ts 7787-7810 onFieldStart's '-activate', said in Showdown's own words)",
+    ),
+    (
+        "STRINGID_MODERN_GRAVITY_ENDS",
+        "Gravity returned to normal!",
+        "GRAVITY ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_MAGIC_ROOM",
+        "It created a bizarre area in\\nwhich POKéMON's held items\\llose their effects!",
+        "MAGIC ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_MAGIC_ROOM_ENDS",
+        "Magic Room wore off, and\\nheld items' effects\\lreturned to normal!",
+        "MAGIC ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_WONDER_ROOM",
+        "It created a bizarre area in\\nwhich DEFENSE and SP. DEF\\lstats are swapped!",
+        "WONDER ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_WONDER_ROOM_ENDS",
+        "Wonder Room wore off, and\\nDEFENSE and SP. DEF stats\\lreturned to normal!",
+        "WONDER ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_TAILWIND",
+        "The Tailwind blew from\\nbehind {B_ATK_PREFIX2} team!",
+        "TAILWIND set (Modern's added moves, added-moves-rooms-gravity-tailwind): the side named by the user's",
+    ),
+    (
+        "STRINGID_MODERN_TAILWIND_ENDS",
+        "{B_ATK_PREFIX2} team's Tailwind\\npetered out!",
+        "TAILWIND ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
+    ),
+    (
+        "STRINGID_MODERN_CANT_GRAVITY",
+        "{B_ACTIVE_NAME_WITH_PREFIX} can't use\\n{B_CURRENT_MOVE} because of gravity!",
+        "A move GRAVITY forbids (Modern's added moves, added-moves-rooms-gravity-tailwind): Showdown's 'cant ... move: Gravity'",
+    ),
+    (
         "STRINGID_MODERN_SOAK",
         "{B_DEF_NAME_WITH_PREFIX} transformed\\ninto the WATER type!",
         "SOAK (Modern's added moves, added-moves-swaps-splits)",
@@ -529,6 +589,39 @@ impl BattleData {
             t.push("STRINGID_MODERN_ELECTRIC_TERRAIN_PROTECTS".into());
             t.push("STRINGID_MODERN_MISTY_TERRAIN_PROTECTS".into());
         }
+        // added-moves-rooms-gravity-tailwind: the end lines (printfromtable by the field's number: 0 TRICK ROOM, 1 GRAVITY, 2 MAGIC ROOM, 3 WONDER ROOM),
+        // TAILWIND's own end line for the side, and a ROOM used again while it is up (Showdown's onFieldRestart: it ends) with the move's own
+        // "used" line first, as BattleScript_ModernOwn does.
+        out.string_tables.insert("gModernFieldEnds".into(), vec![
+            "STRINGID_MODERN_TRICK_ROOM_ENDS".into(),
+            "STRINGID_MODERN_GRAVITY_ENDS".into(),
+            "STRINGID_MODERN_MAGIC_ROOM_ENDS".into(),
+            "STRINGID_MODERN_WONDER_ROOM_ENDS".into(),
+        ]);
+        script(&mut out, "BattleScript_ModernFieldEnds", &[
+            ("printfromtable", &["gModernFieldEnds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernTailwindEnds", &[
+            ("printstring", &["STRINGID_MODERN_TAILWIND_ENDS"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernOwnEnds", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("printfromtable", &["gModernFieldEnds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernMoveUsedGravity", &[
+            ("printstring", &["STRINGID_MODERN_CANT_GRAVITY"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // STICKY WEB at a send-in (moves.ts stickyweb onSwitchIn: '-activate', then this.boost({spe: -1}) from the foe's side): the line, then
         // FireRed's own stat drop laid out as BattleScript_EffectStatDown (battle_scripts_1.s 542-555): ChangeStatBuffs lets MIST, CLEAR BODY
         // and WHITE SMOKE stop it with their lines, and at -6 it says the SPEED won't go lower.

@@ -51,6 +51,7 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD',
           # added-moves-terrains: the whole field; FireRed's weather moves are MOVE_TARGET_USER.
           'all': 'MOVE_TARGET_USER',
+          # added-moves-rooms-gravity-tailwind: TAILWIND's side is the user's own.
           # added-moves-shields-guards: a condition on the user's own side (QUICK GUARD, WIDE GUARD, AURORA VEIL), as REFLECT's.
           'allySide': 'MOVE_TARGET_USER',
           # added-moves-rest: a move on the user or its partner (ACUPRESSURE, LIFE DEW): the user in a single battle.
@@ -398,9 +399,15 @@ SPECIALS = [
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
     # added-moves-terrains: a terrain of the field for five turns (engine: `modernown`, the three terrains' own conditions).
-    (r"	terrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
-    (r"	terrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
-    (r"	terrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
+    # added-moves-rooms-gravity-tailwind: the rooms, gravity and tailwind (engine: `modernown`).
+    (r"\tpseudoWeather: 'trickroom',", 'EFFECT_MODERN_OWN', (('own', 'trick_room'), ('line', 'STRINGID_MODERN_TRICK_ROOM'))),
+    (r"\tpseudoWeather: 'magicroom',", 'EFFECT_MODERN_OWN', (('own', 'magic_room'), ('line', 'STRINGID_MODERN_MAGIC_ROOM'))),
+    (r"\tpseudoWeather: 'wonderroom',", 'EFFECT_MODERN_OWN', (('own', 'wonder_room'), ('line', 'STRINGID_MODERN_WONDER_ROOM'))),
+    (r"\tpseudoWeather: 'gravity',", 'EFFECT_MODERN_OWN', (('own', 'gravity'), ('line', 'STRINGID_MODERN_GRAVITY'))),
+    (r"\tsideCondition: 'tailwind',", 'EFFECT_MODERN_OWN', (('own', 'tailwind'), ('line', 'STRINGID_MODERN_TAILWIND'))),
+    (r"\tterrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
+    (r"\tterrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
+    (r"\tterrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
     # added-moves-formula: a damaging move whose power (or hit) follows a formula, read by the engine from the row (`formula`: calculate_base_damage and
     # the accuracy and type tests; `after`: row_after). The simulator's own callback text picks the move.
     (r"BP doubled for no item", 'EFFECT_HIT', ('formula', 'acrobatics')),
