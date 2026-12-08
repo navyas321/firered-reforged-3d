@@ -203,10 +203,27 @@ def test_the_walking_height_of_a_terraced_floor_is_a_ramp_between_cell_centres()
     import terrain
     fm = made_map(['XXXX', 'X..X', 'XXXX'], id='mt_moon_b2f')
     grid = floor_grid(fm, lambda x, z: 2.0 if x < 1.5 else 1.0)
-    height, weight, node = imp.terrace_ground(fm, grid, 4)
+    height, weight, node, foot = imp.terrace_ground(fm, grid, 4)
     assert set(node) == {(1, 1), (2, 1)}
     assert abs(height(1.0, 1.0) - terrain.sample(4, grid, 1, 1)) < 1e-6 and abs(height(1.5, 1.0) - 1.5) < 0.3
     assert weight(1.5, 1.0) == 1.0 and weight(1.0, 0.0) < 1.0 and weight(1.0, -1.0) == 0.0
+    # a point over the wall takes the floor's change from the nearest floor sample of a cell one walks on (receipts 12-06 #6)
+    assert foot(1.2, 0.2) == (1.2, 0.625) and foot(0.2, 1.0) == (0.625, 1.0) and foot(3.5, 3.5) is None
+
+
+def test_the_walking_height_never_ramps_across_a_one_way_wall():
+    # receipts 12-06 #6: Mt. Moon B2F's row 14 is a one-way wall above row 13, a level lower: the rim keeps its level up to the cell's edge
+    import import_letsgo_field as imp
+    import terrain
+    beh = [0] * 4 + [NORTH_WALL] * 4
+    fm = made_map(['....', '....'], behaviors=beh, id='mt_moon_b2f')
+    grid = floor_grid(fm, lambda x, z: 0.0 if z < 0.5 else 1.0)
+    height, _, _, _ = imp.terrace_ground(fm, grid, 4)
+    assert height(1.5, 0.6) == terrain.sample(4, grid, 1, 1) and height(1.5, 0.4) == terrain.sample(4, grid, 1, 0)
+    # where FireRed lets one step, the drop between the centres stays a ramp
+    flat = made_map(['....', '....'], id='mt_moon_b2f')
+    height, _, _, _ = imp.terrace_ground(flat, grid, 4)
+    assert 0.0 < height(1.5, 0.6) < 1.0
 
 
 if __name__ == '__main__':
