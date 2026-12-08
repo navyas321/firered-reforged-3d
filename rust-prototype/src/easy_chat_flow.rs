@@ -873,7 +873,9 @@ mod tests {
         f.gy = 0;
         press(&mut f, &[Key::A], &data, &state);
         assert_eq!(f.phase, Phase::Word);
-        // FireRed's ten marks, less the one whose group is not offered in this state.
+        // FireRed's ten marks (sEasyChatWordsByLetter_Others), less EC_WORD_1_HIT_KO_EXCL: it is in EC_GROUP_TRENDY_SAYING, which IsECGroupUnlocked
+        // never unlocks (easy_chat.c), so PopulateAlphabeticalGroups leaves it out in every state.
+        assert!(f.list.iter().all(|v| v >> 9 != 20), "no word of TRENDY SAYING");
         assert_eq!(f.list.len(), 9, "OTHERS lists the marks of the groups offered");
         press(&mut f, &[Key::A], &data, &state);
         assert_eq!(f.phase, Phase::Field);
