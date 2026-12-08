@@ -69,7 +69,10 @@ pub(super) fn watch(
     let held = field.active() || field.entering() || field.sighting() || s.game.script_locked;
     // A battle is watched like the rest: only one waiting for the player (a choice, the team chooser, a page for a button, a question, the
     // after-catch screen) is exempt; one stuck in the middle of a beat is held.
+    // The old (not integrated) battle screen is watched too: its buttons are up whenever it is not playing a scripted battle (`demo`, which
+    // takes no input from the player and is held like any scene), so it is exempt on exactly those terms.
     let battle_waits = battle.active
+        && battle.demo.is_none()
         && (director.choosing()
             || director.player.waiting_for_button()
             || battle.team.is_some()
