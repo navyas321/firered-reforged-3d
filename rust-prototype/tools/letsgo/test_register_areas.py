@@ -250,6 +250,22 @@ def test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed
     assert {m for m in f.MAPS if f.map_generation(m) == 4} == set(f.K1_MAPS)
 
 
+def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules():
+    """scenery-kanto-rest: Route 21, Cinnabar, the Seafoam floors and Cerulean Cave each have a row (placed or `pending`) and a MAPS entry, in
+    generation 5, which keeps batch 1's strict rules; after them no Kanto outdoor map or cave of Let's Go's lacks a row."""
+    import import_letsgo_field as f
+    t = table()
+    rows = {(r['map'], r['model']) for r in t['models'] + t['pending']}
+    for m in f.K2_MAPS:
+        assert m in f.MAPS, m
+        assert any(r[0] == m for r in rows), 'no row for ' + m
+        assert f.map_generation(m) == 5, m
+    assert {m for m in f.MAPS if f.map_generation(m) == 5} == set(f.K2_MAPS)
+    assert ('route21_north', 'road021_00') in rows and ('route21_south', 'road021_00') in rows
+    # Let's Go's "before" Seafoam floors (the currents running), never the "after" ones (`_2`).
+    assert not any(m.startswith('seafoam') and o.endswith('_2_00') for m, o in rows)
+
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -262,5 +278,6 @@ if __name__ == '__main__':
     test_the_stretch_8_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed()
+    test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules()
     test_the_tool_gives_the_table()
     print('ok')
