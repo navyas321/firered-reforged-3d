@@ -1384,7 +1384,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     SV-B: `donor` (area, model) makes a Sevii island map, which has no row and no model of its own (`rows` empty): its ground is
     FireRed's (SV-3), worn in the donor's picture of each cell's class (`sevii_ground`), and the donor stands in for a model of its
     own where one is asked for: its doors are the first buildings of the map's entries (SV-6), its area's things fill the blocked
-    cells (SV-5) and its area's sea covers the water cells (SV-8, laid where it covers them all: `sevii_sea_root`)."""
+    cells (SV-5) and its area's sea covers the water cells (SV-8, laid where it covers them all: `sevii_sea`)."""
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -1421,11 +1421,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if donor is not None:
         if rows:
             raise stand_in.SeviiError(f'{mid}: a map with a row of the table is never made by the Sevii rules (SV-9)')
-        sea_root = sevii_sea_root(mid, fm, models, donor[0])
+        sea, sea_root = sevii_sea(mid, fm, models, donor[0])
         rec = models.get(donor[0], donor[1], sea_root)
-        stand = [dict(area=donor[0], rec=rec, root=sea_root, cave=False, fit=dict(unmatched_door_list=[]),
+        stand = [dict(area=donor[0], rec=rec, root=sea_root, cave=False, fit=dict(unmatched_door_list=[]), seas=[sea] if sea else [],
                       row=dict(map=mid, model=donor[1], area=donor[0], root=[sea_root[0], sea_root[1]], band=[0, w, 0, h], cave=False))]
-        log(f'{mid}: Sevii island, no model of its own: {donor[0]}/{donor[1]} stands in, its sea laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-B)')
+        log(f'{mid}: Sevii island, no model of its own: {donor[0]}/{donor[1]} stands in'
+            + (f', on the sea {sea[0]}/{sea[1]} laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-B)' if sea else ', no water (SV-B)'))
     cave = any(md['cave'] for md in md_list)
     closed = set()
     if cave:
@@ -1871,16 +1872,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
         for md in md_list or stand:
-            for name in water_files(models.field, md['area']):
-                rec = models.get(md['area'], name, md['root'])
+            for area_, name in md['seas'] if 'seas' in md else [(md['area'], n) for n in water_files(models.field, md['area'])]:
+                rec = models.get(area_, name, md['root'])
                 tx, tz = md['root'][0], md['root'][1]
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
-                entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], name),
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
-                log(mid, 'water from', name, info)
+                log(mid, 'water from', area_, name, info)
                 lvl = _sea_level(dst, mid)
                 if lvl is not None:
                     sea_levels.append(lvl)
@@ -2191,7 +2192,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if firered:
         entry['ground'] = 'firered'
     if stand:
-        entry['sevii'] = dict(donor='%s/%s' % donor, sea_root=[stand[0]['root'][0], stand[0]['root'][1]])
+        entry['sevii'] = dict(donor='%s/%s' % donor, sea='/'.join(stand[0]['seas'][0]) if stand[0]['seas'] else None,
+                              sea_root=[stand[0]['root'][0], stand[0]['root'][1]])
     if cave:
         entry['cave'] = True
         # MC-2, MC-3: what a cave's rules did, listed for the proof (a cave only: no other map's file changes, MC-8).
@@ -2219,25 +2221,29 @@ S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'v
 K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by maps batch 1 (recipe 35)
 
 
-def sevii_sea_root(mid, fm, models, area):
-    """SV-8: the root that lays a Sevii island map on its donor area's sea: every water cell of the map on a tile the sea's own water
-    faces cover (stand_in.sea_offset over the tiles its water covers at root 0). A map no place of the sea covers stops the import."""
+def sevii_sea(mid, fm, models, area):
+    """SV-8: the sea a Sevii island map lies on and the root that lays the map on it: every water cell of the map on a tile the sea's
+    own water faces cover (stand_in.sea_offset over the tiles its water covers at root 0). The donor area's own sea first; a map it
+    covers nowhere (Kindle Road, 140 cells long) takes the first other Let's Go area's sea that covers it, the areas in their order.
+    Returns ((area, sea file) or None for a map with no water, root); a map no sea covers stops the import."""
     wet = area_rules.cells_of(fm, 'W')
     if not wet:
-        return (0.0, 0.0, SCALE)
-    seas = water_files(models.field, area)
-    if not seas:
-        raise stand_in.SeviiError(f'{mid}: {len(wet)} water cells and no sea file in its donor area {area}')
-    rec = models.get(area, seas[0], (0.0, 0.0, SCALE))
-    vs = [v for p in rec['wparts'] for v in p['verts']]
-    x0, x1 = math.floor(min(v[0] for v in vs)), math.ceil(max(v[0] for v in vs)) + 1
-    z0, z1 = math.floor(min(v[2] for v in vs)), math.ceil(max(v[2] for v in vs)) + 1
-    mask = terrain.water_mask([rec['m']], (-x0, -z0, SCALE), x1 - x0, z1 - z0, 1)
-    covered = {(i + x0, j + z0) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
-    off = stand_in.sea_offset(set(wet), covered)
-    if off is None:
-        raise stand_in.SeviiError(f'{mid}: no place of {area}/{seas[0]} covers its {len(wet)} water cells (SV-8)')
-    return (float(-off[0]), float(-off[1]), SCALE)
+        return None, (0.0, 0.0, SCALE)
+    areas = [area] + sorted(a for a in os.listdir(models.field) if re.fullmatch(r'area\d+', a) and a != area and os.path.isdir(os.path.join(models.field, a)))
+    tried = []
+    for a in areas:
+        for name in water_files(models.field, a):
+            rec = models.get(a, name, (0.0, 0.0, SCALE))
+            vs = [v for p in rec['wparts'] for v in p['verts']]
+            x0, x1 = math.floor(min(v[0] for v in vs)), math.ceil(max(v[0] for v in vs)) + 1
+            z0, z1 = math.floor(min(v[2] for v in vs)), math.ceil(max(v[2] for v in vs)) + 1
+            mask = terrain.water_mask([rec['m']], (-x0, -z0, SCALE), x1 - x0, z1 - z0, 1)
+            covered = {(i + x0, j + z0) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
+            off = stand_in.sea_offset(set(wet), covered)
+            if off is not None:
+                return (a, name), (float(-off[0]), float(-off[1]), SCALE)
+            tried.append(f'{a}/{name}')
+    raise stand_in.SeviiError(f'{mid}: no place of any sea ({", ".join(tried) or "none"}) covers its {len(wet)} water cells (SV-8)')
 
 
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
