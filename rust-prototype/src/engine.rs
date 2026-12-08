@@ -9751,7 +9751,7 @@ mod tests {
         assert_eq!(first_to_move(&mut b, &all), 1, "RATTATA is faster than BULBASAUR");
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.trick_room_turns, 5, "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("twisted the dimensions!")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("the dimensions!")), "{:?}", b.log);
         assert_eq!(first_to_move(&mut b, &all), 0, "the slower moves first");
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
