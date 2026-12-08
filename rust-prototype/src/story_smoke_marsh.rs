@@ -27,17 +27,15 @@ fn all_beaten(w: &Seen, map: &str) -> bool {
     !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
 }
 
-/// A trainer battle was fought on the map (the smoke's own list of the maps of the battles).
-fn fought_on(w: &Seen, map: &str) -> bool {
-    w.fought.iter().any(|m| m == map)
-}
-
 /// A beat that is a way into a map, walked after the lead is healed and trained: the Center, the grass, the leader or the way.
 macro_rules! into {
     ($name:expr, $map:expr) => {
         Beat { name: $name, reached: |w| w.s.game.map == $map, acts: &[Act::Go($map, None)] }
     };
 }
+
+/// FLAG_FOUGHT_ZAPDOS (flags.h 730, 0x2BF): PowerPlant scripts.inc 57 and 62 set it only once the battle is over (not when the bird was run from).
+const FLAG_FOUGHT_ZAPDOS: u16 = 0x2BF;
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- The TEA (Celadon City's Condominiums), the lead trained, and the gate of Route 7 that takes the TEA (the four gates open together).
@@ -75,7 +73,7 @@ pub(super) const BEATS: &[Beat] = &[
     // partner at 40 is BLASTOISE (432), VENUSAUR (433) or CHARIZARD (434), and the CHARIZARD holds CHARIZARD X (distinct from Y, the best-looking).
     Beat {
         name: "The rival on 7F",
-        reached: |w| fought_on(w, "silph_co_7f"),
+        reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_SILPH_CHARMANDER"),
         acts: &[
             Act::Read("silph_co_7f", "Door1"),
             Act::Read("silph_co_7f", "Door2"),
@@ -92,7 +90,7 @@ pub(super) const BEATS: &[Beat] = &[
     },
     Beat {
         name: "GIOVANNI on 11F",
-        reached: |w| fought_on(w, "silph_co_11f"),
+        reached: |w| super::story_smoke::won(w.session, "TRAINER_BOSS_GIOVANNI_2"),
         acts: &[Act::Read("silph_co_11f", "Door"), Act::Go("silph_co_11f", Some((5, 15)))],
     },
     Beat { name: "The president's MASTER BALL", reached: |w| has_item(w.session, "ITEM_MASTER_BALL"), acts: &[Act::Talk("silph_co_11f", "President")] },
@@ -121,7 +119,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| gone_both(w, "power_plant", "Electrode"),
         acts: &[Act::Meet("power_plant", "Electrode1"), Act::Meet("power_plant", "Electrode2")],
     },
-    Beat { name: "ZAPDOS at level 50", reached: |w| w.said.iter().any(|l| l.contains("gyaoo")), acts: &[Act::Meet("power_plant", "Zapdos")] },
+    Beat { name: "ZAPDOS at level 50", reached: |w| w.session.state.events.flag_get(FLAG_FOUGHT_ZAPDOS), acts: &[Act::Meet("power_plant", "Zapdos")] },
 ];
 
 /// Both static battles of the map with scripts ending so were fought (their objects are gone, or the battle's lines were said).
