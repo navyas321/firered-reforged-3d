@@ -42,7 +42,7 @@ fn trainers(app: &App) -> (Cell, Vec<(String, Cell)>) {
         .actors
         .actors
         .iter()
-        .filter(|a| a.present && a.object.script.starts_with("TrainerTower_EventScript_") && a.object.script.ends_with("Trainer"))
+        .filter(|a| a.present && a.object.script.starts_with("TrainerTower_EventScript_") && a.object.script.contains("Trainer"))
         .map(|a| (a.object.script.clone(), a.at))
         .collect();
     (player, found)
