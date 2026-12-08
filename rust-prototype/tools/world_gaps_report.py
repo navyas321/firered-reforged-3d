@@ -20,7 +20,8 @@ Since the world fixes (BL-3101 to BL-3104, design WORLD-reads-as-it-plays) the r
 for what it now draws, from the same code where it can (tools/letsgo/world_fit.py):
 - (a) counts a fence fitted onto its run and a sign standing on its cell as showing their cell (line pieces), and
   the game's fillers (src/world_fill.rs, repeated here as `fillers`): undergrowth (the kit's small tree, measured from
-  its own triangles where the game places it), the place's fence or its signpost;
+  its own triangles where the game places it), the place's fence or its signpost, the kit's stone (a wall or window panel, a rock face),
+  and nothing for a blocked cell of no kind, which `unclassified` lists by (tileset, metatile, count) (D-716);
 - (b) measures each seam's gap with the ground the game draws for a model's holes, and its step on the cells open in
   both maps (the ones one walks across), with the base heights the game gives maps without a height map (S2a);
 - (c) measures each drawn door's opening against its entry tile's face (WR-10: within a tenth of a tile);
@@ -385,14 +386,14 @@ def bare_face(m, x, z, spots):
     return False
 
 
-def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
+def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None):
     """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows (D-260: and a kit tree's cell whose crown
-    leaves a side one meets it from bare)."""
+    leaves a side one meets it from bare). A blocked cell of no kind gets nothing; it is appended to `kindless` as (x, z, metatile)."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     signs = {tuple(sg['at']) for sg in m.get('signs', [])} | {tuple(p['at']) for p in m.get('props', []) if p.get('kind') == 'sign'}
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
     def fence(x, z):
-        return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and (m['cells'][z * w + x] & 0x3ff) in world_fit.FENCES
+        return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and is_fence(m, m['cells'][z * w + x] & 0x3ff)
     spots = kit_tree_spots(m, lg_trees, centred, kinds) if kit_pass else []
     out = []
     for z in range(h):
@@ -405,16 +406,36 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3):
                     continue
             if cover(x, z) >= 0.5:
                 continue
-            kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else 'bush')
+            mid_ = m['cells'][z * w + x] & 0x3ff
+            # world_fill.rs fillers, in its order (D-716): a signpost is a signboard, then a fence, a cave's rock (its undergrowth), stone,
+            # bush; a cell of no kind gets nothing and is listed.
+            if (x, z) in signs or (m.get('behaviors') or [0] * (w * h))[z * w + x] == 0x84:
+                kind = 'sign'
+            elif fence(x, z):
+                kind = 'fence'
+            elif m.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+                kind = 'bush'
+            elif mid_ in set(m.get('stone_metatiles') or []):
+                kind = 'stone'
+            elif mid_ in set(m.get('bush_metatiles') or []) or is_tree(m, mid_):
+                kind = 'bush'
+            else:
+                if kindless is not None:
+                    kindless.append((x, z, mid_))
+                continue
             out.append((x, z, kind))
     return out
+
+
+def is_fence(m, mid):
+    """world_fill.rs is_fence: the general tileset's fence pieces or one of the map's `fence_metatiles` (D-716)."""
+    return mid in world_fit.FENCES or mid in set(m.get('fence_metatiles') or [])
 
 
 _bush = {}
 
 
 BUSH_REACH = 0.56  # world_fill.rs
-BUSH_MIN_SIZE = 0.85  # world_fill.rs
 SPILL = 0.22  # world_fill.rs
 BUSH_SCALE = 0.48  # world_fill.rs
 CAVE_BUSH_SCALE = 0.6  # world_fill.rs: a cave keeps its released look
@@ -706,6 +727,53 @@ def census(m, mats, heights=None, sub=CENSUS_SUB):
     return out
 
 
+class Areas:
+    """The glb triangles of Let's Go areas, loaded on first use; at most KEEP areas are held at once (their building boxes stay: they are small)."""
+    KEEP = 2
+
+    def __init__(self, assets, scenery, names):
+        self.assets, self.scenery, self.names = assets, scenery, names
+        self.held = {}
+        self.order = []
+        self.boxes = {}
+
+    def load(self, i):
+        if i not in self.held:
+            per_scene = [world_fit.glb_triangles(os.path.join(self.assets, s['path']), materials=True) for s in self.scenery[i]['scenes']]
+            mats = [t for scene in per_scene for t in scene]
+            self.held[i] = ([(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene], [(p, t) for p, _, t in mats])
+            self.boxes.setdefault(i, world_fit.building_boxes(mats))
+            self.order.append(i)
+            while len(self.order) > self.KEEP:
+                del self.held[self.order.pop(0)]
+        elif self.order[-1] != i:
+            self.order.remove(i)
+            self.order.append(i)
+        return self.held[i]
+
+    def view(self, which):
+        return AreaView(self, which)
+
+
+class AreaView:
+    """tris_of / mats_of / boxes_of as the code below reads them: a mapping by map id."""
+
+    def __init__(self, areas, which):
+        self.areas, self.which = areas, which
+
+    def __getitem__(self, i):
+        if i not in self.areas.names:
+            raise KeyError(i)
+        self.areas.load(i)
+        return self.areas.boxes[i] if self.which == 2 else self.areas.held[i][self.which]
+
+    def get(self, i, default=None):
+        return self[i] if i in self.areas.names else default
+
+    def __contains__(self, i):
+        return i in self.areas.names
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--world', required=True)
@@ -729,14 +797,13 @@ def main(argv=None):
         order = [i for i in order if i in a.maps.split(',')]
     lg = [i for i in order if i in scenery]
     report = dict(letsgo_areas=lg, kit_maps=[i for i in order if i not in scenery], maps={})
-    tris_of, heights_of, boxes_of, mats_of = {}, {}, {}, {}
+    heights_of = {}
     for i in lg:
         heights_of[i] = Heights(json.load(open(os.path.join(a.assets, scenery[i]['heights']), encoding='utf-8'))) if scenery[i].get('heights') else None
-        per_scene = [world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True) for s in scenery[i]['scenes']]
-        mats = [t for scene in per_scene for t in scene]
-        mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
-        tris_of[i] = [(p, t) for p, _, t in mats]
-        boxes_of[i] = world_fit.building_boxes(mats)
+    # The glb triangles of an area are the bulk of this tool's memory (the whole world at once peaked near 5 GB and died with a MemoryError
+    # on a busy PC): they are loaded one area at a time, on first use, and only the last two (a seam reads two) are kept.
+    areas = Areas(a.assets, scenery, set(lg))
+    tris_of, mats_of, boxes_of = areas.view(1), areas.view(0), areas.view(2)
     bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
     for i in order:
         if heights_of.get(i) is None:
@@ -760,6 +827,7 @@ def main(argv=None):
                     low |= world_fit.low_samples(t_, heights_of[i].at(sum(v[0] for v in t_) / 3, sum(v[2] for v in t_) / 3))
         open_samples = set(samples)
         filled = []
+        unclassified = {}
         if i in lg:
             area = area_cover(tris_of[i], heights_of[i])
             open_samples |= area_cover(tris_of[i], heights_of[i], overhead=True)
@@ -777,10 +845,8 @@ def main(argv=None):
         # D-260: the cells the import lists in <map>_walls.json have a side nothing shows; the game stands its filler on them.
         wfile = os.path.join(a.assets, 'letsgo', wall_faces.walls_name(i))
         walls = {tuple(c) for c in json.load(open(wfile, encoding='utf-8'))['cells']} if i in lg and os.path.exists(wfile) else set()
-        for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred):
-            cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
-            if kind == 'bush' and bush_spot((x, z), bxs, cave)[2] < BUSH_MIN_SIZE and not is_tree(m, m['cells'][z * len(m['tiles'][0]) + x] & 0x3ff):
-                kind = 'block'   # world_fill.rs bush_is_block (D-703): a wall or rock cell whose bush a building shoves aside draws FireRed's block
+        kindless = []
+        for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred, kindless=kindless):
             if kind == 'bush':
                 cave = m.get('map_type') == 'MAP_TYPE_UNDERGROUND'
                 bx, bz, size = bush_spot((x, z), bxs, cave)
@@ -793,6 +859,8 @@ def main(argv=None):
             samples |= piece
             open_samples |= piece
             pieces |= piece
+        for _, _, mid_ in kindless:
+            unclassified[mid_] = unclassified.get(mid_, 0) + 1
         blocked, looks = blocked_lists(m, samples, open_samples)
         # D-260: the blocked cells with a side one meets them from that nothing drawn covers (wall_faces.py): invisible walls.
         face_samples = samples
@@ -854,7 +922,8 @@ def main(argv=None):
         buildings = [list(b) for b in boxes_of[i]] if i in lg else [
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-        report['maps'][i] = dict(census=(census(m, mats_of[i], heights_of[i]) if i in lg else {}), blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled, buildings=buildings,
+        report['maps'][i] = dict(census=(census(m, mats_of[i], heights_of[i]) if i in lg else {}), blocked_not_drawn=blocked, open_looks_blocked=looks, faces=faces, walk_through=through, doors=entries, filled=filled,
+                                    unclassified=[dict(tilesets=m.get('tilesets'), metatile=k, count=n) for k, n in sorted(unclassified.items(), key=lambda kv: -kv[1])], buildings=buildings,
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
@@ -1009,6 +1078,16 @@ def write_markdown(r, out):
             L.append("|---|---|---|---|---|---|")
             L += [f"| {b['tile']} | {b['covered']} | {b['metatile']:#x} | {b['behaviour']:#x} | {b['collision']} | {b['nearest_drawn']} |" for b in m['blocked_not_drawn']]
             L.append("")
+    work = {}
+    for i, m in r['maps'].items():
+        for u in m.get('unclassified') or []:
+            ts = tuple(u['tilesets'] or [])
+            key = (ts[:1] if u['metatile'] < 640 else ts, u['metatile'])   # a primary metatile is the same in every secondary tileset
+            work[key] = work.get(key, 0) + u['count']
+    L += ["## (a'') Blocked cells with no kind yet (drawn as nothing): the work list for tools/import_world.py KIND_ANCHORS", "",
+          "| Tileset | Metatile | Cells |", "|---|---|---|"]
+    L += [f"| {', '.join(t)} | {mt if mt < 640 else f'secondary {mt - 640}'} | {n} |" for (t, mt), n in sorted(work.items(), key=lambda kv: -kv[1])]
+    L += [""]
     L += ["## (a') Open, looks blocked (over half covered by something over 0.25 tiles high)", ""]
     for i, m in r['maps'].items():
         if m['open_looks_blocked']:

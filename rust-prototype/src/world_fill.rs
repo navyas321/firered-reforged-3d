@@ -29,13 +29,16 @@ pub const SHOWN: f32 = 0.5;
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filler {
-    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell and for
-    /// any other blocked cell nothing of its own reaches (a building's side, a wall end).
+    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, a round bush's or a hedge's, and
+    /// for a cave's blocked cell (its released look, CAVE_BUSH_SCALE).
     Bush,
     /// A section of the place's own fence, along the row or the column the fence runs in.
     Fence { along_x: bool },
     /// The place's signpost.
     Sign,
+    /// FireRed's own block: the kit's stone, a whole cell, at any size (D-716): a wall, window or roof panel, a pillar or a rock face
+    /// (`Map::stone_metatiles`).
+    Stone,
 }
 
 fn tile(m: &Map, x: i32, z: i32) -> u8 {
@@ -164,13 +167,23 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
                 continue;
             }
             let mid = metatile(m, x, z);
-            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() {
+            // D-716: a metatile whose behaviour is a signpost IS a signboard, whatever the map's sign table says.
+            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() || m.behavior(Cell(x, z)) == firered_native_prototype::MB_SIGNPOST {
                 Filler::Sign
-            } else if super::scenery_fit::FENCES.contains(&mid) {
-                let fence = |x, z| tile(m, x, z) == b'X' && super::scenery_fit::FENCES.contains(&metatile(m, x, z));
+            } else if is_fence(m, mid) {
+                let fence = |x, z| tile(m, x, z) == b'X' && is_fence(m, metatile(m, x, z));
                 Filler::Fence { along_x: fence(x - 1, z) || fence(x + 1, z) || !(fence(x, z - 1) || fence(x, z + 1)) }
-            } else {
+            } else if is_cave(m) {
+                // A cave keeps its released look: every blocked cell of its rock is the cave's undergrowth (CAVE_BUSH_SCALE).
                 Filler::Bush
+            } else if m.stone_metatiles.contains(&mid) {
+                Filler::Stone
+            } else if m.bush_metatiles.contains(&mid) || is_tree(m, mid) {
+                Filler::Bush
+            } else {
+                // No kind: nothing is drawn (never a stand-in), and the census (tools/world_gaps_report.py `unclassified`) lists the cell by
+                // tileset and metatile, for its kind to be added (tools/import_world.py KIND_ANCHORS).
+                continue;
             };
             out.push((Cell(x, z), kind));
         }
@@ -193,14 +206,9 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
 /// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
 pub const BUSH_REACH: f32 = 0.56;
 
-/// D-703: the undergrowth of a blocked cell that is no tree tile, shoved by a building beside it (`bush_spot`) below this size,
-/// shows under half of its cell: FireRed's tile there is a wall or a rock, so the cell draws FireRed's own block (the kit's
-/// stone). A tree tile's cell always draws its undergrowth, whatever the size.
-pub const BUSH_MIN_SIZE: f32 = 0.85;
-
-/// Whether the bush of `cell`, of `size` (`bush_spot`), gives way to FireRed's own block (D-703, BUSH_MIN_SIZE).
-pub fn bush_is_block(m: &Map, cell: Cell, size: f32) -> bool {
-    size < BUSH_MIN_SIZE && !is_tree(m, metatile(m, cell.0, cell.1))
+/// A post or a railing: the general tileset's fence pieces (scenery_fit::FENCES) or a metatile of the map's `fence_metatiles` (D-716).
+pub fn is_fence(m: &Map, mid: u16) -> bool {
+    super::scenery_fit::FENCES.contains(&mid) || m.fence_metatiles.contains(&mid)
 }
 
 /// The most a filler's crown reaches past the edge of its cell (tiles).
@@ -1060,15 +1068,57 @@ mod tests {
         assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
     }
 
-    /// D-703: a tree tile always draws its undergrowth; a wall or rock cell whose bush a building shoves aside draws the block.
+    /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is undergrowth, a
+    /// post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
+    /// census lists it), and in a cave every blocked cell of its rock keeps the cave's undergrowth.
     #[test]
-    fn a_shoved_bush_is_a_block_only_off_a_tree_tile() {
-        let tree = 0x0e | 1 << 10;
-        let mut m = map(&["XX"], vec![tree, 1]);
-        m.tree_metatiles = Some(vec![0x0e]);
-        assert!(!bush_is_block(&m, Cell(0, 0), 0.3), "a tree tile keeps its undergrowth");
-        assert!(bush_is_block(&m, Cell(1, 0), 0.3), "a wall cell shoved aside draws the block");
-        assert!(!bush_is_block(&m, Cell(1, 0), 1.0), "a bush of full size is undergrowth");
+    fn each_blocked_cell_draws_its_kind_and_a_cell_of_no_kind_draws_nothing() {
+        let mut m = map(&["XXXXXX"], vec![5, 1, 2, 7, 9, 238]);
+        m.bush_metatiles = vec![5];
+        m.stone_metatiles = vec![7];
+        m.fence_metatiles = vec![238];
+        m.behaviors[2] = firered_native_prototype::MB_SIGNPOST;
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        let at = |x| f.iter().find(|c| c.0 == Cell(x, 0)).map(|c| c.1);
+        assert_eq!(at(0), Some(Filler::Bush), "a round bush is undergrowth");
+        assert_eq!(at(1), None, "a cell of no kind draws nothing, never a stand-in");
+        assert_eq!(at(2), Some(Filler::Sign));
+        assert_eq!(at(3), Some(Filler::Stone), "a wall panel is the block, at any size");
+        assert_eq!(at(4), None);
+        assert_eq!(at(5), Some(Filler::Fence { along_x: true }), "a post is the fence");
+        // A round bush beside a building keeps clear of it as every bush does (M1): shoved and smaller, never inside it.
+        let house = [[-0.4_f32, 0.4, 0.3, 3.0]];
+        let (_, z, size) = bush_spot(Cell(0, 0), &house, false);
+        assert!(z + BUSH_REACH * size <= 0.3 + 1e-4 && size < 1.0, "{z} {size}");
+        // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        assert_eq!(f.iter().filter(|c| c.1 == Filler::Bush).count(), 4, "{f:?}");
+    }
+
+    /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block
+    /// (a secondary anchor is matched in its own tileset alone), and the general tileset's round bush (5) and post (238) are a bush and a
+    /// fence only where the map's primary tileset is the general one.
+    #[test]
+    fn the_world_data_has_the_kinds_the_importer_found() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let celadon = world.maps.iter().find(|m| m.tilesets.iter().any(|t| t == "secondary/celadon_city")).expect("a Celadon-tileset map");
+        for panel in [736, 737, 738, 739, 740, 761] {
+            assert!(celadon.stone_metatiles.contains(&panel), "{panel} is a wall panel of the Celadon tileset");
+        }
+        // A secondary anchor is matched in its own tileset alone, and a primary anchor in maps of its own primary tileset alone.
+        for m in &world.maps {
+            if !m.tilesets.iter().any(|t| t == "secondary/celadon_city") {
+                assert!(![736, 737, 738, 739, 740, 761].iter().any(|p| m.stone_metatiles.contains(p)), "{}: Celadon's panels are in another tileset's stone", m.id);
+            }
+            if m.tilesets.first().is_some_and(|t| t != "primary/general") {
+                for (kind, list) in [("stone", &m.stone_metatiles), ("bush", &m.bush_metatiles), ("fence", &m.fence_metatiles)] {
+                    assert!(list.iter().all(|&n| n >= 640), "{}: a primary/general {kind} anchor matched in tileset {:?}", m.id, m.tilesets);
+                }
+            } else if !m.indoor {
+                assert!(m.bush_metatiles.contains(&5) && m.fence_metatiles.contains(&238), "{}: the general round bush and post", m.id);
+            }
+        }
     }
 
     #[test]
@@ -1116,9 +1166,10 @@ mod tests {
     #[test]
     fn a_blocked_cell_nothing_shows_gets_what_blocks_it() {
         // Row 0: a tree block at x 0-1 (drawn from its anchor 0,0), a tree cell at x 3 whose anchor (2,0) is not a
-        // tree, an open cell at x 2. Row 1: a plain blocked cell at x 0 (a stone is drawn), open elsewhere.
+        // tree, an open cell at x 2. Row 1: a blocked wall cell at x 0 (a stone is drawn), open elsewhere.
         let tree = 0x0e | 1 << 10;
-        let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        let mut m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        m.stone_metatiles = vec![0x50];
         let none = |_: i32, _: i32| 0.;
         // D-703: FireRed draws a tree on every blocked tree tile: the kit tree stands over the block's middle and each of its blocked tree cells has its undergrowth, never a stone.
         assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(0, 0), Filler::Bush), (Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);

@@ -134,6 +134,24 @@ def test_census_finds_water_under_walking_land_over_water_double_water_and_bare_
     assert [(g['first'], g['cells']) for g in both['A']] == [([0, 0], 2)]
 
 
+def test_areas_are_loaded_one_at_a_time_and_only_the_last_two_are_kept():
+    loaded = []
+    real = r.world_fit.glb_triangles
+    r.world_fit.glb_triangles = lambda path, materials=False: (loaded.append(path), [])[1]
+    try:
+        names = {'a', 'b', 'c'}
+        areas = r.Areas('', {n: {'scenes': [{'path': n}]} for n in names}, names)
+        tris, boxes = areas.view(1), areas.view(2)
+        assert loaded == [] and 'zz' not in tris and tris.get('zz') is None, 'nothing is loaded until read'
+        tris['a'], tris['b'], tris['a'], tris['c']
+        assert loaded == ['a', 'b', 'c'] and sorted(areas.held) == ['a', 'c'], 'a is read again from the cache; b, the oldest, was freed'
+        assert boxes['b'] == [] and loaded == ['a', 'b', 'c', 'b'], 'a freed area is loaded again when asked for'
+        assert len(areas.held) == 2
+    finally:
+        r.world_fit.glb_triangles = real
+
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):
