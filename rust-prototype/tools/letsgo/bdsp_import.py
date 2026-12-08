@@ -104,14 +104,19 @@ def finish(romfs, out, kinds, catalog, bu):
             failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
             traceback.print_exc(limit=2)
         per_kind[v['key']] = looks
+    # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
+    import bdsp_balls as bb
+    ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
+    entries += ball_entries
+    failed.update(ball_failed)
     os.makedirs(models, exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
-                   blends=blends, kinds=per_kind)
+                   blends=blends, kinds=per_kind, balls=ball_reports)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
-    print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))
+    print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
 
 
