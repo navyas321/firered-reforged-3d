@@ -4,6 +4,7 @@ name: Build and release
 # the setup program (installer/), and smoke-tests an unattended install and uninstall.
 # No ROM, BIOS or Let's Go files are used or published.
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
+#   (and the release game exe, kept 7 days, so pictures and smokes of a pull request run its own tested build)
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
@@ -517,6 +518,40 @@ jobs:
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' }}
         run: ./tools/build.ps1 -Release -CI
+
+      # The game exe this check built and tested, for a pull request's pictures, smokes and play tests (gh run download -n game-exe),
+      # so a development PC runs the game instead of compiling it. Beside it: the MinGW DLLs it starts with, the data/*.json it was built
+      # from (made from the decomp, no ROM: what Setup ships beside the game) and its shader. No imported pictures, models or
+      # music: a builder's run takes those from its own assets folder. ci-exe.json says which pull request, head and built commit
+      # (a pull request's check builds its merge with the base; the exe's own stamp names that commit). An everyday pull request
+      # whose change is the game's source or tests alone runs the quick profile and builds no game exe, so it has none.
+      - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          $dir = (New-Item -ItemType Directory -Force ../ci-exe).FullName
+          Copy-Item target/release/firered-native-prototype.exe $dir
+          Copy-Item output/*.dll $dir
+          New-Item -ItemType Directory -Force "$dir/data", "$dir/assets/shaders" | Out-Null
+          Copy-Item output/data/*.json "$dir/data"
+          Copy-Item shaders/*.wgsl "$dir/assets/shaders"
+          # The files the game cannot start without (installer/make_payload.py checks the same).
+          foreach ($need in 'world.json', 'battle_all.json', 'intro.json', 'shops.json') { if (-not (Test-Path "$dir/data/$need")) { throw "the game exe's data lacks $need" } }
+          . ./tools/exe-stamp.ps1
+          $stamp = Get-ExeStamp "$dir/firered-native-prototype.exe"
+          if (-not $stamp -or $stamp -match '-dirty-') { throw "the game exe's stamp is '$stamp': not a clean build of a commit" }
+          [ordered]@{ pr = "$env:PR"; head_sha = $env:HEAD_SHA; built_sha = $env:GITHUB_SHA; stamp = $stamp; run_id = $env:GITHUB_RUN_ID; version = '${{ steps.version.outputs.version }}'; profile = 'release' } |
+            ConvertTo-Json | Set-Content -Encoding ascii "$dir/ci-exe.json"
+          Get-Content "$dir/ci-exe.json"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        with:
+          name: game-exe
+          path: ci-exe/
+          retention-days: 7
 
       - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
         if: ${{ steps.version.outputs.quick != 'true' }}
