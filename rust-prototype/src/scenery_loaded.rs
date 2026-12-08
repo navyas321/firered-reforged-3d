@@ -304,6 +304,7 @@ mod tests {
             .init_resource::<presentation::BorderTrees>()
             .init_resource::<presentation::TerrainAhead>()
             .init_resource::<presentation::SceneAhead>()
+            .init_resource::<presentation::BorderAhead>()
             .init_resource::<daynight_scene::DayLook>()
             .init_resource::<fade::Fade>()
             .init_resource::<SceneryLoaded>()
