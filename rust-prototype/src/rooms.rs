@@ -3266,7 +3266,7 @@ mod rail_tests {
     /// no marker), and no mat on the floor stands at or beside one. Every warp of the floor shows its marker (D-563).
     #[test]
     fn every_center_upstairs_draws_its_link_doors_shut_and_leads_nowhere_missing() {
-        let w = world();
+        let w = crate::World::load(&crate::game_data("world.json")).unwrap();
         let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world-report.json")).unwrap()).unwrap();
         let deleted: Vec<(String, Cell)> = report["deleted_link_warps"]
             .as_array()
