@@ -160,6 +160,9 @@ enum Step {
     /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter).
     /// Past `HOLD_CAP` frames with no answer the step ends anyway and the check after it fails.
     HoldUntilAnswer(KeyCode),
+    /// Hold a key until he stands over the tile he rose from (a landing there is always allowed, FL-13); past `HOLD_CAP` frames the step ends and
+    /// the check after it fails.
+    HoldUntilHome(KeyCode),
 }
 
 /// The most frames `HoldUntilAnswer` holds a key.
@@ -611,7 +614,7 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::SkyAtRest, Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
-    v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
+    v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
     v
 }
@@ -1456,6 +1459,14 @@ pub(super) fn drive(
                 sm.hold_map = s.game.map.clone();
             }
             if s.game.dialogue.is_some() || s.game.map != sm.hold_map || sm.t > HOLD_CAP {
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilHome(k) => {
+            let home = s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
+            if home || sm.t > HOLD_CAP {
                 sm.next();
             } else {
                 keys.press(k);
