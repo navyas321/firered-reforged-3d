@@ -286,14 +286,14 @@ def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
     return drop, trunks, keep
 
 
-def firered_ground(tiles, base, res=4):
+def firered_ground(tiles, base, res=4, south=None):
     """FireRed's own ground for a route (BL-3047 option B, D-184, LS-3b): every ledge row is one step of half a
     tile, higher to the north (the side you jump from). Within a ledge row a ledge cell keeps the upper height
     up to its south edge (its terrace face), and every other cell slopes the half tile from its north edge to
     its south edge, so where the ledge does not span the route you walk round it on a ramp.
     Returns (res, grid[h*res][w*res]) in tiles, from `base` at the south edge."""
     h, w = len(tiles), len(tiles[0])
-    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row})
+    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row} if south is None else set(south))   # R24 (F4): `south` names the rows of south ledges
     grid = np.zeros((h * res, w * res), dtype=np.float32)
     for j in range(h * res):
         z = (j + 0.5) / res - 0.5

@@ -63,7 +63,7 @@ MAPS = {
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -533,23 +533,63 @@ def _level_once(fm, grid, res, cap, log, free=()):
     return len(delta)
 
 
+# A ledge is a cell whose behaviour is a jump (pokefirered include/constants/metatile_behaviors.h:47-50, MB_JUMP_EAST 0x38 to MB_JUMP_SOUTH 0x3B;
+# src/event_object_movement.c:8303 GetLedgeJumpDirection: the player jumps a cell only by its behaviour), jumped the way the behaviour says.
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
-LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+
+
+def ledge_stepped(res, grid, x, z, d):
+    """R24: a ledge is a cell with a jump behaviour (MB_JUMP_*, `LEDGE_DROPS`: the way it is jumped is the behaviour's). The model steps at it when
+    the ground falls across its whole jump: the ground at the ledge cell's middle is higher than at the middle of the cell it is jumped onto. No
+    number: a ground that does not fall there has no ledge and gets FireRed's drop. The two heights are the grid's own samples at the two cells'
+    middles (a middle lies halfway between four samples, `res` being even: each is weighed by a half of a half, so equal samples give their own
+    value exactly), compared as they are."""
+    return terrain.sample(res, grid, x, z) > terrain.sample(res, grid, x + d[0], z + d[1])
+
+
+def ledge_cells(fm):
+    """R24: [(x, z, d)] for every ledge cell of FireRed's that has a jump behaviour."""
+    w = len(fm['tiles'][0])
+    return [(x, z, LEDGE_DROPS[fm['behaviors'][z * w + x]]) for x, z in sorted(area_rules.cells_of(fm, 'L')) if fm['behaviors'][z * w + x] in LEDGE_DROPS]
+
+
+CELL_HALF = 0.5    # a cell is centred on its whole coordinates: it spans half a cell either side of its middle
+
+
+def in_ledge_jump(cells, px, pz):
+    """R24 (F3): whether a point lies between a ledge cell's middle and the middle of the cell it is jumped onto (along the jump 0 to 1,
+    across it within the cell's own width: CELL_HALF either side)."""
+    for x, z, d in cells:
+        along = (px - x) * d[0] + (pz - z) * d[1]
+        across = abs((px - x) * d[1]) + abs((pz - z) * d[0])
+        if 0.0 <= along <= 1.0 and across <= CELL_HALF:
+            return True
+    return False
+
+
+def ledge_drops(fm, res, grid):
+    """R24: {(x, z): (the ground at the ledge cell's middle, at the middle of the cell it is jumped onto)} for every ledge cell (`ledge_cells`)."""
+    return {(x, z): (terrain.sample(res, grid, x, z), terrain.sample(res, grid, x + d[0], z + d[1])) for x, z, d in ledge_cells(fm)}
+
+
+def log_ledges(fm, before, after, log=print):
+    """R24: the ledge census of a map: how many ledge cells the ground fell across before the ledge rule, and how many after it; with
+    FR3D_LEDGE_TABLE set, every ledge cell with its drop before and after (the table the review reads, gentle slopes included)."""
+    fell = lambda hl: sum(1 for h, l in hl.values() if h > l)
+    log(f"{fm['id']}: ledge census: {len(before)} ledge cell(s), the model's ground fell across {fell(before)} of them; after the ledge rule {fell(after)} fall")
+    if os.environ.get('FR3D_LEDGE_TABLE'):
+        for c in sorted(before):
+            log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
 
 
 def ledge_ground(fm, grid, res, log=print):
-    """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
-    does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
+    """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell (`ledge_cells`) the ground
+    does not fall across (`ledge_stepped`) gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
     the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
-    todo = []
-    for z, row in enumerate(fm['tiles']):
-        for x, ch in enumerate(row):
-            d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
-            if d and terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
-                todo.append((x, z, d))
+    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d)]      # R24 (F2): the one rule, whole jump, every map
     if not todo:
         return 0
     old = [row[:] for row in grid]
@@ -875,11 +915,10 @@ def join_heights(models, res, w, h, rows=3):
 
 
 def ledges_unstepped(fm, res, grid):
-    """How many of FireRed's ledge cells the model's ground does not step down across (a quarter cell or more from
-    the cell's north part to its south part), and how many ledge cells there are."""
-    cells = sorted(area_rules.cells_of(fm, 'L'))
-    flat = sum(1 for x, z in cells if terrain.sample(res, grid, x, z - 0.4) - terrain.sample(res, grid, x, z + 0.4) < 0.25)
-    return flat, len(cells)
+    """How many of FireRed's ledge cells the model's ground does not fall across (`ledge_stepped`: each in its own jump direction, across its
+    whole jump), and how many ledge cells there are (R24 F1, every map)."""
+    cells = ledge_cells(fm)
+    return sum(1 for x, z, d in cells if not ledge_stepped(res, grid, x, z, d)), len(cells)
 
 
 _BUILDINGS = {}
@@ -975,13 +1014,27 @@ def mislabelled(buildings):
     return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
 
 
+class ModelRecord(dict):
+    """A model read by `Models`: its doors, name and files stay; its heavy parts (the model `m`, `wparts`, `aparts`) are read again from its file when
+    asked for and let go again, so a run holds only the few models it is working on, never every building model of the table (Saffron held 5 GB)."""
+    models = None
+
+    def __missing__(self, key):
+        if key in ('m', 'wparts', 'aparts') and self.models is not None:
+            return self.models.reload(self, key)
+        raise KeyError(key)
+
+
 class Models:
-    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
+    """Every model read in a run: the model, its file in the work folder, its parts and doors. A model that is not pinned (the map's own models)
+    keeps its heavy parts only while it is one of the `LIVE` last used."""
+    LIVE = int(os.environ.get('FR3D_LETSGO_LIVE_MODELS') or 4)
 
     def __init__(self, romfs, work):
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.live = []
 
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
@@ -990,6 +1043,18 @@ class Models:
                 if data[:4] == b'BNTX':
                     bntx.export(data, d)
         return d
+
+    def pin(self, rec):
+        """The map's own models are never let go while it is made."""
+        rec['pinned'] = True
+
+    def touch(self, rec):
+        """`rec` was just used: it is the newest of the live ones; the oldest unpinned ones beyond LIVE let their heavy parts go."""
+        self.live = [r for r in self.live if r is not rec] + [rec]
+        for old in [r for r in self.live if not r.get('pinned')][:-self.LIVE]:
+            self.live = [r for r in self.live if r is not old]
+            for k in ('m', 'wparts', 'aparts'):
+                old.pop(k, None)
 
     def get(self, area, name, root, lane=None, log=print):
         """`lane` (R17): the FireRed map a lane map's model is fitted to (lane_fit): the model is loaded as always, then moved onto that map's
@@ -1008,17 +1073,33 @@ class Models:
                 m = dict(m, meshes=[dict(mesh, _pos=moved[i]) if i in moved else mesh for i, mesh in enumerate(m['meshes'])])
                 gf2glb._FITTED[tmp] = m
             wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts, lane=fit_info,
-                                   doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec = ModelRecord(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts, lane=fit_info,
+                              doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec.models = self
+            self.cache[key] = rec
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in self.cache[key]['doors']:
-                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
+            for d in rec['doors']:
+                d['kind'] = wall_kind(d, self.aparts(rec))
+            self.touch(rec)
         return self.cache[key]
+
+    def reload(self, rec, key):
+        """A heavy part of an unpinned model that was let go: read again from the model's file, the same way it was made."""
+        if 'm' not in rec:
+            # R17: a lane map's model is the fitted one (lane_fit), kept by gf2glb for its file; any other is read from its file again.
+            dict.__setitem__(rec, 'm', gf2glb._FITTED[rec['tmp']] if rec.get('lane') else gfbmdl.load(open(rec['tmp'], 'rb').read()))
+        if key == 'wparts':
+            dict.__setitem__(rec, 'wparts', world_fit.parts(rec['m'], rec['root'], gf2glb.decode_vertices))
+        elif key == 'aparts':
+            dict.__setitem__(rec, 'aparts', area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices))
+        self.touch(rec)
+        return rec[key]
 
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
             rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices)
+            self.touch(rec)
         return rec['aparts']
 
 
@@ -1424,6 +1505,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         root = (r['root'][0], r['root'][1], SCALE)
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
+        models.pin(rec)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     lane = None
@@ -1443,9 +1525,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         if shift:
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
+            models.pin(md['bridge_rec'])
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            models.pin(md['bridge_rec'])
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
@@ -1473,7 +1557,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     map_offset = 0.0
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset only, never the ground's per-sample change
     if firered:
-        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
+        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
         dshift = 0.0
         decks = {}
         for md in md_list:
@@ -1491,8 +1575,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         soften_edges(fm, new, res, maps, made, log=log)
         level_walkable(fm, new, res, log=log)
         grid = new
+        before_ledges = ledge_drops(fm, res, grid)
         ledge_ground(fm, grid, res, log)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+        log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
@@ -1521,8 +1607,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
         else:
             level_walkable(fm, grid, res, log=log)
+            before_ledges = ledge_drops(fm, res, grid)
             ledge_ground(fm, grid, res, log)
             level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+            log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
@@ -1723,6 +1811,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
+    jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
@@ -1870,6 +1959,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             if tn > 0.65:
                 return bent and cave        # MC-12: a terraced cave's up-facing cliff top takes the floor's picture (no cream lip)
             cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
+            if north and in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
+                return False                # R24 (F3): Let's Go's own face of a ledge keeps its picture, wherever it stands along the jump
             if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
                 faces_before.add(cell)
                 return True

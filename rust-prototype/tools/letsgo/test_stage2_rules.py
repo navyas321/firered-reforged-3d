@@ -38,6 +38,36 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
     assert abs(drop - 0.5) < 1e-6, drop              # FireRed's ledge: one step of half a tile
 
 
+def test_s2_the_model_steps_at_a_ledge_by_firered_s_own_drop_and_no_number_of_its_own():
+    """R24: a ledge cell (its jump behaviour) is stepped by the model when the ground falls across its whole jump; no number for it, on every map
+    (no released-maps branch with a drop of its own, no rounding margin)."""
+    assert not hasattr(imp, 'LEDGE_SEEN') and not hasattr(imp, 'LEDGE_MIN') and not hasattr(imp, 'FLOAT_NOISE')
+    res = 4
+    d = imp.LEDGE_DROPS[0x3b]                       # jumped south
+    def grid_with(drop):
+        g = [[0.0] * (3 * res) for _ in range(3 * res)]
+        for j in range(len(g)):
+            if (j + 0.5) / res - 0.5 > 1.5:         # south of the ledge cell's far edge
+                g[j] = [-drop] * (3 * res)
+        return g
+    assert imp.ledge_stepped(res, grid_with(imp.LEDGE_STEP), 1, 1, d)
+    assert imp.ledge_stepped(res, grid_with(2.0 ** -20), 1, 1, d)      # any fall at all is the model's own step
+    assert not imp.ledge_stepped(res, grid_with(0.0), 1, 1, d)
+    assert not imp.ledge_stepped(res, grid_with(-0.25), 1, 1, d)        # ground that rises across the jump is no step
+
+
+def test_r24_every_map_takes_the_jump_rule_a_gentle_fall_is_kept_and_a_flat_ledge_gets_firered_s_drop():
+    """R24 on a map with no `north` flag: the model's ground that falls a little across a jump cell is kept (it was forced to FireRed's drop under
+    the old 0.45 rule), and a flat one gets FireRed's drop."""
+    res = 4
+    for fall, changed in ((0.125, 0), (0.0, 1)):
+        fm = rows_map('m', ['...', '.L.', '...'])
+        fm['behaviors'][4] = 0x3b
+        grid = [[0.0 if (j + 0.5) / res - 0.5 <= 1.5 else -fall] * (3 * res) for j in range(3 * res)]
+        assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == changed, fall
+        assert imp.ledges_unstepped(fm, res, grid) == (0, 1), fall      # after the rule the ground falls across it
+
+
 def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_own_at_the_best_scale_of_a_quarter():
     class Models:
         def aparts(self, rec):
