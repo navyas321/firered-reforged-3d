@@ -78,8 +78,10 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
 }
 
 /// Whether the picture `file` is captured and saved: `on_captured` notes it after `save_to_disk` (the observer before it) wrote it.
+/// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
 pub fn captured(file: &std::path::Path) -> bool {
-    PICTURES.lock().map(|v| v.iter().any(|p| p.0 == file)).unwrap_or(false)
+    let v = PICTURES.lock().unwrap_or_else(|e| panic!("world shots: {} waits for its capture, but the pictures list is poisoned: {e}", file.display()));
+    v.iter().any(|p| p.0 == file)
 }
 
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {

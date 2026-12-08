@@ -273,11 +273,12 @@ pub(super) fn drive(
         return;
     }
     // The picture is asked for once the place's scenery is drawn (every scene file of the drawn maps loaded with what it needs,
-    // made, fitted and shown: SceneResidency's pending is 0 and more, `scenery_loaded::track`); a shot entered through a warp at
-    // the first frame after its fade has lifted (the fade itself waits for the arriving map's scenes). `flat_check` then takes it
-    // once the render side has uploaded everything (#730). A shot's own `wait` is content, not a wait
-    // for the scene: it picks the moment of a picture of people walking (0.9.0 C-3), counted from when the shot is placed.
-    let drawn = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { loaded.is(&s.game.map) };
+    // made, fitted and shown: SceneResidency's pending is 0 and more, `scenery_loaded::track`). A shot entered through a warp
+    // waits for the same signal and also for its fade to have lifted: the fade lifts on its own hold, whether the scenes are in
+    // or not, so it never stands for them. `flat_check` then takes the picture once the render side has uploaded everything
+    // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
+    // (0.9.0 C-3), counted from when the shot is placed.
+    let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
     let ready = drawn && w.since >= w.wait;
     let file = dir.join(format!("{}.png", shot.name));
     if !w.taken && ready {
@@ -403,7 +404,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
-            {"name": "b", "map": "pallet", "x": 6, "z": 8, "look": 90, "pitch": 0.42}]"#).unwrap();
+            {"name": "b", "map": "pallet", "x": 6, "z": 8, "look": 90, "pitch": 0.42, "through": true}]"#).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
             went_through: false,
@@ -471,6 +472,21 @@ mod tests {
         second(&mut app);
         second(&mut app);
         assert_eq!(position(&app), [6., 8.], "captured and saved: the next shot is placed");
+        // The next shot is entered through a warp: neither its fade having lifted nor its scenery being drawn alone asks for it.
+        let taken = stills(&mut app);
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), taken, "the scenery is drawn but the warp's fade has not run: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: false, ..default() };
+        app.world_mut().resource_mut::<super::super::fade::Fade>().count += 1;
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), taken, "the fade has lifted but the scenery is not drawn: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), taken + 1, "the fade has lifted and the scenery is drawn: asked for");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -18,22 +18,6 @@ use firered_native_prototype::core::{OtId, Play, Pokemon};
 use std::path::PathBuf;
 
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
-/// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
-/// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
-/// of them drew sky). The places capture and the tour wait the same seconds.
-/// A next place's ground and textures land later than NEW_MAP's 5 s (the 5 s pictures had streaked or missing ground; the shots files that draw whole ask `wait: 10`):
-/// the places capture holds a place this long.
-const SETTLE_NEXT_SECS: f32 = 12.;
-
-/// The places capture's first place (the area models and every texture load), on the clock: what --capture --shots waited before it
-/// asked the scenery signal (find-world-shots-ask-before-scenes-load moved the shots to the signal; this smoke keeps its own clock).
-const SETTLE_FIRST_SECS: f32 = 14.;
-
-/// Whether a place has been held long enough for the picture: `waited` real seconds since it was made, `first` for the run's first place.
-fn held_enough(waited: f32, first: bool) -> bool {
-    waited >= if first { SETTLE_FIRST_SECS } else { SETTLE_NEXT_SECS }
-}
-
 use super::flat_check::flat_pictures;
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
@@ -171,8 +155,6 @@ pub(super) struct RideSmoke {
     sub: u32,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
-    /// The real-time clock (seconds) when the capture or tour made its current place.
-    placed_secs: f32,
     walked: Option<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
@@ -1231,20 +1213,17 @@ pub(super) fn drive(
                 println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
-                sm.placed_secs = drawn.3.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                // The game's own signal (scenery_loaded): the scenery of this place is drawn and has stayed so. No time decides it; the first place of
-                // the run is also held the real seconds the pipelines and the area models need.
-                let waited = drawn.3.elapsed_secs() - sm.placed_secs;
+                // The game's own signal (scenery_loaded): the scenery of this place is drawn and all of it is on the GPU. No time decides it.
                 if !loaded.failed.is_empty() {
                     sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true)) {
+                } else if loaded.settled(&s.game.map) {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
@@ -1312,9 +1291,8 @@ pub(super) fn drive(
                 return;
             };
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
-            let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-            // The game's own signal (scenery_loaded): drawn and steady. No time decides it; the run's first place also holds the real seconds the pipelines need.
-            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true));
+            // The game's own signal (scenery_loaded): drawn and all of it on the GPU. No time decides it.
+            let ready = |s: &Simulation| loaded.settled(&s.game.map);
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
@@ -1322,7 +1300,6 @@ pub(super) fn drive(
                 println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
-                sm.placed_secs = drawn.3.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
@@ -1332,7 +1309,7 @@ pub(super) fn drive(
                     sm.tour_failed.push((map.clone(), format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if ready(&s, sm) {
+                } else if ready(&s) {
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
