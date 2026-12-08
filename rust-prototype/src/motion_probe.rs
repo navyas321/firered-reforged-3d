@@ -111,8 +111,8 @@ mod tests {
         for slow in [0u64, 40, 5] {
             std::thread::sleep(std::time::Duration::from_millis(slow));
             app.update();
-            let dt = app.world().resource::<Time<Real>>().delta_secs();
-            assert!((dt - 1. / 60.).abs() < 1e-6, "a frame that took {slow} ms moved the clock by {dt}");
+            let dt = app.world().resource::<Time<Real>>().delta();
+            assert_eq!(dt, std::time::Duration::from_secs_f64(1. / 60.), "a frame that took {slow} ms moved the clock by {dt:?}");
         }
     }
 }

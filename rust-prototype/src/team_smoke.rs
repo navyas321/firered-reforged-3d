@@ -162,7 +162,6 @@ fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<
 
 /// Frames Down is held in step 12: the game's own frames, not real time (BL-3111).
 const HOLD_FRAMES: u32 = 30;
-/// The longest the hold waits for the cursor's first move.
 
 /// One frame of step 12: a cursor that differs from the one last seen is one move (the screen takes one press a
 /// frame, team_screen.rs).
@@ -640,7 +639,7 @@ pub(super) fn drive(
             sm.step_frames += 1;
             let moved = dex.cursor.saturating_sub(pokedex_screen::ROWS - 1);
             if moved >= 6 {
-                sm.check("Down held on the Pokédex repeats", true, format!("moved {moved} in {} frames", sm.step_frames));
+                sm.check("Down held on the Pokédex repeats", moved >= 6, format!("moved {moved} in {} frames", sm.step_frames));
                 sm.step = 94;
                 sm.wait = 10;
             }
