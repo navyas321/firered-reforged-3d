@@ -8,6 +8,9 @@
 //!   exit code 3, which the runner reads (and starts the run once more);
 //! - a player's game, or any loss later: it ends as it did in 0.7.2, after the lines above. The game does not
 //!   start itself again (0.7.3's restart, D-216, is taken out).
+//!
+//! gpu-device-lost-under-load (12-08): at a loss, and once a minute while the game runs, the game's own graphics memory, its budget
+//! and the game instances running are logged (`memory_line`).
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 use std::sync::OnceLock;
@@ -62,8 +65,11 @@ pub fn ending() -> bool {
 fn on_loss(reason: &str) {
     let ms = since_start();
     eprintln!("[gpu] device lost at {ms} ms: {reason}");
+    // The numbers of the moment (gpu-device-lost-under-load): this game's graphics memory, its budget, the game instances running.
+    let memory = memory_line();
+    eprintln!("[gpu] memory at the loss, {ms} ms: {memory}");
     // Kept in crash-log.txt too, before the game ends (a windowed game's standard error is seen by nobody).
-    firered_native_prototype::crash_log::record("graphics device lost", &format!("{ms} ms after the start: {reason}"));
+    firered_native_prototype::crash_log::record("graphics device lost", &format!("{ms} ms after the start: {reason}; memory: {memory}"));
     let Some(start) = START.get() else { return };
     if decide(ms, start.test_or_hidden) == OnLoss::EndTest {
         end(&format!("BL-3081: device lost at {ms} ms; ended (test run)"));
@@ -76,8 +82,129 @@ fn end(line: &str) {
     std::process::exit(EXIT_LOST);
 }
 
+/// The adapter the game draws with (PCI vendor and device ids, wgpu's AdapterInfo): the one whose memory is read.
+static ADAPTER: OnceLock<(u32, u32)> = OnceLock::new();
+
+/// gpu-device-lost-under-load (12-08: K04 lost its device three times on Route 4, twice with no driver reset): what the game's
+/// graphics memory was. One line: this process's use of the adapter's own memory and the budget the OS gives it (DXGI
+/// QueryVideoMemoryInfo, the local segment group), the same for the shared system memory it uses (non-local), and how many game
+/// instances run now (`instances`). The OS keeps these per process whatever the drawing API (WDDM's video memory manager).
+pub fn memory_line() -> String {
+    let instances = instances().map_or_else(|e| format!("not counted ({e})"), |n| n.to_string());
+    match ADAPTER.get() {
+        None => format!("not read (no adapter yet); game instances running {instances}"),
+        Some(&(vendor, device)) => match video_memory(vendor, device) {
+            Ok([(own, budget), (shared_own, shared_budget)]) => format!(
+                "own {} MiB of a budget of {} MiB (the adapter's memory), own {} MiB of {} MiB (shared system memory); game instances running {instances}",
+                own >> 20,
+                budget >> 20,
+                shared_own >> 20,
+                shared_budget >> 20
+            ),
+            Err(e) => format!("not read ({e}); game instances running {instances}"),
+        },
+    }
+}
+
+/// [(use, budget) of the local segment group, (use, budget) of the non-local one], in bytes, for this process on the adapter with these ids.
+#[cfg(windows)]
+fn video_memory(vendor: u32, device: u32) -> Result<[(u64, u64); 2], String> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1};
+    use windows::core::Interface;
+    // SAFETY: plain DXGI calls on objects this function owns; every out-pointer is a local of the right type.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+        let mut i = 0;
+        // EnumAdapters1 fails (DXGI_ERROR_NOT_FOUND) after the last adapter.
+        while let Ok(adapter) = factory.EnumAdapters1(i) {
+            i += 1;
+            let desc = adapter.GetDesc1().map_err(|e| format!("GetDesc1: {e}"))?;
+            if desc.VendorId != vendor || desc.DeviceId != device {
+                continue;
+            }
+            let adapter: IDXGIAdapter3 = adapter.cast().map_err(|e| format!("IDXGIAdapter3: {e}"))?;
+            let mut out = [(0, 0); 2];
+            for (slot, group) in out.iter_mut().zip([DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL]) {
+                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                adapter.QueryVideoMemoryInfo(0, group, &mut info).map_err(|e| format!("QueryVideoMemoryInfo: {e}"))?;
+                *slot = (info.CurrentUsage, info.Budget);
+            }
+            return Ok(out);
+        }
+    }
+    Err(format!("no DXGI adapter with vendor {vendor:#x} device {device:#x}"))
+}
+#[cfg(not(windows))]
+fn video_memory(_vendor: u32, _device: u32) -> Result<[(u64, u64); 2], String> {
+    Err("read on Windows only".into())
+}
+
+/// The name each running game holds (`mark_instance`), by its process id.
+fn instance_name(pid: u32) -> String {
+    format!("Local\\FireRedReforged3D-game-{pid}")
+}
+
+/// Marks this process as a running game: a named object the OS removes when the process ends, so `instances` counts exactly the games
+/// that run (whatever their exe is called: an install's, a test run's game.exe, a build folder's).
+#[cfg(windows)]
+pub fn mark_instance() {
+    use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
+    use windows::core::HSTRING;
+    static MARK: OnceLock<usize> = OnceLock::new();
+    MARK.get_or_init(|| {
+        let name = HSTRING::from(instance_name(std::process::id()));
+        // SAFETY: a one-byte mapping backed by the paging file; the handle is kept for the life of the process (never closed).
+        unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 1, &name) }.map_or(0, |h| h.0 as usize)
+    });
+}
+#[cfg(not(windows))]
+pub fn mark_instance() {}
+
+/// How many game instances run now, this one included: the processes holding the name `mark_instance` gives.
+#[cfg(windows)]
+fn instances() -> Result<usize, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
+    use windows::core::HSTRING;
+    // SAFETY: a process snapshot walked with a correctly sized entry, and handles closed once looked at.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| format!("CreateToolhelp32Snapshot: {e}"))?;
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut n = 0;
+        let mut more = Process32FirstW(snap, &mut entry).is_ok();
+        while more {
+            if let Ok(h) = OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(instance_name(entry.th32ProcessID))) {
+                n += 1;
+                let _ = CloseHandle(h);
+            }
+            more = Process32NextW(snap, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        Ok(n)
+    }
+}
+#[cfg(not(windows))]
+fn instances() -> Result<usize, String> {
+    Err("counted on Windows only".into())
+}
+
+/// Update: the memory line once a minute of the game's run (the first at the end of its first minute), so a loss has the numbers before it.
+pub fn memory_minute(mut logged: Local<u128>) {
+    let minute = since_start() / 60_000;
+    if minute > *logged {
+        *logged = minute;
+        eprintln!("[gpu] memory at {} ms: {}", since_start(), memory_line());
+    }
+}
+
 /// Startup: our handlers on the render device.
-pub fn watch(device: Option<Res<RenderDevice>>) {
+pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>) {
+    mark_instance();
+    if let Some(info) = adapter {
+        let _ = ADAPTER.set((info.vendor, info.device));
+    }
     let Some(device) = device else { return };
     let device = device.wgpu_device();
     device.set_device_lost_callback(|reason, message| on_loss(&format!("{reason:?}: {message}")));
@@ -225,5 +352,21 @@ mod tests {
         assert_eq!(decide(10_001, true), OnLoss::AsBefore);
         assert_eq!(decide(1_330, false), OnLoss::AsBefore);
         assert_eq!(decide(60_000, false), OnLoss::AsBefore);
+    }
+
+    /// gpu-device-lost-under-load: a game marks itself running and the count of games sees it (this test process is one); the memory
+    /// line names the instances in every case, and before the adapter is known says it read no memory.
+    #[test]
+    #[cfg(windows)]
+    fn a_running_game_is_counted_and_the_memory_line_names_the_instances() {
+        let before = instances().unwrap();
+        mark_instance();
+        let after = instances().unwrap();
+        assert!(after >= 1 && after >= before, "instances {before} then {after}");
+        let line = memory_line();
+        assert!(line.contains("game instances running "), "{line}");
+        if ADAPTER.get().is_none() {
+            assert!(line.starts_with("not read (no adapter yet)"), "{line}");
+        }
     }
 }

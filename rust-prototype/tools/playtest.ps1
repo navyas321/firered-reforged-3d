@@ -434,6 +434,8 @@ function Add-Fault($F, $Ctx) {
     $sig = Get-Signature $F
     # A death the clock stopped (a probe, or a game that ran out its time) lands on a different beat every time: one rule, no beat.
     if ($F.kind -eq 'game-died' -and "$($F.exit_class)" -eq 'timeout' -and -not ($F.PSObject.Properties['signature'] -and "$($F.signature)")) { $sig = "game-died|clock|$($Ctx.leg)" }
+    # A lost graphics device lands wherever the game was: one record for every loss, each a seen row with its run's memory lines.
+    if ($F.kind -eq 'device-lost') { $sig = 'device-lost|gpu' }
     $recId = Get-BugId $sig
     $now = Get-NowIso
     $seen = [pscustomobject]@{ leg = "$($Ctx.leg)"; commit = "$($Ctx.commit)"; at = $now; run_dir = "$($Ctx.run_dir)" }
@@ -678,6 +680,13 @@ function Get-DeviceLost($Dir) {
     if (-not (Test-Path -LiteralPath $p)) { return @() }
     return @(Select-String -LiteralPath $p -Pattern '^\[gpu\] device lost at ' | ForEach-Object { Get-Oneline $_.Line 200 })
 }
+# The game's graphics memory lines (gpu_watch.rs memory_line: its own use, its budget, the game instances running), once a minute and at a
+# loss, from the run's error log: the numbers a device-lost record carries.
+function Get-MemoryLines($Dir) {
+    $p = Join-Path $Dir 'story-smoke-errors.log'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    return @(Select-String -LiteralPath $p -Pattern '^\[gpu\] memory at ' | ForEach-Object { Get-Oneline $_.Line 300 })
+}
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
     $dir = $Job.dir
@@ -704,15 +713,22 @@ function Get-RunOutcome($Job) {
     if ($o.beats.Count -gt $o.reached.Count) { $beatNow = "$($o.beats[$o.reached.Count])" } elseif ($o.beats.Count) { $beatNow = "$($o.beats[-1])" }
     $tail = @(Get-LogTail $dir $res)
     # A reason outside the game: no record, no result, the row goes back.
-    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock'
+    $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock'
+    # A lost graphics device is the game's fault with its evidence, never a reason outside it (lead, 12-08: K04 lost it three times on Route 4,
+    # twice with no driver reset, and the PC itself hard-reset the same day): the run stops, the record names the loss and the game's own
+    # graphics memory (gpu-device-lost-under-load), and what the game did after it (a panic on the swap chain) is not the record.
+    $lost = @(Get-DeviceLost $dir)
+    if ($lost.Count) {
+        $mem = @(Get-MemoryLines $dir)
+        $o.ending = [pscustomobject]@{ kind = 'device-lost'; text = "the graphics device was lost: $($lost[0])"; map = "$(Pick $prog @('map') '')"; cell = Pick $prog @('cell')
+            label = "$(Pick $prog @('script_label', 'label') '')"; beat = "$(Pick $prog @('beat') $beatNow)"; act = (Get-ActWord $prog); picture = ''; state_at = ''; file = $null; line = $null
+            path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'device-lost'; log_tail = @($lost) + @($mem | Select-Object -Last 6) }
+        return [pscustomobject]$o
+    }
     if (-not $res -and -not $ending.Count -and $msg -match $outside) { $o.env_fault = $msg; return [pscustomobject]$o }
     # A result of another build (the exe was not built from this worktree) or from before the run is no result of this one.
     if ($msg -match '(?i)the result is from build|older than this run|the result''s run started') { $o.env_fault = $msg; return [pscustomobject]$o }
     if ($res -and $res.stopped_at -and "$($res.stopped_at)" -match 'could not be read') { $o.env_fault = "the start state could not be read: $($res.stopped_at)"; return [pscustomobject]$o }
-    # The game's own watch saw the graphics device lost (gpu_watch.rs: "[gpu] device lost at <ms> ms: <reason>"): what the game did after it
-    # (12-08 K04.2: a panic on the swap chain, after nvlddmkm 13 and 153 reset the driver for the whole PC) is no result of the game.
-    $lost = @(Get-DeviceLost $dir)
-    if ($lost.Count) { $o.env_fault = "the graphics device was lost: $($lost[0])"; return [pscustomobject]$o }
     if ($ending.Count) {
         $f = $ending[0]
         if (-not $f.beat) { $f.beat = $beatNow }
@@ -2224,7 +2240,7 @@ function Invoke-OneCheck($Rr, $Build) {
     $res = Get-CheckResult $dir $mode
     if ($passed) { Save-CheckMedia $cid $dir ''; return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
     # A reason outside the game: no record (the leg rule).
-    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
+    $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"
     $worldBad = ((Test-Path -LiteralPath $errLog) -and ((Get-Content -LiteralPath $errLog -Raw) -match 'World data error'))
     if (($message -match $outside) -or $worldBad) { return @{ verdict = "${cid}: NOT A RESULT, a fault outside the game: $(Get-Oneline $message 200)"; record = ''; passed = $false; env_fault = $true } }

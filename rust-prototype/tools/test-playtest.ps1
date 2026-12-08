@@ -49,9 +49,11 @@ if ($args -contains '--make-state') {
 ("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_GPU_LOST) {
-    # The graphics device lost under the game (a driver reset of the whole PC), then the swap chain's panic: the game's watch writes the first
-    # line to its error stream (gpu_watch.rs eprintln), which run-smoke keeps as story-smoke-errors.log.
-    [Console]::Error.WriteLine('[gpu] device lost at 1234 ms: Unknown: Unexpected error variant (driver implementation is at fault)')
+    # The graphics device lost under the game, then the swap chain's panic: the game's watch writes its minute line, the loss and the memory at
+    # the loss to its error stream (gpu_watch.rs eprintln), which run-smoke keeps as story-smoke-errors.log.
+    [Console]::Error.WriteLine('[gpu] memory at 60000 ms: own 2100 MiB of a budget of 11200 MiB (the adapter''s memory), own 300 MiB of 15800 MiB (shared system memory); game instances running 6')
+    [Console]::Error.WriteLine('[gpu] device lost at 61234 ms: Unknown: Unexpected error variant (driver implementation is at fault)')
+    [Console]::Error.WriteLine('[gpu] memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB (the adapter''s memory), own 310 MiB of 15800 MiB (shared system memory); game instances running 6')
     [Console]::Error.WriteLine('thread panicked: Couldn''t get swap chain texture')
     Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"panic","text":"Couldn''t get swap chain texture","map":"m1","cell":[1,1],"beat":"D1","act":0,"act_text":"Go","signature":"panic|window/mod.rs:270"}'
     exit 101
@@ -227,14 +229,21 @@ try {
     $k2r = @($tr.rows) | Where-Object { $_.id -eq 'K02' }
     $k3r = @($tr.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($k2r.state -eq 'reached' -and $k3r.state -eq 'not-run' -and $k3r.start_made -eq $false -and "$($k3r.start_state)" -eq "$($k2r.end_state)" -and -not $k3r.resume_state) "a cut leg from a made start plays again from the real start when the leg before it is reached ($($k3r.state), $($k3r.start_state))"
-    # A run in which the graphics device was lost is no result and no record, whatever the game did after it (12-08, K04.2's swap chain panic).
-    $openBefore = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json').Count
+    # A run in which the graphics device was lost stops on a record of the loss with the game's memory lines, never the panic that follows it and
+    # never "outside the game" (lead 12-08: K04 lost it three times, twice with no driver reset).
+    $openBefore = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json')
     $env:FR3D_TEST_GPU_LOST = 'yes'
     $g1 = Run-Playtest @('-Round', '-Only', 'K03')
     $env:FR3D_TEST_GPU_LOST = $null
     $tg = Get-Content -Raw $tp | ConvertFrom-Json
     $k3g = @($tg.rows) | Where-Object { $_.id -eq 'K03' }
-    Check ($g1 -match 'NOT A RESULT' -and $g1 -match 'graphics device was lost' -and @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json').Count -eq $openBefore -and $k3g.state -ne 'bug' -and -not $k3g.end_made) "a run whose graphics device was lost is no result and files no record ($($k3g.state))"
+    $newRecs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { $openBefore.Name -notcontains $_.Name } | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json })
+    $lostRec = @($newRecs | Where-Object { $_.kind -eq 'device-lost' })
+    Check ($g1 -notmatch 'NOT A RESULT' -and $k3g.state -eq 'bug' -and -not $k3g.end_made -and $newRecs.Count -eq 1 -and $lostRec.Count -eq 1 -and "$($lostRec[0].text)" -match 'device lost at 61234 ms' -and (@($lostRec[0].log_tail) -join ' ') -match 'memory at the loss, 61234 ms: own 2400 MiB of a budget of 11200 MiB' -and (@($lostRec[0].log_tail) -join ' ') -match 'game instances running 6') "a run whose graphics device was lost stops on one record of the loss with the game's memory lines ($($k3g.state), $(@($newRecs | ForEach-Object { $_.kind }) -join ','))"
+    # (K03 plays on in the blocks below: the record stays open, the row goes back.)
+    $tg2 = Get-Content -Raw $tp | ConvertFrom-Json
+    (@($tg2.rows) | Where-Object { $_.id -eq 'K03' }).state = 'not-run'
+    (ConvertTo-Json -InputObject $tg2 -Depth 12) | Set-Content -Encoding ascii $tp
     # A fault outside the game twice in a row (a dirty build) holds the row; -Release -Leg frees it.
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $dirtyFile
     $h1 = Run-Playtest @('-Round', '-Only', 'K03')
