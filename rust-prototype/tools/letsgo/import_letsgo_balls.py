@@ -47,7 +47,6 @@ RECOLOURED = [
     ('timer', 'premier', (255, 148, 57)),
     ('luxury', 'ultra', (213, 156, 49)),
 ]
-SATURATED = 0.35      # a texel with less colour than this (the white, the black, the greys of the band and the button) is left as it is
 # The clips the battle plays, by the name the game looks up, and the clip of the POKE BALL's pack each one is:
 #   Absorb  the lid opens on the Pokemon that goes into the ball (the throw's hit, a recall)
 #   Open    the lid opens and the Pokemon comes out (a send-out, a break-out: Let's Go's "failure")
@@ -99,16 +98,36 @@ def main_hue(rgb):
     return colorsys.rgb_to_hsv(*[c / 255 for c in rgb])
 
 
+def otsu(values):
+    """The threshold that splits `values` (0 to 1) into two groups with the widest gap between their means (Otsu's method): computed from
+    the picture itself, never a number picked by hand. Returns None when every value is alike."""
+    import numpy as np
+    hist, edges = np.histogram(values, bins=256, range=(0.0, 1.0))
+    total = hist.sum()
+    if total == 0 or (hist > 0).sum() < 2:
+        return None
+    mids = (edges[:-1] + edges[1:]) / 2
+    w0 = np.cumsum(hist) / total
+    w1 = 1 - w0
+    m0 = np.cumsum(hist * mids) / np.maximum(np.cumsum(hist), 1)
+    m1 = (np.sum(hist * mids) - np.cumsum(hist * mids)) / np.maximum(total - np.cumsum(hist), 1)
+    between = w0 * w1 * (m0 - m1) ** 2
+    return float(edges[int(np.argmax(between)) + 1])
+
+
 def recolour_texels(rgba, target):
-    """The ball's colour picture (an RGBA array) with its colour turned to `target` (an RGB): the saturated texels' hue turns by the
-    distance between the picture's own main hue (weighted by how much colour and light each texel has) and the target's, so a second
-    colour (the GREAT BALL's red stripes) keeps its place beside the first; their saturation and value follow the target's, within a
-    factor; the greys, the white and the black, and the alpha, are not touched."""
+    """The ball's colour picture (an RGBA array) with its colour turned to `target` (an RGB): the texels with colour (the picture's own
+    saturation splits into the coloured and the grey ones by Otsu's method, so the white, the black and the greys of the band and the
+    button stay as they are) turn their hue by the distance between the picture's own main hue (weighted by how much colour and light each
+    texel has) and the target's, so a second colour (the GREAT BALL's red stripes) keeps its place beside the first; their saturation and
+    value are scaled by the ratio of the target's to the picture's own main saturation and value (only the range 0 to 1 limits them);
+    the alpha is not touched."""
     import numpy as np
     rgb = rgba[..., :3].astype(np.float64) / 255
     mx, mn = rgb.max(-1), rgb.min(-1)
     sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1e-9), 0.0)
-    pick = sat >= SATURATED
+    cut = otsu(sat)
+    pick = (sat > 0) if cut is None else (sat >= cut)      # one saturation in the whole picture: all of it is coloured, or none
     if not pick.any():
         return rgba
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
@@ -121,8 +140,8 @@ def recolour_texels(rgba, target):
     own_v = float((mx[pick] * weight).sum() / weight.sum())
     th, ts, tv = main_hue(target)
     new_h = (hue + th - own_h) % 1
-    new_s = np.clip(sat * min(1.3, max(0.5, ts / max(own_s, 1e-6))), 0, 1)
-    new_v = np.clip(mx * min(1.2, max(0.5, tv / max(own_v, 1e-6))), 0, 1)
+    new_s = np.clip(sat * ts / max(own_s, 1e-6), 0, 1)
+    new_v = np.clip(mx * tv / max(own_v, 1e-6), 0, 1)
     h6 = new_h * 6
     i = np.floor(h6).astype(int) % 6
     f = h6 - np.floor(h6)

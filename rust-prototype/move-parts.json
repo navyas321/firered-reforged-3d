@@ -1,6 +1,6 @@
 {
  "format": 1,
- "about": "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. `stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used.",
+ "about": "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. `stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used. `tags` says what each sprite graphics tag a script loads stands for, `added` the forms of the moves FireRed has no script for, from Showdown's animation of them.",
  "forms": {
   "orb": {
    "kind": "mesh",
@@ -585,6 +585,55 @@
   },
   "body": {
    "kind": "body"
+  }
+ },
+ "tags": {
+  "ANIM_TAG_HANDS_AND_FEET": "foot",
+  "ANIM_TAG_RAPID_SPIN": "whirl",
+  "ANIM_TAG_ROCKS": "rocks",
+  "ANIM_TAG_MUD_SAND": "dust",
+  "ANIM_TAG_SWEAT_DROP": "drops",
+  "ANIM_TAG_ROUND_SHADOW": "smoke"
+ },
+ "added": {
+  "MOVE_CIRCLE_THROW": {
+   "forms": [
+    "glow",
+    "fist"
+   ],
+   "steps": 3
+  },
+  "MOVE_DOUBLE_HIT": {
+   "forms": [
+    "glow"
+   ],
+   "steps": 5
+  },
+  "MOVE_FORCE_PALM": {
+   "forms": [
+    "fist"
+   ],
+   "steps": 3
+  },
+  "MOVE_LOW_SWEEP": {
+   "forms": [
+    "foot"
+   ],
+   "steps": 3
+  },
+  "MOVE_PLAY_ROUGH": {
+   "forms": [
+    "fist",
+    "dust",
+    "foot",
+    "hearts",
+    "mist"
+   ],
+   "steps": 5
+  },
+  "MOVE_ROCK_CLIMB": {
+   "forms": [],
+   "steps": 3
   }
  },
  "templates": {

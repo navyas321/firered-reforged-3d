@@ -1,0 +1,56 @@
+{
+ "about": "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only; `attacker_moves` counts how often the animation moves the attacker's own body), made by tools/showdown_sprites.py; never edited by hand.",
+ "moves": {
+  "MOVE_CIRCLE_THROW": {
+   "showdown": "circlethrow",
+   "drawn_by": "circlethrow",
+   "sprites": {
+    "wisp": 2,
+    "rightchop": 1
+   },
+   "attacker_moves": 3
+  },
+  "MOVE_DOUBLE_HIT": {
+   "showdown": "doublehit",
+   "drawn_by": "xattack",
+   "sprites": {
+    "wisp": 2
+   },
+   "attacker_moves": 5
+  },
+  "MOVE_FORCE_PALM": {
+   "showdown": "forcepalm",
+   "drawn_by": "forcepalm",
+   "sprites": {
+    "rightchop": 3
+   },
+   "attacker_moves": 3
+  },
+  "MOVE_LOW_SWEEP": {
+   "showdown": "lowsweep",
+   "drawn_by": "lowkick",
+   "sprites": {
+    "foot": 1
+   },
+   "attacker_moves": 3
+  },
+  "MOVE_PLAY_ROUGH": {
+   "showdown": "playrough",
+   "drawn_by": "playrough",
+   "sprites": {
+    "fist": 1,
+    "mudwisp": 3,
+    "foot": 1,
+    "heart": 3,
+    "mistball": 2
+   },
+   "attacker_moves": 5
+  },
+  "MOVE_ROCK_CLIMB": {
+   "showdown": "rockclimb",
+   "drawn_by": "contactattack",
+   "sprites": {},
+   "attacker_moves": 3
+  }
+ }
+}

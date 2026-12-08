@@ -466,21 +466,23 @@ def fill_gap_sounds(mid, parts, length):
     return copies
 
 
-# The 29 moves whose script draws nothing but the plain hit splat took the generic hit (the census test in src/move_looks.rs counts them).
-# Each now plays forms of our own kit that say what the move IS, built only from the rows of move-parts.json (no new art): the first form
-# is the move's own sign, the second the way it lands. A form the script already draws (the splat) keeps the script's own row.
-OWN_FORMS = {
-    'MOVE_BIDE': ['glow_user', 'splat'], 'MOVE_BODY_SLAM': ['dust', 'splat'], 'MOVE_BOUNCE': ['feathers', 'dust'],
-    'MOVE_CIRCLE_THROW': ['whirl', 'splat'], 'MOVE_DOUBLE_HIT': ['fist', 'star'], 'MOVE_DOUBLE_SLAP': ['fist', 'dust'],
-    'MOVE_ENDEAVOR': ['glow_user', 'star'], 'MOVE_FAINT_ATTACK': ['smoke', 'slash'], 'MOVE_FLAIL': ['star', 'embers'],
-    'MOVE_FLY': ['feathers', 'splat'], 'MOVE_FORCE_PALM': ['ring', 'glow'], 'MOVE_LOW_KICK': ['foot', 'dust'],
-    'MOVE_LOW_SWEEP': ['foot', 'whirl'], 'MOVE_PECK': ['horn', 'splat'], 'MOVE_PLAY_ROUGH': ['sparkles', 'fist'],
-    'MOVE_POUND': ['fist', 'splat'], 'MOVE_PURSUIT': ['slash', 'splat'], 'MOVE_QUICK_ATTACK': ['needle', 'splat'],
-    'MOVE_RAPID_SPIN': ['whirl', 'dust'], 'MOVE_ROCK_CLIMB': ['rocks', 'foot'], 'MOVE_ROLLING_KICK': ['foot', 'rocks'],
-    'MOVE_ROLLOUT': ['rocks', 'dust'], 'MOVE_SKY_UPPERCUT': ['fist', 'ring'], 'MOVE_STRENGTH': ['fist', 'rocks'],
-    'MOVE_SUBMISSION': ['whirl', 'fist'], 'MOVE_TACKLE': ['dust', 'star'], 'MOVE_TAKE_DOWN': ['dust', 'shards'],
-    'MOVE_THIEF': ['sparkles', 'slash'], 'MOVE_VITAL_THROW': ['whirl', 'star'],
-}
+# A move whose own script draws nothing but the plain hit splat (and the steps of the bodies) plays its script's own look (#698: FireRed's
+# own animation scripts decide, never a hand table): the splat it draws and the steps it runs. The graphics a script loads
+# (`loadspritegfx`, move-facts.json `tags`) give it forms through move-parts.json's `tags` table (built by tools/build_move_parts.py);
+# a move FireRed has no script for takes the forms of Showdown's animation of it (move-parts.json `added`, from tools/showdown_sprites.py).
+TAGS = {}              # move-parts.json `tags`: a loaded sprite graphics tag -> a form, set by apply()
+ADDED = {}             # move-parts.json `added`: a move FireRed has no script for -> {forms, steps}, set by apply()
+STEPS = {}             # a move's id -> the steps of its own body its script (or Showdown's animation) runs, set by compose()
+
+
+def steps_of(mid, fact):
+    """The steps of the bodies a move's script runs: the lunges, dips, fades and turns (tools/move_tasks.py's tables), by name."""
+    import move_tasks as mt
+    if mid in ADDED:
+        return ['showdown_attacker_moves'] if ADDED[mid]['steps'] else []
+    names = [t for t, _ in fact['templates'] if t in mt.BODY_TEMPLATES or t in mt.BALL_TEMPLATES]
+    names += [t for t, _ in fact['tasks'] if t in mt.BODY_TASKS or t in mt.HIDE_TASKS]
+    return sorted(set(names))
 
 
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
@@ -512,10 +514,18 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
     if not order:
         order = [('glow', '')]
         seen[('glow', '')] = ['', 0, 1, [0]]
-    if mid in OWN_FORMS:
-        kept = {key[0]: key for key in order}
+    STEPS[mid] = steps_of(mid, fact)
+    plain = all(key[0] == 'splat' for key in order) or order == [('glow', '')]
+    if mid in ADDED:
+        names = ADDED[mid]['forms'] or ['splat']
+    elif plain:
+        names = [TAGS[t] for t in fact.get('tags', []) if t in TAGS]
+    else:
+        names = []
+    if names:
+        kept = {key[0]: key for key in order if key != ('glow', '')}
         order = []
-        for f in OWN_FORMS[mid]:
+        for f in dict.fromkeys(names):
             if f in kept:
                 order.append(kept[f])
                 continue
@@ -523,6 +533,8 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
             fr = 0 if forms[f]['path'] in ('travel', 'arc', 'homing', 'at_user', 'inward') else max(1, last // 4)
             seen[key] = ['', fr, 1, [fr]]
             order.append(key)
+        if mid not in ADDED:       # what the script draws of its own (its splat) stays, after the forms of its graphics
+            order += [key for key in kept.values() if key not in order]
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
     if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
         extras += wave_pieces(hit_f, typ, lang, k)
@@ -757,6 +769,11 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     LAST_BIG.clear()
     LAST_BIG.update(doc)
     form_row, forms = parts_table['templates'], parts_table['forms']
+    TAGS.clear()
+    TAGS.update(parts_table.get('tags', {}))
+    ADDED.clear()
+    ADDED.update(parts_table.get('added', {}))
+    STEPS.clear()
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
     # MO-6: the 182 added moves take the parts of the FireRed move nearest to them (`like`, the pairing of the sounds), in their own type's
     # language and their own step; the FireRed moves are made first, so their looks are what they were.
@@ -833,7 +850,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         rows[mid]['signature'] = digest
         table[mid] = {'type': m['type_name'], 'step': rows[mid]['step'], 'power': m['power'],
                       'by_damage': m['category'] != 'Status' and m['power'] == 0 and mid not in OHKO,
-                      'forms': forms_of[mid], 'settled_at': level.get(mid, 0), 'signature': digest}
+                      'forms': forms_of[mid], 'steps': STEPS[mid], 'settled_at': level.get(mid, 0), 'signature': digest}
         if facts[mid].get('like'):
             table[mid]['like'] = facts[mid]['like']
     LAST_TABLE.clear()

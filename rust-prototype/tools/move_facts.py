@@ -1,6 +1,6 @@
 """0.26.0 step O1 (design MOVES-animation-overhaul.md MO-1, MO-2, MO-40; section 1b's recount): reads FireRed's own move
 animation scripts as FACTS: which effect pictures (sprite templates) each of the 354 moves draws, how many, in what order, at
-which frame, which visual tasks it runs and whether it changes the backdrop. Nothing of the decompilation's pictures is
+which frame, which visual tasks it runs, which sprite graphics it loads (`loadspritegfx` tags) and whether it changes the backdrop. Nothing of the decompilation's pictures is
 copied: only names, counts and frames are kept, in move-facts.json (checked in, so the generators and tests need no decompilation checkout).
 
     python -I tools/move_facts.py [decomp dir] [out file]        (defaults: reference/pokefirered, move-facts.json)
@@ -119,7 +119,7 @@ def walk(labels, start, turn=None):
 def reach(labels, start):
     """Everything a move's script can show on ANY of its arms (both turns, every conditional case), by distinct names: what
     section 1b of the design counts."""
-    seen, todo, sprites, tasks, backdrop, count = set(), [start], [], [], False, 0
+    seen, todo, sprites, tasks, tags, backdrop, count = set(), [start], [], [], [], False, 0
     while todo:
         label = todo.pop()
         if label in seen or label not in labels:
@@ -130,6 +130,8 @@ def reach(labels, start):
                 sprites.append(a[0])
             elif cmd == 'createvisualtask':
                 tasks.append(a[0])
+            elif cmd == 'loadspritegfx':
+                tags.append(a[0])
             elif cmd in BACKDROP:
                 backdrop = True
             elif cmd in ('call', 'goto'):
@@ -138,7 +140,7 @@ def reach(labels, start):
                 todo += a[:2]
             elif cmd in JUMPS:
                 todo.append(a[-1])
-    return {'templates': sorted(set(sprites)), 'tasks': sorted(set(tasks)), 'backdrop': backdrop, 'sprites': len(sprites)}
+    return {'templates': sorted(set(sprites)), 'tasks': sorted(set(tasks)), 'tags': sorted(set(tags)), 'backdrop': backdrop, 'sprites': len(sprites)}
 
 
 def facts(decomp):
@@ -153,6 +155,7 @@ def facts(decomp):
         moves[mid] = {
             'all_templates': every['templates'],
             'all_tasks': every['tasks'],
+            'tags': every['tags'],
             'all_backdrop': every['backdrop'],
             'label': label,
             'templates': [[s['template'], s['frame']] for s in sprites],

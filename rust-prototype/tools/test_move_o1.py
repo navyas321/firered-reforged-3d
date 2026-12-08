@@ -393,5 +393,34 @@ class Bodies(unittest.TestCase):
         self.assertEqual(silent, [])
 
 
+class OwnScriptsDecide(unittest.TestCase):
+    """#698: FireRed's own scripts decide a plain-hit move's look (no hand table); Showdown's animations decide the added ones."""
+
+    def test_no_hand_table_of_forms_is_left(self):
+        self.assertFalse(hasattr(o1, 'OWN_FORMS'))
+
+    def test_a_script_that_draws_only_the_splat_keeps_the_splat(self):
+        for mid in ('MOVE_TACKLE', 'MOVE_TAKE_DOWN', 'MOVE_FAINT_ATTACK', 'MOVE_FLAIL', 'MOVE_THIEF', 'MOVE_POUND', 'MOVE_STRENGTH', 'MOVE_VITAL_THROW'):
+            self.assertEqual(O1[mid]['forms'], ['splat'], mid)
+
+    def test_the_loaded_graphics_give_the_forms(self):
+        tags = load('move-parts.json')['tags']
+        for mid, tag in (('MOVE_LOW_KICK', 'ANIM_TAG_HANDS_AND_FEET'), ('MOVE_ROLLING_KICK', 'ANIM_TAG_HANDS_AND_FEET'),
+                         ('MOVE_RAPID_SPIN', 'ANIM_TAG_RAPID_SPIN'), ('MOVE_ROLLOUT', 'ANIM_TAG_ROCKS'), ('MOVE_ROLLOUT', 'ANIM_TAG_MUD_SAND'),
+                         ('MOVE_ENDEAVOR', 'ANIM_TAG_SWEAT_DROP'), ('MOVE_FLY', 'ANIM_TAG_ROUND_SHADOW'), ('MOVE_BOUNCE', 'ANIM_TAG_ROUND_SHADOW')):
+            self.assertIn(tag, FACTS[mid]['tags'], mid)
+            self.assertIn(tags[tag], O1[mid]['forms'], mid)
+
+    def test_the_six_added_moves_take_showdown_forms(self):
+        added = load('move-parts.json')['added']
+        self.assertEqual(sorted(added), ['MOVE_CIRCLE_THROW', 'MOVE_DOUBLE_HIT', 'MOVE_FORCE_PALM', 'MOVE_LOW_SWEEP', 'MOVE_PLAY_ROUGH', 'MOVE_ROCK_CLIMB'])
+        for mid, row in added.items():
+            self.assertEqual(O1[mid]['forms'], row['forms'] or ['splat'], mid)
+
+    def test_a_splat_only_move_with_steps_lists_them(self):
+        self.assertIn('gHorizontalLungeSpriteTemplate', O1['MOVE_TACKLE']['steps'])
+        self.assertEqual(O1['MOVE_POUND']['steps'], [])
+
+
 if __name__ == '__main__':
     unittest.main()

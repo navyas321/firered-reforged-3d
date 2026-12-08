@@ -190,6 +190,31 @@ def row_of(template):
     return row
 
 
+# What a sprite graphics tag a script loads (`loadspritegfx ANIM_TAG_*`) stands for in our kit: the form a move whose script draws only
+# the plain hit splat takes from the graphics it loads (#698: FireRed's own script decides, not a hand table). Tags with no entry give
+# no form (ANIM_TAG_IMPACT is the splat itself). ROUND_SHADOW is the dark round blot of FLY and BOUNCE: our nearest kit form is smoke.
+TAG_FORMS = {
+    'ANIM_TAG_HANDS_AND_FEET': 'foot', 'ANIM_TAG_RAPID_SPIN': 'whirl', 'ANIM_TAG_ROCKS': 'rocks', 'ANIM_TAG_MUD_SAND': 'dust',
+    'ANIM_TAG_SWEAT_DROP': 'drops', 'ANIM_TAG_ROUND_SHADOW': 'smoke',
+}
+# The same for the effect sprites Pokemon Showdown's battle animation names (tools/showdown_sprites.py): the parts of the moves FireRed
+# has no script for.
+SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': 'glow', 'mudwisp': 'dust', 'heart': 'hearts', 'mistball': 'mist'}
+
+
+def added_of(path):
+    """move-showdown.json -> {move: {'forms': [...], 'steps': n}}: the forms of the sprites of its Showdown animation, in the order they
+    first appear, and how many times that animation moves the attacker's body."""
+    if not Path(path).exists():
+        return {}
+    doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    out = {}
+    for mid, m in doc['moves'].items():
+        forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
+        out[mid] = {'forms': forms, 'steps': m['attacker_moves']}
+    return out
+
+
 def build(template_names):
     return {t: row_of(t) for t in sorted(template_names)}
 
@@ -205,8 +230,11 @@ def main(argv):
         'format': 1,
         'about': "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's "
                  "move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. "
-                 "`stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used.",
+                 "`stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used. `tags` says what each sprite graphics tag a script loads stands for, `added` the "
+                 "forms of the moves FireRed has no script for, from Showdown's animation of them.",
         'forms': FORMS,
+        'tags': TAG_FORMS,
+        'added': added_of(ROOT / 'move-showdown.json'),
         'templates': table,
     }
     out.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8', newline='\n')
