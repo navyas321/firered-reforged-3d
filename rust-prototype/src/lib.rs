@@ -1911,19 +1911,18 @@ mod tests {
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
         let spots: Vec<&Respawn> = w.respawns.iter().filter(|r| r.fly_map.is_some()).collect();
-        assert!(spots.len() >= 19, "{} FLY spots", spots.len());
-        // The decomp's table, where the reference is checked out (the cells are the importer's input, so any difference is the importer's).
+        // The decomp's table (the cells are the importer's input, so any difference is the importer's). A checkout without it is a failure,
+        // not a pass: the count and the cells are read from it.
         let table = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/heal_locations.json");
-        if let Ok(text) = std::fs::read_to_string(table) {
-            let heals = serde_json::from_str::<serde_json::Value>(&text).unwrap();
-            let heals = heals["heal_locations"].as_array().unwrap();
-            assert_eq!(heals.len(), w.respawns.len(), "one respawn per heal location");
-            for (h, r) in heals.iter().zip(&w.respawns) {
-                if r.fly_map.is_some() {
-                    let at = (h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32);
-                    assert_eq!((r.fly_x, r.fly_y), at, "{}", h["id"]);
-                }
-            }
+        let text = std::fs::read_to_string(table).unwrap_or_else(|e| panic!("the decomp's heal locations ({table}) must be there to be checked against: {e}"));
+        let heals = serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        let heals = heals["heal_locations"].as_array().unwrap();
+        assert_eq!(heals.len(), w.respawns.len(), "one respawn per heal location");
+        // Every heal location of the decomp is a FLY destination here: the list's own count, not a floor.
+        assert_eq!(spots.len(), heals.len(), "{} FLY spots for {} heal locations", spots.len(), heals.len());
+        for (h, r) in heals.iter().zip(&w.respawns) {
+            let at = (h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32);
+            assert_eq!((r.fly_x, r.fly_y), at, "{}", h["id"]);
         }
         let mut stuck = Vec::new();
         for r in spots {
@@ -1932,10 +1931,18 @@ mod tests {
             let moved = [NORTH, SOUTH, WEST, EAST].iter().any(|d| {
                 let mut g = Game::new(&w, &map);
                 g.position = at;
-                (0..40).any(|_| {
+                // The game's own steps: he turns in place first (turn_ticks counts down), then the very next tick either starts the step or the
+                // game refuses it; no count of ticks is chosen here.
+                loop {
+                    let ready = g.facing == *d && g.turn_ticks == 0;
                     g.tick(&w, Input { direction: Some(*d), ..Default::default() });
-                    g.map != map || g.position != at
-                })
+                    if g.map != map || g.position != at || g.motion.is_some() {
+                        break true;
+                    }
+                    if ready {
+                        break false;
+                    }
+                }
             });
             if !moved {
                 stuck.push(format!("{map} {at:?}"));

@@ -30,6 +30,29 @@ fn held_enough(waited: f32, first: bool) -> bool {
     waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
+/// Whether a measured pace is the bicycle's, in hundredths of a tick a cell: FireRed's bicycle takes 6 ticks a tile (600), and the stretch measured
+/// also holds the turn tick of the first press and the start-up of the run (the runs read 705 and 833), so up to 900; walking is 16 a tile (1600).
+fn bicycle_pace_ok(hundredths: u64) -> bool {
+    (600..=900).contains(&hundredths)
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::bicycle_pace_ok;
+
+    /// The bicycle's check passes the paces the runs have read (705, 833) and 6 ticks a tile exactly, and fails what is faster than the game's
+    /// bicycle, what is slower than a stretch with a turn tick and a start-up, and a walk (1600).
+    #[test]
+    fn the_bicycles_pace_is_six_ticks_a_tile_with_a_turn_and_a_start_up() {
+        for ok in [600, 700, 705, 833, 900] {
+            assert!(bicycle_pace_ok(ok), "{ok}");
+        }
+        for bad in [0, 599, 901, 1000, 1600] {
+            assert!(!bicycle_pace_ok(bad), "{bad}");
+        }
+    }
+}
+
 use super::flat_check::flat_pictures;
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
@@ -157,16 +180,13 @@ enum Step {
     MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
-    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter).
-    /// Past `HOLD_CAP` frames with no answer the step ends anyway and the check after it fails.
+    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). He can
+    /// only go as far as the map is wide and long: past that with no answer the step fails by name.
     HoldUntilAnswer(KeyCode),
-    /// Hold a key until he stands over the tile he rose from (a landing there is always allowed, FL-13); past `HOLD_CAP` frames the step ends and
-    /// the check after it fails.
+    /// Hold a key until he stands over the tile he rose from (a landing there is always allowed, FL-13); if the sky is gone before that the step
+    /// fails by name.
     HoldUntilHome(KeyCode),
 }
-
-/// The most frames `HoldUntilAnswer` holds a key.
-const HOLD_CAP: u32 = 1800;
 
 #[derive(Resource, Default)]
 pub(super) struct RideSmoke {
@@ -1085,8 +1105,6 @@ pub(super) fn drive(
         Step::UntilBattle => {
             if battle.active {
                 sm.next();
-            } else if sm.t > 1500 {
-                sm.next();
             } else if sm.t % 24 == 12 {
                 keys.press(KeyCode::Space);
             }
@@ -1110,9 +1128,6 @@ pub(super) fn drive(
                 sm.free_for += 1;
             }
             if sm.free_for > 40 {
-                sm.next();
-            } else if sm.t > 1500 {
-                sm.check("the field is free again", false, format!("still busy: actors {} dialogue {} locked {} pending {} script {} battle {}", vs.busy(), s.game.dialogue.is_some(), s.game.script_locked, s.game.pending_script.is_some(), field.active(), battle.active));
                 sm.next();
             }
         }
@@ -1181,9 +1196,6 @@ pub(super) fn drive(
         Step::SkyAtRest | Step::SkyLanded => {
             let done = if matches!(sm.script[sm.at], Step::SkyAtRest) { s.game.sky.as_ref().is_some_and(|k| !k.moving()) } else { s.game.sky.is_none() };
             if done && sm.t >= 2 {
-                sm.next();
-            } else if sm.t > 1500 {
-                sm.check("the flight state settles", false, format!("{:?}", s.game.sky));
                 sm.next();
             }
         }
@@ -1502,7 +1514,13 @@ pub(super) fn drive(
                 sm.cell_from = Some(s.game.position);
                 sm.hold_map = s.game.map.clone();
             }
-            if s.game.dialogue.is_some() || s.game.map != sm.hold_map || sm.t > HOLD_CAP {
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let (w, h) = { let m = s.world.map(&sm.hold_map); (m.width() as i32, m.height() as i32) };
+            let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
+            if s.game.dialogue.is_some() || s.game.map != sm.hold_map {
+                sm.next();
+            } else if gone > w + h {
+                sm.check("the closed sky answers", false, format!("he went {gone} cells from {from:?} on a map {w} by {h} and nothing answered"));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1510,7 +1528,10 @@ pub(super) fn drive(
         }
         Step::HoldUntilHome(k) => {
             let home = s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
-            if home || sm.t > HOLD_CAP {
+            if home {
+                sm.next();
+            } else if s.game.sky.is_none() {
+                sm.check("he lands over the tile he rose from", false, format!("the sky is gone with him at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1807,7 +1828,7 @@ pub(super) fn drive(
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
-                "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
+                "the bicycle's speed" => (sm.walked.is_some_and(bicycle_pace_ok), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
                 // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
