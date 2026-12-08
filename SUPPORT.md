@@ -10,7 +10,7 @@ The fastest way to fill it in is from the game: press F8 (on a controller, hold 
 
 - The report from the game (its text and `picture.png`).
 - `crash-log.txt` from the game's folder, when the game closed by itself.
-- The version of the game, shown on its first screen and in OPTION.
+- The version of the game, shown on the launcher's first screen and in the report the game saves.
 
 Please do not attach any game file: no ROM, no keys, nothing made from one. Requests for game files are closed without answer.
 
