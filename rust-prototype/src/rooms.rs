@@ -2956,7 +2956,7 @@ mod tests {
             bad.extend(b);
         }
         eprintln!("stairs census: {decided} drawn stairs have a FireRed stairs warp (up or down), {undecided} have none, {} disagree", bad.len());
-        assert!(decided > 20, "the stairs were found ({decided})");
+        assert_eq!((decided, undecided), (usize::MAX, usize::MAX), "STAIRS-COUNT probe: the exact counts");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
