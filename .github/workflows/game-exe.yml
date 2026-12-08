@@ -4,8 +4,9 @@ name: Game exe for a pull request
 # everyday pull request's check skips the release build; build.yml tests it in the quick profile). orch-tools\fetch-ci-exe.ps1
 # adds the label when a builder needs the exe for pictures, smokes or a play test; adding it starts this workflow (the
 # "labeled" event), and every later push to the pull request builds again while the label stays.
-# It uploads the game-exe artifact (kept 7 days) the same way build.yml does for a push, a tag or a run by hand:
-# .github/scripts/gather_game_exe.ps1. The exe is the pull request's merge with its base, as build.yml's check builds it.
+# It uploads the game-exe artifact (kept 7 days) the same way build.yml does when its check ran the full release build (a
+# push, a tag, a run by hand, a pull request with the full build): .github/scripts/gather_game_exe.ps1. fetch-ci-exe.ps1 takes
+# either; it adds the label only when the head has neither. The exe is the pull request's merge with its base, as build.yml's check builds it.
 # No ROM, BIOS or Let's Go files are used or published.
 # Its job is named "game-exe", never "windows" (the check main requires), and without the label it is skipped: a skipped
 # job here says nothing about the tests.
