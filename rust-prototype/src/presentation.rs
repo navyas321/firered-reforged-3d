@@ -3193,6 +3193,17 @@ pub(super) struct AheadPerson;
 /// still a neighbour, and the people of the maps newly in view are given theirs from `SceneAhead`.
 #[derive(Component)]
 pub(super) struct PersonModel(pub PersonKey);
+impl Art {
+    /// The kit's scene files (the pieces a map is made of), asked for at startup: a crossing makes pieces of them.
+    fn kit_scenes(&self) -> Vec<Handle<Scene>> {
+        let mut out = vec![self.kit_tree.clone(), self.kit_grass_piece.clone(), self.kit_flower.clone()];
+        out.extend(self.kit_trees_more.iter().cloned());
+        out.extend(self.kit_signpost.iter().cloned());
+        out.extend(self.kit_fence.iter().map(|f| f.0.clone()));
+        out.extend(self.kit_bush.iter().cloned());
+        out
+    }
+}
 /// The kit pieces and the people of the maps a border's crossing will bring into view, made while the player walks toward it so the
 /// crossing keeps them (`rebuild`) and makes none of their scenes itself. As `TerrainAhead`: made when the player is within
 /// `AHEAD_NEAR` tiles of the border, let go beyond `AHEAD_DROP`. The pieces carry the map's `ahead_tag` (not its `map_tag`, so no
@@ -3205,14 +3216,30 @@ pub(super) struct SceneAhead {
     people: Vec<(PersonKey, Entity)>,
     /// The map the pieces are in the frame of.
     frame: String,
+    /// The people's model files asked for while the player is within `models::PRELOAD_TILES` of a border (so they have landed by the
+    /// time the models are made at `AHEAD_NEAR`), each with the map its person stands in; held, so the files stay loaded until the
+    /// crossing, and the crossing waits on them (`unloaded`).
+    asked: Vec<(String, Handle<Scene>)>,
 }
 impl SceneAhead {
+    /// The maps among `wanted` (those a crossing brings into view) that have a model file asked for which has not finished loading:
+    /// the crossing waits for them (`over`: the asset server's own answer, loaded or failed), so no file lands on the crossing's frames.
+    fn unloaded(&self, wanted: &[String], over: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (map, h) in &self.asked {
+            if wanted.contains(map) && !over(h) && !out.contains(map) {
+                out.push(map.clone());
+            }
+        }
+        out
+    }
     fn holds(&self, tag: u64) -> bool {
         self.maps.contains(&tag)
     }
     pub(super) fn clear(&mut self) {
         self.maps.clear();
         self.people.clear();
+        self.asked.clear();
     }
 }
 /// The tag of the pieces made ahead for a map (its `map_tag` with a bit turned over, so it is never a drawn map's).
@@ -3296,6 +3323,26 @@ pub(super) fn build_ahead_scenery(
         // (the map changed without a rebuild having cleared it: a door; the pieces went with the rebuild)
         ahead.clear();
         ahead.frame = cur.clone();
+    }
+    // The people's model files of the maps in view of a border within `PRELOAD_TILES` are asked for now (held until the crossing, or
+    // until the player goes back past `PRELOAD_DROP_TILES`), long before their models are made at `AHEAD_NEAR`.
+    {
+        let near = if ahead.asked.is_empty() { models::PRELOAD_TILES } else { models::PRELOAD_DROP_TILES };
+        let far = if world.map(&cur).indoor || !kit.ready { Vec::new() } else { plan_for(world, &cur, (s.game.position.0, s.game.position.1), near, &|_| true) };
+        let flag = |f: u16| session.state.events.flag_get(f);
+        let scenes = preferences.actor_scenes && preferences.field_scripts;
+        let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
+        let frame = neighbourhood(world, &cur, usize::MAX);
+        let want = people_ahead(world, &far, &frame, &seen, &|g| models::npc_key(g).is_some_and(|k| catalog.has(k)));
+        let mut asked: Vec<(String, Handle<Scene>)> = Vec::new();
+        for w in &want {
+            let Some(model) = models::npc_key(&w.graphics) else { continue };
+            let handle = catalog.scene(model);
+            if !asked.iter().any(|(m, h)| *m == w.map && h.id() == handle.id()) {
+                asked.push((w.map.clone(), handle));
+            }
+        }
+        ahead.asked = asked;
     }
     // Of the pieces made that wait for their scenes, the nearest PIECES_PER_FRAME get them now.
     if !waiting.is_empty() {
@@ -4057,6 +4104,20 @@ pub(super) fn keep_instances(
         return;
     }
 }
+/// Whether the rebuild now is a border's crossing (the map before it is in view of the one the player is on, both outdoors) into maps
+/// whose files asked for ahead have not landed.
+fn crossing_waits(s: &Simulation, before: &str, ahead: &SceneAhead, a: &Art, server: &AssetServer) -> bool {
+    let here = s.world.map(&s.game.map);
+    if here.indoor || before == here.id {
+        return false;
+    }
+    let (maps, _) = in_view(&s.world, &here.id);
+    if !maps.iter().any(|(id, _)| id == before) {
+        return false;
+    }
+    let wanted: Vec<String> = maps.into_iter().map(|(id, _)| id).collect();
+    !ahead.unloaded(&wanted, &|h| models::load_over(server, h)).is_empty() || a.kit_scenes().iter().any(|h| !models::load_over(server, h))
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -4073,7 +4134,7 @@ pub(super) fn rebuild(
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
     (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
-    (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
+    (mut trees, fade, mut ahead, mut scene_ahead, server): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, Res<AssetServer>),
 ) {
     let _slow = Slow::new("rebuild");
     if !s.dirty {
@@ -4083,6 +4144,12 @@ pub(super) fn rebuild(
     // starts it is a cheap one, the frame that makes the new place is the next, and the player sees black instead of a frozen
     // picture while it is made.
     if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+        return;
+    }
+    // A border's crossing waits for the files of the people and kit pieces it brings into view that were asked for ahead of it
+    // (`SceneAhead::asked`, `Art::kit_scenes`): they land before the crossing's frames, not on them. (The files are asked for at
+    // `PRELOAD_TILES` and the asset server answers loaded or failed, so this is a few frames at most, none in the usual walk.)
+    if crossing_waits(&s, &shift.1, &scene_ahead, &a, &server) {
         return;
     }
     s.dirty = false;
@@ -4593,6 +4660,23 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// The crossing waits on the model files asked for ahead, by the asset server's own load state: it holds while a file of a map it
+    /// brings into view is still loading, lets go when that file is over, and does not wait for a map it does not bring into view.
+    #[test]
+    fn a_crossing_waits_for_the_files_asked_for_ahead_of_it() {
+        use super::SceneAhead;
+        use bevy::prelude::*;
+        let (a, b) = (Handle::<Scene>::Uuid(bevy::asset::uuid::Uuid::from_u128(1), std::marker::PhantomData), Handle::<Scene>::Uuid(bevy::asset::uuid::Uuid::from_u128(2), std::marker::PhantomData));
+        let ahead = SceneAhead { asked: vec![("route1".into(), a.clone()), ("viridian".into(), b.clone())], ..default() };
+        let landed = std::cell::RefCell::new(vec![a.id()]);
+        let over = |h: &Handle<Scene>| landed.borrow().contains(&h.id());
+        let wanted = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(ahead.unloaded(&wanted(&["route1"]), &over).is_empty(), "its file landed");
+        assert_eq!(ahead.unloaded(&wanted(&["route1", "viridian"]), &over), ["viridian"], "one file is still loading");
+        assert!(ahead.unloaded(&wanted(&["pallet"]), &over).is_empty(), "a map the crossing does not bring into view is not waited for");
+        landed.borrow_mut().push(b.id());
+        assert!(ahead.unloaded(&wanted(&["route1", "viridian"]), &over).is_empty(), "both landed: the crossing goes on");
+    }
     /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
     #[test]
     fn a_map_absent_from_the_installed_ground_pictures_makes_no_request() {
