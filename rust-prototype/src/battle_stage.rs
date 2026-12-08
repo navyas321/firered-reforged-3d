@@ -278,8 +278,22 @@ pub(super) struct DrawnBall(pub usize);
 /// POKE, PREMIER). The seven FireRed balls with no pack take the model nearest their own colours (include/constants/items.h
 /// numbers; the colours are the balls' icons): LUXURY (black and gold) and SAFARI (dark) the ULTRA BALL's, DIVE and NET (blue) the
 /// GREAT BALL's, TIMER and NEST (pale) the PREMIER BALL's, REPEAT (red) the POKE BALL's. One table: the battle, the heal machine
-/// and the evolution scene all read it. Brilliant Diamond's own models for them wait for its importer (0.20.0).
-pub(super) fn ball_key(ball: u16) -> &'static str {
+/// and the evolution scene all read it. Brilliant Diamond's own models of those seven (tools/letsgo/bdsp_balls.py, ob0205-ob0211, the
+/// optional Brilliant Diamond row of Setup) draw them where they are in the game (`has`, the model catalog's test).
+pub(super) fn ball_key(ball: u16, has: impl Fn(&str) -> bool) -> &'static str {
+    let own = match ball {
+        5 => Some("ball_safari"),
+        6 => Some("ball_net"),
+        7 => Some("ball_dive"),
+        8 => Some("ball_nest"),
+        9 => Some("ball_repeat"),
+        10 => Some("ball_timer"),
+        11 => Some("ball_luxury"),
+        _ => None,
+    };
+    if let Some(key) = own.filter(|k| has(k)) {
+        return key;
+    }
     match ball {
         1 => "ball_master",
         2 => "ball_ultra",
@@ -454,7 +468,7 @@ pub(super) fn ball_model(
     for slot in 0..2usize {
     let view = director.player.ball_view(slot);
     let on = view.ball.is_some() && state.spawned;
-    let key = ball_key(view.item);
+    let key = ball_key(view.item, |k| catalog.has(k));
     let has = catalog.has(key);
     if slot == 0 && on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
         use std::sync::atomic::{AtomicU32, Ordering};

@@ -2843,7 +2843,7 @@ pub(super) fn follower_ball(
     use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
     use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
     let drawn = follow.drawn.filter(|_| p.pokemon_models);
-    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    let key = drawn.map(|d| ball_key(d.item, |k| catalog.has(k))).filter(|k| catalog.has(k));
     // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
     for (e, ball, _, _) in &balls {
         if Some(ball.key) != key {
