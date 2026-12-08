@@ -1100,6 +1100,8 @@ struct Run {
     /// taken in this action only (SpecialStatusesClear after each action, battle_main.c 4457), which
     /// TARGET_TURN_DAMAGED reads; b.physical_dmg / special_dmg are gProtectStructs', kept the whole turn.
     damaged: [bool; 4],
+    /// INCINERATE's onHit has run for this target (once for each target a move at both foes hits).
+    item_burned: [bool; 4],
     /// gBattleStruct->synchronizeMoveEffect: the effect SetMoveEffect last gave with HITMARKER_SYNCHRONISE_EFFECT.
     sync_effect: u8,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
@@ -1688,7 +1690,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             // CANCELLER_FROZEN: four in five stays frozen (a thawing move waits for the THAW step); else thaws.
             2 if mon.status & (1 << 5) != 0 => {
                 if b.rng.told("onBeforeMove:1/5", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 5 != 0 {
-                    if r.mv.effect != "EFFECT_THAW_HIT" && !data.moves.get(&r.move_id).is_some_and(|m| m.thaws_user) {
+                    if r.mv.effect != "EFFECT_THAW_HIT" && !thaws_user(data, &r.move_id, mon.types) {
                         r.hit_marker |= hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
                         return Some(Then::Goto("BattleScript_MoveUsedIsFrozen"));
                     }
@@ -1735,7 +1737,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
             // THROAT CHOP (moves.ts throatchop condition onBeforeMove, priority 6, the step before TAUNT's): a sound move stops.
-            7 if b.throat_chop[a] != 0 && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND")) => {
+            7 if b.throat_chop[a] != 0 && throat_chop_stops(data, &r.move_id) => {
                 b.unable[a] = true;
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_ModernMoveUsedThroatChop"));
@@ -1818,7 +1820,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 return Some(Then::Goto("BattleScript_BideNoEnergyToAttack"));
             }
             // CANCELLER_THAW: a thawing move thaws its user.
-            14 if mon.status & (1 << 5) != 0 && (r.mv.effect == "EFFECT_THAW_HIT" || data.moves.get(&r.move_id).is_some_and(|m| m.thaws_user)) => {
+            14 if mon.status & (1 << 5) != 0 && (r.mv.effect == "EFFECT_THAW_HIT" || thaws_user(data, &r.move_id, mon.types)) => {
                 mon.status &= !(1 << 5);
                 r.chooser = 1; // B_MSG_DEFROSTED_BY_MOVE
                 return Some(Then::CursorCall("BattleScript_MoveUsedUnfroze"));
@@ -2879,8 +2881,9 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
         Some(r.out.result & NO_EFFECT == 0 && !b.unable[actor] && !r.unable)
     };
     b.round_boosted[actor] = false;
-    // LAST RESORT's moveSlot.used: the slot is marked as its PP is paid (a move stopped before that does not count).
-    if !b.unable[actor] {
+    // LAST RESORT's moveSlot.used: the slot is marked as its PP is paid (deductPP, pokemon.ts 913): a move stopped before that does not count, one that
+    // then missed or could not touch its target does.
+    if !r.unable {
         b.used_moves[actor] |= 1 << slot.min(7);
     }
     if b.modern_details {
@@ -2897,10 +2900,63 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     Ok(r.out)
 }
 
+/// The berries Showdown gives `onEat: false` (data/items.ts: 442, 619, 1198, 1628, 2658, 2909, 3217, 3756, 4295, 4337, 4454, 4623, 4743, 5002, 5054,
+/// 5156, 5949, 6242, 7599, 7667): one taken and eaten by BUG BITE or PLUCK does not set `ateBerry` (moves.ts 1931, 13461).
+const BERRIES_WITHOUT_ON_EAT: [&str; 20] = [
+    "ITEM_BELUE_BERRY", "ITEM_BLUK_BERRY", "ITEM_CORNN_BERRY", "ITEM_DURIN_BERRY", "ITEM_GREPA_BERRY", "ITEM_HONDEW_BERRY", "ITEM_KELPSY_BERRY",
+    "ITEM_MAGOST_BERRY", "ITEM_NANAB_BERRY", "ITEM_NOMEL_BERRY", "ITEM_PAMTRE_BERRY", "ITEM_PINAP_BERRY", "ITEM_POMEG_BERRY", "ITEM_QUALOT_BERRY",
+    "ITEM_RABUTA_BERRY", "ITEM_RAZZ_BERRY", "ITEM_SPELON_BERRY", "ITEM_TAMATO_BERRY", "ITEM_WATMEL_BERRY", "ITEM_WEPEAR_BERRY",
+];
+
+/// Whether a berry has Showdown's `onEat` (so eating it sets BELCH's `ateBerry`).
+fn berry_has_on_eat(item: &str) -> bool {
+    item.ends_with("_BERRY") && !BERRIES_WITHOUT_ON_EAT.contains(&item)
+}
+
+/// A move with Showdown's `defrost` flag thaws its user; BURN UP only for a FIRE user (conditions.ts 98: `!(move.id === 'burnup' && !pokemon.hasType('Fire'))`).
+fn thaws_user(data: &BattleData, move_id: &str, types: [u8; 2]) -> bool {
+    data.moves.get(move_id).is_some_and(|m| m.thaws_user) && !(move_id == "MOVE_BURN_UP" && !types.contains(&10))
+}
+
+/// STICKY HOLD (abilities.ts 4624-4631 onTakeItem): a holder that has not fainted keeps its item against a move that takes it (`-activate`: FireRed's
+/// BattleScript_StickyHoldActivates, STRINGID_PKMNSXMADEYINEFFECTIVE, with the ability recorded). True when it kept it.
+fn sticky_hold_keeps(b: &mut Battle, data: &BattleData, r: &Run, target: usize) -> Result<bool, String> {
+    if b.mons[target].ability != 60 || b.mons[target].hp == 0 {
+        return Ok(false);
+    }
+    record_ability(b, target, 60);
+    let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+    (s.foe, s.with_ability, s.move_id) = (target, target, r.move_id.clone());
+    say(b, data, "STRINGID_PKMNSXMADEYINEFFECTIVE", &s)?;
+    Ok(true)
+}
+
+/// INCINERATE (moves.ts incinerate 9535-9546 onHit, a move at all adjacent foes: onHit runs for each target it hits): the target's BERRY burned up
+/// (`target.takeItem(source)`, so STICKY HOLD keeps it), whether or not the target has fainted from the hit. Called as each target's first move end
+/// is reached (battle-actions.ts 1146: onHit, before the target's own berry can be eaten); a hit on a SUBSTITUTE damages no target (r.damaged),
+/// as Showdown drops that target before onHit (1123-1125).
+fn burn_item_now(b: &mut Battle, data: &BattleData, r: &mut Run) -> Result<(), String> {
+    let t = r.foe;
+    if t >= b.mons.len() || r.item_burned[t] || !r.damaged[t] || data.moves.get(&r.move_id).and_then(|m| m.after.as_deref()) != Some("burn_item") {
+        return Ok(());
+    }
+    r.item_burned[t] = true;
+    if !b.mons[t].held_item.as_deref().is_some_and(|i| i.ends_with("_BERRY")) || sticky_hold_keeps(b, data, r, t)? {
+        return Ok(());
+    }
+    let name = std::mem::take(&mut b.mons[t].held_item_name);
+    b.mons[t].held_item = None;
+    let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+    (s.foe, s.last_item) = (t, name);
+    say(b, data, "STRINGID_MODERN_BURN_ITEM", &s)
+}
+
 /// A berry eaten by `eater` that it does not hold (BUG BITE, PLUCK): the berry goes into its hand for the length of the eating, so the berry's own
 /// script says its own lines (apply_item, the code a held berry takes), and its own item is back after; BELCH's record is set.
 fn eat_berry(b: &mut Battle, data: &BattleData, eater: usize, item: &str, name: &str) -> Result<(), String> {
-    b.ate_berry[eater] = true;
+    if berry_has_on_eat(item) {
+        b.record_ate_berry(eater);
+    }
     let Some((effect, param)) = data.item_holds.get(item) else { return Ok(()) };
     let held = crate::engine_items::Held { effect: effect.clone(), param: *param as u8 };
     let (moves, ups) = (b.mons[eater].moves.clone(), b.mons[eater].pp_bonuses);
@@ -2981,8 +3037,9 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             interpret(b, data, s, 0)?;
         }
     }
-    // FINAL GAMBIT (moves.ts finalgambit selfdestruct "ifHit"): the user faints once the hit has landed.
-    if row.own.as_deref() == Some("final_gambit") && worked && r.out.hit {
+    // FINAL GAMBIT (moves.ts finalgambit 5307-5326: damageCallback faints the user as the damage is worked out, which a SUBSTITUTE's hit does too,
+    // 18352): the user faints once the move has landed (a miss or a move that does not affect the target is not it).
+    if row.own.as_deref() == Some("final_gambit") && worked {
         b.mons[r.actor].hp = 0;
     }
     // added-moves-formula: what an added move does after it (row.after).
@@ -3015,10 +3072,14 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 say(b, data, "STRINGID_MODERN_SMACK_DOWN", r)?;
             }
         }
-        // BUG BITE and PLUCK (moves.ts bugbite, pluck onHit): the target's BERRY (not behind STICKY HOLD) is taken and eaten by the user at once.
-        Some("steal_eat") if worked && r.out.hit && b.mons[r.actor].hp != 0 && r.foe < b.mons.len() && b.mons[r.foe].ability != 60 => {
+        // BUG BITE and PLUCK (moves.ts bugbite 1920-1932, pluck 13455-13462 onHit: `source.hp && item.isBerry && target.takeItem(source)`): the target's BERRY is
+        // taken and eaten by the user at once; STICKY HOLD (abilities.ts 4624-4631: not when its holder has fainted) keeps it, with its line.
+        Some("steal_eat") if worked && r.out.hit && b.mons[r.actor].hp != 0 && r.foe < b.mons.len() => {
             let t = r.foe;
             if let Some(item) = b.mons[t].held_item.clone().filter(|i| i.ends_with("_BERRY")) {
+                if sticky_hold_keeps(b, data, r, t)? {
+                    return Ok(());
+                }
                 let name = std::mem::take(&mut b.mons[t].held_item_name);
                 b.mons[t].held_item = None;
                 let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
@@ -3027,19 +3088,10 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 eat_berry(b, data, r.actor, &item, &s.last_item.clone())?;
             }
         }
-        // INCINERATE (moves.ts incinerate onHit): the target's BERRY burned up (not behind STICKY HOLD); it cannot be got back.
-        Some("burn_item") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.mons[r.foe].ability != 60 => {
-            let t = r.foe;
-            if b.mons[t].held_item.as_deref().is_some_and(|i| i.ends_with("_BERRY")) {
-                let name = std::mem::take(&mut b.mons[t].held_item_name);
-                b.mons[t].held_item = None;
-                let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
-                (s.foe, s.last_item) = (t, name);
-                say(b, data, "STRINGID_MODERN_BURN_ITEM", &s)?;
-            }
-        }
-        // BURN UP (moves.ts burnup self.onHit): the user's FIRE type goes ("???").
-        Some("burn_up") if worked && r.out.hit => {
+        // (INCINERATE's onHit runs for each target the move hits: item_burned, called from the move's end for each target.)
+        // BURN UP (moves.ts burnup self.onHit 2111-2116): the user's FIRE type goes ("???"). A self effect runs when the move lands, a hit on a SUBSTITUTE
+        // included (battle-actions.ts 1123-1125, 1381-1382).
+        Some("burn_up") if worked => {
             let m = &mut b.mons[r.actor];
             for t in m.types.iter_mut().filter(|t| **t == 10) {
                 *t = 9;
@@ -3087,8 +3139,12 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
                 }
             }
         }
-        // THROAT CHOP (moves.ts throatchop secondary, 100%): two turns without sound moves for the target.
-        Some("throat_chop") if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 => {
+        // THROAT CHOP (moves.ts throatchop secondary, 100%, 19435-19438): two turns without sound moves for the target. A 100% secondary, so SHIELD DUST
+        // (abilities.ts 4229 onModifySecondaries) removes it; and the volatile has no onRestart, so a second hit while it lasts changes nothing
+        // (addVolatile returns false for a volatile already there, pokemon.ts 2006-2007).
+        Some("throat_chop")
+            if worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 && b.substitute_hp[r.foe] == 0 && b.mons[r.foe].ability != 19 && b.throat_chop[r.foe] == 0 =>
+        {
             b.throat_chop[r.foe] = 2;
         }
         // AUTOTOMIZE (moves.ts autotomize onHit): 100 kg off the user's weight while it is over 0.1 kg.
@@ -3238,6 +3294,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hit_marker: 0,
         self_hit: false,
         damaged: [false; 4],
+        item_burned: [false; 4],
         sync_effect: 0,
         twoturn: 0,
         fling_item: None,
@@ -3358,9 +3415,9 @@ fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::en
 /// stat berry's raise is SET_STATCHANGER(stat, n, FALSE) for the script's statbuffchange.
 pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used: &crate::engine_items::Used) -> Result<(), String> {
     b.mons[holder].hp -= used.healed;
-    // BELCH: a held berry eaten counts (the simulator's ateBerry).
+    // BELCH: a held berry eaten counts (eatItem sets ateBerry for every berry it eats, pokemon.ts 1826).
     if b.mons[holder].held_item.as_deref().is_some_and(|i| i.ends_with("_BERRY")) {
-        b.ate_berry[holder] = true;
+        b.record_ate_berry(holder);
     }
     let mut r = script_run(data, used.script, holder, -i64::from(used.healed))?;
     r.scr = holder;
@@ -3792,6 +3849,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
+                // INCINERATE's onHit runs in the hit itself (battle-actions.ts spreadMoveHit step 3, runMoveEffects), before any berry of the target's
+                // own is eaten (onUpdate, after the move): so the first move end its target reaches burns its berry, once for each target.
+                burn_item_now(b, data, &mut r)?;
                 let (mut shown, mut cured, mut synced, mut rage) = (false, false, false, false);
                 let mut next_target = false;
                 let mut contact: Option<&'static str> = None;
@@ -7864,6 +7924,14 @@ pub fn sound_move(data: &BattleData, id: &str) -> bool {
     SOUND_MOVES.contains(&id) || data.moves.get(id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND"))
 }
 
+/// A sound move for THROAT CHOP (moves.ts throatchop 19410-19422: `move.flags['sound']`): the simulator's own sound flag, which Modern's table
+/// keeps for FireRed's own moves (import_modern.py fire_move_row: FireRed's SOUNDPROOF ten and PERISH SONG, HEAL BELL and HOWL) and an added
+/// move's row has as FLAG_SOUND.
+pub fn throat_chop_stops(data: &BattleData, id: &str) -> bool {
+    data.moves.get(id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND"))
+        || crate::battle::modern_table()["moves"][id]["sound"].as_bool() == Some(true)
+}
+
 fn record_ability(b: &mut Battle, battler: usize, ability: u8) {
     if battler == 0 {
         b.ability_record = ability;
@@ -10229,8 +10297,12 @@ mod tests {
             run_move(&mut b, &all, 0, 0).unwrap();
             assert!(b.mons[1].held_item.is_none() && b.ate_berry[0] && b.mons[0].hp == 110, "{mv}: {:?}", b.log);
             assert!(b.log.iter().any(|l| l.contains("stole and ate") && l.contains("ORAN BERRY")), "{mv}: {:?}", b.log);
-            // The berry's own script says the heal, as a held ORAN BERRY's does, and the eater's own item is untouched.
-            assert!(b.log.iter().filter(|l| l.contains("ORAN BERRY")).count() >= 2 && b.mons[0].held_item.is_none(), "{mv}: {:?}", b.log);
+            // The berry's own script says the heal, as a held ORAN BERRY's does (BattleScript_ItemHealHP_RemoveItem's STRINGID_PKMNSITEMRESTOREDHEALTH),
+            // and the eater's own item is untouched: the two lines that name the berry are the steal and that heal.
+            let named: Vec<&String> = b.log.iter().filter(|l| l.contains("ORAN BERRY")).collect();
+            assert_eq!(named.len(), 2, "{mv}: {:?}", b.log);
+            assert!(named[0].contains("stole and ate") && named[1].contains("restored health"), "{mv}: {:?}", b.log);
+            assert!(b.mons[0].held_item.is_none(), "{mv}");
         }
         let (mut b, all) = own_battle(&["MOVE_INCINERATE"], "Rattata");
         assert!(runs_today(&all, "MOVE_INCINERATE"), "{:?}", missing(&all, "MOVE_INCINERATE", BUILT));
@@ -10252,10 +10324,15 @@ mod tests {
         assert!(b.is_limited(0, 0));
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.result & FAILED != 0 && b.mons[1].hp == 999, "{:?}", b.log);
-        b.ate_berry[0] = true;
+        // A berry eaten the way a player sees it: the user's own ORAN BERRY at half HP, through the held-berry code.
+        (b.mons[0].held_item, b.mons[0].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+        (b.mons[0].stats[0], b.mons[0].hp) = (999, 400);
+        items_normal(&mut b, &all, 0, false).unwrap();
+        assert!(b.ate_berry[0] && b.mons[0].hp == 410 && b.mons[0].held_item.is_none(), "{:?}", b.log);
         assert!(!b.is_limited(0, 0));
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[1].hp < 999, "{:?}", b.log);
+        // 77: BELCH's 120 power (POISON, special) through FireRed's damage formula at this seed's roll.
+        assert_eq!(b.mons[1].hp, 999 - 77, "{:?}", b.log);
     }
 
     /// LAST RESORT (moves.ts lastresort onTry): fails until every other move the user knows has been used, and without another move.
@@ -10267,7 +10344,8 @@ mod tests {
         run_move(&mut b, &all, 0, 1).unwrap();
         b.mons[1].hp = 999;
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[1].hp < 999, "{:?}", b.log);
+        // 47: LAST RESORT's 140 power (NORMAL, physical) through FireRed's damage formula at this seed's roll.
+        assert_eq!(b.mons[1].hp, 999 - 47, "{:?}", b.log);
         let (mut b, all) = own_battle(&["MOVE_LAST_RESORT"], "Rattata");
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.result & FAILED != 0, "alone it fails: {:#x} {:?}", out.result, b.log);
@@ -10281,13 +10359,9 @@ mod tests {
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999);
         b.mons[0].types = [10, 10];
         run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[1].hp < 999 && b.mons[0].types == [9, 9], "{:?} {:?}", b.mons[0].types, b.log);
+        // 84: BURN UP's 130 power (FIRE, special) through FireRed's damage formula at this seed's roll; a SUBSTITUTE takes the same 84 below.
+        assert!(b.mons[1].hp == 999 - 84 && b.mons[0].types == [9, 9], "{} {:?} {:?}", b.mons[1].hp, b.mons[0].types, b.log);
         assert!(b.log.iter().any(|l| l.contains("burned") && l.contains("itself out")), "{:?}", b.log);
-        // It thaws its user (the defrost flag): a frozen FIRE user uses it where a frozen one would stay frozen.
-        let (mut b, all) = own_battle(&["MOVE_BURN_UP"], "Rattata");
-        (b.mons[0].types, b.mons[0].status) = ([10, 10], 1 << 5);
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert!(b.mons[0].status & (1 << 5) == 0 && b.mons[1].hp < 999, "{:?}", b.log);
     }
 
     /// THROAT CHOP (moves.ts throatchop): the target cannot choose or use a sound move for two turns.
@@ -10326,10 +10400,171 @@ mod tests {
         let (mut b, all) = own_battle(&["MOVE_METAL_BURST"], "Rattata");
         assert!(runs_today(&all, "MOVE_METAL_BURST"), "{:?}", missing(&all, "MOVE_METAL_BURST", BUILT));
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999);
-        // attackedBy's order: the last hit of the other side counts (a hit of 41 gives 61, not 62).
+        // A real hit: the foe's TACKLE, then METAL BURST gives back one and a half times what it took, rounded down (spreadDamage's
+        // clampIntRange, battle.ts 2130, lib/utils.ts 322).
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let taken = 999 - b.mons[0].hp;
+        assert_eq!((taken, b.hits_taken[0].clone()), (20, vec![(1, 20)]), "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
+        // attackedBy's order: of two hits of the other side the last counts (a hit of 41 gives 61, not 62).
+        let (mut b, all) = own_battle(&["MOVE_METAL_BURST"], "Rattata");
         b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// THROAT CHOP is stopped by every sound move, FireRed's own (GROWL) too (moves.ts throatchop onBeforeMove); a second hit while it lasts leaves its
+    /// turns as they are (no onRestart); SHIELD DUST removes the secondary.
+    #[test]
+    fn throat_chop_silences_every_sound_move_once_and_not_through_shield_dust() {
+        let (mut b, all) = own_battle(&["MOVE_THROAT_CHOP"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_GROWL".into();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.throat_chop[1], 2);
+        assert!(b.is_limited(1, 0), "GROWL is a sound move of FireRed's own");
+        b.throat_chop[1] = 1;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.throat_chop[1], 1, "a second hit does not restart it");
+        b.log.clear();
+        let stages = b.mons[0].stages;
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("THROAT CHOP prevent")) && b.mons[0].stages == stages, "{:?}", b.log);
+        // The simulator's sound flag, not FireRed's SOUNDPROOF table: PERISH SONG, HEAL BELL and HOWL are stopped too; TACKLE is not.
+        for (mv, sound) in [("MOVE_PERISH_SONG", true), ("MOVE_HEAL_BELL", true), ("MOVE_HOWL", true), ("MOVE_TACKLE", false)] {
+            b.mons[1].moves[0] = mv.into();
+            assert_eq!(b.is_limited(1, 0), sound, "{mv}");
+        }
+        let (mut b, all) = own_battle(&["MOVE_THROAT_CHOP"], "Rattata");
+        b.mons[1].ability = 19; // SHIELD DUST
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.throat_chop[1], 0, "{:?}", b.log);
+    }
+
+    /// BELCH's ateBerry is the Pokemon's for the whole battle (pokemon.ts 450, 1826: it stays through a switch out and in) and is set only by a berry
+    /// with an onEat (moves.ts 1931: RAZZ and the other `onEat: false` berries do not count).
+    #[test]
+    fn belch_remembers_a_berry_through_a_switch_and_ignores_berries_without_on_eat() {
+        let (d, _) = data();
+        let (mut b, all) = own_battle(&["MOVE_BELCH"], "Rattata");
+        b.mons[1].held_item = Some("ITEM_RAZZ_BERRY".into());
+        b.mons[1].held_item_name = "RAZZ BERRY".into();
+        eat_berry(&mut b, &all, 0, "ITEM_RAZZ_BERRY", "RAZZ BERRY").unwrap();
+        assert!(!b.ate_berry[0] && b.ate_berry_slots == [0; 2], "RAZZ has no onEat");
+        eat_berry(&mut b, &all, 0, "ITEM_ORAN_BERRY", "ORAN BERRY").unwrap();
+        assert!(b.ate_berry[0] && b.ate_berry_slots[0] == 1);
+        let other = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
+        let first = b.mons[0].clone();
+        b.enter(0, other);
+        b.set_active(0, 1);
+        assert!(!b.ate_berry[0], "the Pokemon that came in has eaten none");
+        b.enter(0, first);
+        b.set_active(0, 0);
+        assert!(b.ate_berry[0], "the first one is back: its record stays");
+    }
+
+    /// STICKY HOLD keeps the berry from BUG BITE, PLUCK and INCINERATE with its line (abilities.ts 4624-4631), but not on a target that has fainted; INCINERATE
+    /// burns a fainted target's berry too (moves.ts 9538-9541 has no hp test).
+    #[test]
+    fn sticky_hold_keeps_a_berry_and_a_fainted_holder_loses_it() {
+        for mv in ["MOVE_BUG_BITE", "MOVE_PLUCK", "MOVE_INCINERATE"] {
+            let (mut b, all) = own_battle(&[mv], "Rattata");
+            b.mons[1].ability = 60;
+            (b.mons[1].held_item, b.mons[1].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_ORAN_BERRY"), "{mv}: {:?}", b.log);
+            // BattleScript_StickyHoldActivates' STRINGID_PKMNSXMADEYINEFFECTIVE (battle_message.c 288), once.
+            let said: Vec<&String> = b.log.iter().filter(|l| l.contains("STICKY HOLD")).collect();
+            assert_eq!(said, [&format!("Foe RATTATA's STICKY HOLD made {} ineffective!", mv[5..].replace('_', " "))], "{mv}: {:?}", b.log);
+            // Knocked out by the hit: STICKY HOLD no longer protects (`!pokemon.hp`), and the berry goes.
+            let (mut b, all) = own_battle(&[mv], "Rattata");
+            b.mons[1].ability = 60;
+            (b.mons[1].held_item, b.mons[1].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+            b.mons[1].hp = 1;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.mons[1].hp == 0 && b.mons[1].held_item.is_none() && !b.log.iter().any(|l| l.contains("STICKY HOLD")), "{mv}: {:?}", b.log);
+        }
+    }
+
+    /// INCINERATE is a move at both foes and burns the berry of each it hits (moves.ts incinerate onHit, once for each target).
+    #[test]
+    fn incinerate_burns_the_berry_of_each_foe() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let d = d.with_modern_numbers().unwrap();
+        let party = |kinds: [&str; 2], moves: [&str; 2]| vec![mon(&d, kinds[0], 30, &[moves[0]], &all), mon(&d, kinds[1], 30, &[moves[1]], &all)];
+        let mut b = Battle::from_double(&d, party(["Pikachu", "Pidgey"], ["MOVE_INCINERATE", "MOVE_SPLASH"]), party(["Rattata", "Spearow"], ["MOVE_SPLASH", "MOVE_SPLASH"]), 11).unwrap();
+        b.set_modern_rules(true);
+        set_modern(true);
+        for i in 0..4 {
+            (b.mons[i].stats[0], b.mons[i].hp) = (999, 999);
+        }
+        for foe in [1, 3] {
+            (b.mons[foe].held_item, b.mons[foe].held_item_name) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into());
+        }
+        b.play_double(&d, std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some([1usize, 0, 3, 2][i]) })).unwrap();
+        assert!(b.mons[1].held_item.is_none() && b.mons[3].held_item.is_none(), "both foes lose their berry: {:?}", b.log);
+        assert_eq!(b.log.iter().filter(|l| l.contains("burned up")).count(), 2, "{:?}", b.log);
+    }
+
+    /// BURN UP's self effect runs when it hits a SUBSTITUTE too (battle-actions.ts 1123-1125); a frozen user that is not FIRE stays frozen (conditions.ts 98).
+    #[test]
+    fn burn_up_on_a_substitute_and_frozen_without_the_fire_type() {
+        let (mut b, all) = own_battle(&["MOVE_BURN_UP"], "Rattata");
+        (b.mons[0].types, b.substitute_hp[1]) = ([10, 10], 500);
+        b.mons[1].status2 |= 1 << 24; // STATUS2_SUBSTITUTE
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].types == [9, 9] && b.mons[1].hp == 999 && b.substitute_hp[1] == 500 - 84, "{} {:?} {:?}", b.substitute_hp[1], b.mons[0].types, b.log);
+        // Frozen, with the freeze's roll told to hold (four in five, conditions.ts 97-104): a FIRE user thaws itself with the move and hits; a user
+        // without FIRE stays frozen (conditions.ts 98 leaves BURN UP's defrost to a FIRE user) and the move is not used.
+        for (types, thawed) in [([10u8, 10], true), ([0, 0], false)] {
+            let (mut b, all) = own_battle(&["MOVE_BURN_UP"], "Rattata");
+            (b.mons[0].types, b.mons[0].status) = (types, 1 << 5);
+            battle::tell(serde_json::Map::from_iter([("onBeforeMove:1/5".to_string(), serde_json::json!(false))]));
+            let out = run_move(&mut b, &all, 0, 0);
+            let _ = battle::untell();
+            out.unwrap();
+            assert_eq!(b.mons[0].status & (1 << 5) == 0, thawed, "{types:?}: {:?}", b.log);
+            assert_eq!(b.mons[1].hp, if thawed { 999 - 77 } else { 999 }, "{types:?}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.contains("frozen solid")), !thawed, "{types:?}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l == "BULBASAUR was defrosted by BURN UP!"), thawed, "{types:?}: {:?}", b.log);
+        }
+    }
+
+    /// FINAL GAMBIT's user faints when the move hits a SUBSTITUTE (its damageCallback runs in getDamage, moves.ts 5312), and a WONDER GUARD target is
+    /// stopped by it and by METAL BURST as by any move with a power (FireRed's rows say 1 where the damage is worked out by the move).
+    #[test]
+    fn final_gambit_on_a_substitute_and_wonder_guard() {
+        let (mut b, all) = own_battle(&["MOVE_FINAL_GAMBIT"], "Rattata");
+        (b.mons[0].hp, b.substitute_hp[1]) = (300, 500);
+        b.mons[1].status2 |= 1 << 24; // STATUS2_SUBSTITUTE
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[1].hp, b.substitute_hp[1]), (0, 999, 200), "{:?}", b.log);
+        // PIDGEY (NORMAL and FLYING) takes FIGHTING and STEEL at one times: not super effective, so WONDER GUARD stops both (FireRed's own check
+        // needs a power, which the rows have: Cmd_typecalc, battle_script_commands.c 1328-1330, where super and not very effective together count as
+        // neither). The user keeps its HP.
+        for mv in ["MOVE_FINAL_GAMBIT", "MOVE_METAL_BURST"] {
+            assert_eq!(all.moves[mv].power, 1, "{mv}");
+            let (mut b, all) = own_battle(&[mv], "Pidgey");
+            (b.mons[1].ability, b.mons[0].hp, b.mons[1].moves[0]) = (25, 300, "MOVE_TACKLE".into());
+            run_move(&mut b, &all, 1, 0).unwrap();
+            let hp = b.mons[0].hp;
+            let out = run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(out.result & MISSED != 0 && b.mons[1].hp == 999 && b.mons[0].hp == hp, "{mv}: WONDER GUARD stops it: {:?}", b.log);
+        }
+    }
+
+    /// LAST RESORT counts a move that could not touch its target (deductPP, pokemon.ts 913, comes before the hit): TACKLE at a GHOST, after which
+    /// LAST RESORT passes its onTry (it then does not affect the GHOST either: NORMAL).
+    #[test]
+    fn last_resort_counts_a_move_that_did_not_affect_its_target() {
+        let (mut b, all) = own_battle(&["MOVE_LAST_RESORT", "MOVE_TACKLE"], "Gastly");
+        assert_eq!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED, FAILED, "{:?}", b.log);
+        let out = run_move(&mut b, &all, 0, 1).unwrap();
+        assert!(out.result & DOESNT_AFFECT_FOE != 0 && b.used_moves[0] & 2 != 0, "{:?}", b.log);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(out.result & (FAILED | DOESNT_AFFECT_FOE), DOESNT_AFFECT_FOE, "{:?}", b.log);
     }
 
     /// FLING (moves.ts fling): the held item leaves the user, its power is the item's, and its own effect lands on the target (a status, a
@@ -10385,7 +10620,7 @@ mod tests {
         b.mons[1].hp = 999;
         b.play(&d2, 0).unwrap();
         assert!(b.mons[0].status3 & PHANTOM_BIT != 0 && b.mons[1].hp == 999, "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.replace('\n', " ").contains("vanished instantly")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("vanished instantly")), "{:?}", b.log);
         b.play(&d2, 1).unwrap();
         assert!(b.mons[1].hp < 999 && b.mons[0].status3 & PHANTOM_BIT == 0, "{:?}", b.log);
     }
