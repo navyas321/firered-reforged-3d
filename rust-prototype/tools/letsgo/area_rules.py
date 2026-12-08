@@ -571,7 +571,8 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
         for j in range(max(0, cz * res), min(height * res, (cz + 1) * res)):
             for i in range(max(0, cx * res), min(width * res, (cx + 1) * res)):
                 target[(i, j)] = min(floor, target.get((i, j), floor))
-    # (its edge too: a wall's foot stands on the line between the last sample under it and the next, which the ease must not lift)
+    # (the samples round it too: the ground at a point is read between the four samples round it (terrain.sample), so a point under the
+    # building whose square holds a sample is also read from the next sample over; that one is set down too, or it would lift the ground there)
     for (i, j), y in list(target.items()):
         for di in (-1, 0, 1):
             for dj in (-1, 0, 1):
