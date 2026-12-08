@@ -38,6 +38,22 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
     assert abs(drop - 0.5) < 1e-6, drop              # FireRed's ledge: one step of half a tile
 
 
+def test_s2_the_model_steps_at_a_ledge_by_firered_s_own_drop_and_no_number_of_its_own():
+    """R24: a ledge cell (its jump behaviour) is stepped by the model when the ground falls across its whole jump by a ledge's drop, the one
+    line (LEDGE_MIN) under which FireRed's half tile is no ledge; there is no further number for it."""
+    assert not hasattr(imp, 'LEDGE_SEEN')
+    res = 4
+    d = imp.LEDGE_DROPS[0x3b]                       # jumped south
+    def grid_with(drop):
+        g = [[0.0] * (3 * res) for _ in range(3 * res)]
+        for j in range(len(g)):
+            if (j + 0.5) / res - 0.5 > 1.5:         # south of the ledge cell's far edge
+                g[j] = [-drop] * (3 * res)
+        return g
+    assert imp.ledge_stepped(res, grid_with(imp.LEDGE_STEP), 1, 1, d)
+    assert not imp.ledge_stepped(res, grid_with(0.0), 1, 1, d)
+
+
 def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_own_at_the_best_scale_of_a_quarter():
     class Models:
         def aparts(self, rec):

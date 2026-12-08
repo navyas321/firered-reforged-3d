@@ -534,13 +534,13 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
-LEDGE_SEEN = 0.40  # R24 (LOOK-route24-ledges): the model steps at a ledge when its ground at the ledge cell's middle is this much above the cell jumped onto
 
 
 def ledge_stepped(res, grid, x, z, d):
     """R24: a ledge is judged in its own jump direction across its whole jump: the ground at the ledge cell's middle against the
-    ground at the middle of the cell it is jumped onto (`LEDGE_DROPS`'s way), LEDGE_SEEN or more higher."""
-    return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_SEEN
+    ground at the middle of the cell it is jumped onto (`LEDGE_DROPS`'s way), a ledge's drop (LEDGE_MIN, the one line under which FireRed's
+    step is no ledge, as world_gaps_report reads it) or more higher. No number of its own."""
+    return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_MIN
 
 
 def ledge_cells(fm):
