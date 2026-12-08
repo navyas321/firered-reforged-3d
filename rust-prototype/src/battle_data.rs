@@ -446,11 +446,16 @@ impl BattleData {
             ("attackcanceler", &[]),
             ("attackstring", &[]),
             ("pause", &["B_WAIT_TIME_LONG"]),
-            ("trycopycat", &[]),
+            ("trycopycat", &["BattleScript_ModernCopycatNothing"]),
             ("ppreduce", &[]),
             ("orbyte", &["gMoveResultFlags", "MOVE_RESULT_FAILED"]),
             ("printstring", &["STRINGID_BUTITFAILED"]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // No move used yet in the battle: copycat's onHit returns nothing (moves.ts 2862-2863), which counts as done, so no "But it failed!".
+        script(&mut out, "BattleScript_ModernCopycatNothing", &[
+            ("ppreduce", &[]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_COPYCAT".to_string(), script: "BattleScript_ModernCopycat".to_string() });
