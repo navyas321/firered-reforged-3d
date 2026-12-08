@@ -226,7 +226,11 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
                 let held = !sim.game.script_locked && sim.game.dialogue.is_none() && sim.game.motion.is_none();
                 if free {
                     let Simulation { game, world, free, .. } = sim;
-                    free.tick(game, world, [d.0 as f32, d.1 as f32], false, false);
+                    // He steers for the next cell's centre, as a player does: pressed straight along an axis, a body that
+                    // came round a corner off its cell's middle line stays against the corner's solid cell (free.rs `clear`).
+                    let (dx, dz) = (next.0 as f32 - free.position[0], next.1 as f32 - free.position[1]);
+                    let length = dx.hypot(dz);
+                    free.tick(game, world, [dx / length, dz / length], false, false);
                     if held && !free.moving && game.position == from {
                         return Err(format!("{map}: free movement toward {next:?} from {from:?}: his body did not move"));
                     }
