@@ -2,7 +2,7 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story runs from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; past the SOULBADGE it has not been played through yet, so expect faults there. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the table below says where the automatic play test has played it through, so expect faults past that. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
 <img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="The player and a following PIDGEOTTO on Route 4 at night, between two BLACK BELTs">
 
@@ -51,7 +51,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 ## How far you can go today
 
-An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go's scenery and every room in it is built from Let's Go's furniture. **Partly done** means some of that is there, today mostly the story. **Not done** means none of it yet.
+An area is **Done** when the automatic play test has played FireRed's story through there, its outdoors wear Let's Go's scenery and every room in it is built from Let's Go's furniture. **Partly done** means some of that is there. **Not done** means none of it yet. **Not played through yet** means the story is in the game there, and the play test has not yet played it to its end.
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
@@ -65,11 +65,11 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Route 3 | Done | Yes | Yes | No buildings | Yes |
 | Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
 | Route 4 | Done | Yes | Yes | All 2 | Yes |
-| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 10 | No wild Pokémon |
-| Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
-| Route 5 and Route 6 | Partly done | The Rocket behind the robbed house and the Underground Path | Yes | 4 of 6 | Yes |
-| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 149 of 177 | In part |
+| Cerulean City | Partly done | Not played through yet | Yes | All 10 | No wild Pokémon |
+| Route 24 and Route 25 | Partly done | Not played through yet | Yes | All 1 | Yes |
+| Route 5 and Route 6 | Partly done | Not played through yet | Yes | 4 of 6 | Yes |
+| Vermilion City | Partly done | Not played through yet | Yes | 32 of 34 | No wild Pokémon |
+| The rest of Kanto | Partly done | Not played through yet | In part | 149 of 177 | In part |
 
 Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
