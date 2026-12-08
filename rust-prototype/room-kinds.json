@@ -614,7 +614,8 @@
    "letsgo": [
     "tree",
     "plant"
-   ]
+   ],
+   "repeat": true
   },
   "machine": {
    "class": "piece",

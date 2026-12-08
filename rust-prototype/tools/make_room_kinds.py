@@ -70,7 +70,10 @@ HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
 # RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
-REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone"}
+# 0.19.0 rooms-kanto-rest: a tree too. The one tileset with trees (Celadon's Gym) lays them as hedge rows up to seven
+# cells long and as single bushes; Let's Go's own gym hedge (t007gym01 tree05) is a row of bushes, so one bush laid side
+# by side fills every run.
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone", "tree"}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
