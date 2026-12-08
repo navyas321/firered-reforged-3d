@@ -1,6 +1,6 @@
 //! The Trainer Tower's floors (0.19.0, BUG-c6e8dc85) through the field's own path: the player steps on the floor's trigger cell, FireRed's
 //! trigger script runs (the "!", the trainer's walk-up, the speech) and the floor's battle begins. One test over the 8 floors and 4 modes.
-use super::tower_tests::{at, battle_on, rig, settle, start};
+use super::tower_tests::{at, battle_on, end_battle, rig, settle, start};
 use super::*;
 use firered_native_prototype::{
     core::{OtId, Pokemon},
@@ -78,8 +78,27 @@ fn every_floor_of_every_mode_walks_its_trainer_up_and_starts_the_battle() {
                     failures.push(format!("{what}: no battle began; the trainers stand at {found:?}, the player at {player:?}; said {said:?}"));
                     continue;
                 }
-                if kind != 1 && !found.iter().any(|(_, c)| (c.0 - player.0).abs() + (c.1 - player.1).abs() == 1) {
-                    failures.push(format!("{what}: the battle began with no trainer beside the player {player:?}: {found:?}"));
+                // FireRed's own cells (TrainerTower_N map.json and trainer_tower.inc): the singles trainer walks left four (TrainerTower_Movement_
+                // SingleTrainerApproach runs on into the two labels after it), the knockout ones walk up two (the trainer at the bottom), down two (the
+                // first doubles trainer: floor 1 has it at (11,10), the others at (10,10)) and left three (the singles trainer).
+                let expect: Vec<(&str, Cell)> = match kind {
+                    0 => vec![("SinglesTrainer", Cell(11, 13))],
+                    2 => vec![("KnockoutTrainer", Cell(10, 14)), ("DoublesTrainer1", if floor == 1 { Cell(11, 12) } else { Cell(10, 12) }), ("SinglesTrainer", Cell(12, 13))],
+                    _ => vec![],
+                };
+                for (i, (who, cell)) in expect.iter().enumerate() {
+                    let (_, found) = trainers(&app);
+                    if !found.iter().any(|(script, c)| script.ends_with(who) && c == cell) {
+                        failures.push(format!("{what}: battle {}: FireRed's {who} stands on {cell:?}; here {found:?}", i + 1));
+                    }
+                    if i + 1 < expect.len() {
+                        end_battle(&mut app, 0);
+                        settle(&mut app, &mut said);
+                        if !battle_on(&app) {
+                            failures.push(format!("{what}: no battle {} followed; said {said:?}", i + 2));
+                            break;
+                        }
+                    }
                 }
             }
         }
