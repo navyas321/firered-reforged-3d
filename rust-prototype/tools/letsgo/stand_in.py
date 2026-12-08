@@ -40,6 +40,8 @@ DONORS = (
 # SV-7: the secondary tilesets drawn under the open sky (the map type does not decide: Mt. Ember's summit is UNDERGROUND on one).
 SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
                 'secondary/berry_forest', 'secondary/viridian_forest')
+# SV-B: the islands' own outdoor tilesets, in the design's order (One to Three, Four and Five, Six and Seven).
+ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
 
 # include/constants/metatile_behaviors.h
 MB_CAVE_DOOR, MB_LADDER, MB_FALL_WARP = 0x60, 0x61, 0x66
@@ -221,6 +223,32 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         pic = max(got)[1]
         out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
     return out
+
+
+def sea_offset(wet, covered):
+    """SV-8: where the map lies on its donor's sea: the offset (dx, dz), in whole tiles, that puts every water cell of the map
+    (`wet`, (x, z) cells) on a tile the sea's own water faces cover (`covered`, the tiles of the donor's sea file at root 0 whose
+    middle is under its water). Of the offsets that cover them all, the one that puts the middle of the map's water nearest the
+    middle of the sea's, the first in z then x of those as near (no root is typed). None when none covers them all: the sea is too small or holed there (the import
+    stops, naming the map). A map with no water lies anywhere: (0, 0)."""
+    if not wet:
+        return (0, 0)
+    if not covered:
+        return None
+    cx0, cx1 = min(c[0] for c in covered), max(c[0] for c in covered)
+    cz0, cz1 = min(c[1] for c in covered), max(c[1] for c in covered)
+    wx0, wx1 = min(c[0] for c in wet), max(c[0] for c in wet)
+    wz0, wz1 = min(c[1] for c in wet), max(c[1] for c in wet)
+    want = ((cx0 + cx1) / 2 - (wx0 + wx1) / 2, (cz0 + cz1) / 2 - (wz0 + wz1) / 2)
+    best = None
+    for dz in range(cz0 - wz0, cz1 - wz1 + 1):
+        for dx in range(cx0 - wx0, cx1 - wx1 + 1):
+            far = (dx - want[0]) ** 2 + (dz - want[1]) ** 2
+            if best is not None and far >= best[0]:
+                continue
+            if all((x + dx, z + dz) in covered for x, z in wet):
+                best = (far, (dx, dz))
+    return best[1] if best else None
 
 
 def class_quads(fm, ground, holes=()):

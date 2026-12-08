@@ -181,6 +181,19 @@ def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
     assert all(maps[m]['region_section'] in stand_in.SEVII_MAPSECS and not stand_in.has_sky(maps[m]) for m in made_)
 
 
+def test_the_map_lies_where_the_donors_sea_covers_every_water_cell_of_it():
+    # a sea of 10 x 6 tiles with an island (a hole) at x 3..5, z 2..3
+    sea = {(x, z) for x in range(10) for z in range(6)} - {(x, z) for x in range(3, 6) for z in range(2, 4)}
+    wet = {(0, 0), (1, 0), (0, 1)}
+    dx, dz = stand_in.sea_offset(wet, sea)
+    assert all((x + dx, z + dz) in sea for x, z in wet)
+    # of the places that cover it, the one nearest the sea's middle (the island is there): two tiles off, the first in z then x
+    assert (dx, dz) == (4, 0), (dx, dz)
+    assert stand_in.sea_offset(set(), sea) == (0, 0)
+    # water wider than the sea: nowhere
+    assert stand_in.sea_offset({(x, 0) for x in range(11)}, sea) is None
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):

@@ -2446,6 +2446,14 @@ def sevii_maps(maps):
     return sorted(mid for mid, fm in maps.items() if stand_in.is_sevii(fm) and not stand_in.has_sky(fm) and mid not in rows)
 
 
+def sevii_islands(maps):
+    """SV-B: the Sevii maps under the open sky (SV-7) on the islands' own tilesets (stand_in.ISLAND_TILESETS) with no row of the table,
+    in the design's order: islands One to Three, then Four and Five, then Six and Seven (a forest's tileset is SV-C's)."""
+    rows = plan()
+    return sorted((mid for mid, fm in maps.items() if stand_in.is_sevii(fm) and stand_in.secondary(fm) in stand_in.ISLAND_TILESETS and mid not in rows),
+                  key=lambda mid: (stand_in.ISLAND_TILESETS.index(stand_in.secondary(maps[mid])), mid))
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
