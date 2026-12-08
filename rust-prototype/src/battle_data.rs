@@ -832,6 +832,19 @@ impl BattleData {
             ("modernonhit", &["DO", "BattleScript_ButItFailed"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // A target of a Modern onHit spread whose onHit fails (Run::spread_failed): nothing said for it; the one "But it failed!" of the
+        // user comes at the move's end, when no target's worked (BattleScript_ModernSpreadFailed, run from MOVEEND_NEXT_TARGET's case).
+        script(&mut out, "BattleScript_ModernOnHitSpreadMiss", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernSpreadFailed", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_ON_HIT".to_string(), script: "BattleScript_ModernOnHit".to_string() });
         // One stat of a boost raised, as the raised one's own (its attacker): BattleScript_EffectStatUp's layout (battle_scripts_1.s 496-508).
         script(&mut out, "BattleScript_ModernBoostUp", &[
@@ -936,18 +949,28 @@ impl BattleData {
             // The simulator's trySetStatus (sim/pokemon.ts 1691-1693: setStatus(this.status || status)) then setStatus (1721-1741): the same status
             // already, '-fail' with it ("is already poisoned"); any other status (BADLY POISONED too: 'tox' is not the move's 'psn'), '-fail' of the
             // source ("But it failed!"); only then the type immunity (runStatusImmunity, '-immune') and the SetStatus event (IMMUNITY, SAFEGUARD).
-            ("jumpifstatus", &["BS_TARGET", "STATUS1_POISON", "BattleScript_AlreadyPoisoned"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_POISON", "BattleScript_ModernToxicThreadAlreadyPoisoned"]),
             ("jumpifstatus", &["BS_TARGET", "STATUS1_ANY", "BattleScript_ButItFailed"]),
             ("jumpiftype", &["BS_TARGET", "TYPE_POISON", "BattleScript_NotAffected"]),
             ("jumpiftype", &["BS_TARGET", "TYPE_STEEL", "BattleScript_NotAffected"]),
-            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ImmunityProtected"]),
-            ("jumpifsideaffecting", &["BS_TARGET", "SIDE_STATUS_SAFEGUARD", "BattleScript_SafeguardProtected"]),
+            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ModernToxicThreadImmunity"]),
+            ("jumpifsideaffecting", &["BS_TARGET", "SIDE_STATUS_SAFEGUARD", "BattleScript_ModernToxicThreadSafeguard"]),
             ("setmoveeffect", &["MOVE_EFFECT_POISON"]),
             ("seteffectprimary", &[]),
             ("resultmessage", &[]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // A poison that fails fails the move, the SPEED drop's success set aside (runMoveEffects, sim/battle-actions.ts 1283-1288: `damage[i] =
+        // false; continue`, so no target is left and moveThisTurnResult is false): FireRed's own line, then MOVE_RESULT_FAILED for STOMPING
+        // TANTRUM's record, with no "But it failed!" (FireRed's three scripts set no result flag: battle_scripts_1.s 708-718, 3211-3215).
+        for (label, then) in [
+            ("BattleScript_ModernToxicThreadAlreadyPoisoned", "BattleScript_AlreadyPoisoned"),
+            ("BattleScript_ModernToxicThreadImmunity", "BattleScript_ImmunityProtected"),
+            ("BattleScript_ModernToxicThreadSafeguard", "BattleScript_SafeguardProtected"),
+        ] {
+            script(&mut out, label, &[("orbyte", &["gMoveResultFlags", "MOVE_RESULT_FAILED"]), ("goto", &[then])]);
+        }
         out.effects.push(Effect { name: "EFFECT_MODERN_TOXIC_THREAD".to_string(), script: "BattleScript_ModernToxicThread".to_string() });
         // No move used yet in the battle: copycat's onHit returns nothing (moves.ts 2862-2863), which counts as done, so no "But it failed!".
         script(&mut out, "BattleScript_ModernCopycatNothing", &[

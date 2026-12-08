@@ -1295,6 +1295,11 @@ struct Run {
     /// MODERN BATTLES' formula (`modern_formula`): the move hits more than one target, counted as the move starts (Showdown's
     /// `targets.length > 1`, sim/battle-actions.ts 617), so each hit gets the 0.75 spread modifier.
     spread_modern: bool,
+    /// A Modern onHit move at both foes of a double battle (VENOM DRENCH, allAdjacentFoes): some target's onHit worked, and some target's
+    /// failed with nothing said yet. runMoveEffects (sim/battle-actions.ts 1355-1367) combines the targets' results: one "But it failed!",
+    /// at the end, only when no target's worked; trySpreadMoveHit (681) makes the move a success when any target is left.
+    spread_worked: bool,
+    spread_failed: bool,
     /// PARENTAL BOND (data/abilities.ts 3171-3188): the move runs the bond's script (`parental_entry`), whose second hit
     /// (`hits` is 1) takes a quarter of the damage (battle::base_damage_modern_spread).
     parental: bool,
@@ -3502,6 +3507,8 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         not_fail: false,
         charging_turn: false,
         spread_modern: false,
+        spread_worked: false,
+        spread_failed: false,
         parental: false,
     }
 }
@@ -3654,12 +3661,20 @@ pub(crate) fn is_grounded(b: &Battle, i: usize) -> bool {
     !m.types.contains(&2) && m.ability != 26
 }
 /// isGrounded() as the rules in force ask it: INGRAIN grounds a FLYING type from the fourth generation on (the simulator's Pokemon.isGrounded, `gen >= 4`; outside the in-tree pin, which holds data/ only), so under
-/// FireRed's third-generation rules only GRAVITY (and SMACK DOWN's volatile, which only Modern's moves set) does (and MAGNET RISE, which only
-/// Modern's moves set too, the types and LEVITATE decide otherwise).
+/// FireRed's third-generation rules only GRAVITY (and SMACK DOWN's volatile, which only Modern's moves set) does; the types and LEVITATE
+/// decide otherwise, as the decomp does (battle_main.c 3028-3031, 3203-3205; battle_script_commands.c 4971-4974). MAGNET RISE, a move of the
+/// fourth generation that FireRed's rules never had, floats under them as the simulator floats it from that generation on: INGRAIN grounds it
+/// (isGrounded reads ingrain before magnetrise), so a rooted MAGNET RISE battler is grounded whatever the rules.
 fn grounded_in_force(b: &Battle, i: usize) -> bool {
     b.gravity_turns != 0
         || b.smacked_down[i]
-        || if b.modern_formula { is_grounded(b, i) } else { b.magnet_rise[i] == 0 && !b.mons[i].types.contains(&2) && b.mons[i].ability != 26 }
+        || if b.modern_formula {
+            is_grounded(b, i)
+        } else if b.magnet_rise[i] != 0 {
+            b.mons[i].status3 & STATUS3_ROOTED != 0
+        } else {
+            !b.mons[i].types.contains(&2) && b.mons[i].ability != 26
+        }
 }
 /// Showdown's isSemiInvulnerable(): in the air (FLY, BOUNCE), under the ground (DIG) or under the water (DIVE). PHANTOM FORCE, SHADOW FORCE
 /// and SKY DROP are not built.
@@ -4255,6 +4270,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 break;
                             }
                         }
+                    }
+                    // The last target of a Modern onHit spread (Run::spread_failed): no target's onHit worked, the one '-fail' of the user
+                    // (battle-actions.ts 1361-1365) and the move failed.
+                    if r.moveend_state == 16 && r.spread_failed && !r.spread_worked {
+                        r.spread_failed = false;
+                        r.out.result |= FAILED;
+                        let mut s = script_run(data, "BattleScript_ModernSpreadFailed", actor, 0)?;
+                        s.move_id = r.move_id.clone();
+                        interpret(b, data, s, 0)?;
                     }
                     if !cured && (item.is_none() || r.moveend_state == 12) {
                         r.moveend_state += 1;
@@ -7542,14 +7566,20 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // moves.ts 8406-8432 healpulse onHit: half the target's most HP back, Math.ceil; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`,
                     // the 4096-based rounding (battle.ts modify), with the simulator's '-heal' line ("[POKEMON] had its HP restored.", data/text/default.ts
                     // 79). At full HP `this.add('-fail', target, 'heal')`, "[POKEMON]'s HP is full!" (default.ts 263), and NOT_FAIL: never "But it failed!".
+                    // A target with no HP never reaches the onHit (getMoveTargets, sim/pokemon.ts 859-861): the engine's targeting never aims at a
+                    // fainted battler (a double battle moves the move off an emptied place, or waits for its replacement), so one here is an error.
                     "heal_pulse" => {
+                        if b.mons[target].hp == 0 {
+                            return Err(format!("{}: aimed at battler {target}, which has no HP", r.move_id));
+                        }
                         if !check && !blocked {
                             let (hp, max) = (b.mons[target].hp, b.mons[target].stats[0]);
-                            // heal() refuses a battler with no HP as it refuses one at full HP (sim/battle.ts 2289-2291), and the onHit says the same.
-                            if hp == 0 || hp >= max {
+                            if hp >= max {
                                 let mut s = script_run(data, "BattleScript_ModernHpFull", user, 0)?;
                                 (s.foe, s.move_id) = (target, r.move_id.clone());
                                 interpret(b, data, s, 0)?;
+                                // NOT_FAIL leaves no target and no failure (trySpreadMoveHit 681-682): STOMPING TANTRUM's record is null.
+                                r.not_fail = true;
                             } else {
                                 let amount = if b.mons[user].ability == 178 { battle::modern_modify(u32::from(max), 3, 4) } else { u32::from(max).div_ceil(2) };
                                 heal_said(b, data, &r, target, amount.min(u32::from(max - hp)))?;
@@ -7570,13 +7600,24 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     // moves.ts 20343-20363 venomdrench onHit: a poisoned target's ATTACK, SP. ATK and SPEED are lowered a stage in one boost; not poisoned,
                     // it fails; nothing fell, it fails (`!!this.boost`).
+                    // At both foes of a double battle each target's failure is said nothing of here; MOVEEND_NEXT_TARGET's end says the one
+                    // "But it failed!" when no target's onHit worked (Run::spread_failed).
                     "venom_drench" => {
                         let poisoned = b.mons[target].status & ((1 << 3) | (1 << 7)) != 0;
-                        if check || blocked || !poisoned {
-                            !blocked && poisoned
-                        } else {
-                            boost(b, data, &r, target, &[(1, -1), (4, -1), (3, -1)], false)?
+                        let here = if check || blocked || !poisoned { !blocked && poisoned } else { boost(b, data, &r, target, &[(1, -1), (4, -1), (3, -1)], false)? };
+                        if b.double && row.target == "MOVE_TARGET_BOTH" {
+                            if !check {
+                                r.spread_worked |= here;
+                            }
+                            if !here {
+                                r.spread_failed = true;
+                                // Before the move is shown, its line and PP (FireRed's BattleScript_ButItFailedAtkStringPpReduce with no line);
+                                // after, the move's end.
+                                jump(&mut r, if check { "BattleScript_ModernOnHitSpreadMiss" } else { "BattleScript_MoveEnd" })?;
+                                continue;
+                            }
                         }
+                        here
                     }
                     other => return Err(format!("{}: the part {other} is not built", r.move_id)),
                 };
@@ -11478,13 +11519,29 @@ mod tests {
         let foes = vec![mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
         let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
         (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        // The order of the turn fixed by speed: BULBASAUR, the left SPEAROW, PIDGEY, the right SPEAROW.
+        for (i, speed) in [40, 30, 20, 10].into_iter().enumerate() {
+            b.mons[i].stats[3] = speed;
+        }
         assert_eq!(b.aim_for(0, 0), battle::Aim::Choose { cursor: 0, list: vec![0, 2] });
         battle::tell(serde_json::Map::from_iter([("acupressure:sample".to_string(), serde_json::json!(0))]));
         let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
         b.play_double(&d, [act(2), act(1), act(2), act(3)]).unwrap();
         let _ = battle::untell();
         assert_eq!((b.mons[0].stages[0], b.mons[2].stages[0]), (6, 8), "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l == "PIDGEY's ATTACK sharply rose!"), "{:?}", b.log);
+        assert_eq!(
+            said_since(&b, 0),
+            [
+                "BULBASAUR used ACUPRESSURE!",
+                "PIDGEY's ATTACK sharply rose!",
+                "Foe SPEAROW used SPLASH!",
+                "But nothing happened!",
+                "PIDGEY used SPLASH!",
+                "But nothing happened!",
+                "Foe SPEAROW used SPLASH!",
+                "But nothing happened!",
+            ]
+        );
     }
 
     /// EERIE IMPULSE (moves.ts eerieimpulse): SP. ATK down two stages. TOXIC THREAD (moves.ts 19796-19813): the SPEED drop and the poison each on
@@ -11493,27 +11550,34 @@ mod tests {
     fn eerie_impulse_and_toxic_thread_hit_the_target() {
         let (mut b, all) = own_battle(&["MOVE_EERIE_IMPULSE"], "Rattata");
         assert!(runs_today(&all, "MOVE_EERIE_IMPULSE"), "{:?}", missing(&all, "MOVE_EERIE_IMPULSE", BUILT));
+        let from = b.log.len();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].stages[3], 4, "{:?}", b.log);
+        assert_eq!(said_since(&b, from), ["BULBASAUR used EERIE IMPULSE!", "Foe RATTATA's SP. ATK harshly fell!"]);
         let thread = |setup: &dyn Fn(&mut Battle)| {
             let (mut b, all) = own_battle(&["MOVE_TOXIC_THREAD"], "Rattata");
             assert!(runs_today(&all, "MOVE_TOXIC_THREAD"), "{:?}", missing(&all, "MOVE_TOXIC_THREAD", BUILT));
             setup(&mut b);
             let from = b.log.len();
             run_move(&mut b, &all, 0, 0).unwrap();
-            (b.mons[1].stages[2], b.mons[1].status, said_since(&b, from))
+            (b.mons[1].stages[2], b.mons[1].status, said_since(&b, from), b.move_this_result[0])
         };
         let used = "BULBASAUR used TOXIC THREAD!".to_string();
         let fell = "Foe RATTATA's SPEED fell!".to_string();
-        assert_eq!(thread(&|_| {}), (5, 1 << 3, vec![used.clone(), fell.clone(), "Foe RATTATA was poisoned!".into()]));
-        assert_eq!(thread(&|b| b.mons[1].types = [3, 3]), (5, 0, vec![used.clone(), fell.clone(), "It doesn't affect Foe RATTATA…".into()]));
-        assert_eq!(thread(&|b| b.mons[1].status = 1 << 3), (5, 1 << 3, vec![used.clone(), fell.clone(), "Foe RATTATA is already poisoned.".into()]));
+        let lines = |last: &str| vec![used.clone(), fell.clone(), last.to_string()];
+        // Poisoned: the move worked. Any poison that fails fails the move (runMoveEffects 1283-1288), the SPEED drop set aside: STOMPING
+        // TANTRUM's record is false, whatever line says why.
+        assert_eq!(thread(&|_| {}), (5, 1 << 3, lines("Foe RATTATA was poisoned!"), Some(true)));
+        assert_eq!(thread(&|b| b.mons[1].types = [3, 3]), (5, 0, lines("It doesn't affect Foe RATTATA…"), Some(false)));
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 3), (5, 1 << 3, lines("Foe RATTATA is already poisoned."), Some(false)));
+        assert_eq!(thread(&|b| b.mons[1].ability = 17), (5, 0, lines("Foe RATTATA's IMMUNITY prevents poisoning!"), Some(false)));
+        assert_eq!(thread(&|b| b.safeguard_turns[1] = 5), (5, 0, lines("Foe RATTATA's party is protected by SAFEGUARD!"), Some(false)));
         // Another status (trySetStatus: setStatus(this.status || status), sim/pokemon.ts 1691-1693, 1721-1728): '-fail' of the source, before the
         // type immunity. BADLY POISONED is another status ('tox' is not the move's 'psn'); a paralysed POISON type fails the same way.
-        let failed = vec![used, fell, "But it failed!".to_string()];
-        assert_eq!(thread(&|b| b.mons[1].status = 1 << 6), (5, 1 << 6, failed.clone()));
-        assert_eq!(thread(&|b| b.mons[1].status = 1 << 7), (5, 1 << 7, failed.clone()));
-        assert_eq!(thread(&|b| (b.mons[1].status, b.mons[1].types) = (1 << 6, [3, 3])), (5, 1 << 6, failed));
+        let failed = lines("But it failed!");
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 6), (5, 1 << 6, failed.clone(), Some(false)));
+        assert_eq!(thread(&|b| b.mons[1].status = 1 << 7), (5, 1 << 7, failed.clone(), Some(false)));
+        assert_eq!(thread(&|b| (b.mons[1].status, b.mons[1].types) = (1 << 6, [3, 3])), (5, 1 << 6, failed, Some(false)));
     }
 
     /// HEAL PULSE (moves.ts 8406-8432): Math.ceil of half the target's most HP with the '-heal' line; from a MEGA LAUNCHER user
@@ -11539,12 +11603,7 @@ mod tests {
         let from = b.log.len();
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED == 0, "full HP is not a failed move: {:?}", b.log);
         assert_eq!(said_since(&b, from), [used, "Foe RATTATA's HP is full!".into()]);
-        // A target with no HP is never healed (heal(): `if (!target?.hp) return false`, sim/battle.ts 2289).
-        b.mons[1].hp = 0;
-        let from = b.log.len();
-        run_move(&mut b, &all, 0, 0).unwrap();
-        assert_eq!(b.mons[1].hp, 0, "{:?}", b.log);
-        assert_eq!(said_since(&b, from), ["BULBASAUR used HEAL PULSE!", "Foe RATTATA's HP is full!"]);
+        assert_eq!((b.mons[1].hp, b.move_this_result[0]), (5, None), "NOT_FAIL: STOMPING TANTRUM's record is null");
         let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
         (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
@@ -11583,6 +11642,21 @@ mod tests {
         assert_eq!(said_since(&b, from), ["BULBASAUR used MAGNETIC FLUX!", "But it failed!"]);
     }
 
+    /// Under FireRed's rules the types and LEVITATE decide who ARENA TRAP holds (battle_main.c 3028-3031) and INGRAIN grounds no FLYING type;
+    /// MAGNET RISE, which those rules never had, floats as the simulator floats it, and INGRAIN grounds it (isGrounded reads ingrain first).
+    #[test]
+    fn magnet_rise_under_firered_rules_floats_unless_rooted() {
+        let (mut b, _) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
+        assert!(!b.modern_formula, "FireRed's rules");
+        assert!(arena_trap_catches(&b, 0), "BULBASAUR stands on the ground");
+        b.magnet_rise[0] = 3;
+        assert!(!arena_trap_catches(&b, 0), "afloat with MAGNET RISE");
+        b.mons[0].status3 |= STATUS3_ROOTED;
+        assert!(arena_trap_catches(&b, 0), "rooted by INGRAIN, MAGNET RISE or not");
+        (b.magnet_rise[0], b.mons[0].types) = (0, [2, 2]);
+        assert!(!arena_trap_catches(&b, 0), "a rooted FLYING type is not grounded under FireRed's rules");
+    }
+
     /// MAGNET RISE (moves.ts magnetrise): five turns afloat, with its line; a GROUND move does not affect the user ('-immune', "It doesn't
     /// affect..."), who is not grounded; at the fifth turn's end the condition ends with its own line, said once.
     #[test]
@@ -11601,11 +11675,14 @@ mod tests {
         assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "It doesn't affect BULBASAUR…"]);
         // Rooted by INGRAIN it is grounded again (isGrounded reads ingrain before magnetrise): MUD SHOT hits.
         b.mons[0].status3 |= STATUS3_ROOTED;
+        // SP. ATK 50 against SP. DEF 50 at level 30, power 55, the top roll, no critical hit, GROUND on GRASS and POISON neutral, no STAB:
+        // floor(floor(14 * 55 * 50 / 50) / 50) + 2 = 17 (getDamage, sim/battle-actions.ts 1730-1735).
+        (b.mons[1].stats[4], b.mons[0].stats[5]) = (50, 50);
         battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high"))]));
         let from = b.log.len();
-        let out = run_move(&mut b, &all, 1, 0).unwrap();
+        run_move(&mut b, &all, 1, 0).unwrap();
         let _ = battle::untell();
-        assert!(out.damage != 0 && b.mons[0].hp == 999 - out.damage, "{out:?} {:?}", b.log);
+        assert_eq!(b.mons[0].hp, 999 - 17, "{:?}", b.log);
         assert_eq!(said_since(&b, from), ["Foe RATTATA used MUD SHOT!", "BULBASAUR's SPEED fell!"]);
         (b.mons[0].status3, b.mons[0].hp) = (b.mons[0].status3 & !STATUS3_ROOTED, 999);
         for turn in 1..=5 {
@@ -11631,10 +11708,13 @@ mod tests {
             b.mons[1].ability = 71;
             assert_eq!(arena_trap_catches(&b, 0), rooted, "ARENA TRAP before SMACK DOWN, rooted {rooted}");
             b.mons[1].moves[0] = "MOVE_SMACK_DOWN".into();
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high"))]));
             let from = b.log.len();
             run_move(&mut b, &all, 1, 0).unwrap();
+            let _ = battle::untell();
             assert!(b.smacked_down[0] && b.magnet_rise[0] == 0 && is_grounded(&b, 0) && arena_trap_catches(&b, 0), "rooted {rooted}: {:?}", b.log);
-            assert!(!said_since(&b, from).iter().any(|l| l.contains("electromagnetism")), "rooted {rooted}: {:?}", said_since(&b, from));
+            // The volatile's start line (smackdown's onStart: magnetrise makes it apply, rooted too), and no line for MAGNET RISE's end.
+            assert_eq!(said_since(&b, from), ["Foe RATTATA used SMACK DOWN!", "BULBASAUR fell straight down!"], "rooted {rooted}");
         }
         // SPIKES (moves.ts 17528-17529, isGrounded): a battler sent in with MAGNET RISE (BATON PASS keeps it) floats over them; without it, it is hurt.
         let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
@@ -11658,11 +11738,18 @@ mod tests {
         run_move(&mut b, &all, 1, 0).unwrap();
         assert!(b.magnet_rise[0] == 0 && b.gravity_turns == 5 && is_grounded(&b, 0), "{:?}", b.log);
         assert_eq!(said_since(&b, from), ["Foe RATTATA used GRAVITY!", "Gravity intensified!", "BULBASAUR fell from the sky due to the gravity!"]);
-        for _ in 0..5 {
+        // The five turns' ends: nothing until GRAVITY's own end (its fifth), no "wore off" line for the MAGNET RISE it ended.
+        for turn in 1..=5 {
             let from = b.log.len();
             end_of_turn_effects(&mut b, &all).unwrap();
-            assert!(!said_since(&b, from).iter().any(|l| l.contains("electromagnetism")), "{:?}", said_since(&b, from));
+            let said = said_since(&b, from);
+            if turn < 5 {
+                assert!(said.is_empty(), "turn {turn}: {said:?}");
+            } else {
+                assert_eq!(said, ["Gravity returned to normal!"]);
+            }
         }
+        assert_eq!(b.gravity_turns, 0);
         // It fails rooted by INGRAIN or smacked down (onTry, moves.ts 10870-10872), and already afloat (its volatile is there): "But it failed!",
         // and the turns left are as they were.
         let cases: [(&str, fn(&mut Battle), u8); 3] = [
@@ -11736,6 +11823,47 @@ mod tests {
         );
     }
 
+    /// VENOM DRENCH at both foes of a double battle (allAdjacentFoes): runMoveEffects (sim/battle-actions.ts 1355-1367) says one "But it failed!",
+    /// only when neither foe's onHit worked; with one foe poisoned nothing is said for the other, and the move is a success for STOMPING
+    /// TANTRUM (trySpreadMoveHit 681: a target is left).
+    #[test]
+    fn venom_drench_at_both_foes_fails_once_and_only_when_neither_works() {
+        let drench = |poisoned: [bool; 2]| {
+            let (d, fire) = data();
+            let _ = DATA.set(Some(fire.clone()));
+            set_modern(true);
+            let all = fire.with_modern_numbers().unwrap();
+            let mut d = d.with_modern_numbers().unwrap();
+            for m in ["MOVE_VENOM_DRENCH", "MOVE_SPLASH"] {
+                d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+            }
+            assert!(runs_today(&all, "MOVE_VENOM_DRENCH"), "{:?}", missing(&all, "MOVE_VENOM_DRENCH", BUILT));
+            let mine = vec![mon(&d, "Bulbasaur", 30, &["MOVE_VENOM_DRENCH"], &all), mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all)];
+            let foes = vec![mon(&d, "Rattata", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
+            let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
+            (b.split, b.modern_details, b.modern_types) = (true, true, true);
+            // The order fixed by speed: BULBASAUR, RATTATA (still the faster at -1), PIDGEY, SPEAROW.
+            for (i, speed) in [40, 35, 20, 10].into_iter().enumerate() {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (400, 400, speed);
+            }
+            (b.mons[1].status, b.mons[3].status) = (u32::from(poisoned[0]) << 3, u32::from(poisoned[1]) << 3);
+            let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+            b.play_double(&d, [act(1), act(1), act(2), act(3)]).unwrap();
+            ([b.mons[1].stages[0], b.mons[3].stages[0]], b.move_this_result[0], said_since(&b, 0))
+        };
+        let fell = |who: &str| ["ATTACK", "SP. ATK", "SPEED"].map(|stat| format!("Foe {who}'s {stat} fell!"));
+        let splashes = ["Foe RATTATA used SPLASH!", "But nothing happened!", "PIDGEY used SPLASH!", "But nothing happened!", "Foe SPEAROW used SPLASH!", "But nothing happened!"];
+        let turn = |middle: &[String], end: &[&str]| -> Vec<String> {
+            let mut lines = vec!["BULBASAUR used VENOM DRENCH!".to_string()];
+            lines.extend(middle.iter().cloned());
+            lines.extend(splashes.iter().chain(end).map(|l| l.to_string()));
+            lines
+        };
+        assert_eq!(drench([true, false]), ([5, 6], Some(true), turn(&fell("RATTATA"), &["Foe RATTATA is hurt by poison!"])));
+        assert_eq!(drench([false, true]), ([6, 5], Some(true), turn(&fell("SPEAROW"), &["Foe SPEAROW is hurt by poison!"])));
+        assert_eq!(drench([false, false]), ([6, 6], Some(false), turn(&["But it failed!".to_string()], &[])));
+    }
+
     /// HEALING WISH (moves.ts 8354-8388) through a double battle's turn: the user faints and the one the player sends in to its place, hurt and
     /// poisoned, is healed in full with the line, its bar and its icon; an arrival at full HP with no status leaves the wish for the next one. It
     /// fails with nobody to send in (onTryHit 8363-8368), and the user stays.
@@ -11766,31 +11894,39 @@ mod tests {
             let foes = vec![mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
             let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
             (b.split, b.modern_details, b.modern_types) = (true, true, true);
+            // The order fixed by speed: PIKACHU, the left SPEAROW, PIDGEY, the right SPEAROW.
+            for (i, speed) in [40, 30, 20, 10].into_iter().enumerate() {
+                b.mons[i].stats[3] = speed;
+            }
             if spikes {
                 b.spikes[0] = 1;
             }
             let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
             let err = b.play_double(&d, [act(0), act(0), act(1), act(0)]).unwrap_err();
             assert!(err.contains("need a replacement") && b.mons[0].hp == 0 && b.healing_wish[0], "{err}: {:?}", b.log);
+            assert_eq!(said_since(&b, 0), ["PIKACHU used HEALING WISH!", "PIKACHU fainted!"]);
             let from = b.log.len();
             b.replace_double(&d, 0, 2, "Go! RATTATA!".into()).unwrap();
             b.resume_double(&d).unwrap();
             (b.mons[0].hp, b.mons[0].stats[0], b.mons[0].status, b.healing_wish[0], said_since(&b, from))
         };
+        // The rest of the turn after the arrival: the other three's SPLASH, in speed order.
+        let turn = |arrival: &[&str]| -> Vec<String> {
+            let rest = ["Foe SPEAROW used SPLASH!", "But nothing happened!", "PIDGEY used SPLASH!", "But nothing happened!", "Foe SPEAROW used SPLASH!", "But nothing happened!"];
+            arrival.iter().chain(rest.iter()).map(|l| l.to_string()).collect()
+        };
         let (hp, max, status, left, said) = wish(true, false);
         assert_eq!((hp, status, left), (max, 0, false), "{said:?}");
         // The wish comes true on the arrival, right after it is sent in (healingwish's slot condition, onSwitchIn then onSwap, moves.ts 8373-8383).
-        assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
+        assert_eq!(said, turn(&["Go! RATTATA!", "The healing wish came true for RATTATA!"]));
         let (hp, max, status, left, said) = wish(false, false);
         assert_eq!((hp, status, left), (max, 0, true), "{said:?}");
-        assert_eq!(said[0], "Go! RATTATA!", "{said:?}");
-        assert!(!said.iter().any(|l| l.contains("healing wish")), "{said:?}");
+        assert_eq!(said, turn(&["Go! RATTATA!"]));
         // With SPIKES up the wish, a slot condition, comes first (sim/battle.ts 990-997: subOrder 3 before the side's 4): healed in full, then
         // hurt by one layer, most HP / 8.
         let (hp, max, status, left, said) = wish(true, true);
         assert_eq!((hp, status, left), (max - (max / 8).max(1), 0, false), "{said:?}");
-        assert_eq!(said[..2], ["Go! RATTATA!", "The healing wish came true for RATTATA!"], "{said:?}");
-        assert_eq!(said[2], "RATTATA is hurt by SPIKES!", "{said:?}");
+        assert_eq!(said, turn(&["Go! RATTATA!", "The healing wish came true for RATTATA!", "RATTATA is hurt by SPIKES!"]));
     }
 
     /// THROAT CHOP is stopped by every sound move, FireRed's own (GROWL) too (moves.ts throatchop onBeforeMove); a second hit while it lasts leaves its
