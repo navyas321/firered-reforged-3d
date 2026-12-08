@@ -2990,3 +2990,4 @@ mod play_tests {
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }
+// ci-1 proof PR for the game-exe label (never merged).
