@@ -1080,7 +1080,10 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     if ($Oc.leg_cut) {
         $copy = Copy-Resume $Oc $Job
         $last = if ($Oc.reached.Count) { "$($Oc.reached[-1])" } else { "$($Job.after)" }
-        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg') {
+        # A beat longer than the clock (the Viridian Forest walk) is cut part-way: the run's act moved on from its first act, so it plays on
+        # from its saved state. Only a run whose act never left the first one (its game made no step through the beat) is the chain driver's STUCK.
+        $actNow = [int](Pick $Oc.progress @('act') 0)
+        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and $actNow -lt 1) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
