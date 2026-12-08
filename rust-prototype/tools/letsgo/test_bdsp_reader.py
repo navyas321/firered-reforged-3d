@@ -10,6 +10,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bdsp_clips as bc
+import bdsp_eyes as ey
 import bdsp_reader as br
 
 FLT_MAX = 3.4028234663852886e38
@@ -293,3 +294,23 @@ if __name__ == '__main__':
         if name.startswith('test_') and callable(fn):
             fn()
     print('ok')
+
+
+def test_a_blend_glTF_cannot_say_is_written_in_the_extras_and_the_constant_alpha_as_the_base_colour_alpha():
+    sk = br.Skeleton(prefab(), clip_origin_scale=(1.0, 1.0, 1.0))
+    tri = [(0, 1, 2)]
+    mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))],
+                nrm=[br.convert_vertex((0, 0, 1))] * 3, uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3,
+                weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2], ibm=[[[1, 0, 0, -0.5], [0, 1, 0, -1.0], [0, 0, 1, 0], [0, 0, 0, 1]]],
+                prims=[(br.convert_triangles(tri), 0), (br.convert_triangles(tri), 1), (br.convert_triangles(tri), 2)], hidden=False)
+    # the three kinds of material a battle model holds, each as material_alpha_mode decides it for the game's own floats
+    mats = []
+    for name, floats in (('Body', dict(_BlendMode=0.0, _SrcBlend=1.0, _DstBlend=0.0, _ConstantAlpha=1.0)),
+                         ('Glow', dict(_BlendMode=2.0, _SrcBlend=5.0, _DstBlend=1.0, _ConstantAlpha=0.5)),
+                         ('Light', dict(_BlendMode=2.0, _SrcBlend=1.0, _DstBlend=1.0, _ConstantAlpha=1.0))):
+        alpha, blend, factor = ey.material_alpha_mode(name, ey.ANALYSED_SHADER, floats)
+        mats.append(dict(name=name, png=tiny_png(), wrap=(br.GL_REPEAT, br.GL_REPEAT), double=False, alpha=alpha, blend=blend, alpha_factor=factor))
+    data, _ = br.write_model(sk, [mesh], mats, {'Walk': ('fi20_walk01', bc.Clip(walk_clip()))})
+    j, _ = br.parse_glb(data)
+    got = {m['name']: (m.get('alphaMode', 'OPAQUE'), m['extras']['lg'].get('blend'), m['pbrMetallicRoughness'].get('baseColorFactor')) for m in j['materials']}
+    assert got == {'Body': ('OPAQUE', None, None), 'Glow': ('BLEND', 'add', [1.0, 1.0, 1.0, 0.5]), 'Light': ('BLEND', 'add_one', None)}

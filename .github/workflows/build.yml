@@ -469,7 +469,7 @@ jobs:
           # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
           python -I tools/letsgo/test_lg_effects.py
           if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
-          # The Brilliant Diamond importer's stages on made-up bytes (pytest style: 44 tests).
+          # The Brilliant Diamond importer's stages on made-up bytes (pytest style).
           python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py
           if ($LASTEXITCODE) { throw 'the Brilliant Diamond importer fails its tests (tools/letsgo/test_bdsp_*.py)' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.

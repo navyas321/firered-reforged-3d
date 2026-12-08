@@ -103,7 +103,6 @@ def eye_translate(rest, scale, color_base, raw_uv_range):
 # is named once here with what it does; none changes what a Pokemon looks like beyond the file's size.
 BAKE_MARGIN = 0.02         # the share of the used UV box kept around it, so a bilinear read at the box's edge stays inside the baked picture
 BAKE_MIN_PX, BAKE_MAX_PX = 32, 256       # the baked picture's side: never a smear below 32, never more than the eye's own picture needs
-HIDDEN_BELOW_X = -0.005    # a visibility node (CusAnimVis_*) the idle moves left of the origin by more than rounding noise hides its renderer
 
 
 def bake_layer(colour, layer, scale, translate, layer_scale, layer_translate, uvs, switch_priority, over=1.0, tint=(1.0, 1.0, 1.0)):
@@ -144,52 +143,81 @@ def baked_uv(uv, covering):
 
 # ---- BD-24: hidden meshes ----
 
+class UndecidedVisibility(ValueError):
+    """A visibility node holds a value the game's two states do not: the kind fails, named."""
+
+
+# A CusAnimVis_<renderer> node is a flag the game's clips set by its local x. The battle prefabs of kinds 152-386 hold every such node's own
+# Transform at exactly -0.01 (the renderer hidden) or 0 (shown), and those are the two values the clips move it between
+# (a survey of every CusAnimVis node of those kinds, 12-08). The importer reads the node at the idle's first frame and takes only those two values, compared as the
+# 32-bit floats the file stores; any other value is not decided by the file and fails the kind, never a cut between the two.
+VIS_HIDDEN_X = struct.unpack('<f', struct.pack('<f', -0.01))[0]
+VIS_SHOWN_X = 0.0
+
+
 def hidden_renderers(vis_nodes):
-    """vis_nodes: {renderer name: x of its CusAnimVis node at the idle's first frame} -> the set of renderers written hidden."""
-    return {name for name, x in vis_nodes.items() if x is not None and x < HIDDEN_BELOW_X}
+    """vis_nodes: {renderer name: x of its CusAnimVis node at the idle's first frame} -> the set of renderers written hidden.
+    Raises UndecidedVisibility for an x that is neither of the game's two values."""
+    hidden = set()
+    for name, x in vis_nodes.items():
+        x32 = struct.unpack('<f', struct.pack('<f', x))[0]
+        if x32 == VIS_HIDDEN_X:
+            hidden.add(name)
+        elif x32 != VIS_SHOWN_X:
+            raise UndecidedVisibility('%s: its CusAnimVis node is at x %r at the idle\'s first frame: neither -0.01 (hidden) nor 0 (shown)' % (name, x))
+    return hidden
 
 
 # ---- BD-9'': the alpha mode of a material ----
 
 class UndecidedMode(ValueError):
-    """The material's own fields do not say how Unity draws it: the kind fails, named."""
+    """The material's own fields do not say how the game draws it: the kind fails, named."""
 
 
-# UnityEngine.Rendering.BlendMode: the numbers a material's _SrcBlend and _DstBlend hold (Zero 0, One 1, SrcAlpha 5, OneMinusSrcAlpha 10).
-# Unity draws a pass with the blend state its shader's `Blend` command sets, and the Standard-style materials keep that state in these two
-# properties (StandardShaderGUI.SetupMaterialWithBlendMode writes them). One/Zero replaces the pixel: not blended. SrcAlpha/OneMinusSrcAlpha is the
-# alpha blend, One/OneMinusSrcAlpha the premultiplied one, and SrcAlpha/One or One/One add the colour: glTF has no additive mode, so it is written BLEND
-# (the one representation limit, reported by name, never a failure).
-ADDITIVE = 'additive: glTF has no additive mode, written BLEND'
-BLEND_STATES = {(1, 0): ('OPAQUE', None), (5, 10): ('BLEND', None), (1, 10): ('BLEND', None), (5, 1): ('BLEND', ADDITIVE), (1, 1): ('BLEND', ADDITIVE)}
-# The game's own switch _BlendMode (0, 1, 2) and the blend state it sets: a material whose two disagree is not decided by either.
+# Every material the importer writes (the ones with a colour picture, _Col0Tex) is drawn by the shader Mitake/MitakeStandardBumpShader of the shared
+# `shaders` bundle. What that shader does with a material's floats, read from the shader itself (its pass state and its fragment programs,
+# printed by tools/letsgo/bdsp_shader_facts.py):
+#   - its ForwardBase pass blends with `Blend [_SrcBlend] [_DstBlend]` (rtBlend0 names the two properties), alpha-to-coverage off: the
+#     material's own two floats are the blend state (UnityEngine.Rendering.BlendMode numbers: Zero 0, One 1, SrcAlpha 5, OneMinusSrcAlpha 10);
+#   - none of its 16 fragment programs has a discard (KIL): no pixel is ever cut, whatever _DiscardValue holds;
+#   - the alpha it writes is the picture's alpha for _BlendMode 0, that alpha times _ConstantAlpha for _BlendMode 1, 2 and 3, and
+#     (alpha * _ConstantAlpha >= _DiscardValue ? 1 : 0) for _BlendMode 4 (the only use of _DiscardValue). The battle materials of the game use
+#     _BlendMode 0, 1 and 2 only (a survey of every battle material, 12-08): a material with 4 raises, since its _DiscardValue would decide the alpha.
+ANALYSED_SHADER = 'Mitake/MitakeStandardBumpShader'
+# blend state -> (glTF alphaMode, the blend the game builds the material with: extras.lg.blend). glTF has no additive or premultiplied mode, so
+# the file says BLEND and extras.lg.blend says which: src/letsgo_material.rs builds AlphaMode::Add for 'add' (SrcAlpha, One), AlphaMode::Premultiplied
+# for 'premultiplied' (One, OneMinusSrcAlpha), and AlphaMode::Premultiplied with alpha 0 for 'add_one' (One, One: the colour added whole).
+BLEND_STATES = {(1, 0): ('OPAQUE', None), (5, 10): ('BLEND', None), (1, 10): ('BLEND', 'premultiplied'), (5, 1): ('BLEND', 'add'), (1, 1): ('BLEND', 'add_one')}
+BLENDS = ('add', 'premultiplied', 'add_one')
+# The game's own switch _BlendMode and the blend states its materials pair it with: a material whose two disagree is not decided by either.
 BLEND_MODE_STATE = {0: [(1, 0)], 1: [(5, 10)], 2: [(5, 1), (1, 1)]}
+# _BlendMode values whose written alpha is the picture's alpha times _ConstantAlpha (the shader's FMUL by _ConstantAlpha under P0).
+CONSTANT_ALPHA_MODES = (1.0, 2.0, 3.0)
 
 
-def material_alpha_mode(name, floats, keywords):
-    """(glTF alpha mode, alphaCutoff or None, note or None) of a Unity material, from its own saved floats and shader keywords, the way Unity
-    decides it (the render queue only orders the draw: Material.renderQueue; it never says whether a pixel is blended, so it is not read).
-    A cut-out material: _ALPHATEST_ON or _Mode 1 (StandardShaderGUI: Cutout), cut at its _Cutoff. A faded or transparent one: _ALPHABLEND_ON,
-    _ALPHAPREMULTIPLY_ON or _Mode 2 / 3, BLEND. Any other: its blend state decides (BLEND_STATES). Raises UndecidedMode when the file leaves it open."""
-    kw = set(keywords.split()) if isinstance(keywords, str) else set(keywords or ())
-    mode = floats.get('_Mode')
-    if mode not in (None, 0.0, 1.0, 2.0, 3.0):
-        raise UndecidedMode('%s: _Mode %r is not one of the four Unity modes (opaque, cutout, fade, transparent)' % (name, mode))
-    if '_ALPHATEST_ON' in kw or mode == 1.0:
-        if '_Cutoff' not in floats:
-            raise UndecidedMode('%s: cut out (_ALPHATEST_ON or _Mode 1) but the material holds no _Cutoff' % name)
-        return 'MASK', floats['_Cutoff'], None
-    if kw & {'_ALPHABLEND_ON', '_ALPHAPREMULTIPLY_ON'} or mode in (2.0, 3.0):
-        return 'BLEND', None, None
+def material_alpha_mode(name, shader, floats):
+    """(glTF alpha mode, blend or None, alpha factor) of a battle material, from its shader's name and its own saved floats, the way the shader
+    draws it (see above). blend: one of BLENDS, written to extras.lg.blend. alpha factor: what the shader multiplies the picture's alpha by
+    (_ConstantAlpha under _BlendMode 1, 2 and 3, else 1), written as baseColorFactor's alpha. Raises UndecidedMode when the material leaves it open."""
+    if shader != ANALYSED_SHADER:
+        raise UndecidedMode('%s: drawn by %r, not %s, whose blend and alpha rules are the ones read' % (name, shader, ANALYSED_SHADER))
     if '_SrcBlend' not in floats or '_DstBlend' not in floats:
-        raise UndecidedMode('%s: no _SrcBlend/_DstBlend, no cut-out or blend keyword, no _Mode: the material does not say how it is drawn' % name)
+        raise UndecidedMode('%s: no _SrcBlend/_DstBlend: the pass blend state the shader reads is not in the material' % name)
     state = (int(floats['_SrcBlend']), int(floats['_DstBlend']))
     if state not in BLEND_STATES:
-        raise UndecidedMode('%s: blend state _SrcBlend %d, _DstBlend %d is none of the states the Standard modes set' % ((name,) + state))
+        raise UndecidedMode('%s: blend state _SrcBlend %d, _DstBlend %d is none of the states the battle materials use' % ((name,) + state))
     own = floats.get('_BlendMode')
+    if own == 4.0:
+        raise UndecidedMode('%s: _BlendMode 4: the shader writes alpha as a step at _DiscardValue %r, which no battle material uses' % (name, floats.get('_DiscardValue')))
     if own is not None and state not in BLEND_MODE_STATE.get(own, []):
         raise UndecidedMode('%s: _BlendMode %r and the blend state %s disagree' % (name, own, state))
-    return BLEND_STATES[state][0], None, BLEND_STATES[state][1]
+    factor = 1.0
+    if own in CONSTANT_ALPHA_MODES:
+        if '_ConstantAlpha' not in floats:
+            raise UndecidedMode('%s: _BlendMode %r multiplies the alpha by _ConstantAlpha, which the material does not hold' % (name, own))
+        factor = float(floats['_ConstantAlpha'])
+    mode, blend = BLEND_STATES[state]
+    return mode, blend, factor
 
 
 # ---- a picture to PNG bytes, standard library only ----

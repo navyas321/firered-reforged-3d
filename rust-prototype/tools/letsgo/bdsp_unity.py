@@ -203,6 +203,32 @@ def _png(img):
     return b.getvalue()
 
 
+_SHADER_TABLES = {}
+
+
+def shader_table(romfs):
+    """{(CAB name, path id): shader name} of the shared `shaders` bundle (AssetAssistant/Dpr/shaders) every Pokemon prefab declares, read once."""
+    if romfs not in _SHADER_TABLES:
+        UnityPy, _ = _unitypy()
+        path = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'shaders')
+        if not os.path.isfile(path):
+            raise ValueError('the shared shaders bundle is not in the RomFS: %s' % path)
+        _SHADER_TABLES[romfs] = {(cab_of(o.assets_file.name), o.path_id): o.read_typetree()['m_ParsedForm']['m_Name']
+                                 for o in UnityPy.load(path).objects if o.type.name == 'Shader'}
+    return _SHADER_TABLES[romfs]
+
+
+def shader_name(table, mo, mt):
+    """The name of the shader a material is drawn by: its m_Shader reference looked up in the shared shaders bundle (shader_table). Raises when it is
+    not there: the alpha rule is the shader's, so a material whose shader cannot be named is not decided."""
+    p = mt['m_Shader']
+    cab = cab_of(mo.assets_file.name) if p['m_FileID'] == 0 else cab_of(mo.assets_file.externals[p['m_FileID'] - 1].path)
+    name = table.get((cab, p['m_PathID']))
+    if name is None:
+        raise ey.UndecidedMode('%s: its shader (%s, %d) is not in the shared shaders bundle' % (mt['m_Name'], cab, p['m_PathID']))
+    return name
+
+
 def _tex_env(mat_tt, slot):
     for k, v in mat_tt['m_SavedProperties']['m_TexEnvs']:
         if k == slot:
@@ -299,19 +325,46 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
     # The alpha mode is the material's own (BD-9''): its blend state and cut-out keyword, never the picture's pixels; the render queue only orders
     # the draw and is recorded. A material the file leaves open raises, and the kind fails, named.
-    alpha, cutoff, note = ey.material_alpha_mode(mt['m_Name'], flo, mt.get('m_ShaderKeywords') or '')
+    alpha, blend, alpha_factor = ey.material_alpha_mode(mt['m_Name'], shader_name(ctx['shaders'], mo, mt), flo)
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
             shade[prop] = (_png(extra[1]), _gl_wrap(extra[0]))
     rec.update(written=alpha, shading=sorted(shade), unity_render_queue=mt.get('m_CustomRenderQueue', -1))
-    if note:
-        rec['alpha_note'] = note
+    if blend:
+        rec['blend'] = blend
+    if alpha_factor != 1.0:
+        rec['alpha_factor'] = alpha_factor
     report.append(rec)
-    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback, alpha=alpha, cutoff=cutoff,
-               shader='Standard', colours=colours, shade_pngs=shade)
+    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback, alpha=alpha,
+               blend=blend, alpha_factor=alpha_factor, shader='Standard', colours=colours, shade_pngs=shade)
     cache[key] = (out, uvs)
     return cache[key]
+
+
+KIND_FOLDERS = ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations'))
+
+
+def role_clips_elsewhere(base, mons_no, loaded, roles):
+    """{role: file} for each role in `roles` whose clip (any of its codes, bdsp_clips.ROLES) is in one of the kind's own files (`pmNNNN_*` in the
+    five folders) that is not among `loaded`. Empty when the kind's files hold no such clip: the role is missing in the game's own files."""
+    if not roles:
+        return {}
+    codes = {c: r for r, cs in bc.ROLES if r in roles for c in cs}
+    done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
+    found = {}
+    for sub in KIND_FOLDERS:
+        folder = os.path.join(base, sub)
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if not name.startswith('pm%04d_' % mons_no) or not os.path.isfile(path) or os.path.normcase(os.path.abspath(path)) in done:
+                continue
+            for o in Bundles([path]).env.objects:
+                if o.type.name == 'AnimationClip' and bc.clip_code(o.peek_name()) in codes:
+                    found.setdefault(codes[bc.clip_code(o.peek_name())], os.path.join(sub, name))
+    return found
 
 
 def read_kind(romfs, row):
@@ -344,6 +397,10 @@ def read_kind(romfs, row):
         clip = bc.Clip(B.typetree(o))
         codes[bc.clip_code(clip.name)] = clip
     chosen, missing = bc.pick_roles(codes)
+    # A role with no clip is the game's own only if no file of the kind holds a clip of its codes: one that does is a clip not found, and fails the kind.
+    elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing)
+    if elsewhere:
+        raise ValueError('clips for %s are in files that were not loaded: %s' % (', '.join(sorted(elsewhere)), '; '.join('%s in %s' % kv for kv in sorted(elsewhere.items()))))
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     clip_scale = None
     if 'Idle' in chosen:
@@ -367,7 +424,7 @@ def read_kind(romfs, row):
         if path.startswith('CusAnimVis_'):
             vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', trs[pid]['t'])[0]     # not moved by the idle: its own Transform's x
     hidden = ey.hidden_renderers(vis)
-    ctx = dict(cn=cn, idle0=idle0)
+    ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs))
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[])
     cache, materials, mat_index = {}, [], {}
     meshes = []

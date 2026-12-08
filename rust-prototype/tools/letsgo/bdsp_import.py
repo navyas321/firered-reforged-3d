@@ -62,7 +62,7 @@ def finish(romfs, out, kinds, catalog, bu):
     entries, failed, t0 = [], {}, time.time()
     for problem in st.coverage_problems(kinds, {int(r['MonsNo']) for r in catalog}, variants):     # a kind or form the table lacks fails the run, named
         failed['table'] = (failed.get('table', '') + '; ' if 'table' in failed else '') + problem
-    alpha_notes = []
+    blends = []
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     for v in variants:
         try:
@@ -83,7 +83,8 @@ def finish(romfs, out, kinds, catalog, bu):
                 except Exception as ex:
                     raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
                 made[look] = data
-                alpha_notes += ['%s %s: %s: %s' % (v['key'], look, m['material'], m['alpha_note']) for m in rep['materials'] if m.get('alpha_note')]
+                blends += ['%s %s: %s: %s, alpha x %r' % (v['key'], look, m['material'], m.get('blend') or 'alpha', m.get('alpha_factor', 1.0))
+                           for m in rep['materials'] if m.get('blend') or 'alpha_factor' in m]
                 if look == 'normal':
                     clips, missing = report, rep['missing_roles']
                     speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
@@ -109,7 +110,7 @@ def finish(romfs, out, kinds, catalog, bu):
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
-                   alpha_notes=alpha_notes)
+                   blends=blends)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
     print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))

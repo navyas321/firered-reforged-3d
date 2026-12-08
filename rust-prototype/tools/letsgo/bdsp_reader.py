@@ -229,7 +229,7 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
     """The whole .glb for one kind, as bytes.
 
     skeleton: a Skeleton. clips: {role: (code, bdsp_clips.Clip)}.
-    materials: [dict(name, png (bytes or None), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'MASK' | 'BLEND'), cutoff (the MASK's alphaCutoff))].
+    materials: [dict(name, png (bytes or None), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'BLEND'), blend (None or one of bdsp_eyes.BLENDS: extras.lg.blend), alpha_factor (baseColorFactor's alpha))].
     meshes: [dict(name, pos [(x, y, z)] and nrm [(x, y, z)] already through convert_vertex, uv [(u, v)] in glTF's top-down V, joints [(4 ints)],
       weights [(4 floats)], skin_nodes [node index of every bone of this renderer], ibm [4x4 row-major in Unity space],
       prims [(triangles [(a, b, c)] already through convert_triangles, material index[, uv list for this primitive])], hidden bool)].
@@ -249,12 +249,17 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
         for prop, (png, wrap) in (m.get('shade_pngs') or {}).items():       # BD-25: the shading pictures, only when bdsp_shading asked for them
             tex_index[prop] = g.texture((m['name'], prop), png, m['name'] + prop, wrap)
         mat = dict(name=m['name'], pbrMetallicRoughness=pbr, doubleSided=bool(m.get('double')))
-        if m.get('alpha') == 'MASK':
-            mat['alphaMode'], mat['alphaCutoff'] = 'MASK', m['cutoff']
-        elif m.get('alpha') == 'BLEND':
+        if m.get('alpha') == 'BLEND':
             mat['alphaMode'] = 'BLEND'
+        elif m.get('alpha') != 'OPAQUE':
+            raise ValueError('%s: alpha mode %r is not one the battle materials are written with' % (m['name'], m.get('alpha')))
+        if m.get('alpha_factor', 1.0) != 1.0:         # the shader's own _ConstantAlpha (bdsp_eyes.material_alpha_mode)
+            pbr['baseColorFactor'] = [1.0, 1.0, 1.0, float(m['alpha_factor'])]
         if m.get('png'):
-            mat['extras'] = dict(lg=bs.char_lg(m.get('shader', 'Standard'), tex_index, m.get('colours') or {}))
+            lg = bs.char_lg(m.get('shader', 'Standard'), tex_index, m.get('colours') or {})
+            if m.get('blend'):
+                lg['blend'] = m['blend']             # the blend glTF cannot say: src/letsgo_material.rs builds the material with it
+            mat['extras'] = dict(lg=lg)
         g.j['materials'].append(mat)
         mat_ids.append(len(g.j['materials']) - 1)
     mesh_nodes = []
