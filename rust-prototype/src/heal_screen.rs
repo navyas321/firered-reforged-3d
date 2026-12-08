@@ -71,7 +71,7 @@ pub(super) fn ball_models(balls: &[u16], has: &dyn Fn(&str) -> bool) -> Vec<Opti
         .iter()
         .map(|b| {
             let key = super::battle_stage::ball_key(*b);
-            [key, super::battle_stage::ball_base(key), "ball_poke"].into_iter().find(|k| has(k))
+            [key, "ball_poke"].into_iter().find(|k| has(k))
         })
         .collect()
 }
@@ -368,17 +368,14 @@ mod tests {
     }
 
     /// The ball of each Pokemon's kind: Let's Go's five (FireRed's item numbers 1 MASTER, 2 ULTRA, 3 GREAT, 12 PREMIER, 4 POKe),
-    /// the seven with no pack have a model of their own made from the nearest ball's (8 NEST: ball_nest, from the PREMIER BALL's), the one it is
-    /// made from where an older import lacks it (battle_stage::ball_key, ball_base), a plain ball when not even that is in the game.
+    /// the nearest-coloured one for the seven with no model (8 NEST: the PREMIER BALL's, battle_stage::ball_key), a plain ball when not even that is in the game.
     #[test]
     fn each_ball_is_the_model_of_the_kind_its_pokemon_was_caught_in() {
         let all = |_: &str| true;
         assert_eq!(
             ball_models(&[4, 3, 2, 1, 12, 8], &all),
-            [Some("ball_poke"), Some("ball_great"), Some("ball_ultra"), Some("ball_master"), Some("ball_premier"), Some("ball_nest")]
+            [Some("ball_poke"), Some("ball_great"), Some("ball_ultra"), Some("ball_master"), Some("ball_premier"), Some("ball_premier")]
         );
-        let five = |k: &str| matches!(k, "ball_poke" | "ball_great" | "ball_ultra" | "ball_master" | "ball_premier");
-        assert_eq!(ball_models(&[8, 5, 9], &five), [Some("ball_premier"), Some("ball_ultra"), Some("ball_poke")]);
         // A kind whose model the install lacks keeps the POKe BALL's; with none of them the ball is drawn plain.
         let no_great = |k: &str| k != "ball_great";
         assert_eq!(ball_models(&[3, 2], &no_great), [Some("ball_poke"), Some("ball_ultra")]);

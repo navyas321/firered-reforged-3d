@@ -897,12 +897,13 @@ mod tests {
     /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
     /// look when it is a signature move of move-big.json or its forms (move-o1.json) are not the plain hit alone and no other move has
     /// exactly that list; it SHARES a family look when another move has the same forms; it falls to the GENERIC hit when its only form
-    /// is `splat`, the plain hit, or `glow`, the stand-in a script that draws no picture of ours gets, its script runs no step of the bodies and move-big has no look for it. A FireRed move whose script draws
-    /// only the splat but runs steps (HorizontalLunge, VerticalDip, AttackerFadeToInvisible, WindUpLunge, TranslateMonElliptical...)
-    /// has its OWN look: its steps (move-o1.json `steps`, read from the script by tools/gen_move_o1.py). The number of generic moves is
-    /// printed and may only go down.
+    /// is `splat`, the plain hit, or `glow`, the stand-in a script that draws no picture of ours gets, its script runs no step of the
+    /// bodies and move-big has no look for it. A FireRed move whose script draws only the splat but runs steps (HorizontalLunge,
+    /// VerticalDip, AttackerFadeToInvisible, WindUpLunge, TranslateMonElliptical...) has its OWN look: its steps (move-o1.json `steps`,
+    /// read from the script by tools/gen_move_o1.py). The lists are exact: a move that changes class (gains a look, loses one, or moves
+    /// between own and family) fails the test until the lists here are changed with it.
     #[test]
-    fn the_generic_hit_count_only_goes_down() {
+    fn the_census_of_move_looks_is_exact() {
         use std::collections::HashMap;
         let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
         let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
@@ -915,19 +916,20 @@ mod tests {
         }
         let (mut own, mut family, mut generic) = (Vec::new(), Vec::new(), Vec::new());
         for (id, m) in moves {
+            let name = id.strip_prefix("MOVE_").unwrap().to_string();
             let f = forms(m);
             if big["moves"].get(id).is_some() {
-                own.push(id.clone());
+                own.push(name);
             } else if f == ["splat"] || f == ["glow"] {
                 if m["steps"].as_array().is_some_and(|s| !s.is_empty()) {
-                    own.push(id.clone());
+                    own.push(name);
                 } else {
-                    generic.push(id.clone());
+                    generic.push(name);
                 }
             } else if by_forms[&f] == 1 {
-                own.push(id.clone());
+                own.push(name);
             } else {
-                family.push(id.clone());
+                family.push(name);
             }
         }
         generic.sort();
@@ -936,11 +938,36 @@ mod tests {
         println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
         println!("own: {own:?}");
         println!("family: {family:?}");
-        assert_eq!(own.len() + family.len() + generic.len(), 536);
-        // Today's count: the moves whose own script (or its Showdown pair's) draws only the plain hit or nothing of ours and runs no step
-        // (#698: FireRed's own animation scripts decide, no hand table gives them a form; the `glow` stand-ins are counted here, not hidden
-        // as family); the ceiling falls as moves get looks of their own; it never rises.
-        const GENERIC_TODAY: usize = 42;
-        assert!(generic.len() <= GENERIC_TODAY, "{} moves fall to the generic hit, more than {GENERIC_TODAY}: {generic:?}", generic.len());
+        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form; the `glow` stand-ins are counted
+        // as generic, not hidden as family). Every move not in these two lists shares a family look.
+        let generic_today = [
+            "ASSIST", "AUTOTOMIZE", "BARRAGE", "BATON_PASS", "BLOCK", "BULLDOZE", "CONVERSION", "CONVERSION_2", "DEFOG", "DESTINY_BOND",
+            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "EXTREME_SPEED", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL",
+            "HARDEN", "HAZE", "ICE_BALL", "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NATURE_POWER",
+            "NIGHTMARE", "NIGHT_SHADE", "POUND", "PURSUIT", "RAIN_DANCE", "RETURN", "ROLE_PLAY", "SILVER_WIND", "SKILL_SWAP", "SPITE",
+            "SURF", "WATER_SPORT",
+        ];
+        let own_today = [
+            "ACID_ARMOR", "AEROBLAST", "AGILITY", "ALLY_SWITCH", "AROMATHERAPY", "BELCH", "BIDE", "BIND", "BLAST_BURN", "BLIZZARD",
+            "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT",
+            "COIL", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE", "DIZZY_PUNCH", "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR",
+            "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION",
+            "EXPLOSION", "EXTRASENSORY", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE",
+            "FLAIL", "FLARE_BLITZ", "FLASH_CANNON", "FLY", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT", "FURY_ATTACK", "FUTURE_SIGHT",
+            "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
+            "HORN_ATTACK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN",
+            "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN",
+            "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "NEEDLE_ARM", "ODOR_SLEUTH",
+            "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES",
+            "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "REVERSAL",
+            "ROCK_CLIMB", "ROCK_SMASH", "SACRED_FIRE", "SELF_DESTRUCT", "SHEER_COLD", "SKULL_BASH", "SKY_ATTACK", "SKY_UPPERCUT",
+            "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STORED_POWER", "STRENGTH", "SUBMISSION",
+            "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TACKLE", "TAIL_WHIP", "TAKE_DOWN", "TAUNT", "TELEPORT",
+            "THIEF", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT",
+            "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+        ];
+        assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
+        assert_eq!(own, own_today, "the moves with a look of their own");
+        assert_eq!((own.len(), family.len(), generic.len()), (152, 342, 42));
     }
 }

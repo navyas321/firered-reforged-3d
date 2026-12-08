@@ -805,7 +805,7 @@ fn glow_material(mats: &mut Assets<StandardMaterial>, texture: &Handle<Image>, c
 /// A ball for a trade: Let's Go's model of it (the kind of ball the Pokémon was caught in, the same keys the battle and the Center's
 /// healing use), or a plain sphere where not even the POKe BALL's is in the game. Both are the model's real size, 8.5 cm across.
 pub(super) fn spawn_ball(c: &mut Commands, catalog: Option<&Catalog>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, sphere: &Handle<Mesh>, layers: &RenderLayers, ball: u16, at: Vec3) -> Actor {
-    let key = catalog.map_or(super::battle_stage::ball_key(ball), |cat| super::battle_stage::ball_key_in(ball, |k| cat.has(k)));
+    let key = super::battle_stage::ball_key(ball);
     if let Some(catalog) = catalog.filter(|cat| cat.has(key)) {
         let entity = models::spawn(c, catalog, key, Role::Portrait(SLOT), at);
         return Actor { entity, height: BALL_SIZE, middle: 0., base: None, picture: None, owned: HashMap::new() };

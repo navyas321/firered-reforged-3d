@@ -275,11 +275,10 @@ pub(super) struct BallPart(pub usize);
 pub(super) struct DrawnBall(pub usize);
 
 /// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER, ULTRA, GREAT,
-/// POKE, PREMIER). The seven FireRed balls with no pack have a model of their own made from the nearest ball's (include/constants/items.h
-/// numbers): LUXURY and SAFARI from the ULTRA BALL's, DIVE and NET from the GREAT BALL's, TIMER and NEST from the PREMIER BALL's, REPEAT
-/// from the POKE BALL's, its colour picture turned to the ball's own colour in FireRed's icon palette (tools/letsgo/import_letsgo_balls.py
-/// RECOLOURED). One table: the battle, the heal machine and the evolution scene all read it. Brilliant Diamond's own models for them wait
-/// for its importer (0.20.0).
+/// POKE, PREMIER). The seven FireRed balls with no pack take the model nearest their own colours (include/constants/items.h
+/// numbers; the colours are the balls' icons): LUXURY (black and gold) and SAFARI (dark) the ULTRA BALL's, DIVE and NET (blue) the
+/// GREAT BALL's, TIMER and NEST (pale) the PREMIER BALL's, REPEAT (red) the POKE BALL's. One table: the battle, the heal machine
+/// and the evolution scene all read it. Brilliant Diamond's own models for them wait for its importer (0.20.0).
 pub(super) fn ball_key(ball: u16) -> &'static str {
     match ball {
         1 => "ball_master",
@@ -287,39 +286,11 @@ pub(super) fn ball_key(ball: u16) -> &'static str {
         3 => "ball_great",
         12 => "ball_premier",
         // The seven with no pack (see above), one arm each.
-        5 => "ball_safari",
-        6 => "ball_net",
-        7 => "ball_dive",
-        8 => "ball_nest",
-        9 => "ball_repeat",
-        10 => "ball_timer",
-        11 => "ball_luxury",
+        5 | 11 => "ball_ultra",
+        6 | 7 => "ball_great",
+        8 | 10 => "ball_premier",
         _ => "ball_poke",
     }
-}
-/// The ball model a recoloured one is made from (the importer's RECOLOURED table): what is drawn for it where an older import has only the
-/// five Let's Go models.
-pub(super) fn ball_base(key: &str) -> &str {
-    match key {
-        "ball_safari" | "ball_luxury" => "ball_ultra",
-        "ball_net" | "ball_dive" => "ball_great",
-        "ball_nest" | "ball_timer" => "ball_premier",
-        _ => "ball_poke",
-    }
-}
-/// The model to draw for a ball item: its own where the game has it, else the one it is made from, else the POKE BALL's.
-pub(super) fn ball_key_in(ball: u16, has: impl Fn(&str) -> bool) -> &'static str {
-    let key = ball_key(ball);
-    if has(key) {
-        return key;
-    }
-    let base = match ball_base(key) {
-        "ball_ultra" => "ball_ultra",
-        "ball_great" => "ball_great",
-        "ball_premier" => "ball_premier",
-        _ => "ball_poke",
-    };
-    if has(base) { base } else { key }
 }
 /// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
 pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
@@ -480,7 +451,7 @@ pub(super) fn ball_model(
     for slot in 0..2usize {
     let view = director.player.ball_view(slot);
     let on = view.ball.is_some() && state.spawned;
-    let key = ball_key_in(view.item, |k| catalog.has(k));
+    let key = ball_key(view.item);
     let has = catalog.has(key);
     if slot == 0 && on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
         use std::sync::atomic::{AtomicU32, Ordering};

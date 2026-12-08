@@ -4756,7 +4756,7 @@ mod tests {
         };
         assert_eq!(balls.len(), 12, "FireRed's twelve balls");
         let safari = s.data.ids["ITEM_SAFARI_BALL"];
-        let models: std::collections::HashSet<&str> = ["ball_master", "ball_ultra", "ball_great", "ball_premier", "ball_poke", "ball_safari", "ball_net", "ball_dive", "ball_nest", "ball_repeat", "ball_timer", "ball_luxury"].into_iter().collect();
+        let models: std::collections::HashSet<&str> = ["ball_master", "ball_ultra", "ball_great", "ball_premier", "ball_poke"].into_iter().collect();
         for &ball in &balls {
             let name = s.data.items[&ball].fields["itemId"].as_str().unwrap().to_string();
             carry(&mut s, &[(name.as_str(), 3)]);
