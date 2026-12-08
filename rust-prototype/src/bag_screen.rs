@@ -140,6 +140,11 @@ firered_native_prototype::directional_press!(Press);
 pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
 
 impl BagScreen {
+    /// Whether the BAG answers this frame's press itself, so menu_sounds plays no SE_SELECT for it: B on a refusal said while the BAG picks
+    /// for a GIVE does nothing (Task_WaitAButtonAndCloseContextMenu, item_menu.c 1639-1644, reads only A). Read before the keys are.
+    pub(super) fn answers_itself(&self, hook: &str) -> bool {
+        self.open && hook == "menu.back" && (self.give.is_some() || self.pc_give.is_some()) && matches!(self.mode, Mode::Message(_))
+    }
     /// The shape of what is on screen to choose from, when the BAG is open.
     pub(super) fn shape(&self) -> Option<Shape> {
         self.open.then_some(()).and_then(|_| match self.mode {

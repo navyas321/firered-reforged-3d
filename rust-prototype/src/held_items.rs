@@ -177,20 +177,20 @@ pub fn mon_at(state: &State, at: At) -> Option<bool> {
     }
 }
 
-/// TAKE for a Pokemon in the boxes (the PC's MENU_TEXT_TAKE, INPUT_TAKE_ITEM): the held item goes back into the BAG, as the party menu's does.
+/// TAKE for a Pokemon in the boxes: FireRed's BAG word (MENU_TEXT_BAG, Task_ItemToBag, pokemon_storage_system_tasks.c 1480-1497): the held
+/// item goes into the BAG; with no room it stays held.
 pub fn take_at(data: &Data, state: &mut State, at: At) -> Take {
     let (b, k) = match at {
         At::Party(slot) => return take(data, state, slot),
         At::Box(b, k) => (b, k),
     };
-    let Some(item) = held_at(state, at) else { return Take::NotHolding };
     let State { bag, events, storage, .. } = state;
+    let Some(m) = storage.boxes.get_mut(b).and_then(|row| row.get_mut(k)).and_then(Option::as_mut).filter(|m| m.held_item != 0) else { return Take::NotHolding };
+    let item = m.held_item;
     if !bag.add(data, events, item, 1) {
         return Take::BagFull(item);
     }
-    if let Some(m) = storage.boxes[b][k].as_mut() {
-        m.held_item = 0;
-    }
+    m.held_item = 0;
     Take::Took(item)
 }
 
@@ -201,13 +201,12 @@ pub fn give_at(data: &Data, state: &mut State, at: At, item: u16) -> bool {
         At::Party(slot) => return give(data, state, slot, item),
         At::Box(b, k) => (b, k),
     };
-    if mon_at(state, at) != Some(false) || held_at(state, at).is_some() || !state.bag.has(data, item, 1) {
+    let State { bag, storage, .. } = state;
+    let Some(m) = storage.boxes.get_mut(b).and_then(|row| row.get_mut(k)).and_then(Option::as_mut).filter(|m| !m.is_egg && m.held_item == 0) else { return false };
+    if !bag.remove(data, item, 1) {
         return false;
     }
-    state.bag.remove(data, item, 1);
-    if let Some(m) = state.storage.boxes[b][k].as_mut() {
-        m.held_item = item;
-    }
+    m.held_item = item;
     true
 }
 

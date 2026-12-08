@@ -227,11 +227,15 @@ pub(super) fn draw(
                         });
                         // The description takes what is left, never more (a long one is clipped, the buttons stay at the bottom).
                         p.spawn(Node { flex_grow: 1., flex_shrink: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
-                        p.spawn(Node { flex_shrink: 0., height: px(t::PANEL_BUTTON_H), ..parts::choice_node(bag_screen::ACTIONS_SHAPE) }).with_children(|r| {
-                            for (i, a) in actions.iter().enumerate() {
-                                parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
-                            }
-                        });
+                        // Picking for a GIVE (a card's or the boxes'), A gives at once and the BAG has no item menu (Task_ItemContext_PcBoxGive,
+                        // item_menu.c 1743; PARTY_GIVE): no USE, GIVE, TOSS buttons are drawn.
+                        if bag.give.is_none() && bag.pc_give.is_none() {
+                            p.spawn(Node { flex_shrink: 0., height: px(t::PANEL_BUTTON_H), ..parts::choice_node(bag_screen::ACTIONS_SHAPE) }).with_children(|r| {
+                                for (i, a) in actions.iter().enumerate() {
+                                    parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
+                                }
+                            });
+                        }
                     },
                 );
             });

@@ -1864,13 +1864,14 @@ pub(super) fn drive(
             let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
             sm.check("A on ITEM opens its menu with GIVE and CANCEL for a Pokemon holding nothing", words(&boxes) == Some((vec!["GIVE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
             shot(sm, &mut c, "box-item-give");
-            // The run's BAG may have nothing in ITEMS here: one POTION to give (set-up, not the thing proved).
-            if bag_screen::items(&session, 0).is_empty() {
-                let persistence::Session { data, state, .. } = &mut *session;
-                let firered_native_prototype::core::State { bag, events, .. } = state;
-                let added = bag.add(data, events, data.ids["ITEM_POTION"], 1);
-                sm.check("set-up: the BAG takes one POTION to give", added, "bag.add refused one POTION into an empty ITEMS pocket".to_string());
-            }
+            // Set-up, not the thing proved: the smoke's ITEMS pocket is empty here, and one POTION goes in to give.
+            let before = bag_screen::items(&session, 0);
+            let persistence::Session { data, state, .. } = &mut *session;
+            let firered_native_prototype::core::State { bag, events, .. } = state;
+            let potion = data.ids["ITEM_POTION"];
+            let added = before.is_empty() && bag.add(data, events, potion, 1);
+            sm.check("set-up: the ITEMS pocket is empty and takes one POTION to give", added, format!("ITEMS held {before:?} before the POTION"));
+            sm.box_item = Some((potion, 1));
             sm.step = 13630;
         }
         // Each still of this walk is taken before the next key: a picture asked for waits for the render side's uploads
@@ -1888,11 +1889,9 @@ pub(super) fn drive(
                 return;
             }
             let list = bag_screen::items(&session, 0);
-            let picked = list.get(bag.cursors[0].min(list.len().saturating_sub(1))).copied();
-            let holds = picked.is_some_and(|(id, _)| firered_native_prototype::held_items::offer(&session.data, id) == firered_native_prototype::held_items::Offer::Hold);
-            sm.check("GIVE opens the BAG on ITEMS for the boxed Pokemon, on an item it can hold", bag.pc_give == Some(firered_native_prototype::held_items::At::Box(0, 0)) && bag.pocket == 0 && holds && !boxes.open, format!("{:?} pocket {} item {picked:?} boxes open {}", bag.pc_give, bag.pocket, boxes.open));
+            // The one POTION is the only item in ITEMS, so it is the one under the BAG's cursor (bag_screen::controls clamps it to the list).
+            sm.check("GIVE opens the BAG on ITEMS for the boxed Pokemon, on the one POTION", bag.pc_give == Some(firered_native_prototype::held_items::At::Box(0, 0)) && bag.pocket == 0 && sm.box_item.is_some_and(|p| list == [p]) && !boxes.open, format!("{:?} pocket {} ITEMS {list:?} boxes open {}", bag.pc_give, bag.pocket, boxes.open));
             shot(sm, &mut c, "box-item-bag");
-            sm.box_item = picked;
             sm.step = 13631;
         }
         13631 => {
