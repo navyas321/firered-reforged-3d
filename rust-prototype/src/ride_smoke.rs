@@ -629,7 +629,7 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut p: ResMut<Preferences>,
     mut session: ResMut<persistence::Session>,
-    field: ResMut<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
     (team, bag, menu, loaded): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>),
     mut exit: MessageWriter<AppExit>,
