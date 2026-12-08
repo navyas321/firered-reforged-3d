@@ -62,6 +62,9 @@ pub(super) struct Shot {
 #[derive(Resource, Default)]
 pub(super) struct ViewOverride {
     pub boom: Option<f32>,
+    /// A script turned the camera (ride_smoke's tour views): the camera goes there at once, with no easing, and clears this on that frame
+    /// (presentation.rs). Once it is clear the camera is at rest where it was sent: a picture may be asked for.
+    pub cut: bool,
     /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
     /// many cells high its view is, in place of the whole room.
     pub frame: Option<(Vec3, f32)>,

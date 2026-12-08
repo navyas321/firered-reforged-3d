@@ -11,7 +11,7 @@
 //! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use firered_native_prototype::move_looks;
 use firered_native_prototype::show::{AttackClass, ShowEvent};
 use firered_native_prototype::Cell;
@@ -881,7 +881,7 @@ pub(super) fn drive(
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         let mut shot = c.spawn(Screenshot::primary_window());
-                        shot.observe(save_to_disk(path.with_file_name(&name))).observe(super::flat_check::on_captured(path.with_file_name(&name)));
+                        shot.observe(super::flat_check::on_captured(path.with_file_name(&name)));
                         // The box is written when the still is taken (a failed still leaves none).
                         if let Some(b) = pair {
                             let boxed = path.with_file_name(format!("{name}.box"));

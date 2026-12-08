@@ -11,7 +11,7 @@
 //! A picture is flat when the world's band of it (not the HUD strips: the top 12 % and the bottom 8 %) holds fewer than `FLAT_BELOW` distinct colours
 //! (sampled every 5th pixel, 6 bits a channel): one colour, a sky and nothing else, black, or a plain fill.
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -75,7 +75,8 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
     n < below
 }
 
-/// Whether the picture `file` is captured and saved: `on_captured` notes it after `save_to_disk` (the observer before it) wrote it.
+/// Whether the picture `file` is captured and saved: `on_captured_as` writes the file itself and notes it only once the write succeeded (a
+/// failed write ends the run).
 /// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
 pub fn captured(file: &std::path::Path) -> bool {
     pictures(&format!("world shots, waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
@@ -143,9 +144,21 @@ pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured
     on_captured_as(file, Kind::World)
 }
 
+/// Writes a captured picture to `file` as Bevy's `save_to_disk` does (the alpha channel dropped: under HDR it holds brightness), and says
+/// why it could not. Bevy's own observer only logs a failed write, so a run would go on and pass with the picture missing (#750 third read).
+fn save(file: &std::path::Path, image: &Image) -> Result<(), String> {
+    let picture = image.clone().try_into_dynamic().map_err(|e| e.to_string())?;
+    picture.to_rgb8().save(file).map_err(|e| e.to_string())
+}
+
+/// The capture observer of every still: writes the picture to `file`, then notes it (`record`). A picture that cannot be written fails the run
+/// here, naming the file: a still that is not on disk can never be judged, so the run never reads as passed without it.
 pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<ScreenshotCaptured>) {
     let file = file.into();
     move |cap: On<ScreenshotCaptured>| {
+        if let Err(e) = save(&file, &cap.image) {
+            panic!("flat check: the picture {} could not be saved: {e}", file.display());
+        }
         if record(&file, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize, kind) {
             late();
         }
@@ -205,7 +218,7 @@ pub fn release_shots(
 pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file));
     });
 }
 
@@ -213,7 +226,7 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
+        c.spawn(Screenshot::primary_window()).observe(on_captured_as(file, Kind::Screen));
     });
 }
 
@@ -221,13 +234,50 @@ pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        c.spawn(Screenshot::image(image)).observe(on_captured(file));
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_picture() -> Image {
+        // Many colours (each sampled pixel its own), so the picture is never flat and never fails another test's verdict.
+        let (w, h) = (64u32, 64u32);
+        Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, (((i % w) ^ (i / w)) * 4) as u8, 0xFF]).collect(),
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+    }
+
+    /// #750 third read: through the real capture path (an observed entity, `ScreenshotCaptured` triggered on it), the observer writes the file and
+    /// the picture is captured only then; a picture that cannot be written (its folder does not exist) fails the run, naming the file.
+    #[test]
+    fn a_still_is_captured_only_once_its_file_is_written() {
+        let dir = std::env::temp_dir().join("fr3d-flat-check-save-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("saved-still.png");
+        let _ = std::fs::remove_file(&file);
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file.clone())).id();
+        assert!(!captured(&file));
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+        assert!(file.exists(), "the observer wrote the picture");
+        assert!(captured(&file), "and noted it once written");
+    }
+
+    #[test]
+    #[should_panic(expected = "could not be saved")]
+    fn a_still_that_cannot_be_saved_fails_the_run() {
+        let file = std::env::temp_dir().join("fr3d-flat-check-no-such-folder").join("deeper").join("lost-still.png");
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file)).id();
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+    }
 
     /// A still asked for in the frame that assets were added is not taken on the report of a prepare that never saw them: it waits for the
     /// report two extracts after the one it was asked at, with the budget not used up and no material unprepared, and a mip chain waits too.

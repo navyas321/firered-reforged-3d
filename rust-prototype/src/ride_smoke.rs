@@ -12,7 +12,6 @@
 use firered_native_prototype::field_move;
 use super::{Preferences, Simulation, bag_screen, battle_screen, field_screen, persistence, ride_field, team_screen};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use firered_native_prototype::Cell;
 use firered_native_prototype::core::{OtId, Play, Pokemon};
 use std::path::PathBuf;
@@ -155,6 +154,11 @@ pub(super) struct RideSmoke {
     sub: u32,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
+    /// The pictures asked for and not yet written (flat_check::captured): no step runs, and the run never finishes, while one is.
+    unsaved: Vec<PathBuf>,
+    /// TourAll: the view's camera has been turned (a cut asked for), and its picture asked for.
+    view_turned: bool,
+    view_shot: bool,
     walked: Option<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
@@ -620,6 +624,13 @@ pub(super) fn shot_log(
     eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
 }
 
+/// Whether the script holds this frame: a picture asked for is not yet taken (`asked`), or one taken is not yet written to its file (#750 third
+/// read: the run moved on, and ended, with its last still in flight). The pictures written since are let go.
+fn holds(sm: &mut RideSmoke, asked: bool) -> bool {
+    sm.unsaved.retain(|f| !super::flat_check::captured(f));
+    asked || !sm.unsaved.is_empty()
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
@@ -634,7 +645,7 @@ pub(super) fn drive(
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
-    fame: Res<super::fame_screen::FameScreen>,
+    (fame, mut view): (Res<super::fame_screen::FameScreen>, ResMut<super::world_shots::ViewOverride>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>),
 ) {
@@ -643,9 +654,9 @@ pub(super) fn drive(
     if sm.done {
         return;
     }
-    // A picture asked for waits for the render side's uploads (flat_check::release_shots): the script holds still till it is taken, so it shows
-    // the place it was asked for in.
-    if !asked.is_empty() {
+    // A picture asked for waits for the render side's uploads (flat_check::release_shots), then for its file to be written: the script holds
+    // still till it is saved, so it shows the place it was asked for in, and no step after it (nor the run's end) comes before it is on disk.
+    if holds(sm, !asked.is_empty()) {
         return;
     }
     sm.frames += 1;
@@ -654,7 +665,9 @@ pub(super) fn drive(
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
-        super::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
+        let file = path.with_file_name(format!("{name}.png"));
+        super::flat_check::shoot(c, file.clone());
+        sm.unsaved.push(file);
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -1225,18 +1238,21 @@ pub(super) fn drive(
                 } else if loaded.settled(&s.game.map) {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
+                    view.cut = true;
                 }
                 // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
                 // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
-                let local = sm.t - sm.walked.unwrap_or(0) as u32;
-                if local == 12 {
+                // The camera has taken its cut (it stands where it was sent, at rest): the picture.
+                if !view.cut {
                     shot(sm, &mut c, &name);
-                } else if local >= 20 {
-                    sm.tour_reached.push(name);
-                    sm.tour_i += 1;
-                    sm.t = 0;
+                    sm.sub = 2;
                 }
+            } else {
+                // Its picture is saved (`holds` kept every frame till then): the next place.
+                sm.tour_reached.push(name);
+                sm.tour_i += 1;
+                sm.t = 0;
             }
         }
         Step::TourAll => {
@@ -1289,7 +1305,8 @@ pub(super) fn drive(
                 sm.next();
                 return;
             };
-            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
+            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view: the camera cut to it, the picture
+            // once the cut is taken, the next view once the picture is saved (no count of frames).
             // The game's own signal (scenery_loaded): drawn and all of it on the GPU. No time decides it.
             let ready = |s: &Simulation| loaded.settled(&s.game.map);
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
@@ -1318,17 +1335,23 @@ pub(super) fn drive(
                     eprintln!("[ride-smoke] still waiting for the scenery of {map}: {:?}", loaded.waiting);
                 }
             } else if sm.sub >= 1 {
-                // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
-                let base = sm.walked.unwrap_or(0) as u32;
-                let view = (sm.sub - 1) as usize;
-                let (name, angle, pitch) = VIEWS[view];
-                let local = sm.t - base - 14 * (sm.sub - 1);
-                if local == 1 {
+                // sub 1..=5: the view being taken.
+                let (name, angle, pitch) = VIEWS[(sm.sub - 1) as usize];
+                if !sm.view_turned {
                     p.angle = angle;
                     p.pitch = pitch;
-                } else if local == 12 {
-                    shot(sm, &mut c, &format!("tour-{map}-{name}"));
-                } else if local >= 14 {
+                    view.cut = true;
+                    sm.view_turned = true;
+                } else if !sm.view_shot {
+                    // The camera has taken its cut: at rest on this view.
+                    if !view.cut {
+                        shot(sm, &mut c, &format!("tour-{map}-{name}"));
+                        sm.view_shot = true;
+                    }
+                } else {
+                    // The view's picture is saved (`holds`): the next view, or the next map.
+                    sm.view_turned = false;
+                    sm.view_shot = false;
                     if sm.sub as usize == VIEWS.len() {
                         // D-563: every warp of the map shows a door or a marker; the gaps go to tour-result.json for the playtest to file.
                     if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(&s.world, s.world.map(&map)) {
@@ -1707,5 +1730,26 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #750 third read: a picture asked for holds the script (and its end) until its file is written, not only until it is taken; once the capture
+    /// observer has written and noted it, the script goes on.
+    #[test]
+    fn the_script_holds_till_its_picture_is_saved() {
+        let mut sm = RideSmoke::default();
+        let file = std::env::temp_dir().join("fr3d-ride-smoke-hold-test").join("ride-hold-still.png");
+        sm.unsaved.push(file.clone());
+        assert!(holds(&mut sm, true), "asked and not taken");
+        assert!(holds(&mut sm, false), "taken and not yet written: the next step (or the run's end) waits");
+        // A drawn picture (many colours: never flat, so it fails no other test's verdict), noted as the capture observer notes it once written.
+        let px: Vec<u8> = (0..64 * 64u32).flat_map(|i| [((i % 64) * 4) as u8, ((i / 64) * 4) as u8, (((i % 64) ^ (i / 64)) * 4) as u8, 0xFF]).collect();
+        assert!(!super::super::flat_check::record(&file, Some(&px), 64, 64, super::super::flat_check::Kind::World));
+        assert!(!holds(&mut sm, false), "written and noted: the script goes on");
+        assert!(sm.unsaved.is_empty());
     }
 }
