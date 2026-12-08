@@ -839,6 +839,22 @@ impl BattleData {
             ("ppreduce", &[]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // A target behind a SUBSTITUTE that the move cannot pass (substitute's onTryPrimaryHit, moves.ts 18348-18356): "But it failed!" with no
+        // MOVE_RESULT_FAILED (the target's result is null, not false).
+        script(&mut out, "BattleScript_ModernSubstituteFail", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // A Showdown move aimed at a partner that fainted earlier in the turn has no target (getMoveTargets, sim/pokemon.ts 859-861): after the
+        // canceller, the user's "But it failed!" and the move failed (useMoveInner, sim/battle-actions.ts 578-581).
+        script(&mut out, "BattleScript_ModernNoTarget", &[
+            ("attackcanceler", &[]),
+            ("goto", &["BattleScript_ButItFailedAtkStringPpReduce"]),
+        ]);
         script(&mut out, "BattleScript_ModernSpreadFailed", &[
             ("pause", &["B_WAIT_TIME_SHORT"]),
             ("printstring", &["STRINGID_BUTITFAILED"]),

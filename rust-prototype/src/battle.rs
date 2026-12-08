@@ -5660,6 +5660,10 @@ impl Battle {
                 aimed
             } else if side_of(aimed) != side_of(actor) {
                 aimed ^ 2
+            } else if crate::added_moves::is_added(id) {
+                // A Showdown move keeps a fainted partner as its target (getTarget, sim/battle.ts 2487-2492): it has no target then, and
+                // fails (run_move_at's BattleScript_ModernNoTarget). FireRed's own moves go to the foe as HandleAction_UseMove sends them.
+                aimed
             } else {
                 foe_or_flank(self, opposite(actor))
             }),

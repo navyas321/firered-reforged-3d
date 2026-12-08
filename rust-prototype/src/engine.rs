@@ -1300,6 +1300,10 @@ struct Run {
     /// at the end, only when no target's worked; trySpreadMoveHit (681) makes the move a success when any target is left.
     spread_worked: bool,
     spread_failed: bool,
+    /// A target of it was behind a SUBSTITUTE: a target is left, so the end's "But it failed!" does not fail the move.
+    spread_kept: bool,
+    /// The next target's SUBSTITUTE line was said already, before this target's onHit.
+    spread_sub_said: bool,
     /// PARENTAL BOND (data/abilities.ts 3171-3188): the move runs the bond's script (`parental_entry`), whose second hit
     /// (`hits` is 1) takes a quarter of the damage (battle::base_damage_modern_spread).
     parental: bool,
@@ -2780,6 +2784,11 @@ pub fn run_move_at(b: &mut Battle, data: &BattleData, actor: usize, slot: usize,
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
     if let Some(t) = target {
         (r.foe, r.eff) = (t, t);
+        // A partner that fainted earlier in the turn, kept as a Showdown move's target (Battle::double_target): no target (getMoveTargets,
+        // sim/pokemon.ts 859-861), so "But it failed!" and a failed move (useMoveInner, sim/battle-actions.ts 578-581).
+        if t != actor && b.mons[t].hp == 0 && crate::added_moves::is_added(&r.move_id) {
+            r.pc = *data.labels.get("BattleScript_ModernNoTarget").ok_or("no label BattleScript_ModernNoTarget")?;
+        }
     }
     // MODERN BATTLES' spread modifier (Showdown sim/battle-actions.ts 617, `targets.length > 1`): counted as the move starts, over
     // the living battlers it reaches: both foes (MOVE_TARGET_BOTH) or every other battler (MOVE_TARGET_FOES_AND_ALLY).
@@ -3509,6 +3518,8 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         spread_modern: false,
         spread_worked: false,
         spread_failed: false,
+        spread_kept: false,
+        spread_sub_said: false,
         parental: false,
     }
 }
@@ -4275,7 +4286,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // (battle-actions.ts 1361-1365) and the move failed.
                     if r.moveend_state == 16 && r.spread_failed && !r.spread_worked {
                         r.spread_failed = false;
-                        r.out.result |= FAILED;
+                        if !r.spread_kept {
+                            r.out.result |= FAILED;
+                        }
                         let mut s = script_run(data, "BattleScript_ModernSpreadFailed", actor, 0)?;
                         s.move_id = r.move_id.clone();
                         interpret(b, data, s, 0)?;
@@ -7566,8 +7579,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // moves.ts 8406-8432 healpulse onHit: half the target's most HP back, Math.ceil; from a MEGA LAUNCHER user `this.modify(baseMaxhp, 0.75)`,
                     // the 4096-based rounding (battle.ts modify), with the simulator's '-heal' line ("[POKEMON] had its HP restored.", data/text/default.ts
                     // 79). At full HP `this.add('-fail', target, 'heal')`, "[POKEMON]'s HP is full!" (default.ts 263), and NOT_FAIL: never "But it failed!".
-                    // A target with no HP never reaches the onHit (getMoveTargets, sim/pokemon.ts 859-861): the engine's targeting never aims at a
-                    // fainted battler (a double battle moves the move off an emptied place, or waits for its replacement), so one here is an error.
+                    // A target with no HP never reaches the onHit (getMoveTargets, sim/pokemon.ts 859-861): run_move_at sends a move aimed at a
+                    // fainted partner to BattleScript_ModernNoTarget before its script, so one here is an error.
                     "heal_pulse" => {
                         if b.mons[target].hp == 0 {
                             return Err(format!("{}: aimed at battler {target}, which has no HP", r.move_id));
@@ -7602,10 +7615,32 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // it fails; nothing fell, it fails (`!!this.boost`).
                     // At both foes of a double battle each target's failure is said nothing of here; MOVEEND_NEXT_TARGET's end says the one
                     // "But it failed!" when no target's onHit worked (Run::spread_failed).
+                    // A target behind a SUBSTITUTE (no bypasssub, moves.ts 20352) is not reached: substitute's onTryPrimaryHit says '-fail' of the
+                    // user ("But it failed!") and returns null (moves.ts 18348-18356). That is not a failure of the move: the target's null result
+                    // is counted as 0 by the hit loop (battle-actions.ts 1019-1026), so a target is left and the move is a success for STOMPING
+                    // TANTRUM (681), and no onHit ran for it (runMoveEffects skips it, 1251). tryPrimaryHitEvent runs over every target before
+                    // any onHit (1118, 1197-1206): the other foe's SUBSTITUTE line comes before this one's drops (Run::spread_sub_said).
                     "venom_drench" => {
                         let poisoned = b.mons[target].status & ((1 << 3) | (1 << 7)) != 0;
-                        let here = if check || blocked || !poisoned { !blocked && poisoned } else { boost(b, data, &r, target, &[(1, -1), (4, -1), (3, -1)], false)? };
-                        if b.double && row.target == "MOVE_TARGET_BOTH" {
+                        let spread = b.double && row.target == "MOVE_TARGET_BOTH";
+                        let first = r.hit_marker & hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0) == 0;
+                        if blocked {
+                            r.spread_kept = true;
+                            let said = std::mem::take(&mut r.spread_sub_said);
+                            jump(&mut r, if said { "BattleScript_ModernOnHitSpreadMiss" } else { "BattleScript_ModernSubstituteFail" })?;
+                            continue;
+                        }
+                        if spread && first && !check {
+                            let other = target ^ 2;
+                            if b.mons[other].hp != 0 && b.mons[other].status2 & (1 << 24) != 0 && !row.bypass_substitute {
+                                let mut s = script_run(data, "BattleScript_ModernSpreadFailed", user, 0)?;
+                                s.move_id = r.move_id.clone();
+                                interpret(b, data, s, 0)?;
+                                r.spread_sub_said = true;
+                            }
+                        }
+                        let here = if check || !poisoned { poisoned } else { boost(b, data, &r, target, &[(1, -1), (4, -1), (3, -1)], false)? };
+                        if spread {
                             if !check {
                                 r.spread_worked |= here;
                             }
@@ -11828,7 +11863,7 @@ mod tests {
     /// TANTRUM (trySpreadMoveHit 681: a target is left).
     #[test]
     fn venom_drench_at_both_foes_fails_once_and_only_when_neither_works() {
-        let drench = |poisoned: [bool; 2]| {
+        let drench = |poisoned: [bool; 2], subbed: [bool; 2]| {
             let (d, fire) = data();
             let _ = DATA.set(Some(fire.clone()));
             set_modern(true);
@@ -11846,12 +11881,18 @@ mod tests {
             for (i, speed) in [40, 35, 20, 10].into_iter().enumerate() {
                 (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (400, 400, speed);
             }
-            (b.mons[1].status, b.mons[3].status) = (u32::from(poisoned[0]) << 3, u32::from(poisoned[1]) << 3);
+            for (k, foe) in [1, 3].into_iter().enumerate() {
+                b.mons[foe].status = u32::from(poisoned[k]) << 3;
+                if subbed[k] {
+                    b.mons[foe].status2 |= 1 << 24; // SUBSTITUTE
+                }
+            }
             let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
             b.play_double(&d, [act(1), act(1), act(2), act(3)]).unwrap();
-            ([b.mons[1].stages[0], b.mons[3].stages[0]], b.move_this_result[0], said_since(&b, 0))
+            ([b.mons[1].stages[0], b.mons[3].stages[0]], [b.mons[1].hp, b.mons[3].hp], b.move_this_result[0], said_since(&b, 0))
         };
-        let fell = |who: &str| ["ATTACK", "SP. ATK", "SPEED"].map(|stat| format!("Foe {who}'s {stat} fell!"));
+        let fell = |who: &str| ["ATTACK", "SP. ATK", "SPEED"].map(|stat| format!("Foe {who}'s {stat} fell!")).to_vec();
+        let failed = "But it failed!".to_string();
         let splashes = ["Foe RATTATA used SPLASH!", "But nothing happened!", "PIDGEY used SPLASH!", "But nothing happened!", "Foe SPEAROW used SPLASH!", "But nothing happened!"];
         let turn = |middle: &[String], end: &[&str]| -> Vec<String> {
             let mut lines = vec!["BULBASAUR used VENOM DRENCH!".to_string()];
@@ -11859,9 +11900,54 @@ mod tests {
             lines.extend(splashes.iter().chain(end).map(|l| l.to_string()));
             lines
         };
-        assert_eq!(drench([true, false]), ([5, 6], Some(true), turn(&fell("RATTATA"), &["Foe RATTATA is hurt by poison!"])));
-        assert_eq!(drench([false, true]), ([6, 5], Some(true), turn(&fell("SPEAROW"), &["Foe SPEAROW is hurt by poison!"])));
-        assert_eq!(drench([false, false]), ([6, 6], Some(false), turn(&["But it failed!".to_string()], &[])));
+        let none = [false, false];
+        // A poisoned foe loses most HP / 8 at the turn's end: 400 - 50.
+        assert_eq!(drench([true, false], none), ([5, 6], [350, 400], Some(true), turn(&fell("RATTATA"), &["Foe RATTATA is hurt by poison!"])));
+        assert_eq!(drench([false, true], none), ([6, 5], [400, 350], Some(true), turn(&fell("SPEAROW"), &["Foe SPEAROW is hurt by poison!"])));
+        assert_eq!(drench(none, none), ([6, 6], [400, 400], Some(false), turn(&[failed.clone()], &[])));
+        // Behind a SUBSTITUTE (moves.ts 18348-18356): its own "But it failed!", said before the other foe's drops whichever side it stands on, and
+        // the move is not failed (the substitute's null counts as a target left, battle-actions.ts 1019-1026, 681).
+        let subbed_then = |who: &str| [vec![failed.clone()], fell(who)].concat();
+        assert_eq!(drench([false, true], [true, false]), ([6, 5], [400, 350], Some(true), turn(&subbed_then("SPEAROW"), &["Foe SPEAROW is hurt by poison!"])));
+        assert_eq!(drench([true, false], [false, true]), ([5, 6], [350, 400], Some(true), turn(&subbed_then("RATTATA"), &["Foe RATTATA is hurt by poison!"])));
+        // One behind a SUBSTITUTE and the other not poisoned: the SUBSTITUTE's line and the onHit's '-fail' (didAnything false), and still not
+        // failed; both behind one: their two lines and no third (didAnything stays null, 1249, 1361-1365).
+        assert_eq!(drench(none, [true, false]), ([6, 6], [400, 400], Some(true), turn(&[failed.clone(), failed.clone()], &[])));
+        assert_eq!(drench(none, [false, true]), ([6, 6], [400, 400], Some(true), turn(&[failed.clone(), failed.clone()], &[])));
+        assert_eq!(drench(none, [true, true]), ([6, 6], [400, 400], Some(true), turn(&[failed.clone(), failed], &[])));
+    }
+
+    /// HEAL PULSE at a partner that fainted earlier in the turn with nobody to send in: a Showdown move keeps the fainted ally as its target
+    /// (getTarget, sim/battle.ts 2487-2492), which leaves it no target (sim/pokemon.ts 859-861): "But it failed!" and the move failed
+    /// (sim/battle-actions.ts 578-581). No foe is healed.
+    #[test]
+    fn heal_pulse_at_a_fainted_partner_fails() {
+        let (d, fire) = data();
+        let _ = DATA.set(Some(fire.clone()));
+        set_modern(true);
+        let all = fire.with_modern_numbers().unwrap();
+        let mut d = d.with_modern_numbers().unwrap();
+        for m in ["MOVE_HEAL_PULSE", "MOVE_SPLASH", "MOVE_TACKLE"] {
+            d.moves.insert(m.to_string(), move_of(&all, m).unwrap());
+        }
+        let mine = vec![mon(&d, "Bulbasaur", 30, &["MOVE_HEAL_PULSE"], &all), mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all)];
+        let foes = vec![mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all), mon(&d, "Spearow", 30, &["MOVE_SPLASH"], &all)];
+        let mut b = Battle::from_double(&d, mine, foes, 7).unwrap();
+        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        // The order fixed by speed: RATTATA, BULBASAUR, PIDGEY, SPEAROW. The foes are hurt, so a heal would show.
+        for (i, speed) in [30, 40, 20, 10].into_iter().enumerate() {
+            (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (400, 200, speed);
+        }
+        b.mons[2].hp = 1;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high"))]));
+        let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        b.play_double(&d, [act(2), act(2), act(2), act(3)]).unwrap();
+        let _ = battle::untell();
+        assert_eq!((b.mons[2].hp, b.absent[2], b.mons[1].hp, b.mons[3].hp, b.move_this_result[0]), (0, true, 200, 200, Some(false)), "{:?}", b.log);
+        assert_eq!(
+            said_since(&b, 0),
+            ["Foe RATTATA used TACKLE!", "PIDGEY fainted!", "BULBASAUR used HEAL PULSE!", "But it failed!", "Foe SPEAROW used SPLASH!", "But nothing happened!"]
+        );
     }
 
     /// HEALING WISH (moves.ts 8354-8388) through a double battle's turn: the user faints and the one the player sends in to its place, hurt and
