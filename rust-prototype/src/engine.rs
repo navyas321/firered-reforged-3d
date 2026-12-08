@@ -306,6 +306,15 @@ fn typecalc_table(b: &Battle, data: &BattleData, r: &Run) -> Result<Vec<(u8, u8,
     Ok(table)
 }
 
+/// The table for a target that is grounded (isGrounded: SMACK DOWN, INGRAIN): GROUND hits a FLYING one (moves.ts smackdown; the simulator's Ground
+/// immunity is `!isGrounded()`).
+fn grounded_table(mut table: Vec<(u8, u8, u8)>, grounded: bool) -> Vec<(u8, u8, u8)> {
+    for e in table.iter_mut().filter(|e| grounded && e.0 == 4 && e.1 == 2) {
+        e.2 = 10;
+    }
+    table
+}
+
 /// A B_WEATHER_* name a script tests.
 fn weather_bits(name: &str) -> Option<u16> {
     Some(match name {
@@ -3269,7 +3278,7 @@ pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
 fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
     data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
 }
-fn is_grounded(b: &Battle, i: usize) -> bool {
+pub(crate) fn is_grounded(b: &Battle, i: usize) -> bool {
     let m = &b.mons[i];
     if m.status3 & STATUS3_ROOTED != 0 {
         return true; // INGRAIN
@@ -3299,6 +3308,7 @@ fn terrain_blocks_sleep(b: &Battle, i: usize) -> bool {
 fn weight_hg_of(b: &Battle, data: &BattleData, i: usize) -> Result<u64, String> {
     let base = crate::mega::weight_hg(&b.mons[i])
         .or_else(|| species_of(data, &b.mons[i]).and_then(|s| s.get("weight")?.as_u64()))
+        .or_else(|| crate::added_species::weight_hg(&b.mons[i].kind_key()))
         .ok_or_else(|| format!("no weight for {} in the species data", b.mons[i].name))?;
     let mut w = base.max(1);
     for _ in 0..b.autotomized[i] {
@@ -7392,14 +7402,14 @@ pub fn turn_end_wishes(b: &mut Battle, data: &BattleData) -> Result<(), String> 
 /// 1455-1511): 40 (x1), half again for STAB, then gTypeEffectiveness in its order (FORESIGHT's cut); LEVITATE and
 /// WONDER GUARD only set TypeCalc's flags, which the command does not read. Then 120 is x2 (80), 240 x4 (160), 30
 /// x0.5 (20), 15 x0.25 (10): a STAB move of no special effectiveness (60) matches none of them, as in FireRed.
-pub fn ai_effectiveness(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, move_type: u8, power: u16) -> Result<u8, String> {
+pub fn ai_effectiveness(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, move_type: u8, power: u16, foe_grounded: bool) -> Result<u8, String> {
     let mut damage: i64 = 40;
     if user.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
-    if !(foe.ability == 26 && move_type == 4) {
+    if !(foe.ability == 26 && !foe_grounded && move_type == 4) {
         let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
-        damage = type_walk(&type_table(data)?, damage, 0, move_type, foe.types, foresight, u32::from(power)).0;
+        damage = type_walk(&grounded_table(type_table(data)?, foe_grounded), damage, 0, move_type, foe.types, foresight, u32::from(power)).0;
     }
     Ok(match damage {
         120 => 80,
@@ -7419,8 +7429,8 @@ const AI_DISCOURAGED: [&str; 12] = [
 /// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1455-1511): what the decisions weigh for `id`:
 /// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
 /// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
-fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
-    ai_damage_as(data, user, foe, id, id, split, weather, foe_side)
+fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16, foe_side: u32, foe_grounded: bool) -> Result<i64, String> {
+    ai_damage_as(data, user, foe, id, id, split, weather, foe_side, foe_grounded)
 }
 
 /// AI_CalcDmg for `base_id` (gCurrentMove: its power, type and class go into CalculateBaseDamage), then TypeCalc for
@@ -7428,7 +7438,7 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
 /// returns at once). The two are one move but for GetMostSuitableMonToSwitchInto, which weighs each candidate's moves
 /// on the damage of the battler leaving with the last move used.
 #[allow(clippy::too_many_arguments)]
-fn ai_damage_as(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, base_id: &str, typed_id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
+fn ai_damage_as(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, base_id: &str, typed_id: &str, split: bool, weather: u16, foe_side: u32, foe_grounded: bool) -> Result<i64, String> {
     let mv = move_of(data, base_id)?;
     let id = base_id;
     let mut power = mv.power;
@@ -7452,9 +7462,9 @@ fn ai_damage_as(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, base_i
     if user.types.contains(&typed.move_type) {
         damage = damage * 15 / 10;
     }
-    if !(foe.ability == 26 && typed.move_type == 4) {
+    if !(foe.ability == 26 && !foe_grounded && typed.move_type == 4) {
         let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
-        damage = type_walk(&type_table(data)?, damage, 0, typed.move_type, foe.types, foresight, u32::from(typed.power)).0;
+        damage = type_walk(&grounded_table(type_table(data)?, foe_grounded), damage, 0, typed.move_type, foe.types, foresight, u32::from(typed.power)).0;
     }
     Ok(damage)
 }
@@ -7464,16 +7474,16 @@ pub const AWAITING_PICK: &str = "the player chooses who comes in";
 
 /// TypeCalc's flags (battle_script_commands.c 1455-1511) for `id` from `user` at `foe`: STRUGGLE none; a GROUND move at
 /// LEVITATE missed; else the type chart's (FORESIGHT's mark stops the walk at a foreseen foe).
-fn type_calc_flags(data: &BattleData, table: &[(u8, u8, u8)], foe: &battle::Mon, id: &str) -> Result<u8, String> {
+fn type_calc_flags(data: &BattleData, table: &[(u8, u8, u8)], foe: &battle::Mon, id: &str, foe_grounded: bool) -> Result<u8, String> {
     if id == "MOVE_STRUGGLE" {
         return Ok(0);
     }
     let mv = move_of(data, id)?;
-    if foe.ability == 26 && mv.move_type == 4 {
+    if foe.ability == 26 && !foe_grounded && mv.move_type == 4 {
         return Ok(MISSED | DOESNT_AFFECT_FOE);
     }
     let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
-    Ok(type_walk(table, 0, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).1)
+    Ok(type_walk(&grounded_table(table.to_vec(), foe_grounded), 0, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).1)
 }
 
 /// ModulateByTypeEffectiveness (battle_ai_switch_items.c 404-426): `var` times each chart entry of `atk` against the
@@ -7552,7 +7562,7 @@ fn suitable_switch_in(b: &Battle, data: &BattleData, side: usize, opposing: usiz
         let Some(i) = best.1 else { break };
         let mut super_effective = false;
         for m in moves(candidates[i]) {
-            if type_calc_flags(data, &table, foe, &m)? & SUPER_EFFECTIVE != 0 {
+            if type_calc_flags(data, &table, foe, &m, is_grounded(b, opposing))? & SUPER_EFFECTIVE != 0 {
                 super_effective = true;
                 break;
             }
@@ -7570,7 +7580,7 @@ fn suitable_switch_in(b: &Battle, data: &BattleData, side: usize, opposing: usiz
     let (mut best_dmg, mut best_id) = (0u8, None);
     for (i, c) in candidates.iter().enumerate() {
         for m in moves(c) {
-            let damage = if move_of(data, &m)?.power != 1 { ai_damage_as(data, leaving, foe, current, &m, b.split, weather, side_status)? } else { 0 };
+            let damage = if move_of(data, &m)?.power != 1 { ai_damage_as(data, leaving, foe, current, &m, b.split, weather, side_status, is_grounded(b, opposing))? } else { 0 };
             if i64::from(best_dmg) < damage {
                 best_dmg = damage as u8;
                 best_id = Some(i);
@@ -7585,7 +7595,7 @@ fn suitable_switch_in(b: &Battle, data: &BattleData, side: usize, opposing: usiz
 /// and TypeCalc times its simulated roll / 100 (at least 1), the rest 0, and the considered move is
 /// MOVE_MOST_POWERFUL unless one does more.
 #[allow(clippy::too_many_arguments)]
-pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16, foe_side: u32) -> Result<&'static str, String> {
+pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16, foe_side: u32, foe_grounded: bool) -> Result<&'static str, String> {
     let counts = |id: &str| data.moves.get(id).is_some_and(|m| m.power > 1 && !AI_DISCOURAGED.contains(&m.effect.as_str()));
     if !user.moves.get(considered).is_some_and(|id| counts(id)) {
         return Ok("MOVE_POWER_DISCOURAGED");
@@ -7593,7 +7603,7 @@ pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon,
     let mut damage = [0i64; 4];
     for (i, id) in user.moves.iter().enumerate().take(4) {
         if counts(id) {
-            damage[i] = (ai_damage(data, user, foe, id, split, weather, foe_side)? * i64::from(simulated[i]) / 100).max(1);
+            damage[i] = (ai_damage(data, user, foe, id, split, weather, foe_side, foe_grounded)? * i64::from(simulated[i]) / 100).max(1);
         }
     }
     Ok(if damage.iter().any(|d| *d > damage[considered]) { "MOVE_NOT_MOST_POWERFUL" } else { "MOVE_MOST_POWERFUL" })
@@ -10000,7 +10010,9 @@ mod tests {
         assert!(out.result & NO_EFFECT != 0, "a FLYING target is immune to EARTHQUAKE: {:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.smacked_down[1] && is_grounded(&b, 1), "{:?}", b.log);
-        assert!(b.log.iter().any(|l| l.contains("fell straight")), "{:?}", b.log);
+        // moveHit's order (battle-actions.ts): the damage and its "super effective" first, then the volatile's start line, and nothing after it.
+        let at = |text: &str| b.log.iter().position(|l| l.contains(text));
+        assert!(at("super effective").is_some() && at("super effective") < at("fell straight") && at("fell straight") == Some(b.log.len() - 1), "{:?}", b.log);
         b.mons[1].hp = 999;
         let out = run_move(&mut b, &all, 0, 1).unwrap();
         assert!(out.result & NO_EFFECT == 0 && b.mons[1].hp < 999, "{:?}", b.log);
@@ -10043,6 +10055,19 @@ mod tests {
         };
         assert_eq!(rolls(true), rolls(false));
         assert!(rolls(true).iter().any(|&m| !m), "it hits");
+    }
+
+    /// MELTAN (8.0 kg) and MELMETAL (800 kg), the two kinds past the 386, weigh what Showdown's pokedex says, so the weight moves work against them.
+    #[test]
+    fn meltan_and_melmetal_have_their_weights() {
+        let (mut b, all) = own_battle(&["MOVE_HEAVY_SLAM"], "Rattata");
+        for (species, hg) in [("Meltan", 80), ("Melmetal", 8000)] {
+            b.mons[1].species = species.into();
+            assert_eq!(weight_hg_of(&b, &all, 1), Ok(hg), "{species}");
+        }
+        b.mons[1].species = "Meltan".into();
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED == 0 && b.mons[1].hp < 999, "{:?}", b.log);
     }
 
     /// AUTOTOMIZE (moves.ts autotomize): SPEED up two stages and 100 kg off the weight.
@@ -12349,37 +12374,44 @@ mod tests {
         user.types = [10, 10];
         let mut foe = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
         foe.types = [12, 12]; // GRASS
-        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 80, "FIRE on GRASS with STAB: 120, read as x2");
-        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 40, "NORMAL, no STAB: x1");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40, false).unwrap(), 80, "FIRE on GRASS with STAB: 120, read as x2");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40, false).unwrap(), 40, "NORMAL, no STAB: x1");
         foe.types = [0, 0];
-        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 60, "FIRE with STAB, plain: 60, no match");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40, false).unwrap(), 60, "FIRE with STAB, plain: 60, no match");
         foe.types = [7, 7];
-        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 0, "NORMAL on GHOST");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40, false).unwrap(), 0, "NORMAL on GHOST");
         foe.types = [4, 4];
         foe.ability = 26;
-        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40).unwrap(), 40, "LEVITATE: flags only");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40, false).unwrap(), 40, "LEVITATE: flags only");
+        // A SMACK DOWN'd target is grounded (the AI reads the same is_grounded the engine does): LEVITATE no longer skips the chart, and FLYING is not immune.
+        foe.types = [13, 13]; // ELECTRIC: GROUND is x2 (120, read as 80)
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40, false).unwrap(), 40, "LEVITATE in the air: the chart is skipped");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40, true).unwrap(), 80, "LEVITATE smacked down: the chart is read");
+        (foe.types, foe.ability) = ([2, 2], 0);
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40, false).unwrap(), 0, "GROUND on FLYING");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40, true).unwrap(), 40, "GROUND on a grounded FLYING one: x1");
         foe.ability = 0;
         // EMBER (40, STAB, x2 on GRASS) does more than SCRATCH (40): SCRATCH is not the most powerful.
         foe.types = [12, 12];
         let rolls = [100u16; 4];
-        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_NOT_MOST_POWERFUL");
-        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0, 0, false).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0, 0, false).unwrap(), "MOVE_MOST_POWERFUL");
         // The target side's LIGHT SCREEN halves EMBER in AI_CalcDmg (sideStatus): SCRATCH becomes the most powerful.
         let mut plain = foe.clone();
         plain.types = [0, 0];
-        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
-        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_NOT_MOST_POWERFUL");
-        assert_eq!(ai_how_powerful(&all, &user, &plain, 0, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 0, false).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 1 << 1, false).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 0, &rolls, false, 0, 1 << 1, false).unwrap(), "MOVE_MOST_POWERFUL");
         // CHARGE doubles an ELECTRIC move in AI_CalcDmg too (1234-1235): THUNDERSHOCK passes TACKLE only charged.
         let mut zapper = mon(&d, "Pikachu", 20, &["MOVE_TACKLE", "MOVE_THUNDER_SHOCK"], &all);
         zapper.types = [0, 0];
         let plain_foe = { let mut f = foe.clone(); f.types = [0, 0]; f };
-        let shock_first = |z: &battle::Mon| ai_how_powerful(&all, z, &plain_foe, 1, &rolls, false, 0, 0).unwrap();
+        let shock_first = |z: &battle::Mon| ai_how_powerful(&all, z, &plain_foe, 1, &rolls, false, 0, 0, false).unwrap();
         assert_eq!(shock_first(&zapper), "MOVE_NOT_MOST_POWERFUL");
         zapper.status3 |= STATUS3_CHARGED_UP;
         assert_eq!(shock_first(&zapper), "MOVE_MOST_POWERFUL");
         let growl = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
-        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
+        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0, 0, false).unwrap(), "MOVE_POWER_DISCOURAGED");
         // The decision against a GHOST.
         foe.types = [7, 7];
         let picks = || {
@@ -17902,7 +17934,7 @@ and found its ORAN BERRY!"), "{:?}", go(true));
             u.ability = ability;
             let mut f = mon(&d, "Snorlax", 50, &["MOVE_TACKLE"], &all);
             f.ability = foe_ability;
-            ai_damage(&all, &u, &f, mv, false, 0, 0).unwrap()
+            ai_damage(&all, &u, &f, mv, false, 0, 0, false).unwrap()
         };
         let (p, h) = (ai("Machop", 0, 0, "MOVE_TACKLE"), ai("Machop", 37, 0, "MOVE_TACKLE"));
         assert!(h * 10 >= p * 17, "the AI sees HUGE POWER: {p} {h}");

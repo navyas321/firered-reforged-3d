@@ -1757,6 +1757,8 @@ pub struct AiView {
     /// The user's slots CheckMoveLimitations rules out (DISABLE, TORMENT, TAUNT), and whether each of user and
     /// target has a disabled move.
     pub user_limited: [bool; 4],
+    /// The target is grounded (the engine's is_grounded: SMACK DOWN, INGRAIN): LEVITATE no longer keeps GROUND off it, and a FLYING one is no longer immune.
+    pub foe_grounded: bool,
     pub disabled: [bool; 2],
     /// Whether each of user and target is held by ENCORE.
     pub encored: [bool; 2],
@@ -2195,7 +2197,7 @@ pub fn choose_picking_roots<'a>(
                     // considered one's (D-241).
                     "get_how_powerful_move_is" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1])?.into();
+                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1], view.foe_grounded)?.into();
                     }
                     // Cmd_get_ability (battle_ai_script_commands.c 1138-1196) on the new engine (D-241): the AI knows
                     // its own Pokémon's ability; for the player's it reads the battle's record, then a SHADOW TAG,
@@ -2257,7 +2259,7 @@ pub fn choose_picking_roots<'a>(
                     // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1240-1274) (D-241).
                     "if_type_effectiveness" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power)?;
+                        let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power, view.foe_grounded)?;
                         jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
                     }
                     // Cmd_if_side_affecting (703-720): the side's gSideStatuses (REFLECT, LIGHT SCREEN, SAFEGUARD, MIST;
@@ -4467,6 +4469,7 @@ impl Battle {
             }),
             turn: self.turn,
             user_limited: std::array::from_fn(|i| i < self.mons[user].moves.len() && self.is_limited(user, i)),
+            foe_grounded: crate::engine::is_grounded(self, target),
             disabled: ends.map(|b| self.disabled_move[b].is_some()),
             encored: ends.map(|b| self.encored_move[b].is_some()),
             alive_others: sides.map(|side| {
