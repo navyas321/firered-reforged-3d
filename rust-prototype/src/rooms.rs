@@ -463,9 +463,6 @@ impl Plan {
 }
 
 /// Ways between floors drawn as a piece with an entry side: stairs, and a Pokemon Center's escalators.
-/// Stairs FireRed draws with no warp on or beside them: set dressing, not a way between floors (pokefirered data/maps/<map>/map.json):
-/// the Celadon hotel's staircase (its warps are its three exits) and the Pokemon Mansion 1F's six (its warps to other floors are elsewhere).
-const SCENERY_STAIRS: [(&str, &str); 2] = [("CeladonCity_Hotel", "stairs up"), ("PokemonMansion_1F", "stairs")];
 const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up", "escalator down"];
 /// The kinds that react only from the south side (TV, wireless monitor, records machine): they face south
 /// (FA-7; research/furniture-facts.md finding 4).
@@ -886,13 +883,7 @@ pub fn plan(map: &Map) -> Plan {
                         .find_map(|d| map.warps.iter().find(|w| w.source_index != LANE && w.at == c.offset(*d) && matches!(map.behavior(w.at), 0x6A..=0x6F)))
                 };
                 let Some(warp) = group.iter().copied().find_map(leads) else {
-                    // No stairs warp on or beside it: scenery, and only the seven the census names. Anything else is a fault in the import.
-                    assert!(
-                        SCENERY_STAIRS.iter().any(|(source, kind)| *source == map.source && *kind == n),
-                        "{}: the {n} at {:?} has no FireRed stairs warp on or beside it and is not one of the named scenery stairs (SCENERY_STAIRS)",
-                        map.source,
-                        group
-                    );
+                    // No FireRed stairs warp on or beside it: set dressing, not a way between floors (the census test lists which).
                     return None;
                 };
                 let up = matches!(map.behavior(warp.at), 0x6A | 0x6C | 0x6D);
@@ -2926,8 +2917,8 @@ mod tests {
     /// (GetStairsMovementDirection: the player moves up the screen for the UP stair warps 0x6C/0x6D and down for 0x6E/0x6F) and src/field_effect.c
     /// 1323-1328 (StartEscalatorWarp: up only for MB_UP_ESCALATOR), with include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A,
     /// MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C, MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F.
-    /// `plan` reads the same warp the same way and never the piece's name; a stairs with no warp is planned as scenery (no direction) and only the
-    /// ones in `SCENERY_STAIRS` may be, or `plan` stops with a named error. A stairs with no such warp on or beside it is not judged and is returned as a line naming its cells and the warps beside it.
+    /// `plan` reads the same warp the same way and never the piece's name; a stairs with no warp is planned as scenery (no direction); the
+    /// test's expected list below names them. A stairs with no such warp on or beside it is not judged and is returned as a line naming its cells and the warps beside it.
     /// The stairs census's one rule, for one room and its plan: (the number of stairs whose warp says up or down, the stairs with no such warp
     /// as lines, the ones planned the other way as lines).
     fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, Vec<String>, Vec<String>) {
