@@ -242,7 +242,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look19") {
-            return Self { result: enabled.then_some(result), script: look19_script(), min_checks: 4, ..default() };
+            return Self { result: enabled.then_some(result), script: look19_script(), min_checks: 12, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
@@ -488,14 +488,23 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
-/// 0.19.0, the look row of Route 24's ledges (design/LOOK-route24-ledges.md; the Route 17 piece adds its own places): the player placed at each
+/// 0.19.0, the look row of Route 24's ledges (design/LOOK-route24-ledges.md) and of Route 17's lane (design/LOOK-route17-sparse.md): the player placed at each
 /// named cell once the map's scenery is fitted, and a picture (ride-look19-*.png). It fails when a named map's scenery is not loaded.
 fn look19_script() -> Vec<Step> {
-    const PLACES: [(&str, i32, i32, &str); 4] = [
+    const PLACES: [(&str, i32, i32, &str); 12] = [
         ("route24", 8, 9, "ride-look19-r24-1-shelf"),
         ("route24", 15, 8, "ride-look19-r24-2-lane"),
         ("route24", 20, 9, "ride-look19-r24-3-east"),
         ("route24", 11, 17, "ride-look19-r24-4-bridge"),
+        // design/LOOK-route17-sparse.md section 9: the Cycling Road fitted to FireRed's lane, and the two maps at its ends.
+        ("route17", 8, 6, "ride-look19-r17-1-top"),
+        ("route17", 11, 16, "ride-look19-r17-2-widen"),
+        ("route17", 12, 80, "ride-look19-r17-3-mid"),
+        ("route17", 3, 60, "ride-look19-r17-4-west"),
+        ("route17", 12, 142, "ride-look19-r17-5-narrow"),
+        ("route17", 12, 157, "ride-look19-r17-6-end"),
+        ("route18", 12, 4, "ride-look19-r18-1"),
+        ("route16", 8, 17, "ride-look19-r16-1"),
     ];
     // Every picture waits for the game's scenery signal (`Step::Scenery`), and nothing else: no frame count decides it.
     let mut v = Vec::new();
