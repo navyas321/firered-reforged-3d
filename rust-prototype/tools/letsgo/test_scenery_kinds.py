@@ -6,6 +6,7 @@ usage: python test_scenery_kinds.py   (or pytest)
 """
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,27 +56,67 @@ def test_door_nodes_and_kinds():
 
 def test_an_older_import_is_named_in_one_line():
     import tempfile
+    rows = [{'id': 'letsgo_scenery-%d' % n, 'was': n, 'areas': 'all'} for n in (1, 2, 3, 4)] + [{'id': 'look-route-24-ledges', 'areas': ['route24']}]
     with tempfile.TemporaryDirectory() as d:
-        assert scenery_kinds.import_recipe(d) is None and scenery_kinds.older_import(d) is None
+        assert scenery_kinds.import_note(d) is None and scenery_kinds.older_import(d, rows) is None
         # A local import by an older importer (0.7.6's): its maps lack the fills' scenes and the models.
         json.dump({'pallet': {'scenes': [], 'heights': 'letsgo/pallet_height.json'}}, open(os.path.join(d, 'scenery.json'), 'w'))
-        line = scenery_kinds.older_import(d)
-        assert line and 'needs recipe %d' % scenery_kinds.SCENERY_RECIPE in line and 'make the scenery again' in line
+        line = scenery_kinds.older_import(d, rows)
+        assert line and 'an older importer' in line and 'make the scenery again' in line
         # This importer's own output.
         json.dump({'pallet': {'scenes': [], 'models': [], 'fit': {'buildings': []}}}, open(os.path.join(d, 'scenery.json'), 'w'))
-        assert scenery_kinds.older_import(d) is None
-        # Setup's note says which recipe made it.
+        assert scenery_kinds.older_import(d, rows) is None
+        # Setup's note says what made it. A note from before the rows says a number: it holds the rows that were numbers up to it.
         json.dump([{'group': 'letsgo_scenery', 'recipe': 3}], open(os.path.join(d, 'import.json'), 'w'))
-        assert 'recipe 3' in scenery_kinds.older_import(d)
+        line = scenery_kinds.older_import(d, rows)
+        assert 'recipe 3' in line and 'lacks 2 row(s)' in line and 'letsgo_scenery-4, look-route-24-ledges' in line
+        # The last number: the row added since has no number, so the number cannot hold it; the note's own list does.
+        json.dump([{'group': 'letsgo_scenery', 'recipe': 4}], open(os.path.join(d, 'import.json'), 'w'))
+        assert 'lacks 1 row(s)' in scenery_kinds.older_import(d, rows) and 'look-route-24-ledges' in scenery_kinds.older_import(d, rows)
+        json.dump([{'group': 'letsgo_scenery', 'recipe': 4, 'rows': ['look-route-24-ledges']}], open(os.path.join(d, 'import.json'), 'w'))
+        assert scenery_kinds.older_import(d, rows) is None
+        # A note without a number is still the scenery's note: it holds only what it lists.
+        json.dump([{'group': 'letsgo_people', 'recipe': 9}, {'group': 'letsgo_scenery', 'rows': ['letsgo_scenery-1']}], open(os.path.join(d, 'import.json'), 'w'))
+        assert scenery_kinds.import_note(d) == (0, ['letsgo_scenery-1']) and 'lacks 4 row(s)' in scenery_kinds.older_import(d, rows)
 
 
-def test_the_recipe_is_setups():
-    recipes = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json')
-    if not os.path.exists(recipes):
+def map_names():
+    """Every map a row's `areas` may name: the maps of the Let's Go table (letsgo_roots.json), the field importer's own (MAPS,
+    HARBOURS) and FireRed's (data/world.json, when the data steps have run here)."""
+    names = {r['map'] for r in json.load(open(os.path.join(HERE, 'letsgo_roots.json'), encoding='utf-8'))['models']}
+    text = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
+    for start in ('MAPS = {', 'HARBOURS = {'):
+        body = text[text.index(start):text.index('}\n', text.index(start))]
+        names.update(re.findall(r"'(\w+)': dict\(", body))
+    world = os.path.join(HERE, '..', '..', 'data', 'world.json')
+    if os.path.exists(world):
+        names.update(m['id'] for m in json.load(open(world, encoding='utf-8'))['maps'])
+    return names
+
+
+def test_the_rows_are_setups():
+    """Rows replaced the recipe numbers (design SETUP-BY-AREA 2.1): nobody types a number an importer and Setup must agree on.
+    What holds instead: every row id is in the table once, and every `areas` entry names a map that exists (or kit, battle,
+    spawns, "all")."""
+    maps = map_names()
+    assert {'pallet', 'route1', 'vermilion', 'ssanne_exterior'} <= maps
+    # The check itself, on a table that is sound and on three that are not.
+    good = {'recipes': [{'group': 'a', 'rows': [{'id': 'a-1', 'was': 1, 'areas': 'all'}, {'id': 'look-route-1', 'areas': ['route1', 'kit']}]},
+                        {'group': 'b', 'rows': [{'id': 'b-1', 'was': 1, 'areas': ['battle', 'spawns']}]}]}
+    assert scenery_kinds.row_faults(good, maps) == []
+    twice = {'recipes': [{'group': 'a', 'rows': [{'id': 'look-route-1', 'areas': 'all'}]}, {'group': 'b', 'rows': [{'id': 'look-route-1', 'areas': 'all'}]}]}
+    assert len(scenery_kinds.row_faults(twice, maps)) == 1 and 'twice' in scenery_kinds.row_faults(twice, maps)[0]
+    nowhere = {'recipes': [{'group': 'a', 'rows': [{'id': 'x', 'areas': ['route1', 'route99']}]}]}
+    assert len(scenery_kinds.row_faults(nowhere, maps)) == 1 and "'route99'" in scenery_kinds.row_faults(nowhere, maps)[0]
+    assert len(scenery_kinds.row_faults({'recipes': [{'group': 'a', 'rows': [{'id': 'x', 'areas': []}, {'id': 'y'}]}]}, maps)) == 2
+    # Setup's own table.
+    if not os.path.exists(scenery_kinds.RECIPES):
         if skip('no installer/recipes.json beside these tools (a staged copy)'):
             return
-    row = next(r for r in json.load(open(recipes, encoding='utf-8'))['recipes'] if r['group'] == 'letsgo_scenery')
-    assert row['recipe'] == scenery_kinds.SCENERY_RECIPE
+    table = json.load(open(scenery_kinds.RECIPES, encoding='utf-8'))
+    assert scenery_kinds.row_faults(table, maps) == []
+    rows = scenery_kinds.scenery_rows()
+    assert rows and rows[0]['id'] == 'letsgo_scenery-1' and all('id' in r and 'areas' in r for r in rows)
 
 
 def test_no_material_of_the_ten_areas_is_unclassified():
@@ -98,6 +139,6 @@ if __name__ == '__main__':
     test_the_design_rows()
     test_door_nodes_and_kinds()
     test_an_older_import_is_named_in_one_line()
-    test_the_recipe_is_setups()
+    test_the_rows_are_setups()
     test_no_material_of_the_ten_areas_is_unclassified()
     print('ok')

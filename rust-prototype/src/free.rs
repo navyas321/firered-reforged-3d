@@ -67,7 +67,7 @@ pub fn camera_vector(x: i32, z: i32, yaw: f32) -> [f32; 2] {
 mod tests {
     use super::*;
     fn world() -> World {
-        World::load(std::path::Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     fn open() -> World {
         let mut w = world();
@@ -351,7 +351,7 @@ mod tests {
     /// and a hidden item is found from the cell beside it (until 0.10.6 only people and signs answered).
     #[test]
     fn a_pc_and_a_hidden_item_answer_a_in_free_movement() {
-        let mut w = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut w = World::load(&crate::game_data("world.json")).unwrap();
         let press = |w: &World, map: &str, at: Cell, face: Cell| {
             let mut g = Game::new(w, map);
             (g.field_scripts, g.position, g.facing, g.elevation) = (true, at, face, w.map(map).elevation(at));

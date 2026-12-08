@@ -17,34 +17,10 @@ use firered_native_prototype::Cell;
 use firered_native_prototype::core::{OtId, Play, Pokemon};
 use std::path::PathBuf;
 
-/// A picture with fewer distinct colours than this is flat (a sky and the HUD, or black): the world was not drawn.
-const FLAT_BELOW: usize = 40;
-
-/// The flat pictures so far: each shot's name and its distinct colours (the observer on every screenshot fills it, the check reads it).
-static SHOT_COLOURS: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
-
-/// How many distinct colours a picture's pixels (4 bytes each) hold, sampled every 5th pixel of the middle band: the world's part of the
-/// window, not the HUD strips (the top 12% and the bottom 8%).
-fn distinct_colours(data: &[u8], width: usize, height: usize) -> usize {
-    let mut seen = std::collections::HashSet::new();
-    for y in (height * 12 / 100..height * 92 / 100).step_by(5) {
-        for x in (0..width).step_by(5) {
-            let at = (y * width + x) * 4;
-            if let Some(px) = data.get(at..at + 3) {
-                seen.insert([px[0] >> 2, px[1] >> 2, px[2] >> 2]);
-            }
-        }
-    }
-    seen.len()
-}
-
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
 /// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
 /// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
 /// of them drew sky). The places capture and the tour wait the same seconds.
-/// The most real seconds a place may take: past it the place fails with "scenery never loaded at <place>".
-const SCENERY_CAP_SECS: f32 = 60.;
-
 /// A next place's ground and textures land later than NEW_MAP's 5 s (the 5 s pictures had streaked or missing ground; the shots files that draw whole ask `wait: 10`):
 /// the places capture holds a place this long.
 const SETTLE_NEXT_SECS: f32 = 12.;
@@ -54,9 +30,7 @@ fn held_enough(waited: f32, first: bool) -> bool {
     waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
-fn flat_pictures() -> Vec<String> {
-    SHOT_COLOURS.lock().map(|v| v.iter().filter(|(_, n)| *n < FLAT_BELOW).map(|(name, n)| format!("{name} ({n} colours)")).collect()).unwrap_or_default()
-}
+use super::flat_check::flat_pictures;
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
 #[derive(Clone, Debug)]
@@ -472,12 +446,13 @@ fn look45_script() -> Vec<Step> {
     ];
     let mut v = vec![Step::Wait(40)];
     for (map, x, y, name) in PLACES {
-        v.push(Step::Place(map, x, y, Cell(0, -1)));
-        // A warp to a dark cave clears FLASH (a place is a warp): it is used there, as the game's own FLASH does, to light the cave for the picture.
+        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery]);
+        // A warp to a dark cave clears FLASH (a place is a warp, and its clearing came after the flag was set here, so the first cave was dark): FLASH is used
+        // once the place is built and settled, as the game's own FLASH is, and the scenery signal is waited for again with the light on. No frame count decides a picture.
         if map.starts_with("rock_tunnel") {
-            v.push(Step::FlashOn);
+            v.extend([Step::FlashOn, Step::Scenery]);
         }
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -630,7 +605,34 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
+/// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
+/// One `[shot-log]` line per still, written the frame it is asked for.
+pub(super) fn shot_log(
+    sm: Res<RideSmoke>,
+    s: Res<Simulation>,
+    clear: Res<ClearColor>,
+    mut seen: Local<usize>,
+    cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
+    roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
+    meshes: Query<(&Mesh3d, &ViewVisibility)>,
+    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
+) {
+    if sm.result.is_none() || sm.shots.len() <= *seen {
+        return;
+    }
+    *seen = sm.shots.len();
+    let name = sm.shots.last().cloned().unwrap_or_default();
+    let cam = cameras.single().map(|(c, t, g, p)| format!("active {} target {:?} at {:?} global {:?} projection {:?}", c.is_active, c.target, t.translation, g.translation(), p)).unwrap_or_else(|e| format!("no camera: {e}"));
+    let hidden = roots.iter().filter(|(v, _)| v.is_some_and(|v| *v == Visibility::Hidden)).count();
+    let in_view = roots.iter().filter(|(_, v)| v.get()).count();
+    let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
+    // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
+    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
@@ -640,7 +642,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>, &Visibility)>),
+    (team, bag, menu, loaded): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -660,14 +662,7 @@ pub(super) fn drive(
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
-        let label = name.to_string();
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png")))).observe(move |cap: On<ScreenshotCaptured>| {
-            let (w, h) = (cap.image.width() as usize, cap.image.height() as usize);
-            let n = cap.image.data.as_deref().map_or(0, |d| distinct_colours(d, w, h));
-            if let Ok(mut v) = SHOT_COLOURS.lock() {
-                v.push((label.clone(), n));
-            }
-        });
+        super::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -932,7 +927,9 @@ pub(super) fn drive(
             }
         }
         Step::StandByBen => {
-            let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
+            // FR3D_TRAINER_LOCAL picks another trainer of Route 3 (8 = bug catcher COLTON with the net, 5 = GREG); BEN (9) when unset.
+            let who: u16 = std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+            let ben = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| a.at);
             let map = s.world.map(&s.game.map);
             if let Some(at) = ben {
                 let spot = [Cell(2, 2), Cell(-2, 2), Cell(1, 3), Cell(-1, 3), Cell(2, 1), Cell(-2, 1), Cell(0, 2)]
@@ -1227,18 +1224,16 @@ pub(super) fn drive(
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                // The game's own signal (scenery_loaded): the scenery of this place is drawn and has stayed so. No time decides it; the first place of
+                // the run is also held the real seconds the pipelines and the area models need.
                 let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-                let loaded = held_enough(waited, sm.tour_i == 0);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded);
-                if ready {
-                    sm.sub = 1;
-                    sm.walked = Some(u64::from(sm.t));
-                } else if waited > SCENERY_CAP_SECS {
-                    sm.tour_failed.push((name.clone(), format!("scenery never loaded at {map}")));
+                if !loaded.failed.is_empty() {
+                    sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
+                } else if loaded.settled(&s.game.map) && sm.t >= 60 && (sm.tour_i != 0 || held_enough(waited, true)) {
+                    sm.sub = 1;
+                    sm.walked = Some(u64::from(sm.t));
                 }
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
@@ -1303,13 +1298,8 @@ pub(super) fn drive(
             };
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
             let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-            let loaded_now = held_enough(waited, sm.tour_i == 0);
-            let ready = |s: &Simulation, sm: &RideSmoke| {
-                let loaded = loaded_now;
-                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240 && loaded)
-            };
+            // The game's own signal (scenery_loaded): drawn and steady. No time decides it; the run's first place also holds the real seconds the pipelines need.
+            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && sm.t >= 60 && (sm.tour_i != 0 || held_enough(waited, true));
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
@@ -1322,14 +1312,14 @@ pub(super) fn drive(
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                if ready(&s, sm) {
+                if !loaded.failed.is_empty() {
+                    sm.tour_failed.push((map.clone(), format!("scenery failed to load: {:?}", loaded.failed)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                } else if ready(&s, sm) {
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if waited > SCENERY_CAP_SECS {
-                    sm.tour_failed.push((map.clone(), format!("scenery never loaded at {map}")));
-                    sm.tour_i += 1;
-                    sm.t = 0;
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
@@ -1545,18 +1535,15 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Scenery => {
-            // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
-            // One rule for every place: the scenes of THIS map (not the map he came from) are all there and fitted, for 30 frames;
-            // a map with none, indoors, is waited for 240 frames. At 1800 frames the place failed to load and the run says so.
-            let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-            // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
-            let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
-            if ready {
+            // The game's own signal (scenery_loaded): this place's scenery is drawn and has stayed so. No time decides it: a file that failed
+            // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
+            if !loaded.failed.is_empty() {
+                sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if sm.t > 1800 {
-                sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("{} scene(s) of this map, {} fitted, after {} frames", mine.len(), mine.iter().filter(|f| **f).count(), sm.t));
+            } else if loaded.settled(&s.game.map) && sm.t >= 60 {
                 sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
             }
         }
         Step::ScriptsOn => {
@@ -1724,21 +1711,5 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FLAT_BELOW, distinct_colours};
-
-    /// A flat picture (a sky colour and nothing else, as the blank stills of 2026-12-07 were) counts few colours and is flat; a picture with a
-    /// varied world counts many and is not.
-    #[test]
-    fn a_flat_picture_is_flat_and_a_drawn_one_is_not() {
-        let (w, h) = (320usize, 180usize);
-        let flat: Vec<u8> = (0..w * h).flat_map(|_| [0x8A, 0xC8, 0xE0, 0xFF]).collect();
-        assert!(distinct_colours(&flat, w, h) < FLAT_BELOW);
-        let drawn: Vec<u8> = (0..w * h).flat_map(|i| { let (x, y) = ((i % w) as u8, (i / w) as u8); [x.wrapping_mul(3), y.wrapping_mul(5), x ^ y, 0xFF] }).collect();
-        assert!(distinct_colours(&drawn, w, h) >= FLAT_BELOW);
     }
 }

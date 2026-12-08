@@ -863,7 +863,7 @@ mod tests {
     use std::path::Path;
 
     fn world() -> World {
-        World::load(Path::new("data/world.json")).unwrap()
+        World::load(&crate::game_data("world.json")).unwrap()
     }
     /// `special NAME`: FireRed's table first (a number under 0x400), an own special's name only after it (from OWN_SPECIAL_BASE), and a
     /// name in neither is an error; VM_SPECIALS (the one pinned list) names every own special too.
@@ -919,6 +919,7 @@ mod tests {
             std: data.std.clone(),
             texts: data.texts.iter().filter(|(a, _)| (**a as usize) < n).map(|(a, t)| (*a, t.clone())).collect(),
             rating: Default::default(),
+            map_sections: data.map_sections.clone(),
             own: HashMap::new(),
             firered_len: n,
             system: Default::default(),
@@ -959,7 +960,7 @@ mod tests {
         assert_eq!((term("FLAG_BADGE02_GET").unwrap().0, term("FLAG_BADGE03_GET").unwrap().0), (0x821, 0x822));
         assert_eq!(term("VAR_STARTER_MON").unwrap().0, u32::from(crate::starter::VAR_STARTER_MON));
         let scripts = Scripts::source();
-        let constants: serde_json::Value = serde_json::from_str(include_str!("../data/field.json")).unwrap();
+        let constants: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/field.json"))).unwrap();
         for k in ["TRUE", "FALSE", "YES", "NO", "MSGBOX_NPC", "MSGBOX_DEFAULT", "MSGBOX_YESNO"] {
             assert_eq!(constants["constants"][k].as_u64().map(|v| v as u32), term(k).ok().map(|t| t.0), "{k}");
         }
@@ -1038,7 +1039,7 @@ mod tests {
             assert!(local_ids.insert((p.map.clone(), p.local_id)), "{}: a local id twice", p.id);
             assert!(scripts.labels.contains_key(&p.script), "{}: script {} is not in the archive", p.id, p.script);
             assert!(crate::people_models::table().kinds.contains_key(p.kind.trim_start_matches("OBJ_EVENT_GFX_")), "{}: {} has no model row", p.id, p.kind);
-            assert!(map.terrain_walkable(p.at), "{}: {:?} is blocked by the map", p.id, p.at);
+            assert!(map.terrain_walkable(p.at) || crate::mew_truck::on_truck_ground(&p.map, p.at), "{}: {:?} is blocked by the map", p.id, p.at);
             let source = &actors.maps[&p.map];
             assert!(!map.npcs.iter().any(|n| n.at == p.at), "{}: another person holds {:?}", p.id, p.at);
             assert!(!source.objects.iter().any(|o| o.at == p.at && o.local_id != p.local_id && ![(761, 763), (763, 761)].contains(&(p.local_id, o.local_id))), "{}: another object holds {:?}", p.id, p.at);
@@ -1061,7 +1062,8 @@ mod tests {
                 _ => Cell(1, 0),
             };
             let front = p.at.offset(d);
-            assert!(map.terrain_walkable(front) && !map.npcs.iter().any(|n| n.at == front), "{}: nowhere to talk from", p.id);
+            // (the Mew truck stands on its own blocked cells and is met from the west by its push, whatever way it is drawn facing)
+            assert!(crate::mew_truck::on_truck_ground(&p.map, p.at) || p.id.starts_with("MEW_TRUCK") || (map.terrain_walkable(front) && !map.npcs.iter().any(|n| n.at == front)), "{}: nowhere to talk from", p.id);
             // The flood from the cell in front: with the person's cell open and with it shut, the cells reached differ by that
             // cell alone.
             let flood = |shut: Option<Cell>| {
@@ -1078,7 +1080,7 @@ mod tests {
             };
             let (open, shut) = (flood(None), flood(Some(p.at)));
             // The truck and the statue of the empty dock (D-570(1)) seal the narrow way to the departed ship's door on purpose: the ship is gone.
-            let seals = p.id.starts_with("MEW_TRUCK") || p.id == "MEW_SWITCH";
+            let seals = p.id.starts_with("MEW_TRUCK") || p.id == "MEW_SWITCH" || p.id == "MEW_GATE";
             assert!(seals || open.len() == shut.len() + 1, "{}: the person cuts off part of the map", p.id);
             // Every way out the player could reach without her (a warp, or the edge a connection leads over) is reached with her:
             // a cell is reached when it or a neighbour is (a door is stood in front of).
@@ -1621,7 +1623,7 @@ mod tests {
     #[test]
     fn the_indigo_plateau_seller_sells_the_stones_nobody_gives() {
         let (field, core) = (Scripts::source(), CoreData::source());
-        let shops = crate::shops::Shops::load(Path::new("data/shops.json")).unwrap();
+        let shops = crate::shops::Shops::load(&crate::game_data("shops.json")).unwrap();
         let seller = person("INDIGO_STONE_SELLER");
         assert!(!seller.built && seller.not_built.is_some(), "his map is not in the game yet");
         let there = |rules: Rules, cleared: bool| {

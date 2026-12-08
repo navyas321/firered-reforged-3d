@@ -1,14 +1,14 @@
 //! D-570(1), the Mew truck (an Easter egg, Modern and Custom only, after the National POKeDEX), kept vague on purpose (the owner: "too much
 //! lore. Keep it more vague"). A plaque on the Vermilion pier hints at it; once the S.S. ANNE has left, the pier sailor (who turns everyone
-//! back, VermilionCity_EventScript_CheckSeagallopPresentTrigger: "The ship set sail.") lets the player onto the empty dock instead; a truck
-//! stands in the dock's one narrow way, and STRENGTH moves it one tile (SE_M_STRENGTH, the same push every boulder takes); where it stood
+//! back, VermilionCity_EventScript_CheckSeagallopPresentTrigger: "The ship set sail.") lets the player onto the empty dock instead; the truck
+//! of FireRed's own dock (its blocked 3x3 at 55..57, 1..3, the only truck there is) stands there, and STRENGTH moves it one tile east (SE_M_STRENGTH, the same push every boulder takes); where it stood
 //! there is a small statue whose line is FireRed's own from the Mansion ("A secret switch! Press it?"); YES gives the click and sets the one
 //! flag the Mansion's MEW waits for (own-scenes.json: LEGEND_MEW), nothing else is said.
 //!
 //! Here: the pieces the data cannot say. The truck is a thing the player pushes like a boulder (`is_pushable_script`); once it has come to
 //! rest `settle` takes it off the map and sets MOVED_FLAG, which stands the moved truck and the statue in their places (own-scenes.json rows
 //! tied to the flag, so they are the same after the player has left and come back); `dock_open` is the sailor's answer.
-use crate::{actors::Actors, core::State};
+use crate::{actors::Actors, core::State, Cell};
 
 /// The empty dock of the S.S. ANNE (FireRed's SSAnne_Exterior), where the truck stands.
 pub const DOCK: &str = "ssanne_exterior";
@@ -22,6 +22,17 @@ const NATIONAL_DEX: u16 = 0x840;
 /// What STRENGTH pushes: FireRed's boulders (EventScript_StrengthBoulder) and the dock's truck.
 pub fn is_pushable_script(script: &str) -> bool {
     script == "EventScript_StrengthBoulder" || script == TRUCK_SCRIPT
+}
+
+/// FireRed's own truck of the dock: the blocked 3x3 of metatiles at 55..57, 1..3 of `ssanne_exterior`. The one truck there is stands on it.
+pub fn on_truck_ground(map: &str, cell: Cell) -> bool {
+    map == DOCK && (55..=57).contains(&cell.0) && (1..=3).contains(&cell.1)
+}
+
+/// Whether STRENGTH may push the thing of this script from `at` the way `d` to `to`: a boulder as `collision` says; the truck only one tile
+/// east, onto cells of its own ground (they are blocked metatiles, the truck's own picture, which `collision` would refuse).
+pub fn push_overrides_collision(script: &str, map: &str, d: Cell, to: Cell) -> bool {
+    script == TRUCK_SCRIPT && d == Cell(1, 0) && on_truck_ground(map, to)
 }
 
 /// Whether the pier sailor lets the player onto the empty dock: only under the rules that have the later games' legends (Modern and
@@ -45,7 +56,7 @@ mod tests {
     use crate::actors::{Around, Data};
     use crate::core::{Data as Core, Rules};
     use crate::field::{Data as Scripts, Host, Step, Vm};
-    use crate::{Cell, Game, Input, World, SOUTH};
+    use crate::{Cell, Game, Input, World, EAST, NORTH};
 
     /// Runs an own script to its end with every question answered YES; the sounds it plays, by song number.
     fn run(core: &Core, field: &Scripts, state: &mut State, label: &str) -> Vec<u16> {
@@ -69,7 +80,7 @@ mod tests {
     #[test]
     fn the_truck_is_pushed_the_switch_pressed_and_only_then_mew_waits() {
         let (data, scripts, core) = (Data::source(), Scripts::source(), Core::source());
-        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
         let state_with = |rules: Rules, national: bool| {
             let mut state = State::new(&core, 5, 6);
             state.rules = Some(rules);
@@ -84,7 +95,8 @@ mod tests {
         actors.load(&data, DOCK, &state, &[]).unwrap();
         actors.sync(&mut world, &state);
         let at_rest = |actors: &Actors, script: &str| actors.actors.iter().find(|a| a.present && a.object.script == script).map(|a| a.at);
-        assert_eq!(at_rest(&actors, TRUCK_SCRIPT), Some(Cell(32, 12)), "the truck stands in the dock's narrow way");
+        assert_eq!(at_rest(&actors, TRUCK_SCRIPT), Some(Cell(55, 3)), "the one truck stands on FireRed's own truck cells");
+        assert_eq!(at_rest(&actors, "OwnScene_MewGate"), Some(Cell(32, 13)), "the departed ship's gangway is shut");
         assert_eq!(at_rest(&actors, "OwnScene_MewSwitch"), None, "nothing lies under it yet");
         // Not there at all without the National POKeDEX or under FireRed original.
         for (rules, national) in [(Rules::modern(), false), (Rules::firered(), true)] {
@@ -92,17 +104,24 @@ mod tests {
             other.load(&data, DOCK, &state_with(rules, national), &[]).unwrap();
             assert!(other.actors.iter().all(|a| !a.present || !a.object.script.starts_with("OwnScene_Mew")), "no truck");
         }
-        // RED, one cell north of it, walks south: STRENGTH moves it, the player walking in place.
+        // RED, one cell west of it, walks east: STRENGTH moves it, the player walking in place.
         let mut game = Game::new(&world, DOCK);
-        game.position = Cell(32, 11);
-        game.facing = SOUTH;
+        game.position = Cell(54, 3);
+        game.facing = EAST;
         game.strength = false;
-        game.tick(&world, Input { direction: Some(SOUTH), run: false, interact: false });
+        game.tick(&world, Input { direction: Some(EAST), run: false, interact: false });
         assert!(game.pending_push.is_none(), "without STRENGTH it stays");
+        // From the south it does not go north, off its own cells' way.
         game.strength = true;
-        game.tick(&world, Input { direction: Some(SOUTH), run: false, interact: false });
+        game.position = Cell(55, 4);
+        game.facing = NORTH;
+        game.tick(&world, Input { direction: Some(NORTH), run: false, interact: false });
+        assert!(game.pending_push.is_none(), "only one way: east");
+        game.position = Cell(54, 3);
+        game.facing = EAST;
+        game.tick(&world, Input { direction: Some(EAST), run: false, interact: false });
         let (from, way) = game.pending_push.take().expect("the push begins");
-        assert_eq!((from, way), (Cell(32, 12), SOUTH));
+        assert_eq!((from, way), (Cell(55, 3), EAST));
         assert!(actors.push_boulder(from, way));
         let mut settled = 0;
         for _ in 0..crate::strength::PUSH_FRAMES + 2 {
@@ -115,8 +134,10 @@ mod tests {
         assert_eq!(settled, 1, "it is taken off once, when it stands still");
         assert!(state.events.flag_get(MOVED_FLAG), "the truck has been moved");
         assert!(actors.spawn_cleared(&state), "what the flag stands in its place comes");
-        assert_eq!(at_rest(&actors, "OwnScene_MewSwitch"), Some(Cell(32, 12)), "the statue lies where the truck stood");
-        assert_eq!(at_rest(&actors, "OwnScene_MewTruck_Moved"), Some(Cell(32, 13)), "the truck stands one tile on, and a second push cannot move it");
+        assert_eq!(at_rest(&actors, "OwnScene_MewSwitch"), Some(Cell(55, 3)), "the statue lies where the truck stood");
+        assert_eq!(at_rest(&actors, "OwnScene_MewTruck_Moved"), Some(Cell(56, 3)), "the truck stands one tile on, and a second push cannot move it");
+        assert_eq!(at_rest(&actors, "OwnScene_MewTruck_Moved").is_some() && at_rest(&actors, "OwnScene_MewGate").is_some(), true);
+        assert!(actors.actors.iter().any(|a| a.present && a.at == Cell(58, 3)), "the cell its tail now covers is shut");
         assert_eq!(at_rest(&actors, TRUCK_SCRIPT), None);
         // FireRed's own question, and YES: the click and the one flag.
         assert!(!state.events.flag_get(crate::own_scenes::term("FLAG_GAME_MEW_SWITCH").unwrap().0 as u16));

@@ -395,12 +395,15 @@ def _clip_poly(poly, axis, bound, keep_below):
     return out
 
 
-def straight_run(src, dst, half=0.4, max_cross=1.6):
+def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None):
     """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
     horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
     on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
     [width, height, depth] (width along x), or None when the slab is not one bar (a U of two arms, nothing there): a counter that
-    cannot be run is stretched whole by the game, as before."""
+    cannot be run is stretched whole by the game, as before.
+    D-587 (the deck's handrail): `meshes` limits the meshes read to those indices, `scale` multiplies positions (the scene's units to cells),
+    `box` = (x0, x1, z0, z1) cuts exactly that part (along x), and `floor_at` keeps heights above that value instead of lifting the bar
+    to the floor (the rail stands where it did over the deck)."""
     with open(src, "rb") as f:
         data = f.read()
     n = struct.unpack("<I", data[12:16])[0]
@@ -416,7 +419,9 @@ def straight_run(src, dst, half=0.4, max_cross=1.6):
     tris_by_prim = []
     lo = [1e9, 1e9, 1e9]
     hi = [-1e9, -1e9, -1e9]
-    for mesh in j["meshes"]:
+    for mesh_index, mesh in enumerate(j["meshes"]):
+        if meshes is not None and mesh_index not in meshes:
+            continue
         for pr in mesh["primitives"]:
             at = pr["attributes"]
             names = [k for k in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0") if k in at]
@@ -428,19 +433,28 @@ def straight_run(src, dst, half=0.4, max_cross=1.6):
             fmt, size = {5125: ("<I", 4), 5123: ("<H", 2)}[ia["componentType"]]
             idx = [struct.unpack_from(fmt, binary, ioff + size * k)[0] for k in range(ia["count"])]
             verts = [tuple(x for c in cols for x in c[i]) for i in range(len(cols[0]))]
+            if scale != 1.0:
+                verts = [(v[0] * scale, v[1] * scale, v[2] * scale) + tuple(v[3:]) for v in verts]
             for v in verts:
                 for k in range(3):
                     lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
             tris_by_prim.append((pr, names, comps, [(verts[idx[k]], verts[idx[k + 1]], verts[idx[k + 2]]) for k in range(0, len(idx) - 2, 3)]))
     axis = 0 if hi[0] - lo[0] >= hi[2] - lo[2] else 2
+    if box:
+        axis = 0
     mid = (lo[axis] + hi[axis]) / 2
     cut = []
     xs, zs, ys = [], [], []
     for pr, names, comps, tris in tris_by_prim:
         out = []
         for t in tris:
-            poly = _clip_poly(list(t), axis, mid + half, True)
-            poly = _clip_poly(poly, axis, mid - half, False) if len(poly) >= 3 else poly
+            if box:
+                poly = list(t)
+                for ax_, bound, below in ((0, box[1], True), (0, box[0], False), (2, box[3], True), (2, box[2], False)) + ((((1, box[4], False), (1, box[5], True))) if len(box) > 4 else ()):
+                    poly = _clip_poly(poly, ax_, bound, below) if len(poly) >= 3 else poly
+            else:
+                poly = _clip_poly(list(t), axis, mid + half, True)
+                poly = _clip_poly(poly, axis, mid - half, False) if len(poly) >= 3 else poly
             if len(poly) < 3:
                 continue
             for k in range(1, len(poly) - 1):
@@ -454,7 +468,9 @@ def straight_run(src, dst, half=0.4, max_cross=1.6):
     if cross > max_cross or max(ys) < 0.2:
         return None
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
-    floor = min(ys)
+    floor = min(ys) if floor_at is None else floor_at
+    if box:
+        cx = (box[0] + box[1]) / 2
     # a bar along x is made as it was; a bar along z is turned a quarter so every run bar is made lying along x
     blob = bytearray()
     views, accessors, prims = [], [], []
@@ -518,3 +534,53 @@ def straight_run(src, dst, half=0.4, max_cross=1.6):
     w = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     d = cross
     return [round(w, 3), round(max(ys) - floor, 3), round(d, 3)]
+
+
+def rail_box(src, meshes, scale=0.01, cell=1.0):
+    """D-587: where to cut one cell of the deck's straight handrail from the scene `src` (the meshes `meshes` are the handrail's): the longest
+    stretch, along x on the north half, where the rail keeps its line (its vertices within a tenth of a cell across), and one whole cell of it
+    in the middle. Returns (x0, x1, z0, z1) in the scene's cells (positions times `scale`), or None when no stretch is as long as `cell`."""
+    with open(src, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+    # The rail's bars (the meshes that stay low: the top rail and its lower bar; the posts and masts that reach higher are only cut at the rail's
+    # top) give the lines.
+    lows, all_pts = [], []
+    for mi in meshes:
+        mp = []
+        for pr in j["meshes"][mi]["primitives"]:
+            a = j["accessors"][pr["attributes"]["POSITION"]]
+            bv = j["bufferViews"][a["bufferView"]]
+            off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            mp += [tuple(c * scale for c in struct.unpack_from("<3f", binary, off + 12 * i)) for i in range(a["count"])]
+        all_pts += mp
+        if mp and max(p[1] for p in mp) < 1.3:
+            lows.append(mp)
+    # The top bar is the low mesh that stands highest (a lower bar and the posts are cut with it but do not give the line).
+    bars = max(lows, key=lambda m: max(p[1] for p in m)) if lows else []
+    if not bars:
+        return None
+    zmid = (min(p[2] for p in all_pts) + max(p[2] for p in all_pts)) / 2
+    top = max(p[1] for p in bars)
+    north = [p for p in bars if p[2] < zmid - 0.5]
+    # The rail's straight runs: the bar's vertices fall in clusters along x (its joints); between two joints the run is straight when it
+    # keeps its line (a slope under 0.15), as the stern's does where the bow's runs are slanted. The longest straight run is cut.
+    north.sort()
+    clusters = []
+    for x, _, z in north:
+        if clusters and x - clusters[-1][-1][0] < 0.15:
+            clusters[-1].append((x, z))
+        else:
+            clusters.append([(x, z)])
+    joints = [(sum(c[0] for c in cl) / len(cl), sum(c[1] for c in cl) / len(cl)) for cl in clusters]
+    best = None
+    for (xa, za), (xb, zb) in zip(joints, joints[1:]):
+        if xb - xa >= cell and abs(zb - za) < 0.15 * (xb - xa) and (best is None or xb - xa > best[1] - best[0]):
+            best = (xa, xb, (za + zb) / 2)
+    if best is None:
+        return None
+    mid = (best[0] + best[1]) / 2
+    z = best[2]
+    return (mid - cell / 2, mid + cell / 2, z - 0.3, z + 0.3, -1.0, top + 0.05)

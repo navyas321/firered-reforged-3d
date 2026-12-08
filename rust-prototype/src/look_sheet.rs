@@ -188,7 +188,7 @@ pub(super) fn drive(
         let h = if person { catalog.height(&key).max(1.6) } else { catalog.height(&key) };
         let (x, y, half) = frame(camera, eye, at + Vec3::Y * catalog.float_height(&key), h).unwrap_or((0., 0., 0.));
         sheet.pictures.push(serde_json::json!({"key": key, "view": view, "file": file, "x": x, "y": y, "half": half}));
-        c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(file)));
+        crate::flat_check::shoot_image(c, target.0.clone(), dir.join(file));
     };
     // A view three ways, the kind held still (BL-2954): as drawn, its colour texture alone, its light.
     if let Some(mut trio) = sheet.trio {

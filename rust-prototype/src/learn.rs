@@ -210,6 +210,18 @@ pub fn rememberable(data: &Data, mon: &Pokemon) -> Vec<u16> {
     out
 }
 
+/// The Move Reminder's list (FireRed's TwoIsland_House Move Maniac, move_relearner.c GetRelearnableMoves): the kind's level-up moves at or
+/// below its level that it does not know now, each once, in learnset order. Not the moves it forgot or is owed: those are MOVE MEMORY's.
+pub fn relearnable(data: &Data, mon: &Pokemon) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    for [level, m] in data.level_up_moves_of(mon.species, mon.form).iter() {
+        if *level <= u16::from(mon.level) && *m != 0 && !mon.moves.contains(m) && !out.contains(m) {
+            out.push(*m);
+        }
+    }
+    out
+}
+
 /// Remembers `move_id`: into a free slot (`forget` None), or in place of the move in slot `forget`
 /// (that one is then remembered as forgotten). An owed move learned this way is no longer owed.
 pub fn remember(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize>) -> Result<Option<u16>, String> {

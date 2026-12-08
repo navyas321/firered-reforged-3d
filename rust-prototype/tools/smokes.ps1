@@ -106,8 +106,10 @@ if ($Only) {
     $smokes = @($smokes | Where-Object { -not $_.Named })
 }
 
-# The build's stamp, worked out once: an edit made while the runs go cannot change what they are judged against.
-$commit = & $run -Mode check -PrintCommit
+# The build's stamp is what the exe says (tools/exe-stamp.ps1); a dirty one is refused here, before any game starts.
+. (Join-Path $PSScriptRoot 'exe-stamp.ps1')
+$commit = Get-ExeStamp $(if ($Exe) { (Resolve-Path $Exe).Path } else { Join-Path $root 'target/release/firered-native-prototype.exe' })
+if (-not $commit) { throw 'smokes.ps1: the exe carries no build stamp (built before FR3D-BUILD-STAMP); build it again' }
 if ($commit -match '-dirty-' -and !$Quick) { throw "smokes.ps1: build $commit has uncommitted changes; the full gate needs a commit (or use -Quick)" }
 # The files the check run reads from the ROM import (BL-3133): a folder that lacks them is a set-up fault, said
 # before any game starts (2026-11-30: a linked assets folder had been emptied and 'check' failed on it).
@@ -147,7 +149,7 @@ $t00 = Get-Date
 while ($pending.Count -or $running) {
     while ($pending.Count -and $running.Count -lt [Math]::Max(1, $Parallel)) {
         $s = $pending.Dequeue()
-        $how = @{ Mode = $s.Mode; Name = $s.Label; Commit = $commit }
+        $how = @{ Mode = $s.Mode; Name = $s.Label }
         if ($s.Arguments) { $how.Arguments = $s.Arguments }
         if ($s.TimeoutSeconds) { $how.TimeoutSeconds = $s.TimeoutSeconds }
         if ($s.NoResult) { $how.NoResult = $true }
@@ -181,7 +183,7 @@ while ($pending.Count -or $running) {
         }
         if ($r) {
             $runDir = Split-Path $r.run_dir -Parent
-            $row.commit = $r.commit
+            $row.commit = $r.build_stamp
             $row.started = $r.started
             $row.slot_waited_s = $r.slot_waited_s
             if ($r.slot_waited_s -gt 0) { $line += ", waited $($r.slot_waited_s) s for a slot" }
@@ -189,7 +191,7 @@ while ($pending.Count -or $running) {
             if ($r.device_lost_retries -gt 0) { $line += ', started again once after the graphics device was lost at start (BL-3081)' }
             $row.folder = Split-Path $r.run_dir -Leaf
             $row.result = $row.folder + '/' + (Split-Path $r.result_file -Leaf)
-            $line += ' (' + $r.commit + ')'
+            $line += ' (' + $r.build_stamp + ')'
         }
     } else {
         $row.message = if ($out) { $out.message } else { 'the job returned nothing' }

@@ -156,7 +156,7 @@ mod tests {
     /// The starters' lines are FireRed's: their names and categories (pokedex_text: SEED, TINYTURTLE, LIZARD).
     #[test]
     fn the_starters_are_shown_with_firered_s_name_and_category() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let session = Session::open(Default::default(), false, &mut game, &world);
         let id = |n: &str| session.data.ids[n];
@@ -170,7 +170,7 @@ mod tests {
     /// FireRed's rules and FAIRY under MODERN BATTLES.
     #[test]
     fn a_shown_pokemon_s_types_follow_the_rules_in_force() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let clefairy = session.data.ids["SPECIES_CLEFAIRY"];

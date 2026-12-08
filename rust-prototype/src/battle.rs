@@ -81,7 +81,7 @@ pub const STRUGGLE: &str = "MOVE_STRUGGLE";
 /// SP. ATK, SP. DEF) by SPECIES_ name.
 pub fn modern_table() -> &'static serde_json::Value {
     static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data"))
+    TABLE.get_or_init(|| serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/modern.json"))).expect("Generated Modern data"))
 }
 
 /// MA-2's rows (data/modern-class-a.json, made with modern.json by tools/import_modern.py): the added moves that
@@ -89,7 +89,7 @@ pub fn modern_table() -> &'static serde_json::Value {
 /// only BattleData::with_modern_numbers reads them.
 pub fn modern_class_a() -> &'static serde_json::Value {
     static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern-class-a.json")).expect("Generated Modern Class A rows"))
+    TABLE.get_or_init(|| serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/modern-class-a.json"))).expect("Generated Modern Class A rows"))
 }
 
 /// A move's numbers in Modern's table, as FireRed holds them: (power, accuracy, PP, type, priority). Showdown's
@@ -193,7 +193,7 @@ pub struct Data {
 }
 impl Data {
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!("../data/battle.json"))
+        let mut data: Self = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/battle.json")))
             .expect("Imported battle data");
         for (id, mv) in &mut data.moves {
             mv.category = category(id);
@@ -2896,6 +2896,12 @@ pub struct Battle {
     pub weather: u16,
     #[serde(default)]
     pub weather_turns: u8,
+    /// The terrain (data/conditions via moves.ts electricterrain, grassyterrain, mistyterrain; Modern's added moves, added-moves-terrains):
+    /// 0 none, 1 ELECTRIC, 2 GRASSY, 3 MISTY, and its turns left (five). FireRed has none.
+    #[serde(default)]
+    pub terrain: u8,
+    #[serde(default)]
+    pub terrain_turns: u8,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
     /// starts (TurnValuesCleanUp) and with a send-in.
     #[serde(default)]
@@ -3080,6 +3086,25 @@ impl Battle {
 
 
 
+    /// BattleUseFunc_PokeDoll's use (item_use.c 821-831, HandleAction_UseItem battle_main.c 4161-4164, BattleScript_UseFluffyTail): the POKe DOLL
+    /// and the FLUFFY TAIL are a sure escape from a wild battle: the BAG's line "{PLAYER} used the {ITEM}.", the flee sound, the battle ends as RAN, with no other line, no ability (SHADOW TAG,
+    /// ARENA TRAP and MAGNET PULL do not stop it), no speed roll and no try counted; the unidentified GHOST's battle is a wild one too, so it
+    /// works there. In a trainer's battle FireRed says "not the time" and uses nothing: this returns Err and changes nothing. The caller
+    /// uses the item up.
+    pub fn use_escape_item(&mut self, player: &str, item_name: &str) -> Result<(), String> {
+        if !self.is_wild {
+            return Err("not the time".into());
+        }
+        // RemoveUsedItem leaves gText_PlayerUsedVar2 in the BAG (item_use.c 573-580); BattleScript_UseFluffyTail then only plays SE_FLEE and
+        // sets RAN (battle_scripts_2.s 187-190): no printstring, so "Got away safely!" is not said.
+        self.say(format!("{player} used the\n{item_name}."), None);
+        self.show(ShowEvent::Effect { name: "SE_FLEE".into() });
+        self.end_action_by_player();
+        self.fled = true;
+        self.winner = Some(2);
+        Ok(())
+    }
+
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
             mons: vec![
@@ -3215,6 +3240,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3384,6 +3411,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3541,6 +3570,8 @@ impl Battle {
             used_item_turn: Default::default(),
             weather: 0,
             weather_turns: 0,
+            terrain: 0,
+            terrain_turns: 0,
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -5909,7 +5940,7 @@ mod tests {
     #[test]
     fn matches_original_c_ai_and_damage_vectors() {
         let vectors: serde_json::Value =
-            serde_json::from_str(include_str!("../data/battle-reference.json")).unwrap();
+            serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/battle-reference.json"))).unwrap();
         let d = Data::source();
         for row in vectors["ai"].as_array().unwrap() {
             let v: Vec<u32> = row
@@ -6775,7 +6806,7 @@ mod tests {
             .map(|(id, c)| format!("{id}: D-111 {c:?}, Modern {:?}", category(id)))
             .collect();
         assert!(differ.is_empty(), "{} of 53 agree; differ: {differ:?}", 53 - differ.len());
-        let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/battle_all.json").unwrap()).unwrap();
+        let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("battle_all.json")).unwrap()).unwrap();
         let missing: Vec<&String> = all["moves"].as_object().unwrap().keys().filter(|id| *id != "MOVE_NONE" && category(id).is_none()).collect();
         assert!(missing.is_empty(), "FireRed moves Modern's table has no category for: {missing:?}");
         assert_eq!(category("MOVE_BITE"), Some(Category::Physical));
@@ -7097,6 +7128,67 @@ mod tests {
         }
     }
 
+    /// Two sides that cannot hurt each other (each knows only GROWL and TAIL WHIP, with their full PP) still reach an end: every turn spends
+    /// PP, and when it is gone both STRUGGLE (FireRed's HandleAction_UseMove: no usable move, gCurrentMove = MOVE_STRUGGLE; Showdown's
+    /// getMoveRequestData answers `struggle` when every move is out of PP). A trainer's battle and a wild one, played with nothing else, end
+    /// in under 200 turns, and no turn goes by with neither a PP spent nor a STRUGGLE.
+    #[test]
+    fn two_sides_that_cannot_hurt_each_other_end_in_under_200_turns() {
+        let data = Data::source();
+        for wild in [true, false] {
+            let mut b = Battle::new(&data, 5);
+            b.flags = 3;
+            b.is_wild = wild;
+            b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            let (mut turns, mut struggled) = (0, false);
+            while b.winner.is_none() && turns < 200 {
+                let before: u32 = b.mons.iter().flat_map(|m| m.pp.iter()).map(|&p| u32::from(p)).sum();
+                // A player picks a move with PP left, and with none left asks for the first (STRUGGLE).
+                let slot = b.mons[0].pp.iter().position(|&p| p > 0).unwrap_or(0);
+                b.play(&data, slot).unwrap_or_else(|e| panic!("wild {wild}, turn {turns}: {e}"));
+                let after: u32 = b.mons.iter().flat_map(|m| m.pp.iter()).map(|&p| u32::from(p)).sum();
+                struggled |= b.log.iter().any(|l| l.contains("used STRUGGLE!"));
+                assert!(after < before || struggled, "wild {wild}, turn {turns}: nothing spent, nothing struggled");
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "wild {wild}: no end in {turns} turns");
+            assert!(struggled, "wild {wild}: the end came without STRUGGLE");
+            assert!(turns < 200, "wild {wild}: {turns} turns");
+        }
+    }
+
+    /// The same, with a trainer who has a bench and the AI to switch (no move of the one in front touches the player, the first case of
+    /// AI_TrySwitchOrUseItem): over the whole battle it never withdraws on two turns running, and the battle still ends in under 200 turns.
+    #[test]
+    fn a_trainer_with_a_bench_never_switches_twice_running_and_the_battle_ends() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        for level in [Level::Expert, Level::Seasoned] {
+            let mut b = Battle::new(&data, 9);
+            b.flags = 3;
+            b.is_wild = false;
+            b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level };
+            b.foe_label = "TRAINER TEST".into();
+            b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_GROWL", "MOVE_TAIL_WHIP"]);
+            b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+            b.foe_bench = vec![kind(&data, "Caterpie", 15, &["MOVE_STRING_SHOT"]), kind(&data, "Weedle", 15, &["MOVE_STRING_SHOT"])];
+            let (mut turns, mut last_switched, mut switches) = (0, false, 0);
+            while b.winner.is_none() && turns < 200 {
+                let slot = b.mons[0].pp.iter().position(|&p| p > 0).unwrap_or(0);
+                b.play(&data, slot).unwrap_or_else(|e| panic!("{level:?}, turn {turns}: {e}"));
+                let switched = b.log.iter().any(|l| l.contains("withdrew"));
+                assert!(!(switched && last_switched), "{level:?}: switched on turns {} and {turns} with nothing changed", turns - 1);
+                switches += usize::from(switched);
+                last_switched = switched;
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "{level:?}: no end in {turns} turns ({switches} switches)");
+            assert!(switches > 0, "{level:?}: the trainer never switched, so the rule was not tried");
+            assert!(turns < 200, "{level:?}: {turns} turns");
+        }
+    }
+
     /// M3 AI (design section 5b, AI-2): every decision command and state the three scripts trainers use
     /// (`ai_roots`) can reach that `choose_as` does not run, with the moves whose lines reach it (a move's own
     /// `if_effect` / `if_move` branch; a stop on the common path counts for every move), most moves first. Run
@@ -7105,7 +7197,7 @@ mod tests {
     fn what_keeps_the_decisions_off_every_move() {
         use std::collections::{BTreeMap, BTreeSet, HashSet};
         let data = Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let all = crate::battle_data::BattleData::load(&crate::game_data("battle_all.json")).unwrap();
         let ins = &data.instructions;
         // What stops a decision at one instruction, if anything.
         let stop = |op: &str, a: &[String]| -> Option<String> {

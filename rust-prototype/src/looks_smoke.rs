@@ -127,8 +127,8 @@ pub(super) struct LooksSmoke {
     /// `--battle-looks-late`: the one still of `--battle-looks-when hit` is taken a little after the hit (a library emitter made at
     /// the hit has drawn nothing yet at the hit itself).
     late: bool,
-    /// `--battle-looks-times 0.1,0.4,0.7`: stills at these game seconds after the move began (not at the look's own moments: a look
-    /// that waits for its attacker's clip shows nothing at its own start), at the game's own pace.
+    /// `--battle-looks-times 0.1,0.4,0.7`: stills at these game seconds after the move's first look began (not at the look's own
+    /// moments: a look that waits for its attacker's clip shows nothing at its own start), at the game's own pace.
     times: Vec<f32>,
     since: f32,
     times_done: usize,
@@ -198,6 +198,37 @@ impl LooksSmoke {
             since: 0.,
             times_done: 0,
             ..default()
+        }
+    }
+}
+
+/// Whether the next timed still (`--battle-looks-times`) is due: the clock has reached the time of the next one not yet taken. The caller takes
+/// at most one a frame (the engine saves one picture of a window per frame and skips the rest), so the stills come out in order, one file each.
+fn still_due(since: f32, times: &[f32], done: usize) -> bool {
+    done < times.len() && since >= times[done]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_due;
+
+    /// A run asks for N stills; frames pass, one picture at most per frame is taken; N distinct pictures are taken, in order, whatever the clock
+    /// held when the look began (the move's first look can begin long after the move was started: the clock then starts late, and every still is
+    /// due at once, the case that wrote one file of twelve).
+    #[test]
+    fn n_stills_asked_n_pictures_taken_one_a_frame() {
+        let times: Vec<f32> = (0..12).map(|i| 0.049 + 0.097 * i as f32).collect();
+        for head_start in [0.0f32, 0.5, 18.0] {
+            let (mut since, mut done, mut taken_frames) = (head_start, 0usize, Vec::new());
+            for frame in 0..400 {
+                since += 0.009;
+                if still_due(since, &times, done) {
+                    taken_frames.push(frame);
+                    done += 1;
+                }
+            }
+            assert_eq!(done, 12, "head start {head_start}: {done} of 12 stills taken");
+            assert!(taken_frames.windows(2).all(|w| w[1] > w[0]), "head start {head_start}: two stills in one frame {taken_frames:?}");
         }
     }
 }
@@ -409,7 +440,7 @@ pub(super) fn drive(
                 1 => keys.press(KeyCode::KeyT),
                 140 => {
                     let name = "shiny-team.png".to_string();
-                    c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                    crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                     sm.shots.push(name);
                 }
                 200 => keys.press(KeyCode::Escape),
@@ -536,7 +567,7 @@ pub(super) fn drive(
                 if director.player.choosing() && battle.active {
                     if sm.shiny_stills == 0 {
                         let name = "size-battle.png".to_string();
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.shiny_stills = 1;
                         sm.phase_frames = 0;
@@ -560,7 +591,7 @@ pub(super) fn drive(
                     for (i, at) in [10.0f32, 22.0, 34.0].into_iter().enumerate() {
                         if sm.shiny_stills as usize == i && frame >= at {
                             let name = format!("shiny-sparkle-{}.png", i + 1);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.shiny_stills += 1;
                         }
@@ -650,7 +681,7 @@ pub(super) fn drive(
                         director.player.view = Some(battle_director::View::Main);
                         if sm.stills == 0 && st.t >= 0.45 * st.length {
                             let name = format!("looks-{}-{}-{}-1-1.png", id.to_lowercase(), sm.foe.to_lowercase(), side);
-                            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                            crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                             sm.shots.push(name);
                             sm.stills = 1;
                         }
@@ -786,6 +817,10 @@ pub(super) fn drive(
             }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
+                    // The moves' stills are timed from the first look's first frame (the turn's text and waits before it are not the move).
+                    if sm.serials.is_empty() {
+                        (sm.since, sm.times_done) = (0., 0);
+                    }
                     sm.serials.push(l.serial);
                     sm.stills = 0;
                     sm.charge_flags.push(l.charging);
@@ -813,9 +848,11 @@ pub(super) fn drive(
                     let u = (l.t / l.row_length.max(0.01)).clamp(0., 1.);
                     let hit = l.hit_secs / l.row_length.max(0.01);
                     let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
-                    while sm.times_done < sm.times.len() && sm.since >= sm.times[sm.times_done] {
+                    // One still a frame, in order: the engine takes one picture of a window per frame and skips the others, so a still that is due
+                    // while another is asked for in the same frame waits for the next frame (none is lost).
+                    if still_due(sm.since, &sm.times, sm.times_done) {
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.times_done + 1);
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.times_done += 1;
                     }
@@ -832,7 +869,7 @@ pub(super) fn drive(
                     };
                     if !sm.when.is_empty() && sm.when != "hit" && sm.stills == 0 && (fx_on || u >= 0.93) {
                         let name = format!("looks-{}-{}-{}-{}-1{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), if fx_on { "" } else { "-notasked" });
-                        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.stills = 1;
                     }
@@ -844,7 +881,7 @@ pub(super) fn drive(
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
                         let mut shot = c.spawn(Screenshot::primary_window());
-                        shot.observe(save_to_disk(path.with_file_name(&name)));
+                        shot.observe(save_to_disk(path.with_file_name(&name))).observe(super::flat_check::on_captured(path.with_file_name(&name)));
                         // The box is written when the still is taken (a failed still leaves none).
                         if let Some(b) = pair {
                             let boxed = path.with_file_name(format!("{name}.box"));

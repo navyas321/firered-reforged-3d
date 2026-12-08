@@ -261,6 +261,14 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
         sim.game.dialogue = Some((String::new(), vec![bag_screen::coin_case_line(session.state.coins)], 0));
         return None;
     }
+    // The flutes, the POWDER JAR, the ENIGMA BERRY and the TEACHY TV, as the BAG says them (item_use::use_rest).
+    if let Some((line, flute)) = firered_native_prototype::item_use::use_rest(&session.data, &mut session.state, item) {
+        if flute {
+            super::sound_device::ask("item.flute");
+        }
+        sim.game.dialogue = Some((String::new(), vec![line], 0));
+        return None;
+    }
     let line = match fishing_scene::rod_use(&session.data, &sim.world, &sim.game, item, fishing.busy() || roamers.touched()) {
         Some(fishing_scene::RodUse::Cast(rod)) => {
             fishing.start = Some(rod);
@@ -268,7 +276,7 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
         }
         Some(fishing_scene::RodUse::Refuse) => bag_screen::cant_use_line(&player),
         None => match bag_screen::use_line(&session.data, item, &player) {
-            line if line.is_empty() => bag_screen::NOT_YET.to_string(),
+            line if line.is_empty() => bag_screen::cant_use_line(&player),
             line => line,
         },
     };
@@ -359,7 +367,7 @@ mod tests {
     /// hidden ride smoke, `--ride-smoke`.)
     #[test]
     fn riding_follows_firered_s_bicycle_on_route_1() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
         let mut models: HashMap<String, models::Model> = HashMap::new();
@@ -479,7 +487,7 @@ mod tests {
     /// gives FireRed's line. The BICYCLE is the BAG's and SELECT's (`Ask::Bicycle`), the bicycle alone where no Pokemon may carry him.
     #[test]
     fn a_press_rides_a_pokemon_and_the_bicycle_is_the_bags() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
         let entry_of = |extra: &str| models::model_from_entry(&serde_json::from_str(&format!(r#"{{"key": "k", "file": "models/k/k.glb", "dex": 59, "rideable": true, "ride_speed": 8.0, "ride_scale": 1.0{extra}}}"#)).unwrap());
@@ -585,7 +593,7 @@ mod tests {
     /// off as they always do.
     #[test]
     fn on_the_cycling_road_the_rider_cannot_get_off() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
         let mut made: HashMap<String, models::Model> = HashMap::new();
@@ -612,7 +620,7 @@ mod tests {
     /// it whatever the party does, and it asks the same of the map; a player whose import lacks it gets FireRed's refusal line.
     #[test]
     fn the_bicycle_alone_carries_red_where_the_import_made_it() {
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let data = Data::source();
         let line = bag_screen::cant_use_line("RED");
         let red = || models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"}));

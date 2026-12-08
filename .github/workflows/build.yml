@@ -378,23 +378,11 @@ jobs:
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Fetch the pinned pret/pokefirered decomp
-        run: ./tools/fetch-reference.ps1
+      - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
 
-      - name: Fetch Pokemon Showdown's base data at its pinned commit (Modern's numbers, MIT, D-231/D-233)
-        run: ./tools/fetch-modern.ps1
-
-      - name: Generate game data from the decomp (no ROM)
+      - name: The importers' own tests, and the checks over the data just made
         run: |
-          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat') {
-            python "tools/import_$step.py"
-            if ($LASTEXITCODE) { throw "import_$step failed" }
-          }
-          python tools/check_battle_source.py
-          if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
-          # Every FireRed move and kind must have its Showdown row, and each file its pinned hash.
-          python -I tools/import_modern.py
-          if ($LASTEXITCODE) { throw 'import_modern failed' }
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
           foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_trainer_tower_rules', 'test_fr_forms') {
             python -I "tools/$t.py"
@@ -405,6 +393,9 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
+          python -I tools/test_dropped_warps.py
+          if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
           # Every script of the covered maps (the first part, 0.12.0's stretch and the stretch to the THUNDERBADGE), started from every
           # object, sign, trigger and map script whatever its label, uses only commands, specials and movement actions the runner
           # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
@@ -416,6 +407,9 @@ jobs:
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
+          # The README's "What doesn't work yet?" list is made from docs/known-faults.json, the one list of known faults.
+          python -I tools/test_known_faults.py
+          if ($LASTEXITCODE) { throw 'the README lists something docs/known-faults.json does not (test_known_faults.py)' }
           python -I tools/test_script_songs.py
           if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
@@ -513,6 +507,15 @@ jobs:
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' }}
         run: ./tools/build.ps1 -Release -CI
+
+      - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
+        if: ${{ steps.version.outputs.quick != 'true' }}
+        working-directory: rust-prototype
+        run: |
+          $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
+          if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
       - name: Test the game (quick profile, no game exe; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
