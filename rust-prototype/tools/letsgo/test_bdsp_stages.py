@@ -58,10 +58,19 @@ def test_the_games_numbers_are_read_by_name_and_a_missing_name_says_which_fields
 
 
 def test_hit_frames_are_the_nonnegative_numbers_of_the_attack_columns():
-    rows = [dict(MonsNo=152, FormNo=0, Buturi01=12, Tokusyu01=-1, Kick=20, BodyBlow=5, Cry=3, Name='x'), dict(MonsNo=153, FormNo=0, Other=1)]
-    assert st.hit_frames(rows) == {(152, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}
+    rows = [dict(MonsNo=152, FormNo=0, Sex=0, Buturi01=12, Tokusyu01=-1, Kick=20, BodyBlow=5, Cry=3, Name='x'), dict(MonsNo=153, FormNo=0, Sex=0, Other=1)]
+    assert st.hit_frames(rows) == {(152, 0, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}
     with pytest.raises(st.TableError):
         st.hit_frames([dict(Kind=1)])
+
+
+def test_hit_frames_are_kept_per_sex_and_the_female_look_takes_the_female_row():
+    rows = [dict(MonsNo=152, FormNo=0, Sex=0, Kick=20), dict(MonsNo=152, FormNo=0, Sex=1, Kick=31)]
+    hits = st.hit_frames(rows)
+    assert hits[(152, 0, 0)] == {'kick': 20} and hits[(152, 0, 1)] == {'kick': 31}
+    v = st.choose_variants([row(152, 0, 0, 0), row(152, 0, 1, 0, 'pm0152_01_00')])[0]
+    e = st.manifest_entry(v, {'normal': ('x', 'a'), 'female': ('y', 'b')}, {'Idle': {}}, hits=hits[(152, 0, 0)], female_hits=hits[(152, 0, 1)])
+    assert e['hit_frames'] == {'kick': 20} and e['female_hit_frames'] == {'kick': 31}
 
 
 def made_up_bu(png_of):
@@ -76,7 +85,7 @@ def made_up_bu(png_of):
         clip = bc.Clip(tr.walk_clip())
         chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
         return sk, [mesh], [mat], chosen, dict(missing_roles=['Faint'], materials=[], skipped_renderers=[])
-    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=152, FormNo=0, Buturi01=7)])
+    return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [dict(MonsNo=152, FormNo=0, Sex=0, Buturi01=7)])
 
 
 def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_path):
@@ -115,14 +124,14 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
     assert report['written'] == 1 and list(report['failed']) == ['bd0153']
 
 
-def test_a_table_with_other_names_is_noted_and_the_models_are_still_written(tmp_path):
+def test_a_table_with_other_names_ends_the_run_naming_the_fields(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
-    assert bi.finish('romfs', str(tmp_path), [152], [row(152)], bu) == 0
-    report = json.loads((tmp_path / 'bdsp-report.json').read_text())
-    assert 'kind_numbers' in report['notes'] and report['written'] == 1
+    with pytest.raises(st.TableError) as e:
+        bi.finish('romfs', str(tmp_path), [152], [row(152)], bu)
+    assert 'fields' in str(e.value)
 
 
-def test_a_female_look_that_cannot_be_read_is_listed_and_the_normal_model_stays(tmp_path):
+def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     good = bu.read_kind
 
@@ -132,10 +141,9 @@ def test_a_female_look_that_cannot_be_read_is_listed_and_the_normal_model_stays(
         return good(romfs, r)
     bu.read_kind = read_kind
     cat = [dict(row(152), BattleScale=1, WalkSpeed=1, RunSpeed=2), dict(row(152, 0, 1, 0, 'pm0152_01_00'), BattleScale=1, WalkSpeed=1, RunSpeed=2)]
-    assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 0
-    manifest = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())
-    assert [e['key'] for e in manifest] == ['bd0152'] and 'female' in manifest[0]['looks_not_made']
-    assert os.listdir(tmp_path / 'models' / 'bd0152') == ['bd0152.glb']
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 1
+    report = json.loads((tmp_path / 'bdsp-report.json').read_text())
+    assert list(report['failed']) == ['bd0152'] and 'female' in report['failed']['bd0152'] and report['written'] == 0
 
 
 def test_a_bundle_a_form_borrows_its_picture_from_is_found_among_the_kinds_own_files(tmp_path):

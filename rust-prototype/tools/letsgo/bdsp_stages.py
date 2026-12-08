@@ -103,7 +103,7 @@ def keep_looks(made):
 # motion per kind and form, in the columns Bite, BodyBlow, Buturi01-03 (physical), Dust, Kick, Peck, Punch, Radial, Shot, Tail and Tokusyu01-03
 # (special); Cry, LandingFall and LandingFallEase are not hits. A missing column is an error naming the row's fields.
 INFO_FIELDS = {'scale': 'BattleScale', 'walk': 'WalkSpeed', 'run': 'RunSpeed'}
-TIMING_KEYS = ('MonsNo', 'FormNo')
+TIMING_KEYS = ('MonsNo', 'FormNo', 'Sex')
 TIMING_MOTIONS = ('Bite', 'BodyBlow', 'Buturi01', 'Buturi02', 'Buturi03', 'Dust', 'Kick', 'Peck', 'Punch', 'Radial', 'Shot', 'Tail',
                   'Tokusyu01', 'Tokusyu02', 'Tokusyu03')
 
@@ -131,7 +131,7 @@ def kind_numbers(catalog):
 
 
 def hit_frames(rows):
-    """{(kind, form): {motion: frame}} from MotionTimingData rows: each attack column (TIMING_MOTIONS) with a number (>= 0) is the frame the hit
+    """{(kind, form, sex): {motion: frame}} from MotionTimingData rows (one row per sex, so the key holds it): each attack column (TIMING_MOTIONS) with a number (>= 0) is the frame the hit
     lands on in that motion (keyed by the column name in lower case); a missing or negative value is no hit frame (the fixed fraction of the clip
     is used instead)."""
     out = {}
@@ -145,13 +145,13 @@ def hit_frames(rows):
             if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
                 frames[col.lower()] = int(v)
         if frames:
-            out[(int(r['MonsNo']), int(r['FormNo']))] = frames
+            out[(int(r['MonsNo']), int(r['FormNo']), int(r['Sex']))] = frames
     return out
 
 
 # ---- S4: the manifest entry ----
 
-def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, dex_height_m=None):
+def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None):
     """The entry of one variant in the manifest, in the shape of Let's Go's (key, file, sha256, shiny_file, shiny_sha256, source, clips, clip_speed,
     ...) so the game reads it the same way. kept: keep_looks' answer; clips: write_model's report ({role: dict(seconds, frames, ...)});
     speed: {role: metres a second} from bdsp_clips.travel_speed for Idle, Walk and Run; numbers/hits: S3's rows of this (kind, form).
@@ -169,7 +169,9 @@ def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, de
     if numbers:
         e['bd_scale'], e['bd_walk'], e['bd_run'] = numbers['scale'], numbers['walk'], numbers['run']
     if hits:
-        e['hit_frames'] = hits
+        e['hit_frames'] = hits   # the normal look's own row (its Sex); the female look's row, where it differs, is `female_hit_frames`
+    if female_hits and female_hits != hits:
+        e['female_hit_frames'] = female_hits
     return e
 
 

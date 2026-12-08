@@ -51,17 +51,11 @@ def finish(romfs, out, kinds, catalog, bu):
     import bdsp_clips as bc
     variants = st.choose_variants(catalog, set(kinds))
     print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
-    notes = {}
-    try:
-        numbers = st.kind_numbers(catalog)
-    except st.TableError as e:
-        numbers, notes['kind_numbers'] = {}, str(e)
-    try:
-        timing = bu.read_motion_timing(romfs)
-        print('bdsp: MotionTimingData: %d rows, fields: %s' % (len(timing), ', '.join(sorted(timing[0]))))
-        hits = st.hit_frames(timing)
-    except (st.TableError, SystemExit) as e:
-        hits, notes['hit_frames'] = {}, str(e)
+    # A table that cannot be read ends the run (st.TableError, or SystemExit from the reader), named: no numbers and no hit frames is not a model.
+    numbers = st.kind_numbers(catalog)
+    timing = bu.read_motion_timing(romfs)
+    print('bdsp: MotionTimingData: %d rows, fields: %s' % (len(timing), ', '.join(sorted(timing[0]))))
+    hits = st.hit_frames(timing)
     models = os.path.join(out, 'models')
     path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
@@ -70,7 +64,6 @@ def finish(romfs, out, kinds, catalog, bu):
     for v in variants:
         try:
             made, clips, speed, missing = {}, None, {}, []
-            lost = {}
             for look, row, _ in st.files_of(v):
                 try:
                     sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
@@ -80,10 +73,7 @@ def finish(romfs, out, kinds, catalog, bu):
                     data, report = br.write_model(sk, meshes, materials, chosen)
                     br.parse_glb(data)
                 except Exception as ex:
-                    if look == 'normal':
-                        raise ValueError('normal: %s: %s' % (type(ex).__name__, ex))
-                    lost[look] = '%s: %s' % (type(ex).__name__, ex)      # a shiny or female look that cannot be read is listed; the normal one stays
-                    continue
+                    raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
                 made[look] = data
                 if look == 'normal':
                     clips, missing = report, rep['missing_roles']
@@ -94,10 +84,9 @@ def finish(romfs, out, kinds, catalog, bu):
             for look, (data, _) in kept.items():
                 with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
                     f.write(data)
-            e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'])), speed)
+            e = st.manifest_entry(v, kept, clips, numbers.get((v['kind'], v['form'])), hits.get((v['kind'], v['form'], int(v['normal']['Sex']))), speed,
+                                 female_hits=hits.get((v['kind'], v['form'], int(v['female']['Sex']))) if v['female'] and 'female' in kept else None)
             e['missing_roles'] = missing
-            if lost:
-                e['looks_not_made'] = lost
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal
             failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
@@ -105,7 +94,7 @@ def finish(romfs, out, kinds, catalog, bu):
     os.makedirs(models, exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
-    summary = dict(asked=len(variants), written=len(entries), failed=failed, notes=notes, seconds=round(time.time() - t0, 1))
+    summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1))
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
     print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))
