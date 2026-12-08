@@ -83,6 +83,8 @@ pub(super) struct BillSmoke {
     rolling: bool,
     /// Frames asked for, frames on disk, and the frames that could not be saved (each fails the run).
     asked: u32,
+    /// This frame is one of the take's (asked for above): a still of this moment is it.
+    filmed: bool,
     saved: u32,
     unsaved: Vec<String>,
     /// The spot the player walks to and the way he then faces, before the stage goes on (the take walks where the smoke sets him down).
@@ -149,11 +151,18 @@ pub(super) fn drive(
             sm.lines.push(line.clone());
         }
     }
+    // The take films every frame of the window, and bevy takes one picture of a window a frame (a second is dropped unseen: screenshot.rs
+    // "Duplicate render target"), so in the take a still is the take's own frame of that moment, named in the result.
     let shot = |sm: &mut BillSmoke, c: &mut Commands, n: usize| {
         if !sm.taken[n] {
             sm.taken[n] = true;
-            crate::flat_check::shoot_screen(c, path.with_file_name(format!("{}.png", SHOTS[n])));
-            sm.shots.push(format!("{}.png", SHOTS[n]));
+            if sm.promo.is_some() {
+                let frame = if sm.filmed { format!("frame-{:05}.png", sm.asked) } else { "no frame (the door's fade covers it)".into() };
+                sm.shots.push(format!("{} = {frame}", SHOTS[n]));
+            } else {
+                crate::flat_check::shoot_screen(c, path.with_file_name(format!("{}.png", SHOTS[n])));
+                sm.shots.push(format!("{}.png", SHOTS[n]));
+            }
         }
     };
     if sm.t > STAGE_FRAMES {
@@ -183,7 +192,8 @@ pub(super) fn drive(
         for k in ARROWS {
             keys.release(k);
         }
-        if sm.rolling && fade.alpha() < 1. {
+        sm.filmed = sm.rolling && fade.alpha() < 1.;
+        if sm.filmed {
             sm.asked += 1;
             c.spawn(Screenshot::primary_window()).observe(save_frame(dir.join(format!("frame-{:05}.png", sm.asked))));
         }
@@ -265,7 +275,11 @@ pub(super) fn drive(
                 if idle && loaded.settled(MAP) && fade.lifted() {
                     sm.check("the player came in through Route 25's door", sm.via_door, format!("{:?}", s.game.position));
                     sm.check("no end line is said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
-                    sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
+                    // BILL the Pokemon is the one every part of the scene is begun by talking to: without him none can begin, so the run stops here.
+                    if !bills_in_place(sm, &field, &session) {
+                        finish(sm, &path, &session, &mut exit);
+                        return;
+                    }
                     sm.approach = Some((BY_CLEFAIRY, EAST));
                     sm.next(Stage::Talk);
                 }
@@ -291,7 +305,11 @@ pub(super) fn drive(
             if sm.t > 700 && idle {
                 sm.check("the player came in through Route 25's door", sm.via_door, format!("{:?}", s.game.position));
                 sm.check("no end line is said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
-                sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
+                // BILL the Pokemon is the one every part of the scene is begun by talking to: without him none can begin, so the run stops here.
+                if !bills_in_place(sm, &field, &session) {
+                    finish(sm, &path, &session, &mut exit);
+                    return;
+                }
                 s.place(MAP, BY_CLEFAIRY, Some(EAST));
                 sm.next(Stage::Talk);
             }
@@ -464,6 +482,20 @@ fn finish(sm: &mut BillSmoke, path: &std::path::Path, session: &persistence::Ses
     println!("bill smoke: {}", if passed { "PASS" } else { "FAIL" });
     sm.stage = Stage::Done;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
+}
+
+/// FLAG_HIDE_BILL_CLEFAIRY, FLAG_HIDE_BILL_HUMAN_SEA_COTTAGE (include/constants/flags.h: 0x032, 0x033) and FLAG_HELPED_BILL_IN_SEA_COTTAGE
+/// (0x233): the cottage's OnTransition clears the first while the last is unset (data/maps/Route25_SeaCottage/scripts.inc).
+const BILL_FLAGS: [(&str, u16); 3] = [("HIDE_BILL_CLEFAIRY", 0x032), ("HIDE_BILL_HUMAN_SEA_COTTAGE", 0x033), ("HELPED_BILL_IN_SEA_COTTAGE", 0x233)];
+
+/// The cottage as the player comes in: BILL the Pokemon there, BILL the man not. Checked, with the two people and their flags as the detail.
+fn bills_in_place(sm: &mut BillSmoke, field: &field_screen::Field, session: &persistence::Session) -> bool {
+    let person = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id);
+    let ok = person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present);
+    let people: Vec<String> = [BILL_POKEMON, BILL_MAN].iter().map(|&id| person(id).map_or(format!("{id}: none"), |a| format!("{id}: present {} at {:?}", a.present, a.at))).collect();
+    let flags: Vec<String> = BILL_FLAGS.iter().map(|(name, f)| format!("{name} {}", session.state.events.flag_get(*f))).collect();
+    sm.check("BILL the Pokemon is in the cottage and BILL the man is not", ok, format!("people of {}: {people:?}; flags {flags:?}", field.actors.map));
+    ok
 }
 
 /// The arrow the game's own way-finding (route.rs) takes first from where the player stands to `map` (to `cell`, or anywhere on it);
