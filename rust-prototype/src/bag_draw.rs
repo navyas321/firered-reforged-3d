@@ -41,7 +41,7 @@ pub(super) fn item_image(server: &AssetServer, pictures: Option<&super::item_bal
     let pictures = pictures?;
     let constant = data.items.get(&id)?.fields.get("itemId")?.as_str()?;
     match pick(constant, &pictures.listings) {
-        Pick::Model(k) => Some(pictures.of(&k).unwrap_or(bevy::image::TRANSPARENT_IMAGE_HANDLE)),
+        Pick::Model(k) => Some(pictures.of(&k).expect("every ball the listing draws from a model has its picture from the start (ItemPictures::new)")),
         Pick::File(f) => Some(server.load(f)),
         Pick::Blank => Some(bevy::image::TRANSPARENT_IMAGE_HANDLE),
         Pick::Drawn => None,
