@@ -2914,6 +2914,8 @@ mod tests {
     /// as lines, the ones planned the other way as lines).
     fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, Vec<String>, Vec<String>) {
         let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
+        // The stairs' own cell and its eight neighbours: Silph Co's stairs have their warp on the diagonal.
+        const AROUND: [Cell; 9] = [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(1, -1), Cell(-1, 1), Cell(-1, -1)];
         let way = |b: u16| match b {
             0x6A | 0x6C | 0x6D => Some(true),
             0x6B | 0x6E | 0x6F => Some(false),
@@ -2922,7 +2924,7 @@ mod tests {
         for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
             let up = q.stairs.unwrap().0;
             let leads = |c: &Cell| {
-                [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+                AROUND
                     .iter()
                     .find_map(|d| m.warps.iter().filter(|x| x.source_index != LANE).find(|x| x.at == c.offset(*d) && way(m.behavior(x.at)).is_some()))
             };
@@ -2930,14 +2932,14 @@ mod tests {
                 let beside: Vec<String> = q
                     .cells
                     .iter()
-                    .flat_map(|c| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().map(move |d| c.offset(d)))
+                    .flat_map(|c| AROUND.into_iter().map(move |d| c.offset(d)))
                     .map(|c| (c.0, c.1))
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
                     .flat_map(|c| m.warps.iter().filter(move |x| x.source_index != LANE && (x.at.0, x.at.1) == c))
                     .map(|x| format!("{:?} behaviour {:#04X} to {}", x.at, m.behavior(x.at), x.map))
                     .collect();
-                undecided.push(format!("{} {} at {:?}: {}", m.source, q.kind, q.cells, if beside.is_empty() { "no warp on or beside it".to_string() } else { format!("warps beside it: {}", beside.join("; ")) }));
+                undecided.push(format!("{} {} at {:?}: {}", m.source, q.kind, q.cells, if beside.is_empty() { "no warp on or beside it (diagonals included)".to_string() } else { format!("warps beside it: {}", beside.join("; ")) }));
                 continue;
             };
             decided += 1;
@@ -2971,7 +2973,20 @@ mod tests {
             bad.extend(b);
         }
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
-        assert_eq!(undecided, Vec::<String>::new(), "STAIRS-LIST probe: the stairs with no FireRed stairs warp ({decided} have one)");
+        // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
+        // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
+        // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: the mansion's 1F warps to 2F, B1F and 3F are at (10,13), (11,13), (25,27), (19,22), (20,22):
+        //   none lies within one cell of these, so they are scenery, not ways between floors.
+        let expected: Vec<&str> = vec![
+            "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(5, 21)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(11, 21)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(5, 26)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(11, 26)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(5, 31)]: no warp on or beside it (diagonals included)",
+            "PokemonMansion_1F stairs at [Cell(11, 31)]: no warp on or beside it (diagonals included)",
+        ];
+        assert_eq!(undecided, expected, "the stairs the census cannot judge ({decided} have a FireRed stairs warp)");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
