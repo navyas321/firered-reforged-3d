@@ -124,7 +124,6 @@ struct FadeData {
     c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
-    f: vec4<f32>, // xyz where the player stands: the one thing the red leaves out (his own sprite palette)
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 

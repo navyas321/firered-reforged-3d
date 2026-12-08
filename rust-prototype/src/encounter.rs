@@ -438,7 +438,7 @@ impl Data {
     }
 
     /// SweetScentWildEncounter (wild_encounter.c 464-505): the map's land table (or its water table, when he stands on water) is drawn from at
-    /// once: no rate test, no cooldown, no Repel, no walking test. None where the map has no such table (`EventScript_FailSweetScent`).
+    /// once: no rate test, no cooldown, no Repel, no walking test. None where the map has no such table (`EventScript_FailSweetScent`); a table of the wrong size is a broken import and panics.
     /// The slot is remembered for UNOWN's chambers as a step's is.
     pub fn sweet_scent<F: FnMut() -> u32>(&self, map: &str, water: bool, state: &mut EncounterState, variant: u16, both: bool, mut random: F) -> Option<(String, u8)> {
         let table = if water { Table::Water } else { Table::Land };
@@ -446,11 +446,9 @@ impl Data {
             Table::Land => m.land.as_ref(),
             Table::Water => m.water.as_ref(),
         })?;
-        if group.slots.len() != table.boundaries().len() {
-            return None;
-        }
+        assert!(group.slots.len() == table.boundaries().len(), "{map}: the imported {table:?} table has {} slots, the game's has {}", group.slots.len(), table.boundaries().len());
         let roll = random() % 100;
-        let index = table.boundaries().iter().position(|&end| roll < end)?;
+        let index = table.boundaries().iter().position(|&end| roll < end).expect("the last boundary is 100 and the roll is under 100");
         let (species, level) = group.slots[index].draw(both, &mut random);
         state.last_slot = index;
         Some((species, level))

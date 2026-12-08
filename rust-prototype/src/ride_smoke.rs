@@ -134,7 +134,8 @@ enum Step {
     Scent(bool),
     /// The player's model is drawn (a person model of the player, shown).
     PlayerDrawn,
-    /// The scene camera has not moved for 15 frames.
+    /// The scene camera is exactly where it was a frame ago: the third-person rig eases toward its goal and, once there, stops (a fixed point,
+    /// no distance to choose); a camera that never stops fails after 1500 frames.
     CamSteady,
     /// Remember the camera's place (the still taken now).
     CamMark,
@@ -1119,7 +1120,7 @@ pub(super) fn drive(
             let now = camera.single().ok().map(|t| t.translation);
             sm.cam_still = if now.is_some() && now == sm.cam_last { sm.cam_still + 1 } else { 0 };
             sm.cam_last = now;
-            if sm.cam_still >= 15 {
+            if sm.cam_still >= 1 {
                 sm.next();
             } else if sm.t > 1500 {
                 sm.check("the camera is steady", false, format!("still moving after 1500 frames at {now:?}"));
@@ -1133,7 +1134,7 @@ pub(super) fn drive(
         Step::Check(name) if name.starts_with("scent: ") => {
             let (ok, detail) = if name.ends_with("the same camera as the plain still") {
                 let now = camera.single().ok().map(|t| t.translation);
-                (matches!((now, sm.cam_mark), (Some(a), Some(b)) if a.distance(b) < 0.02), format!("{now:?} against {:?}", sm.cam_mark))
+                (now.is_some() && now == sm.cam_mark, format!("{now:?} against {:?}", sm.cam_mark))
             } else {
                 (field.sweet_use.is_some_and(|k| k.y() == 8), format!("{:?}", field.sweet_use))
             };

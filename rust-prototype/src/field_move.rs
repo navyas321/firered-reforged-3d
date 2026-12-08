@@ -319,8 +319,10 @@ pub struct Scent {
     pub failing: Option<u32>,
 }
 
-/// The frames the fade toward red takes (4 steps of 2 sixteenths, each delay 4 + 1 frames; the first at once).
-pub const SCENT_FADE: u32 = 20;
+/// The frames the fade toward red takes (palette.c 406-437: 4 steps of 2 sixteenths; each step is the delay of 4 frames, then the background pass and the object pass on the two frames after, so 6 frames a step).
+pub const SCENT_FADE: u32 = 24;
+/// The frames one step of the fade takes (delay 4 + the background pass + the object pass).
+pub const SCENT_STEP: u32 = 6;
 /// The step the encounter is tried on: the fade, the 64 frames counted, and the frame that sees 64.
 pub const SCENT_TRY_AT: u32 = SCENT_FADE + 65;
 
@@ -328,8 +330,8 @@ impl Scent {
     /// How red the screen is, in sixteenths (BeginNormalPaletteFade's y, 0 to 8 in steps of 2): the fade in, the hold, the fade out.
     pub fn y(self) -> u32 {
         match self.failing {
-            Some(f) => 8u32.saturating_sub(2 * (f.min(SCENT_FADE) / 5)),
-            None => (2 * (self.t.min(SCENT_FADE) / 5)).min(8),
+            Some(f) => 8u32.saturating_sub(2 * (f.min(SCENT_FADE) / SCENT_STEP)),
+            None => (2 * (self.t.min(SCENT_FADE) / SCENT_STEP)).min(8),
         }
     }
     /// The blend over the picture, 0 to 0.5, toward RGB(31, 0, 0).
@@ -609,20 +611,20 @@ mod tests {
         assert_eq!(doer_from_card(&d, &state, CUT, 0), Some(Doer::Team(0)), "the card's own Pokemon when it knows it");
     }
 
-    /// The red of the scent (BeginNormalPaletteFade 0 to 8, delay 4, deltaY 2): 4 steps of 5 frames, held through the 64 frames, then the same back.
+    /// The red of the scent (BeginNormalPaletteFade 0 to 8, delay 4, deltaY 2): 4 steps of 6 frames, held through the 64 frames, then the same back.
     #[test]
     fn the_scent_s_red_rises_in_four_steps_holds_and_falls_back() {
         let at = |t, failing| Scent { t, failing }.y();
         assert_eq!(at(0, None), 0);
-        assert_eq!(at(4, None), 0);
-        assert_eq!(at(5, None), 2);
-        assert_eq!(at(10, None), 4);
-        assert_eq!(at(15, None), 6);
+        assert_eq!(at(5, None), 0);
+        assert_eq!(at(6, None), 2);
+        assert_eq!(at(12, None), 4);
+        assert_eq!(at(18, None), 6);
         assert_eq!(at(SCENT_FADE, None), 8);
         assert_eq!(at(SCENT_TRY_AT, None), 8, "held at the full tint until the try");
         assert_eq!(at(SCENT_TRY_AT, Some(0)), 8, "fails from the full tint");
-        assert_eq!(at(SCENT_TRY_AT, Some(10)), 4);
-        assert_eq!(at(SCENT_TRY_AT, Some(5)), 6);
+        assert_eq!(at(SCENT_TRY_AT, Some(12)), 4);
+        assert_eq!(at(SCENT_TRY_AT, Some(6)), 6);
         assert_eq!(at(SCENT_TRY_AT, Some(SCENT_FADE)), 0, "clear again when the fail script runs");
         assert!((Scent { t: SCENT_FADE, failing: None }.red() - 0.5).abs() < 1e-6, "8 of 16 toward red");
     }

@@ -32,7 +32,7 @@ pub(super) struct Shown {
 }
 
 /// The HP each party card shows. HP that rises (a POTION, a REVIVE, a heal from a bag item or a script) runs up the bar at FireRed's pace
-/// from the value it showed (`show::bar_value`: one HP a frame, a 48th of the maximum a frame for a small one) instead of jumping to the
+/// from the value it showed (`show::party_bar_value`: party_menu.c 1678, one HP a frame whatever the maximum) instead of jumping to the
 /// new value (the owner, 2026-12-07: "it doesn't show the hp going up animation but rather just jumps to full"); HP that falls, another
 /// Pokemon in the slot or a first sight shows at once.
 #[derive(Default, Debug)]
@@ -78,7 +78,7 @@ impl HpShown {
             let played = played + frames;
             if phase == 0 {
                 let to = party[user].1;
-                let v = firered_native_prototype::show::bar_value(party[user].2, user_from, to, played as u32);
+                let v = firered_native_prototype::show::party_bar_value(user_from, to, played as u32);
                 soft_shown.push((user, v));
                 soft_shown.push((target, target_from));
                 self.soft = Some((n, user, target, user_from, target_from, if v <= to { 0. } else { played }, if v <= to { 1 } else { 0 }));
@@ -87,7 +87,7 @@ impl HpShown {
                 }
             } else {
                 let to = party[target].1;
-                let v = firered_native_prototype::show::bar_value(party[target].2, target_from, to, played as u32);
+                let v = firered_native_prototype::show::party_bar_value(target_from, to, played as u32);
                 soft_shown.push((user, party[user].1));
                 soft_shown.push((target, v));
                 self.soft = if v >= to { None } else { Some((n, user, target, user_from, target_from, played, 1)) };
@@ -97,7 +97,7 @@ impl HpShown {
         let shown = party
             .iter()
             .enumerate()
-            .map(|(i, &(species, hp, max))| {
+            .map(|(i, &(species, hp, _max))| {
                 if let Some(&(_, v)) = soft_shown.iter().find(|(slot, _)| *slot == i) {
                     self.seen[i] = (species, v);
                     moving |= v != hp;
@@ -117,7 +117,7 @@ impl HpShown {
                     match self.rise[i].as_mut() {
                         Some((from, to, played)) => {
                             *played += frames;
-                            let v = firered_native_prototype::show::bar_value(max, *from, *to, *played as u32);
+                            let v = firered_native_prototype::show::party_bar_value(*from, *to, *played as u32);
                             if v >= *to {
                                 self.rise[i] = None;
                             }
@@ -1300,11 +1300,11 @@ mod tests {
         // A hit shows at once; so does another Pokemon in the slot.
         assert_eq!(h.step(&[(25, 12, 100), (4, 50, 100)], 1., None).0[0], 12);
         assert_eq!(h.step(&[(7, 90, 100), (4, 50, 100)], 1., None).0[0], 90);
-        // A small maximum runs a 48th of it a frame: a REVIVE of 20 takes 48 frames from 0.
+        // The party menu moves one HP a frame whatever the maximum (party_menu.c 1678): a REVIVE to 20 of 20 takes 20 frames from 0.
         let mut h = HpShown::default();
         h.step(&[(25, 0, 20)], 1., None);
         let frames = (0..200).take_while(|_| h.step(&[(25, 20, 20)], 1., None).1).count();
-        assert!(frames >= 40, "{frames}");
+        assert_eq!(frames, 20);
     }
 
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only

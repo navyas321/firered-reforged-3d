@@ -119,7 +119,7 @@ fn cord_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
 /// Task_TryUseSoftboiledOnPartyMon (fldeff_softboiled.c 44-64): a Pokemon that has fainted, is the user itself or is at full HP cannot be
 /// used on ("This can't be used on that POKeMON."); else the user gives up a fifth of its maximum HP and the chosen one gains it (up to
 /// its maximum) -- the card's bar runs up at FireRed's pace as it does for a POTION -- and "{name}'s HP was restored by {n} point(s)."
-/// (the HP actually gained, as FireRed says it); the chooser stays up, the cursor on the one healed (Task_FinishSoftboiled).
+/// (the HP actually gained, as FireRed says it); the party menu is back with the cursor on the one healed (Task_FinishSoftboiled); a refusal keeps the chooser (Task_ChooseNewMonForSoftboiled).
 fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot: usize) {
     let Some(target) = state.party.get(slot) else { return };
     if target.hp == 0 || slot == user || target.hp == target.stats[0] {
@@ -138,7 +138,10 @@ fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot
     // Task_DisplayHPRestoredMessage (party_menu.c 1686): the HP actually gained (tHP - tStartHP), not the fifth asked for.
     let gained = state.party[slot].hp - before;
     let name = name_of(data, &state.party[slot]);
-    team.after_note = Some(Mode::UseItem);
+    // Task_FinishSoftboiled (fldeff_softboiled.c 78-91): once the line is read FireRed is back at the ordinary party menu, the cursor on the
+    // one healed (gPartyMenu.slotId = slotId2); to use SOFTBOILED again he chooses it again on the card.
+    team.after_note = None;
+    team.cursor = slot;
     say(team, vec![iu::hp_line(data, &name, gained)]);
 }
 
@@ -649,8 +652,8 @@ mod tests {
     }
 
     /// SOFTBOILED / MILK DRINK (fldeff_softboiled.c): a fifth of the user's maximum HP goes to the Pokemon chosen, FireRed's line says the
-    /// points, the chooser stays up on the one healed; the user itself, a fainted one and one at full HP are refused with FireRed's line and
-    /// nothing moves; B puts the party list back.
+    /// points, the ordinary party menu is back on the one healed; the user itself, a fainted one and one at full HP are refused with FireRed's
+    /// line and nothing moves, and the chooser stays; B puts the party list back.
     #[test]
     fn softboiled_moves_a_fifth_of_the_users_hp_and_refuses_the_user_the_fainted_and_the_full() {
         let (data, mut state, runnable) = setup();
@@ -677,13 +680,19 @@ mod tests {
         let name = name_of(&data, &state.party[1]);
         assert_eq!(team.note.clone(), Some(iu::hp_line(&data, &name, 10)));
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
-        // One more time: 22 + 10 passes the maximum 30 and stops there, the user pays its fifth again.
+        // The line read, FireRed is at the ordinary party menu with the cursor on the one healed (fldeff_softboiled.c 78-91).
+        assert_eq!((team.mode.clone(), team.softboiled, team.item, team.cursor), (Mode::List, None, None, 1));
+        // One more time, chosen again on the card: 22 + 10 passes the maximum 30 and stops there, the user pays its fifth again.
+        team.begin_softboiled(0);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
         assert_eq!((state.party[0].hp, state.party[1].hp), (30, 30));
         // FireRed says the HP actually gained: 8 of the fifth's 10 (22 to 30).
         assert_eq!(team.note.clone(), Some(iu::hp_line(&data, &name, 8)));
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
         // Full now: refused, nothing moves.
+        team.begin_softboiled(0);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
         press(&mut team, Press::Confirm, &mut state, &data, &runnable);
         assert_eq!((state.party[0].hp, state.party[1].hp), (30, 30));
         assert!(team.note.as_deref().is_some_and(|l| l.starts_with("This can't be used")));
