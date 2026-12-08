@@ -1314,8 +1314,9 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "FireRed Reforged 3D".into(),
-                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540).
-                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else { (1280, 720) }.into(),
+                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540); `--promo` (bill_smoke's
+                        // take for the showcase reel): 1920x1080, the reel's size.
+                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else if std::env::args().any(|a| a == "--promo") { (1920, 1080) } else { (1280, 720) }.into(),
                         mode: start_mode,
                         // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
                         // measurement sees the real cost (the look sheet's `--crowd`).
@@ -1628,7 +1629,7 @@ fn main() {
         .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
-        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), args.iter().position(|a| a == "--promo").and_then(|i| args.get(i + 1)).map(PathBuf::from)))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))

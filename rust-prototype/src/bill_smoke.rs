@@ -12,11 +12,21 @@
 //! Pictures bill-1-pokemon.png (BILL the Pokemon), bill-2-machine.png (him at the machine, its door sliding open),
 //! bill-3-cable.png (the cable's ball), bill-4-housing.png (a machine's housing pulsing), bill-5-man.png (BILL the man),
 //! bill-6-ticket.png (the ticket's line) and bill-7-route5.png (the end line); the result to bill-smoke-result.json; exit 1 on failure.
+//!
+//! `--promo <dir>` (receipts 12-06 #21, design PROMO-start S1 to S3, one take): the same scene filmed for the showcase reel. PIKACHU is
+//! in the team and follows RED; RED walks on Route 25 to the cottage's door and in (S1, S2), then up to BILL the CLEFAIRY, to the computer
+//! and so on, each spot walked to by the game's own way-finding (route.rs) instead of being set down; the scene plays as above (S3). Every
+//! frame from the first step on Route 25 to BILL the man standing in the room is saved as `<dir>/frame-NNNNN.png` (a frame the door's
+//! fade covers wholly is not: it is black). Run with `--fps 30` (each frame is 1/30 s of the game, whatever a frame costs to draw and
+//! save) and `--hour 13`; the window is 1920 x 1080 (main.rs). The run ends after BILL the man is pictured, once every frame asked for
+//! is on disk; a frame that could not be saved fails it.
 use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use firered_native_prototype::core::{OtId, Pokemon};
+use firered_native_prototype::route::{route, step, At};
 use firered_native_prototype::teleporter_scene::{DoorGlow, Lamp, LOCALID_CAMERA};
-use firered_native_prototype::{Cell, EAST, NORTH, SOUTH};
+use firered_native_prototype::{Cell, World, EAST, NORTH, SOUTH, WEST};
 use std::path::PathBuf;
 
 const MAP: &str = "route25_sea_cottage";
@@ -67,7 +77,22 @@ pub(super) struct BillSmoke {
     camera_cells: Vec<[f32; 2]>,
     /// The player was seen on Route 25 before the cottage (the door's warp brought him in).
     via_door: bool,
+    /// `--promo <dir>`: the folder the take's frames go to.
+    promo: Option<PathBuf>,
+    /// The take has begun (Route 25 is drawn): every frame from here is saved.
+    rolling: bool,
+    /// Frames asked for, frames on disk, and the frames that could not be saved (each fails the run).
+    asked: u32,
+    saved: u32,
+    unsaved: Vec<String>,
+    /// The spot the player walks to and the way he then faces, before the stage goes on (the take walks where the smoke sets him down).
+    approach: Option<(Cell, Cell)>,
 }
+
+/// The take starts this many steps of the game's own way-finding from the cell below the door (about four seconds of walking).
+const PROMO_STEPS: usize = 12;
+/// The arrow keys, released every frame of the take before the one the walk wants is pressed.
+const ARROWS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight];
 
 const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
 /// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
@@ -76,8 +101,8 @@ const HIDE_NUGGET_BRIDGE_ROCKET: u16 = 0x031;
 const END_LINE: &str = "as far as the story goes";
 
 impl BillSmoke {
-    pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+    pub fn new(enabled: bool, result: PathBuf, promo: Option<PathBuf>) -> Self {
+        Self { result: enabled.then_some(result), promo: promo.filter(|_| enabled), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -108,6 +133,7 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     prefs: Res<super::Preferences>,
     mut exit: MessageWriter<AppExit>,
+    (loaded, fade): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -151,6 +177,39 @@ pub(super) fn drive(
     };
     let ready = sm.frames >= sm.last_press + GAP;
     let person = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id);
+    // The take (`--promo`): every frame from the first step on Route 25 is saved (none the door's fade covers wholly); where the smoke sets
+    // the player down, the take walks him there by the game's own way-finding and turns him, and only then does the stage go on.
+    if let Some(dir) = sm.promo.clone() {
+        for k in ARROWS {
+            keys.release(k);
+        }
+        if sm.rolling && fade.alpha() < 1. {
+            sm.asked += 1;
+            c.spawn(Screenshot::primary_window()).observe(save_frame(dir.join(format!("frame-{:05}.png", sm.asked))));
+        }
+        if let Some((spot, face)) = sm.approach {
+            if s.game.position != spot {
+                match walk(&s, &prefs, MAP, Some(spot)) {
+                    Ok(Some(k)) => keys.press(k),
+                    Ok(None) => {}
+                    Err(e) => {
+                        sm.check("the take walks to each spot", false, e);
+                        finish(sm, &path, &session, &mut exit);
+                    }
+                }
+                return;
+            }
+            if s.game.busy() || !idle {
+                return;
+            }
+            if s.game.facing != face {
+                keys.press(super::story_smoke::arrow(face, &prefs));
+                return;
+            }
+            sm.approach = None;
+            sm.t = 0;
+        }
+    }
     match sm.stage {
         // The cottage, entered as a player enters it: BILL the Pokemon by the machines.
         Stage::Enter => {
@@ -160,6 +219,57 @@ pub(super) fn drive(
                 for badge in 0..2 {
                     session.state.events.flag_set(super::trainer_card::FIRST_BADGE_FLAG + badge);
                 }
+                // The take: PIKACHU in the team, the one that follows him (follower.rs FP-2, as FOLLOW on its card chooses it).
+                if sm.promo.is_some() {
+                    let persistence::Session { state, data, .. } = &mut *session;
+                    let species = data.ids["SPECIES_PIKACHU"];
+                    let pikachu = Pokemon::create(&*data, &mut state.rng, species, 20, 31, None, OtId::Player, state.trainer_id).expect("a PIKACHU");
+                    state.party.push(pikachu);
+                    let slot = state.party.len() - 1;
+                    let chosen = firered_native_prototype::follower::choose(&mut state.party, slot);
+                    assert_eq!(chosen, Some(firered_native_prototype::follower::Chosen::Follows), "the take's PIKACHU follows");
+                }
+            }
+            if sm.promo.is_some() {
+                // The take: set down PROMO_STEPS steps from the door, facing his first step; the frames start once Route 25 is drawn; walked
+                // to the door and in by the way-finding; in the cottage, once it is drawn and the door's fade has lifted, the checks as below.
+                if sm.t == 20 {
+                    match promo_start(&s.world) {
+                        Ok((start, first)) => s.place("route25", start, Some(first)),
+                        Err(e) => {
+                            sm.check("the take has a start on Route 25", false, e);
+                            finish(sm, &path, &session, &mut exit);
+                            return;
+                        }
+                    }
+                }
+                if sm.t <= 20 {
+                    return;
+                }
+                sm.via_door |= s.game.map == "route25";
+                if !sm.rolling {
+                    sm.rolling = loaded.settled("route25") && !s.dirty && field.taken_in == "route25";
+                    return;
+                }
+                if s.game.map != MAP {
+                    match walk(&s, &prefs, MAP, None) {
+                        Ok(Some(k)) => keys.press(k),
+                        Ok(None) => {}
+                        Err(e) => {
+                            sm.check("the take walks to the cottage's door", false, e);
+                            finish(sm, &path, &session, &mut exit);
+                        }
+                    }
+                    return;
+                }
+                if idle && loaded.settled(MAP) && fade.lifted() {
+                    sm.check("the player came in through Route 25's door", sm.via_door, format!("{:?}", s.game.position));
+                    sm.check("no end line is said in the cottage", !sm.lines.iter().any(|l| l.contains(END_LINE)), format!("{:?}", sm.lines));
+                    sm.check("BILL the Pokemon is in the cottage and BILL the man is not", person(BILL_POKEMON).is_some_and(|a| a.present) && person(BILL_MAN).is_some_and(|a| !a.present), String::new());
+                    sm.approach = Some((BY_CLEFAIRY, EAST));
+                    sm.next(Stage::Talk);
+                }
+                return;
             }
             // Through Route 25's door: the player stands below it and walks north onto the door's cell (FireRed's own warp, so
             // the cottage's OnTransition runs).
@@ -207,7 +317,11 @@ pub(super) fn drive(
             }
             if sm.running && idle && person(BILL_POKEMON).is_some_and(|a| !a.present) {
                 sm.check("he asked for help and walked into the machine, the door slid open and shut", sm.lines.iter().any(|l| l.contains("help me out")) && scene.seen.doors_opened == 0b01 && scene.seen.doors_closed == 0b01, format!("{:?} {:?}", scene.seen, sm.lines));
-                s.place(MAP, AT_COMPUTER, Some(NORTH));
+                if sm.promo.is_some() {
+                    sm.approach = Some((AT_COMPUTER, NORTH));
+                } else {
+                    s.place(MAP, AT_COMPUTER, Some(NORTH));
+                }
                 sm.next(Stage::Computer);
             }
         }
@@ -249,6 +363,15 @@ pub(super) fn drive(
             if sm.t == 80 {
                 sm.check("BILL the man stands at (7, 6)", person(BILL_MAN).is_some_and(|a| a.present && a.at == Cell(7, 6)), String::new());
                 shot(sm, &mut c, 4);
+            }
+            // The take ends here (S3: BILL the man stands in the room), once every frame it asked for is on disk.
+            if sm.promo.is_some() && sm.t >= 150 {
+                sm.rolling = false;
+                if sm.saved + sm.unsaved.len() as u32 == sm.asked {
+                    sm.check("every frame of the take is on disk", sm.unsaved.is_empty() && sm.saved > 0, format!("{} saved of {}: {:?}", sm.saved, sm.asked, sm.unsaved));
+                    finish(sm, &path, &session, &mut exit);
+                }
+                return;
             }
             if sm.t == 150 {
                 s.place(MAP, BY_BILL, Some(NORTH));
@@ -334,10 +457,80 @@ fn finish(sm: &mut BillSmoke, path: &std::path::Path, session: &persistence::Ses
         "checks": sm.checks,
         "pictures": sm.shots,
         "frames": sm.frames,
+        "promo_frames": sm.promo.as_ref().map(|_| sm.saved),
         "error": (!session.error.is_empty()).then(|| session.error.clone()),
     });
     let _ = crate::smoke_report::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
     println!("bill smoke: {}", if passed { "PASS" } else { "FAIL" });
     sm.stage = Stage::Done;
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
+}
+
+/// The arrow the game's own way-finding (route.rs) takes first from where the player stands to `map` (to `cell`, or anywhere on it);
+/// None once he is there. No way at all is an error, named.
+fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell>) -> Result<Option<KeyCode>, String> {
+    let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
+    match route(&s.world, &at, map, cell) {
+        Some(way) => Ok(way.first().map(|d| super::story_smoke::arrow(*d, prefs))),
+        None => Err(format!("no way from {} {:?} to {map} {cell:?}", at.map, at.cell)),
+    }
+}
+
+/// Where the take starts on Route 25, and the way he faces there: of the cells of Route 25 the game's own steps reach from below the door,
+/// the first (nearest the door's row, then westmost) whose way into the cottage is PROMO_STEPS steps and the step through the door.
+fn promo_start(world: &World) -> Result<(Cell, Cell), String> {
+    let map = world.map("route25");
+    let from = At { map: "route25".into(), cell: BELOW_DOOR, elevation: map.elevation(BELOW_DOOR) };
+    let mut seen = std::collections::HashSet::from([BELOW_DOOR]);
+    let mut queue = std::collections::VecDeque::from([from]);
+    let mut cells = vec![];
+    while let Some(a) = queue.pop_front() {
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            if let Some(n) = step(world, &a, d).filter(|n| n.map == "route25") {
+                if seen.insert(n.cell) {
+                    cells.push(n.clone());
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    cells.sort_by_key(|a| ((a.cell.1 - BELOW_DOOR.1).abs(), a.cell.0));
+    cells
+        .into_iter()
+        .find_map(|a| route(world, &a, MAP, None).filter(|way| way.len() == PROMO_STEPS + 1).map(|way| (a.cell, way[0])))
+        .ok_or_else(|| format!("no cell of Route 25 is {PROMO_STEPS} steps from the cottage's door"))
+}
+
+/// Saves one frame of the take; a frame that cannot be saved is named and fails the run (bevy's own save_to_disk only logs it).
+fn save_frame(file: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, ResMut<BillSmoke>) {
+    move |captured, mut sm| {
+        let saved = captured.image.clone().try_into_dynamic().map_err(|e| e.to_string()).and_then(|img| img.to_rgb8().save(&file).map_err(|e| e.to_string()));
+        match saved {
+            Ok(()) => sm.saved += 1,
+            Err(e) => sm.unsaved.push(format!("{}: {e}", file.display())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The take's start (receipts 12-06 #21, PROMO-start S1): a cell of Route 25 whose way into the cottage, by the game's own steps, is
+    /// PROMO_STEPS steps on Route 25 to the cell below the door, then the step through the door into the cottage; he faces his first step.
+    #[test]
+    fn the_take_starts_on_route_25_its_steps_from_the_cottage_door() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (start, first) = promo_start(&world).unwrap();
+        let mut at = At { map: "route25".into(), cell: start, elevation: world.map("route25").elevation(start) };
+        let way = route(&world, &at, MAP, None).unwrap();
+        assert_eq!(way.len(), PROMO_STEPS + 1, "{way:?}");
+        assert_eq!(way[0], first);
+        for d in &way[..PROMO_STEPS] {
+            at = step(&world, &at, *d).unwrap();
+            assert_eq!(at.map, "route25", "every step of the walk is on Route 25: {at:?}");
+        }
+        assert_eq!(at.cell, BELOW_DOOR);
+        assert_eq!(step(&world, &at, way[PROMO_STEPS]).unwrap().map, MAP, "the last step goes through the door");
+    }
 }
