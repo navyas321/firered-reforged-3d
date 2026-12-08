@@ -10722,14 +10722,30 @@ mod tests {
                 if !up {
                     (b.quick_guard[0], b.wide_guard[0]) = (false, false);
                 }
-                run_move(&mut b, &all, 1, 0).unwrap();
+                // The foe's move with its rolls told: it hits, no critical hit, the damage roll's highest (100 percent).
+                battle::tell(serde_json::Map::from_iter([
+                    ("hit".to_string(), serde_json::json!(true)),
+                    ("crit".to_string(), serde_json::json!(false)),
+                    ("damage".to_string(), serde_json::json!("high")),
+                ]));
+                let ran = run_move(&mut b, &all, 1, 0);
+                let told = battle::untell();
+                ran.unwrap();
+                assert_eq!(told.unnamed, None, "{foe_move}: {:?}", b.log);
                 (999 - b.mons[0].hp, lines_of(&b))
             };
             let (taken, said) = hit(stopped, true);
             assert_eq!(taken, 0, "{guard} stops {stopped}: {said:?}");
             assert!(said.iter().any(|l| l == line) && !said.iter().any(|l| l.contains("protected itself")), "{guard}: {said:?}");
             let (open, said) = hit(passes, false);
-            assert_eq!(open, 0, "{guard}: {said:?}");
+            // TACKLE by the level 30 RATTATA at the level 30 BULBASAUR, worked by hand (31 IVs, 0 EVs, personality 0: HARDY, no nature change):
+            // - RATTATA's ATTACK: (2 x 56 + 31) x 30 / 100 = 42, + 5 = 47. BULBASAUR's DEFENSE: (2 x 49 + 31) x 30 / 100 = 38, + 5 = 43.
+            // - TACKLE's power is Modern's 40 (with_modern_numbers; Showdown data/moves.ts tackle basePower 40).
+            // - FireRed's CalculateBaseDamage (pokefirered src/pokemon.c, physical): 47 x 40 = 1880, x (2 x 30 / 5 + 2 = 14) = 26320, / 43 = 612,
+            //   / 50 = 12, + 2 = 14. Showdown's getDamage (sim/battle-actions.ts) gives the same: floor(floor(14 x 40 x 47 / 43) / 50) + 2 = 14.
+            // - No critical hit, dmgMultiplier 1: 14. Same type (NORMAL): 14 x 15 / 10 = 21 (Showdown: modify(14, 1.5) = 21).
+            //   NORMAL at GRASS/POISON is neutral: 21. The damage roll at 100 percent: 21.
+            assert_eq!(open, 21, "{guard}: {said:?}");
             assert_eq!(hit(passes, true).0, open, "{guard} lets {passes} through as if it were not up");
         }
     }
