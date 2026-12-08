@@ -3,7 +3,7 @@
 # The game is played by itself, leg by leg, from saved states. A leg ends at its beat or at a bug record; either way
 # the next leg starts. Nothing waits for a fix. Everything this tool keeps lives in FB\playtest (FB = the folder that
 # holds the worktrees; FR3D_PLAYTEST_DIR changes it):
-#   table.json            one row per leg (and per check): not-run, running, partial, reached, bug, skipped-over
+#   table.json            one row per leg (and per check): not-run, running, partial, reached, bug, skipped-over, lost
 #   queue\open|taken|fixed|closed\BUG-xxxxxxxx.json    a record's folder IS its state; moving the file is the only change
 #   queue\files\BUG-xxxxxxxx\    the state before, the state at the fault, the picture, kept beside the record
 #   states\               end states of legs, resume states of cut legs, made states (with their .made.json), seeds
@@ -21,7 +21,7 @@
 #   -Brief [-Id BUG-x] [-Class code|pc] [-Line 0.18.0]    write briefs for every open record (or the one named)
 #   -Take -Id BUG-x [-By who]    the planner hands a record out: brief written if missing, record moves open -> taken
 #   -Release -Id BUG-x           a record goes back from taken to open
-#   -Release -Leg K01            frees a row held by the same fault outside the game twice in a row
+#   -Release -Leg K01            frees a row held by the same fault outside the game twice in a row, or hands a lost row in again
 #   -Close -Id BUG-x -Reason t   a record moves to closed
 #   -Prove -Id BUG-x -Exe <the pull request's build> [-Wt <its worktree>] [-Queue] [-NoLegs] [-Pr n]
 #                                plays the record's leg from its state_before in a place of the next hold; -Queue only
@@ -1095,6 +1095,10 @@ function Spread-End($T, $Row) {
             Set-Prop $s 'start_state' $Row.end_state; Set-Prop $s 'start_after' $Row.end; Set-Prop $s 'start_made' $false
             Set-Prop $s 'state' 'not-run'; Set-Prop $s 'runs' 0; Set-Prop $s 'resume_state' $null; Set-Prop $s 'resume_after' $null
             Set-Prop $s 'note' "runs again from the real state after $($Row.id) was reached"
+        } elseif ($s.state -eq 'lost' -and $s.start_made -and -not $Row.end_made) {
+            # A lost row from a made start stays lost (nothing plays it again by itself), but when it is handed in again it plays from the real start.
+            Set-Prop $s 'start_state' $Row.end_state; Set-Prop $s 'start_after' $Row.end; Set-Prop $s 'start_made' $false
+            Set-Prop $s 'resume_state' $null; Set-Prop $s 'resume_after' $null
         }
         # A leg that already ran from a made state and was reached stays marked made start.
     }
@@ -1250,7 +1254,13 @@ function Apply-Run($Oc) {
         $seenBeats = @($job.reached_before) + @($Oc.reached)
         $past = if ($job.next_beat) { $seenBeats -contains $job.next_beat } else { $Oc.reached_end }
         $rec = Find-Record $job.record
-        if (@($filed | Where-Object { "$($_.id)" -eq "$($job.record)" }).Count -gt 0) {
+        $lost = $Oc.ending -and $Oc.ending.kind -eq 'device-lost'
+        if ($lost) {
+            # Lead 12-08: a run that lost its graphics device is not a result, whatever beats it passed before the loss: never FIXED or NOT FIXED.
+            # The proof ends here and is not played again by itself (no retries): -Prove -Id hands it in again.
+            $verdict = "PROVE $($job.record): NOT DECIDED, not a result: the graphics device was lost ($endId, open); the proof ends here, -Prove -Id $($job.record) hands it in again"
+            if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.undecided') -Force }
+        } elseif (@($filed | Where-Object { "$($_.id)" -eq "$($job.record)" }).Count -gt 0) {
             $verdict = "PROVE $($job.record): NOT FIXED, the same signature came back ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat)" } else { 'filed again by the run' })); a seen row was added"
             if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.notfixed') -Force }
         } elseif ($past) {
@@ -1267,8 +1277,7 @@ function Apply-Run($Oc) {
             }
             $verdict = "PROVE $($job.record): NOT DECIDED YET, the clock cut the run; it plays on in the next hold"
         } else {
-            $verdict = if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') { "PROVE $($job.record): NOT DECIDED, the graphics device was lost ($endId, open); not a result, the record stays" }
-                       else { "PROVE $($job.record): NOT DECIDED, the run ended elsewhere ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat), $endId" } else { 'no end beat' })); the record stays" }
+            $verdict = "PROVE $($job.record): NOT DECIDED, the run ended elsewhere ($(if ($Oc.ending) { "$($Oc.ending.kind) at $($Oc.ending.beat), $endId" } else { 'no end beat' })); the record stays"
             if ($job.wait_file -and (Test-Path -LiteralPath $job.wait_file)) { Move-Item -LiteralPath $job.wait_file -Destination ($job.wait_file + '.undecided') -Force }
         }
         # The leg's row follows only when this record is the row's own bug.
@@ -1276,20 +1285,21 @@ function Apply-Run($Oc) {
             param($t)
             $r = Get-Row $t $job.leg
             if (-not $r) { return }
-            if ($r.state -eq 'bug' -and $r.bug -eq $job.record -and -not ($Oc.ending -and $Oc.ending.kind -eq 'device-lost')) {
+            if ($r.state -eq 'bug' -and $r.bug -eq $job.record -and -not $lost) {
                 Apply-LegRow $t $r $Oc $job $endId
             }
         }
-        if ($Oc.ending -and $Oc.ending.kind -ne 'device-lost' -and $endId -and $endId -ne $job.record) { $skipLeg = $job.leg; $skipBug = $endId }
+        if ($Oc.ending -and -not $lost -and $endId -and $endId -ne $job.record) { $skipLeg = $job.leg; $skipBug = $endId }
         return [pscustomobject]@{ verdict = $verdict; skip_leg = $skipLeg; skip_bug = $skipBug }
     }
     Use-Table { param($t); $r = Get-Row $t $job.leg; Apply-LegRow $t $r $Oc $job $endId }
     $row = Get-Row (Read-Table) $job.leg
     if ($row.state -eq 'reached' -and $Oc.reached_end -and -not $Oc.ending) { Close-OlderRecords "$($job.leg)" "$($Oc.commit)" }
     if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
-        # Lead 12-08: a device-lost leg is never a pass and never a bug end. It is not a result: its record stays open, the leg plays again, and
-        # the legs after it play on from the made state after it (nothing waits on it; nothing is counted past the loss).
-        return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, the graphics device was lost ($endId, device-lost|gpu, open); the leg plays again, the legs after it play on from a made state"; skip_leg = $job.leg; skip_bug = $endId }
+        # Lead 12-08: a device-lost leg is never a pass and never a bug end. It is not a result: its record stays open and names the loss, and the
+        # leg ends here. Nothing plays it again by itself (no retries): -Release -Leg hands it in again. The legs after it start from a made state
+        # (the skip line says what was made), as after any leg that ended; nothing is counted past the loss.
+        return [pscustomobject]@{ verdict = "$($job.run_id): NOT A RESULT, the graphics device was lost ($endId, device-lost|gpu, open); the leg ends here, -Release -Leg $($job.leg) hands it in again"; skip_leg = $job.leg; skip_bug = $endId }
     }
     switch ($row.state) {
         'reached' { $verdict = "$($job.run_id): reached ""$($job.end)""$(if ($row.end_made) { ' (made start)' })" }
@@ -1321,9 +1331,10 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'last_error' ''
     Set-Prop $Row 'outside_count' 0
     if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
-        # Not a result (lead 12-08): the beats of the lost run are not counted, the row is not a bug, and it plays again from where it stood.
-        Set-Prop $Row 'state' $(if ($Row.resume_state) { 'partial' } else { 'not-run' }); Set-Prop $Row 'bug' $null
-        Set-Prop $Row 'note' "the graphics device was lost in $($Job.run_id) ($EndId, open): not a result, plays again"
+        # Not a result (lead 12-08): the beats of the lost run are not counted and the row is not a bug. The row is `lost`, which no round
+        # picks: it plays again only when it is handed in again (-Release -Leg, or a new -Seed of it).
+        Set-Prop $Row 'state' 'lost'; Set-Prop $Row 'bug' $EndId
+        Set-Prop $Row 'note' "not a result: the graphics device was lost in $($Job.run_id) ($EndId, open); -Release -Leg $($Row.id) hands it in again"
         return
     }
     Set-Prop $Row 'reached_beats' (@($Row.reached_beats) + @($Oc.reached))
@@ -1697,6 +1708,7 @@ function Get-StateText($Row) {
         'not-written' { return 'not written: the check has no smoke yet' }
         'owes' { return "ran, still owes part of its item ($($Row.note))" }
         'held' { return 'HELD (a fault outside the game, twice)' }
+        'lost' { return "NOT A RESULT (the graphics device was lost, $($Row.bug))" }
         default { return 'not run' }
     }
 }
@@ -1730,8 +1742,9 @@ function Invoke-Notes {
     $reached = @($t.rows | Where-Object { $_.state -eq 'reached' }).Count
     $bugs = @($t.rows | Where-Object { $_.state -eq 'bug' }).Count
     $unrun = @($t.rows | Where-Object { $_.state -in 'not-run', 'running', 'partial', 'owes', 'not-written' }).Count
+    $lostRows = @($t.rows | Where-Object { $_.state -eq 'lost' }).Count
     [void]$L.Add('')
-    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run, playing, or a check that ran but still owes part of its item, of $(@($t.rows).Count).")
+    [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run, playing, or a check that ran but still owes part of its item, $lostRows not a result (the graphics device was lost), of $(@($t.rows).Count).")
     $text = $L -join "`r`n"
     if ($Out) { [IO.File]::WriteAllText($Out, $text + "`r`n", (Get-Utf8)); Say "notes written: $Out" } else { Write-Output $text }
 }
@@ -1762,7 +1775,7 @@ function Invoke-Seed {
         param($t)
         $r = Get-Row $t $Leg
         Set-Prop $r 'start_state' $dest; Set-Prop $r 'start_after' $afterBeat; Set-Prop $r 'start_made' $isMade
-        if ($r.state -in 'skipped-over', 'held') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
+        if ($r.state -in 'skipped-over', 'held', 'lost') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
@@ -1793,7 +1806,7 @@ function Invoke-SeedsCommand {
                 $r = Get-Row $t $sid
                 if (-not $r) { return }
                 Set-Prop $r 'start_state' $out; Set-Prop $r 'start_after' $afterBeat; Set-Prop $r 'start_made' $true
-                if ($r.state -in 'skipped-over', 'held') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
+                if ($r.state -in 'skipped-over', 'held', 'lost') { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'outside_count' 0 }
             }
             Say "seed ${sid}: made $out after ""$afterBeat"" (made)"
         }
@@ -1911,8 +1924,10 @@ function Invoke-TourCommand {
     })
     # Coverage is this build's own: every result of this plan is read, and a map is covered only when a result of this plan says it was pictured.
     $pictured = New-Object System.Collections.Generic.HashSet[string]
-    # The maps of a batch whose game lost its graphics device: the device-lost record names that batch; no map record is filed for them.
+    # The maps of a batch whose game lost its graphics device: not a result (lead 12-08). The batch's result names the device-lost record; no map
+    # record is filed for its maps, they are not counted as pictured, and the batch is not made again by itself.
     $lostMaps = New-Object System.Collections.Generic.HashSet[string]
+    $lostBatches = @()
     $ctx = @{ leg = 'tour'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
     $bad = @()
     foreach ($b in @($plan.batches)) {
@@ -1922,8 +1937,8 @@ function Invoke-TourCommand {
         if (-not $r -or "$($r.plan_id)" -ne "$($plan.plan_id)") { continue }
         foreach ($m in @($r.pictured)) { [void]$pictured.Add("$m") }
         if ("$($r.device_lost)") {
-            foreach ($m in @($r.maps)) { [void]$lostMaps.Add("$m") }
-            $bad += "$($b.name) (the graphics device was lost: $($r.device_lost))"
+            foreach ($m in @($b.maps)) { [void]$lostMaps.Add("$m") }
+            $lostBatches += "$($b.name) ($($r.device_lost); its result $rf)"
             continue
         }
         $failed = @($r.failed | Where-Object { $_ })
@@ -1942,9 +1957,9 @@ function Invoke-TourCommand {
         }
     }
     $missing = @($reachable | Where-Object { -not $pictured.Contains("$_") -and -not $lostMaps.Contains("$_") })
-    if ($lostMaps.Count) { Say "tour: $($lostMaps.Count) map(s) not pictured because their batch's game lost its graphics device (the device-lost record)" }
+    if ($lostBatches.Count) { Say "tour: $($lostBatches.Count) batch(es) NOT A RESULT, the graphics device was lost: $($lostBatches -join '; '); their $($lostMaps.Count) map(s) are not counted; removing a batch's result hands it in again" }
     if ($bad.Count) { Say "tour: $($bad.Count) batch(es) ended with a failure: $($bad -join '; ')" }
-    Say "tour coverage: $($reachable.Count - $missing.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
+    Say "tour coverage: $($reachable.Count - $missing.Count - $lostMaps.Count) / $($reachable.Count) reachable maps pictured in this build's results; $($left.Count) of $(@($plan.batches).Count) batches have no result$(if ($lostBatches.Count) { '; NOT CLEAN: ' + $lostBatches.Count + ' batch(es) not a result' })$(if ($bad.Count) { '; NOT CLEAN: ' + $bad.Count + ' batch(es) failed' })"
     # A map is a fault only when every batch has had its say; with batches still missing the tour is not finished, and starting it again makes them.
     if ($left.Count) {
         Say "tour: NOT FINISHED, no result yet for: $((@($left | ForEach-Object { $_.name })) -join ', '); start -Tour again to make only those; no no-sheet record is filed"
@@ -1992,15 +2007,15 @@ function Invoke-TourBatchChild {
     catch { $message = "$($_.Exception.Message)" }
     finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_TOUR_FROM, Env:FR3D_TOUR_COUNT -ErrorAction SilentlyContinue }
     $resultFile = Join-Path $dir 'tour-result.json'
-    # A lost graphics device: a device-lost record with its numbers, at the place the game last named, and the batch's result says so (it is a
-    # result, a bug, not a run to start again: lead 12-08, nothing retries past a loss).
+    # A lost graphics device: a device-lost record with its numbers, at the place the game last named. Not a result (lead 12-08): the batch
+    # ends here and its result names the loss, so no start of the tour makes it again by itself (no retries).
     $lost = @(Get-DeviceLost $dir)
     if ($lost.Count) {
         $at = Get-LastPlaced $dir
         $r = Add-Fault (New-LostFault $dir $lost $at $null 'tour' '' '') @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
         Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = $false; game_message = (Get-Oneline "$($lost[0])" 300)
             pictured = @(); failed = @(); warp_gaps = @(); sheets = 0; device_lost = "$($r.id)" }
-        Say "tour $($b.name): BUG $($r.id) (device-lost|gpu) at $(if ($at) { $at } else { 'no place named' }); the batch's result says so"
+        Say "tour $($b.name): NOT A RESULT, the graphics device was lost ($($r.id), device-lost|gpu, open) at $(if ($at) { $at } else { 'no place named' }); the batch ends here, its result names the loss"
         return
     }
     if (-not (Test-Path -LiteralPath $resultFile)) {
@@ -2305,7 +2320,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $f = New-LostFault $dir $lost '' $null $cid '' ''
         $r = Add-Fault $f $ctx
         Save-CheckMedia $cid $dir "$($r.id)"
-        return @{ verdict = "${cid}: NOT A RESULT, the graphics device was lost ($($r.id), device-lost|gpu, open$(if (-not $r.is_new) { ', seen again' })); the check plays again"; record = $r.id; passed = $false; env_fault = $false; lost = $true }
+        return @{ verdict = "${cid}: NOT A RESULT, the graphics device was lost ($($r.id), device-lost|gpu, open$(if (-not $r.is_new) { ', seen again' })); the check ends here, -Check -Id $cid hands it in again"; record = $r.id; passed = $false; env_fault = $false; lost = $true }
     }
     $outside = '(?i)OUT OF MEMORY|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
     $errLog = Join-Path $dir "$mode-errors.log"
@@ -2349,7 +2364,7 @@ function Invoke-Check {
             Set-Prop $r 'commit' "$($build.commit)"
             if ($o.env_fault) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'last_error' "$($o.verdict)"; return }
             Set-Prop $r 'runs' ([int]$r.runs + 1)
-            if ($o.lost) { Set-Prop $r 'state' 'not-run'; Set-Prop $r 'bug' $null; Set-Prop $r 'note' "the graphics device was lost ($($o.record), open): not a result, plays again"; return }
+            if ($o.lost) { Set-Prop $r 'state' 'lost'; Set-Prop $r 'bug' "$($o.record)"; Set-Prop $r 'note' "not a result: the graphics device was lost ($($o.record), open); -Check -Id $cid hands it in again"; return }
             $owed = "$(Pick $rr.raw @('owed') '')"
             if ($o.passed) { Set-Prop $r 'state' $(if ($owed) { 'owes' } else { 'reached' }); Set-Prop $r 'bug' $null; Set-Prop $r 'note' $(if ($owed) { "ran what exists; still owes: $owed" } else { '' }) }
             else { Set-Prop $r 'state' 'bug'; Set-Prop $r 'bug' "$($o.record)" }

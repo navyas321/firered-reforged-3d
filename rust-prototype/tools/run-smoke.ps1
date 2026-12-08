@@ -377,7 +377,7 @@ if ($r) {
             $comma = if ($head.EndsWith('{')) { '' } else { ',' }
             [IO.File]::WriteAllText($Result, $head + $comma + ($parts -join ',') + '}' + $text.Substring($at + 1))
         }
-    } catch { }
+    } catch { throw "${Mode}: could not add the slot and build stamp to ${Result}: $($_.Exception.Message)" }
 }
 $r
 } finally { if ($pcLock) { Exit-PcLock $pcLock } }

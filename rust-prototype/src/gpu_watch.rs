@@ -391,10 +391,12 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_running_game_is_counted_and_the_memory_line_names_the_instances() {
+        // Only this test marks the test process, so its mark is new here: the count grows by exactly this process.
+        assert!(MARK.get().is_none(), "the test process was marked before the test");
         let before = instances().unwrap();
         mark_instance();
         let after = instances().unwrap();
-        assert!(after >= 1 && after >= before, "instances {before} then {after}");
+        assert_eq!(after, before + 1, "instances {before} then {after}");
         // This very process is among them: its own mark opens.
         // SAFETY: a mapping handle opened and closed here.
         unsafe {
@@ -426,5 +428,16 @@ mod tests {
         let [(_, budget), (_, shared_budget)] = read.unwrap();
         assert!(budget > 0 || shared_budget > 0, "no budget read: {budget} / {shared_budget}");
         assert!(video_memory(desc.VendorId ^ 0xffff, desc.DeviceId).is_err(), "no adapter has other ids");
+        // The line the game writes once the adapter is known (`watch` sets it from wgpu's adapter; this test from the same ids): every
+        // number in its place, and the instance count the count itself gives.
+        ADAPTER.set((desc.VendorId, desc.DeviceId)).expect("only this test sets the adapter");
+        let line = memory_line();
+        let shape: String = line.split(|c: char| c.is_ascii_digit()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("N");
+        assert_eq!(
+            shape,
+            "own N MiB of a budget of N MiB (the adapter's memory), own N MiB of N MiB (shared system memory); game instances running ",
+            "{line}"
+        );
+        assert!(line.ends_with(&format!("game instances running {}", instances().unwrap())), "{line}");
     }
 }
