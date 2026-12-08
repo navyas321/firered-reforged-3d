@@ -37,6 +37,14 @@ DONORS = (
     (('secondary/digletts_cave',), None, ('r011d01', 'r011d0101_00')),
 )
 
+# SV-2: a map whose tileset's donor lacks what the map needs is given its donor here, by the map's id (data, with the reason;
+# never searched). Every other map takes its DONORS row, and a donor that lacks a piece still stops the import (SV-6).
+DONORS_BY_MAP = {
+    # Tanoby Key (digletts_cave tileset) has a way out at [7, 14]. The tileset's donor, Diglett's Cave B1F r011d0101_00, has no
+    # light card; the entrance room r011d0102_00 has the same cave look and is lit at its way out.
+    'tanoby_key': ('r011d01', 'r011d0102_00'),
+}
+
 # SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never
 # searched: a map its sea covers nowhere stops the import). map id: (area, sea file), with the reason.
 SEAS = {
@@ -72,8 +80,10 @@ def secondary(fm):
 
 
 def donor(fm):
-    """SV-2: the (area, model) the map takes its look from: the first DONORS row naming its secondary tileset and map type.
-    A map no row matches stops the import (SeviiError, naming the map and its tileset); the map's name never decides."""
+    """SV-2: the (area, model) the map takes its look from: its DONORS_BY_MAP row, else the first DONORS row naming its secondary
+    tileset and map type. A map no row matches stops the import (SeviiError, naming the map and its tileset)."""
+    if fm.get('id') in DONORS_BY_MAP:
+        return DONORS_BY_MAP[fm['id']]
     tileset, kind = secondary(fm), fm.get('map_type')
     for tilesets, types, model in DONORS:
         if tileset in tilesets and (types is None or kind in types):
