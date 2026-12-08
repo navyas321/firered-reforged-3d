@@ -61,6 +61,9 @@ enum Step {
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// The ride button's tap (RIDE only, D-565): the first Pokemon of the team that carries him. The BICYCLE ask (BikeAsk) is only ever the
+    /// bicycle since D-565, so a smoke that rides a Pokemon asks this way, as the player does.
+    RideAsk,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
     SetupSurf,
     /// Hold a direction until one cell is gone on the water, counting the game's ticks.
@@ -239,7 +242,7 @@ fn bicycle_script() -> Vec<Step> {
     v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
     v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed")]);
     v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
-    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
+    v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::RideAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
 }
 
@@ -404,7 +407,7 @@ fn look8_script() -> Vec<Step> {
 /// SURF); X over the shore lands; the sky over Route 1 (not yet stood on) turns him round with its line. Pictures ride-flight-*.png.
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
-    v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
+    v.extend([Step::RideAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
@@ -528,6 +531,10 @@ pub(super) fn drive(
         }
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
+            sm.next();
+        }
+        Step::RideAsk => {
+            ride.0 = Some(ride_field::Ask::Ride);
             sm.next();
         }
         Step::SetupSurf => {
@@ -792,7 +799,7 @@ pub(super) fn drive(
             if sm.free_for > 40 {
                 sm.next();
             } else if sm.t > 1500 {
-                sm.check("the field is free again", false, "still busy".into());
+                sm.check("the field is free again", false, format!("still busy: seeker {} dialogue {:?} script_locked {} pending {} field.active {} battle {}", vs.busy(), s.game.dialogue, s.game.script_locked, s.game.pending_script.is_some(), field.active(), battle.active));
                 sm.next();
             }
         }
