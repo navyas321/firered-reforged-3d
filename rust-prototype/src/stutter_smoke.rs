@@ -494,6 +494,12 @@ pub(super) fn drive(
         }
         Step::Setup => {
             session.state.play = Some(Play::Story);
+            // A player who walks to Viridian City and Route 2 has a partner (Oak stops one who has none at Route 1). With no
+            // party the quick start's own prompt ("Choose your partner", slice_start::needs_starter) stayed in the box of every
+            // picture of the walk (C13, 12-06). The partner is given as the quick start gives it: EventScript_ChoseStarter.
+            if let Err(e) = super::slice_start::give(&mut session, 0) {
+                sm.check("the walk's player has a partner", false, e);
+            }
             p.wild_encounters = false;
             sm.settle_until = Some(now + std::time::Duration::from_millis(6000));
             sm.live = true;
