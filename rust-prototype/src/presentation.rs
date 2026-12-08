@@ -3706,6 +3706,131 @@ pub(super) fn effects(
 }
 #[derive(Component)]
 pub(super) struct LetsGoScene(pub String, pub usize);
+/// C32 (#742): the meshes of Let's Go scenes already moved in place by their map's correction (`settle_scene`): a mesh one entity of its
+/// scene draws is moved once, by whichever instance of the scene is made first, and never again.
+#[derive(Resource, Default)]
+pub(super) struct SettledMeshes(pub std::collections::HashSet<AssetId<Mesh>>);
+/// C32 (#742): a Let's Go scene of a map the harmonic correction moved (`models::Heights::moved`, `Scenery::fit_edges`) stood on the ground as
+/// it was before; once the scene's entities are made, every vertex of its meshes is moved up by the correction under it, in the map's frame
+/// (`settle_positions`). It is the same field the ground took, so what stood on the ground (the path's stones, rocks, tufts, a building's
+/// door) stands on it again. A mesh one entity of the scene draws is moved in place, vertex by vertex. A mesh several entities draw (a
+/// fill: one Let's Go thing drawn at many cells) is not copied: a copy per entity was measured at +102 MB for Route 22 and +1.4 GB each for
+/// Celadon and Saffron (Bevy holds a primitive's whole vertex buffer, and a fill's buffer is its whole batch). Each such entity is one thing,
+/// and it moves as one (all the parts of its glTF node together), by the correction under the middle of what they draw (`drawn_box`). The
+/// meshes held are logged per scene ([settle]).
+pub(super) fn settle_scene(
+    event: On<bevy::scene::SceneInstanceReady>,
+    mut c: Commands,
+    roots: Query<&LetsGoScene>,
+    children: Query<&Children>,
+    mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+    drawn: Query<&Mesh3d>,
+    scenery: Res<models::Scenery>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut settled: ResMut<SettledMeshes>,
+) {
+    let root = event.entity;
+    let Ok(scene) = roots.get(root) else { return };
+    let Some(h) = scenery.heights.get(scene.0.as_str()).filter(|h| !h.moved.is_empty()) else { return };
+    let to_root = scenery.scene_transform(&scene.0, Vec3::ZERO).compute_affine();
+    let found: Vec<(Entity, AssetId<Mesh>)> = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok().map(|m| (e, m.0.id()))).collect();
+    let mut uses: HashMap<AssetId<Mesh>, usize> = HashMap::new();
+    for (_, id) in &found {
+        *uses.entry(*id).or_default() += 1;
+    }
+    let bytes = |m: &Mesh| m.attributes().map(|(_, v)| v.get_bytes().len()).sum::<usize>() + m.indices().map_or(0, |i| i.len() * 4);
+    let (mut held, mut in_place, mut whole) = (0usize, 0usize, 0usize);
+    // The things drawn by shared meshes, by their glTF node (the parent of their parts): the box they draw in the map's frame, and each part
+    // with the frame of its own transform.
+    let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
+    for id in uses.keys() {
+        held += meshes.get(*id).map_or(0, bytes);
+    }
+    for (e, id) in found {
+        // The entity's place in the scene, from its own transform up to the scene's root (the frame `scene_transform` stands in the map), and
+        // its parent's place (the frame its own transform is in).
+        let mut rel = bevy::math::Affine3A::IDENTITY;
+        let mut own = bevy::math::Affine3A::IDENTITY;
+        let mut at = e;
+        while at != root {
+            let Ok((t, parent)) = parts.get(at) else { break };
+            if at == e {
+                own = t.compute_affine();
+            }
+            rel = t.compute_affine() * rel;
+            let Some(parent) = parent else { break };
+            at = parent.parent();
+        }
+        let to_map = to_root * rel;
+        let moved = |x: f32, z: f32| h.moved_at(x, z);
+        if uses[&id] == 1 {
+            if settled.0.insert(id) {
+                if let Some(mesh) = meshes.get_mut(id) {
+                    settle_mesh(mesh, to_map, &moved);
+                    in_place += 1;
+                }
+            }
+            c.entity(e).remove::<bevy::camera::primitives::Aabb>();
+        } else if let Some((lo, hi)) = meshes.get(id).and_then(drawn_box) {
+            let node = parts.get(e).ok().and_then(|(_, p)| p.map(|p| p.parent())).unwrap_or(e);
+            let thing = things.entry(node).or_insert((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY), Vec::new()));
+            for k in 0..8 {
+                let corner = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+                let q = to_map.transform_point3(corner);
+                thing.0 = thing.0.min(q);
+                thing.1 = thing.1.max(q);
+            }
+            // The frame the part's own transform is in (its parent's).
+            thing.2.push((e, to_map * own.inverse()));
+        }
+    }
+    for (lo, hi, members) in things.into_values() {
+        let middle = (lo + hi) / 2.;
+        let d = h.moved_at(middle.x, middle.z);
+        for (e, to_parent) in members {
+            // Up by d in the map's frame, said in the frame of the part's own transform.
+            if let Ok((mut t, _)) = parts.get_mut(e) {
+                t.translation += Vec3::from(to_parent.matrix3.inverse() * bevy::math::Vec3A::Y) * d;
+            }
+        }
+        whole += 1;
+    }
+    eprintln!("[settle] {} scene {}: {} mesh(es), {:.1} MB held, none copied; {in_place} moved in place, {whole} thing(s) drawn by shared meshes moved whole", scene.0, scene.1, uses.len(), held as f32 / 1048576.);
+}
+/// The box (in the mesh's own frame) of what a mesh draws: of the vertices its triangles use, which may be a few of a buffer shared by a
+/// whole batch of things. None for a mesh with no positions.
+fn drawn_box(mesh: &Mesh) -> Option<(Vec3, Vec3)> {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return None };
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut take = |i: usize| {
+        if let Some(p) = positions.get(i) {
+            lo = lo.min(Vec3::from(*p));
+            hi = hi.max(Vec3::from(*p));
+        }
+    };
+    match mesh.indices() {
+        Some(indices) => indices.iter().for_each(&mut take),
+        None => (0..positions.len()).for_each(&mut take),
+    }
+    (lo.x <= hi.x).then_some((lo, hi))
+}
+fn settle_mesh(mesh: &mut Mesh, to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        settle_positions(positions, to_map, moved);
+    }
+}
+/// C32 (#742): moves each vertex (in its mesh's own frame; `to_map` takes that frame to the map's) up by `moved` at the map-local point it
+/// stands over: the vertex moves by (0, moved, 0) in the map's frame, whatever its mesh's turn and scale.
+pub(super) fn settle_positions(positions: &mut [[f32; 3]], to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) {
+    let up = Vec3::from(to_map.matrix3.inverse() * bevy::math::Vec3A::Y);
+    for p in positions.iter_mut() {
+        let at = to_map.transform_point3(Vec3::from(*p));
+        let d = moved(at.x, at.z);
+        if d != 0. {
+            *p = (Vec3::from(*p) + up * d).into();
+        }
+    }
+}
 /// V-1: whether scene `i` of map `id` is one that is drawn only while a person of FireRed's is there, and that person is gone: its hide
 /// flag is set (Vermilion's S.S. ANNE, whose `removeobject` sets it when the ship leaves). With MAP SCENES off the fixture shows everyone.
 pub(super) fn scene_gone(scenery: &models::Scenery, field: &field_screen::Field, session: &super::persistence::Session, p: &Preferences, id: &str, i: usize) -> bool {
@@ -4093,7 +4218,7 @@ pub(super) fn keep_instances(
         }
         // One file a frame (a scene's entities are all made in the frame its root is added).
         let i = missing[0];
-        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i)));
+        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i))).observe(settle_scene);
         return;
     }
 }
@@ -4239,7 +4364,7 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i)));
+                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i))).observe(settle_scene);
                 }
             }
         }
@@ -5298,6 +5423,27 @@ mod tests {
 
 #[cfg(test)]
 mod seam_tint_tests {
+    /// C32 (#742): a Let's Go scene of a corrected map is moved with its ground: each vertex, in its mesh's own frame (here scaled as Let's Go's
+    /// models are, turned and ramped), ends up where it stood in the map's frame raised by the correction under it (`Heights::moved_at`),
+    /// not moved across, and a vertex over ground the correction left is not moved at all.
+    #[test]
+    fn a_scene_vertex_rises_with_the_ground_under_it() {
+        use bevy::prelude::{Quat, Vec3};
+        let mut h = super::models::Heights::new(1, 4, 3, vec![0.; 12]);
+        h.moved = vec![0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.0, 0.0, 0.0, 0.0];
+        let to_map = bevy::math::Affine3A::from_scale_rotation_translation(Vec3::splat(0.01), Quat::from_rotation_y(0.7) * Quat::from_rotation_z(0.05), Vec3::new(1.5, 0.3, 1.0));
+        let back = to_map.inverse();
+        let points = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.25, 0.4, 1.0), Vec3::new(0.6, 1.7, 1.3), Vec3::new(1.0, 0.2, 2.0)];
+        let mut positions: Vec<[f32; 3]> = points.iter().map(|p| back.transform_point3(*p).into()).collect();
+        super::settle_positions(&mut positions, to_map, &|x, z| h.moved_at(x, z));
+        for (p, q) in points.iter().zip(&positions) {
+            let now = to_map.transform_point3(Vec3::from(*q));
+            let want = *p + Vec3::Y * h.moved_at(p.x, p.z);
+            assert!((now - want).length() < 1e-4, "{p} went to {now}, not {want}");
+        }
+        assert_eq!(h.moved_at(1.0, 2.0), 0.0);
+        assert!(h.moved_at(2.25, 1.0) > 0.5);
+    }
     /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
     /// edge the blend gives that tint itself (equal, not nearly equal).
     #[test]

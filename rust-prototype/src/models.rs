@@ -748,12 +748,16 @@ pub(super) struct Heights {
     /// C32 (map-seam-lines): the map's level, held in `grid` (`Scenery::fit_edges`) for a map whose ground the game draws, so the grid is the
     /// ground the player stands on and two maps' edge samples are the same numbers; 0 for every other map (its level lifts its origin).
     pub lift: f32,
+    /// C32: how far the harmonic correction (`Scenery::fit_edges`) moved each sample of `grid` (the grid after it less the grid before it);
+    /// empty for a map it did not correct. The map's Let's Go scene stood on the grid before it and is moved with it, vertex by vertex
+    /// (`presentation::settle_scene`): the same field, so what stands on the ground stays on it.
+    pub moved: Vec<f32>,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0. }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -962,6 +966,13 @@ impl Heights {
         self.res
     }
     pub fn at(&self, x: f32, z: f32) -> f32 {
+        self.read(&self.grid, x, z)
+    }
+    /// How far the harmonic correction moved the ground at a map-local point (`moved`, read as `at` reads the grid); 0 for a map it did not correct.
+    pub fn moved_at(&self, x: f32, z: f32) -> f32 {
+        if self.moved.is_empty() { 0. } else { self.read(&self.moved, x, z) }
+    }
+    fn read(&self, grid: &[f32], x: f32, z: f32) -> f32 {
         let (w, h) = (self.width as f32 * self.res, self.height as f32 * self.res);
         let gx = ((x + 0.5) * self.res - 0.5).clamp(0., w - 1.);
         let gz = ((z + 0.5) * self.res - 0.5).clamp(0., h - 1.);
@@ -969,7 +980,7 @@ impl Heights {
         let (x1, z1) = ((x0 + 1).min(w as usize - 1), (z0 + 1).min(h as usize - 1));
         let (fx, fz) = (gx - x0 as f32, gz - z0 as f32);
         let row = w as usize;
-        let g = |i: usize, j: usize| self.grid[j * row + i];
+        let g = |i: usize, j: usize| grid[j * row + i];
         let top = g(x0, z0) * (1. - fx) + g(x1, z0) * fx;
         let bottom = g(x0, z1) * (1. - fx) + g(x1, z1) * fx;
         top * (1. - fz) + bottom * fz
@@ -1019,7 +1030,14 @@ impl Scenery {
         for id in &ids {
             let targets = self.edge_targets(world, id);
             let ties = self.heights[id].step_ties(world.map(id));
-            self.heights.get_mut(id).expect("listed above").harmonic(&targets, &ties);
+            let h = self.heights.get_mut(id).expect("listed above");
+            let before = h.grid.clone();
+            h.harmonic(&targets, &ties);
+            // Kept over a second fit (which moves nothing more): the scene is moved by all the correction the grid took.
+            if h.grid != before {
+                let step = h.grid.iter().zip(&before).map(|(a, b)| a - b);
+                h.moved = if h.moved.is_empty() { step.collect() } else { h.moved.iter().zip(step).map(|(m, d)| m + d).collect() };
+            }
         }
     }
     /// Whether `nb` gives its ground to `id` at their border (`fit_edges`): a map drawn by its model always does; of two drawn maps, the one whose id
@@ -1900,6 +1918,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                     ponds,
                     walked_ground: h["walked_ground"].as_bool() == Some(true),
                     lift: 0.,
+                    moved: vec![],
                 });
             }
         }
