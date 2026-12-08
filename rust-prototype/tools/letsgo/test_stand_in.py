@@ -106,6 +106,17 @@ def test_an_arrow_warp_and_a_cave_door_leave_their_wall_open_and_a_fall_warp_has
         raise AssertionError('a cave door that is no notch must stop the import')
 
 
+def test_a_warp_takes_the_donors_usual_piece_stood_across_the_way_one_goes():
+    def piece(key, x0, x1, z0, z1, n=2):
+        tri = ((x0, 0.0, z0), (x1, 0.0, z1), (x1, 1.0, z1))
+        return dict(parts=[dict(key=key, tris=[('ladder001', tri)] * n)], bbox=(x0, x1, z0, z1))
+    a, b, c = piece((0, 5), 0, 1, 0, 0.1), piece((0, 1), 3, 4, 2, 2.1), piece((1, 0), 0, 1, 0, 0.1, n=4)
+    assert stand_in.usual_thing([c, a, b]) is b             # two share a shape; of them the first by key
+    assert stand_in.usual_thing([]) is None
+    assert stand_in.yaw_across(a, (0, 1)) == 0.0             # wide along x: already across a south way
+    assert abs(stand_in.yaw_across(a, (1, 0)) - 1.5707963) < 1e-6    # turned to stand across an east way
+
+
 def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_height():
     import tempfile
     fm = made(['XXX', 'X.X', 'XXX'], 'secondary/cave')

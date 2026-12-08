@@ -2476,9 +2476,46 @@ def make_sevii(mid, fm, models, out, log=print):
     heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if fm['tiles'][z][x] == 'X' else 0.0 for x in range(w)] for z in range(h)],
                    buildings=[], fill=[], trees=[], walked_ground=False)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    scenes = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                   sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
+    # SV-6: a ladder warp takes the donor's usual ladder (MC-3: its parts stacked), upright across a south way as FireRed draws
+    # every ladder, its foot on the cell; a way out (stand_in.opened) takes the donor's usual light card (MC-5) at its far edge,
+    # across the way one goes. Each piece is made once (its middle at the origin, its foot at height 0) and stood on its places
+    # in one scene of the map (glb_merge), as SF-6 stands the fills.
+    rec = models.get(area, name, (0.0, 0.0, SCALE))
+    things_ = area_rules.things(models.aparts(rec))
+    ladder = stand_in.usual_thing([t for t in things_ if t['kind'] == 'ladder'])
+    card = stand_in.usual_thing([dict(kind='light', parts=[p], centre=p['centre'], bbox=p['bbox']) for p in models.aparts(rec)
+                                 if any(scenery_kinds.is_soft_card(n_) for n_, _ in p['tris'])])
+    ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
+    if ladders and ladder is None:
+        raise stand_in.SeviiError(f'{mid}: ladder warps {[list(c) for c in ladders]} and no ladder in the donor {area}/{name}')
+    if open_ and card is None:
+        raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
+    keys = {(p['group'], p['first']) for p in rec['wparts']}
+
+    def piece(thing, yaw, tag):
+        dst_ = os.path.join(work, '%s_%s_%s_%d.glb' % (area, name, tag, round(math.degrees(yaw))))
+        if not os.path.exists(dst_):
+            low = min(p['low'] for p in thing['parts'])
+            gf2glb.convert(rec['tmp'], rec['texdir'], dst_, root=(-thing['centre'][0], -thing['centre'][1], SCALE),
+                           skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
+                           place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
+        return dst_
+    placed = {}
+    for x, z in ladders:
+        placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((float(x), round(ground(x, z), 3), float(z)))
+    for (x, z), (sx, sz) in sorted(open_.items()):
+        ex, ez = x + sx * 0.5, z + sz * 0.5
+        placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((ex, round(ground(ex, ez), 3), ez))
+    if placed:
+        things_path = os.path.join(out, '%s_things.glb' % mid)
+        glb_merge.merge(sorted(placed.items()), things_path)
+        scenes.append(dict(path='letsgo/%s' % os.path.basename(things_path), source='made by rule (SV-6) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                           sha256=hashlib.sha256(open(things_path, 'rb').read()).hexdigest()))
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
-    return dict(scenes=[dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
-                             sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())],
+    log(f"{mid}: {len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, {len(holes)} hole(s) (SV-6)")
+    return dict(scenes=scenes,
                 heights='letsgo/%s_height.json' % mid, cave=True, sevii=dict(donor='%s/%s' % (area, name), looks=looks),
                 fit=dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], standins=[], buildings=[], no_building=[]),
                 models=[])

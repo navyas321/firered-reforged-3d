@@ -124,6 +124,31 @@ def opened(fm, warps):
     return out
 
 
+def usual_thing(things):
+    """SV-6: the donor's usual piece among `things` (area_rules.things of one kind): the shape most of them share (their
+    triangle count, and their size rounded to a tenth of a tile), the first by its parts' keys among those. None for none."""
+    def shape(t):
+        x0, x1, z0, z1 = t['bbox']
+        ys = [v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri]
+        return (sum(len(p['tris']) for p in t['parts']), round(x1 - x0, 1), round(z1 - z0, 1), round(max(ys) - min(ys), 1))
+    if not things:
+        return None
+    count = {}
+    for t in things:
+        count[shape(t)] = count.get(shape(t), 0) + 1
+    best = max(count.values())
+    return min((t for t in things if count[shape(t)] == best), key=lambda t: sorted(p['key'] for p in t['parts']))
+
+
+def yaw_across(thing, side):
+    """SV-6: the turn (radians about the vertical) that stands a flat piece (a ladder, a light card) across `side` (dx, dz):
+    its wide run square to the way one goes. A piece whose run along x is the longer one is across a north or south side."""
+    x0, x1, z0, z1 = thing['bbox']
+    along_x = (x1 - x0) >= (z1 - z0)
+    across_x = side[0] == 0
+    return 0.0 if along_x == across_x else math.pi / 2
+
+
 # SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
 # as the importer calls a floor face (terrain/scenery_kinds FLOOR_NORMAL), and wall when it points up less than its complement.
 FLOOR_NORMAL = 0.65
