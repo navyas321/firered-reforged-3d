@@ -7,15 +7,13 @@ The RomFS root is the folder holding Data/StreamingAssets/AssetAssistant, unpack
 Diamond (with its update 1.3.0, v393216). Needs Python 3.10+, UnityPy 1.24.2 and Pillow (bdsp_unity.py); nothing is downloaded.
 
 It is OFF by default everywhere: Setup does not run it (the recipe `bdsp_pokemon` in installer/recipes.json is disabled), and nothing
-else calls it. Writes <output>/pmNNNN.glb per kind and <output>/bdsp-report.json (per kind: the nine clips found, the roles
-missing, the materials written and left out, the decoded counts). It writes no manifest row, no portrait and no measure
-(size, floor, turn envelope): those are 0.20.0, with the eyes and the shading.
+else calls it. By default the finished stages run (bdsp_stages.py): per kind and form the normal, shiny and female looks under
+<output>/models/<key>/, the manifest <output>/models/slice-models.json merged beside any Let's Go entries, and <output>/bdsp-report.json
+(per kind and look: every material written or left out with how, the submeshes Unity does not draw, the roles with no clip; the failures).
+--plain keeps the 0.18.0 flat pmNNNN.glb output, with the same per-kind report.
 
-By default the finished stages run (bdsp_stages.py): per kind and form the normal, shiny and female looks under
-<output>/models/<key>/ and the manifest <output>/models/slice-models.json merged beside any Let's Go entries; --plain keeps the 0.18.0 flat
-pmNNNN.glb output.
-
-A kind that fails to read is listed in the report and skipped: one bad model never stops the rest (BD-10).
+A game table that cannot be read ends the run with its error before anything is written. A kind that fails to read is listed under `failed`
+in the report and the run goes on with the rest (BD-10); the run then exits 1.
 """
 import json
 import os
@@ -62,19 +60,18 @@ def finish(romfs, out, kinds, catalog, bu):
     entries, failed, t0 = [], {}, time.time()
     for problem in st.coverage_problems(kinds, {int(r['MonsNo']) for r in catalog}, variants):     # a kind or form the table lacks fails the run, named
         failed['table'] = (failed.get('table', '') + '; ' if 'table' in failed else '') + problem
-    blends = []
+    blends, per_kind = [], {}
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     for v in variants:
         try:
-            made, clips, speed, missing = {}, None, {}, []
+            made, clips, speed, missing, looks = {}, None, {}, [], {}
             if st.shiny_problems(v):
                 raise ValueError('; '.join(st.shiny_problems(v)))
             for look, row, _ in st.files_of(v):
                 try:
                     sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
-                    unloaded = [x for x in rep['skipped_renderers'] if 'not loaded' in x]
-                    if unloaded:
-                        raise ValueError('a bundle the model needs is not loaded: ' + '; '.join(unloaded))
+                    looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
+                                       missing_roles=rep['missing_roles'])
                     lacking = [r for r in bc.REQUIRED if r not in chosen]
                     if lacking or not meshes:
                         raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
@@ -106,11 +103,12 @@ def finish(romfs, out, kinds, catalog, bu):
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal
             failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
             traceback.print_exc(limit=2)
+        per_kind[v['key']] = looks
     os.makedirs(models, exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
-                   blends=blends)
+                   blends=blends, kinds=per_kind)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
     print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))

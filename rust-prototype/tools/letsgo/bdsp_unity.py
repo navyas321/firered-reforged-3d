@@ -4,12 +4,11 @@ The only file of the Brilliant Diamond reader that imports UnityPy (1.24.2, MIT,
 requirements) and Pillow; both are imported inside the functions, so the pure modules and their tests never need them.
 Ported from the feasibility test's converter (the planning session's bdsp2glb.py, which converted five kinds), which
 ran on the owner's files; THIS file has never run in the repository: every line of it is on the design's real-file
-check list (section 4). It reads only what 0.18.0 promises: the skeleton, every renderer's mesh and skin, each
-material's colour picture, and the nine clips. Eyes, shading pictures, fire, forms, shiny and female looks are 0.20.0.
+check list (section 4). It reads the skeleton, every renderer's mesh and skin, each material's colour picture, its eye layer and
+resting material animation (bdsp_eyes.py), its shading pictures (bdsp_shading.py) and the nine clips.
 """
 import io
 import os
-import zlib
 
 import bdsp_clips as bc
 import bdsp_reader as br
@@ -103,39 +102,40 @@ def declared_dependency_files(assistant, B, loaded):
         return []
     names = [d for o in B.of_type('AssetBundle') for d in B.typetree(o).get('m_Dependencies') or []]
     done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
-    return [p for p in declared_dependency_paths(assistant, names) if os.path.normcase(os.path.abspath(p)) not in done and need & {cab for cab, _ in Bundles([p]).idx}]
+    return [p for p in declared_dependency_paths(assistant, names) if os.path.normcase(os.path.abspath(p)) not in done and need & bundle_cabs(p)]
 
 
-def dependency_files(base, mons_no, missing, loaded):
-    """The files among a kind's own (`pmNNNN_*` in battle, common, field and their animations folders) that hold a bundle in `missing` (CAB names), none already `loaded`.
-    A bundle's own CAB name is plain text in its first bytes, so a file is told by reading the head, not by opening it."""
-    if not missing:
-        return []
-    wanted = [m.replace('cab-', '').encode() for m in missing]
+_CABS = {}
+
+
+def bundle_cabs(path):
+    """The CAB names of the bundles a file holds (read once per run)."""
+    if path not in _CABS:
+        _CABS[path] = {cab for cab, _ in Bundles([path]).idx}
+    return _CABS[path]
+
+
+def kind_files(base, mons_no, loaded):
+    """The kind's own files (`pmNNNN_*` in the KIND_FOLDERS) that are not among `loaded`, in folder and name order."""
     done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
-    found, rest = [], []
-    for sub in ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations')):
+    out = []
+    for sub in KIND_FOLDERS:
         folder = os.path.join(base, sub)
         if not os.path.isdir(folder):
             continue
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
-            if not name.startswith('pm%04d_' % mons_no) or not os.path.isfile(path) or os.path.normcase(os.path.abspath(path)) in done:
-                continue
-            with open(path, 'rb') as f:
-                head = f.read(8192).lower()
-            if any(w in head for w in wanted):
-                found.append(path)
-            else:
-                rest.append(path)
-    # A bundle whose header is compressed (the field animations of some kinds) does not show its CAB name in plain text: the files not told by their
-    # head are opened, for the CAB names the missing ones were not matched to, and told by the CABs they hold.
-    matched = {w for path in found for w in wanted if w in open(path, 'rb').read(8192).lower()}
-    left = {m for m, w in zip(missing, wanted) if w not in matched}
-    for path in rest if left else []:
-        if left & {cab for cab, _ in Bundles([path]).idx}:
-            found.append(path)
-    return found
+            if name.startswith('pm%04d_' % mons_no) and os.path.isfile(path) and os.path.normcase(os.path.abspath(path)) not in done:
+                out.append(path)
+    return out
+
+
+def dependency_files(base, mons_no, missing, loaded, cabs_of=bundle_cabs):
+    """The files among a kind's own (`pmNNNN_*` in the KIND_FOLDERS) that hold a bundle in `missing` (CAB names), none already `loaded`.
+    A file is told by the CABs it holds (cabs_of: the file opened as a bundle)."""
+    if not missing:
+        return []
+    return [path for path in kind_files(base, mons_no, loaded) if cabs_of(path) & set(missing)]
 
 
 def pokemons_dir(romfs):
@@ -154,22 +154,6 @@ def read_catalog(romfs):
     raise SystemExit('Dpr/masterdatas has no PokemonInfo table: not a Brilliant Diamond RomFS, or an update this reader was not made for')
 
 
-def read_table(romfs, name):
-    """The rows of one of Dpr/masterdatas' tables by the MonoBehaviour's name (MotionTimingData...): the first list in its typetree, as dicts.
-    Raises SystemExit naming the table's own fields when it holds no list, so a real run says what to look at (BD-19)."""
-    UnityPy, _ = _unitypy()
-    env = UnityPy.load(os.path.join(romfs, *MASTERDATAS))
-    for o in env.objects:
-        if o.type.name == 'MonoBehaviour':
-            tt = o.read_typetree()
-            if tt.get('m_Name') == name:
-                lists = [v for v in tt.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
-                if not lists:
-                    raise SystemExit('%s holds no list of rows (fields: %s)' % (name, ', '.join(sorted(tt))))
-                return lists[0]
-    raise SystemExit('Dpr/masterdatas has no %s table' % name)
-
-
 def read_motion_timing(romfs):
     """MotionTimingData: an array inside the BattleDataTable MonoBehaviour of Battle/battle_masterdatas (bdsp-m0b-facts.md: 1,008 rows, the
     hit frame per kind and form in each attack motion). Raises SystemExit naming what it found when the array is not there."""
@@ -184,7 +168,7 @@ def read_motion_timing(romfs):
 
 
 def transforms(B, prefab_cab):
-    """{path id: dict(name, parent, t, q, s, children)} of the Transforms of one prefab, in Unity's own values."""
+    """{path id: dict(name, parent, t, q, s, children, go)} of the Transforms of one prefab, in Unity's own values (go: its GameObject's path id)."""
     trs = {}
     for o in B.of_type('Transform'):
         if cab_of(o.assets_file.name) != prefab_cab:
@@ -193,7 +177,7 @@ def transforms(B, prefab_cab):
         go = B.ref(o, t['m_GameObject'])
         trs[o.path_id] = dict(name=B.typetree(go)['m_Name'], parent=t['m_Father']['m_PathID'] or None,
                               t=tuple(t['m_LocalPosition'][k] for k in 'xyz'), q=tuple(t['m_LocalRotation'][k] for k in 'xyzw'),
-                              s=tuple(t['m_LocalScale'][k] for k in 'xyz'), children=[c['m_PathID'] for c in t['m_Children']])
+                              s=tuple(t['m_LocalScale'][k] for k in 'xyz'), children=[c['m_PathID'] for c in t['m_Children']], go=go.path_id)
     return trs
 
 
@@ -206,27 +190,51 @@ def _png(img):
 _SHADER_TABLES = {}
 
 
+class ShaderInfo:
+    """A shader of the shared `shaders` bundle: its name and its own property defaults (shader_defaults)."""
+
+    def __init__(self, name, floats, colours):
+        self.name, self.floats, self.colours = name, floats, colours
+
+
+def shader_defaults(props):
+    """({float property: default}, {colour or vector property: (r, g, b, a)}) of a shader's m_ParsedForm.m_PropInfo.m_Props (m_Type 0 colour,
+    1 vector, 2 float, 3 range, 4 texture; a float's or range's default is m_DefValue[0]): what Unity draws a material with for a property the
+    material does not store."""
+    floats, colours = {}, {}
+    for p in props:
+        if p['m_Type'] in (2, 3):
+            floats[p['m_Name']] = p['m_DefValue[0]']
+        elif p['m_Type'] in (0, 1):
+            colours[p['m_Name']] = tuple(p['m_DefValue[%d]' % k] for k in range(4))
+    return floats, colours
+
+
 def shader_table(romfs):
-    """{(CAB name, path id): shader name} of the shared `shaders` bundle (AssetAssistant/Dpr/shaders) every Pokemon prefab declares, read once."""
+    """{(CAB name, path id): ShaderInfo} of the shared `shaders` bundle (AssetAssistant/Dpr/shaders) every Pokemon prefab declares, read once."""
     if romfs not in _SHADER_TABLES:
         UnityPy, _ = _unitypy()
         path = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'shaders')
         if not os.path.isfile(path):
             raise ValueError('the shared shaders bundle is not in the RomFS: %s' % path)
-        _SHADER_TABLES[romfs] = {(cab_of(o.assets_file.name), o.path_id): o.read_typetree()['m_ParsedForm']['m_Name']
-                                 for o in UnityPy.load(path).objects if o.type.name == 'Shader'}
+        table = {}
+        for o in UnityPy.load(path).objects:
+            if o.type.name == 'Shader':
+                pf = o.read_typetree()['m_ParsedForm']
+                table[(cab_of(o.assets_file.name), o.path_id)] = ShaderInfo(pf['m_Name'], *shader_defaults(pf['m_PropInfo']['m_Props']))
+        _SHADER_TABLES[romfs] = table
     return _SHADER_TABLES[romfs]
 
 
-def shader_name(table, mo, mt):
-    """The name of the shader a material is drawn by: its m_Shader reference looked up in the shared shaders bundle (shader_table). Raises when it is
-    not there: the alpha rule is the shader's, so a material whose shader cannot be named is not decided."""
+def shader_of(table, mo, mt):
+    """The ShaderInfo of the shader a material is drawn by: its m_Shader reference looked up in the shared shaders bundle (shader_table). Raises when
+    it is not there: the alpha rule and the defaults are the shader's, so a material whose shader cannot be named is not decided."""
     p = mt['m_Shader']
     cab = cab_of(mo.assets_file.name) if p['m_FileID'] == 0 else cab_of(mo.assets_file.externals[p['m_FileID'] - 1].path)
-    name = table.get((cab, p['m_PathID']))
-    if name is None:
+    info = table.get((cab, p['m_PathID']))
+    if info is None:
         raise ey.UndecidedMode('%s: its shader (%s, %d) is not in the shared shaders bundle' % (mt['m_Name'], cab, p['m_PathID']))
-    return name
+    return info
 
 
 def _tex_env(mat_tt, slot):
@@ -237,14 +245,17 @@ def _tex_env(mat_tt, slot):
 
 
 def _pic(tex, img):
-    """A bdsp_eyes.Pic of a decoded Texture2D (its own wrap modes, Unity's numbers)."""
+    """A bdsp_eyes.Pic of a decoded Texture2D (its own wrap modes and filter, Unity's numbers)."""
     ts = tex.m_TextureSettings
-    return ey.Pic(tex.m_Name, img.size[0], img.size[1], list(img.getdata()), (ts.m_WrapU, ts.m_WrapV))
+    return ey.Pic(tex.m_Name, img.size[0], img.size[1], list(img.getdata()), (ts.m_WrapU, ts.m_WrapV), ts.m_FilterMode)
 
 
 def _gl_wrap(tex):
     ts = tex.m_TextureSettings
-    return (br.UNITY_WRAP_TO_GL.get(ts.m_WrapU, br.GL_REPEAT), br.UNITY_WRAP_TO_GL.get(ts.m_WrapV, br.GL_REPEAT))
+    for w in (ts.m_WrapU, ts.m_WrapV):
+        if w not in br.UNITY_WRAP_TO_GL:
+            raise ValueError('%s: wrap mode %r is none of Unity\'s four' % (tex.m_Name, w))
+    return (br.UNITY_WRAP_TO_GL[ts.m_WrapU], br.UNITY_WRAP_TO_GL[ts.m_WrapV])
 
 
 def _read_tex(B, mo, mt, slot):
@@ -261,11 +272,43 @@ def _read_tex(B, mo, mt, slot):
     return tex, tex.image.convert('RGBA'), te
 
 
-def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
-    """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the alpha mode the material itself says and the shading pictures
-    (0.20.0). ctx: dict(cn=material path id -> {property: (node hash, base)}, idle0=the idle's first-frame sample). raw_uv: the mesh's Unity UVs
-    (v up); used: the vertex indices this submesh reads; tris: its triangles (after the winding turn). Returns (material, uvs) or None for a
-    material that is left out (a flame or smoke mask, depth only, no colour picture: BD-8)."""
+# The material properties the game animates through CusAnimMat nodes (mCustomNodeMaterials, a survey of kinds 152-386, 12-08) and what the importer
+# does with each at rest (BD-21). Written: the colour picture's base and V scale, the eye layer's base and lerp, the constant alpha. Not carried:
+# the emission mask, sphere map and constant colour strengths, which no written material holds (the file has no emission, sphere map or
+# constant colour). The fire and smoke properties (Blend*, Mask*, Trans) are on the materials that are left out; on a written one they raise.
+CN_WRITTEN = ('ColorUVTranslate', 'ColorUVScale', 'Layer1UVTranslate', 'Layer1OverLerpValue', 'ConstantAlpha')
+CN_NOT_CARRIED = ('EmissionMaskVal', 'SphereMapColorVal', 'ConstantColorValue')
+
+
+def material_animation(name, anim, idle0):
+    """The resting values of a material's animated properties. anim: {property: (node hash, base (u, v), node's own position, pType)} from
+    read_kind; idle0: the idle clip's first frame. Returns {property: value}: a (u, v) base for the UV translates, the V scale for ColorUVScale,
+    a float for the others; the not-carried ones are left out. Raises for a property the importer does not know."""
+    unknown = sorted(set(anim) - set(CN_WRITTEN) - set(CN_NOT_CARRIED))
+    if unknown:
+        raise ValueError('%s: the game animates %s, which the importer does not write' % (name, ', '.join(unknown)))
+    out = {}
+    for prop, (h, base, own_pos, ptype) in anim.items():
+        pos = idle0.get(h, {}).get('pos', own_pos)       # a node the idle clip does not move rests where its own Transform puts it
+        if prop in ('ColorUVTranslate', 'Layer1UVTranslate'):
+            out[prop] = ey.rest_uv(pos, base)
+        elif prop == 'ColorUVScale':
+            # The one ColorUVScale node of the game (kind 346's BodyB, pType 1) keys only y: x is 0 in every frame of every clip, while the
+            # material's U scale is 2, so the node drives the V scale alone (100 y, 1 at rest: the material's own V scale).
+            if ptype != 1 or pos[0] != 0:
+                raise ValueError('%s: ColorUVScale with pType %r at %r: only a V scale node (pType 1, x 0) is read' % (name, ptype, tuple(pos)))
+            out[prop] = pos[1] * ey.UV_UNITS
+        elif prop in CN_WRITTEN:
+            out[prop] = ey.rest_scalar(pos)
+    return out
+
+
+def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_tris):
+    """A glTF material and this primitive's glTF UVs from a Unity material, with the eyes, the alpha mode the material itself says and the shading
+    pictures (0.20.0). ctx: dict(cn={(CAB, material path id): {property: (node hash, base, own position, pType)}}, idle0=the idle's first-frame
+    sample, shaders=shader_table). raw_uv, raw_uv1: the mesh's Unity UV sets (v up; raw_uv1 None when the mesh has none); raw_tris: this
+    submesh's triangles as vertex indices (before the winding turn). Returns (material, uvs) or None for a material that is left out (a flame or
+    smoke mask, depth only, no colour picture: BD-8)."""
     mo = B.ref(owner, ref)
     if mo is None:
         raise ValueError('%s: its material is in a bundle that is not loaded' % renderer)
@@ -276,68 +319,78 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
     if masks or not col or not col['m_Texture']['m_PathID']:
         report.append(dict(renderer=renderer, material=name, written='left out (flame, smoke, depth or no colour picture)'))
         return None
-    flo = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
-    colours = {k: (v['r'], v['g'], v['b'], v['a']) for k, v in mt['m_SavedProperties']['m_Colors']}
+    used = tuple(sorted({v for t in raw_tris for v in t}))
+    key = (cab_of(mo.assets_file.name), mo.path_id, renderer, used)
+    if key in cache:
+        return cache[key]
     got = _read_tex(B, mo, mt, '_Col0Tex')
     if got is None:
         report.append(dict(renderer=renderer, material=name, written='left out (no colour picture)'))
         return None
     tex, img, te = got
-    cs = (te['m_Scale']['x'], te['m_Scale']['y'])
-    off = (te['m_Offset']['x'], te['m_Offset']['y'])
-    notes = ctx['cn'].get(mo.path_id, {})
-
-    def rest(prop):
-        e = notes.get(prop)
-        if not e:
-            return ey.rest_translate(None)
-        h, base, own = e
-        return ey.rest_translate(ctx['idle0'].get(h, {}).get('pos', own), base)     # a node the idle clip does not move rests where its Transform puts it
-    rt = rest('ColorUVTranslate')
-    ct = ey.eye_translate((off[0] + rt[0], off[1] + rt[1]), cs, (flo.get('_ColorBaseU', 0.0), flo.get('_ColorBaseV', 0.0)),
-                          ((min(raw_uv[v][0] for v in used), max(raw_uv[v][0] for v in used)), (min(raw_uv[v][1] for v in used), max(raw_uv[v][1] for v in used)))) if used else [off[0] + rt[0], off[1] + rt[1]]
-    layer = None
-    if flo.get('_Layer1Enable') and 'USE_LAYER1' in (mt.get('m_ShaderKeywords') or ''):
+    # A Unity material is drawn with its shader's own default for a property it does not store (m_PropInfo, shader_of); the blend floats are the
+    # material's own (material_alpha_mode).
+    shader = shader_of(ctx['shaders'], mo, mt)
+    own = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
+    flo = dict(shader.floats, **own)
+    colours = dict(shader.colours, **{k: (v['r'], v['g'], v['b'], v['a']) for k, v in mt['m_SavedProperties']['m_Colors']})
+    rest = material_animation(name, ctx['cn'].get(key[:2], {}), ctx['idle0'])
+    cs = (te['m_Scale']['x'], rest.get('ColorUVScale', te['m_Scale']['y']))
+    base = rest.get('ColorUVTranslate', (flo['_ColorBaseU'], flo['_ColorBaseV']))
+    ct = (te['m_Offset']['x'] + base[0], te['m_Offset']['y'] + base[1])        # BD-22: the shader adds the base after the scale and offset
+    if flo['_ColorMapUvIndex'] != 0:
+        raise ValueError('%s: the colour picture reads UV set %r; every battle material reads the first' % (name, flo['_ColorMapUvIndex']))
+    if flo['_CullMode'] not in (0.0, 2.0):
+        raise ValueError('%s: _CullMode %r culls the front faces, which a glTF material cannot' % (name, flo['_CullMode']))
+    alpha, blend, alpha_factor = ey.material_alpha_mode(mt['m_Name'], shader.name, own, rest.get('ConstantAlpha', flo['_ConstantAlpha']))
+    keyword = 'USE_LAYER1' in (mt.get('m_ShaderKeywords') or '').split()
+    if keyword != bool(flo['_Layer1Enable']):
+        raise ValueError('%s: the USE_LAYER1 keyword (%s) and _Layer1Enable (%r) disagree' % (name, keyword, flo['_Layer1Enable']))
+    rec = dict(renderer=renderer, material=name, shader=shader.name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs), uv_offset=list(ct),
+               animated=sorted(rest))
+    shade = {}
+    if keyword:
         layer = _read_tex(B, mo, mt, '_L1Col0Tex')
         if layer is None:
-            raise ValueError('%s: the eye layer is switched on (_Layer1Enable, USE_LAYER1) but the material binds no picture for it' % name)
-    key = (cab_of(mo.assets_file.name), mo.path_id, renderer, tuple(sorted(used)))
-    if key in cache:
-        return cache[key]
-    rec = dict(renderer=renderer, material=name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs), uv_offset=list(ct))
-    # A Unity material stores only what differs from its shader's own default: _CullMode 2 (back faces culled), _Layer1OverLerpValue 1, _ColorBase 0, a
-    # white _L1ConstantColor0 are those defaults, so a property that is absent is read as the shader reads it, not as a stand-in for missing data.
-    cullback = flo.get('_CullMode', 2.0) == 0.0
-    shade = {}
-    if layer is not None and used:
+            raise ValueError('%s: the eye layer is switched on (USE_LAYER1) but the material binds no picture for it' % name)
+        if flo['_LayerCalcMulti'] != 0:
+            raise ValueError('%s: _LayerCalcMulti %r: only the layer laid over (EY-2) or under (EY-1) is read' % (name, flo['_LayerCalcMulti']))
+        if flo['_L1AddColor0Val'] != 0 and not (blend == 'add' and alpha_factor == 0):
+            # the layer's add colour is not read; the only materials of the game that hold one are drawn adding nothing (add blend at alpha 0)
+            raise ValueError('%s: _L1AddColor0Val %r on a material that is drawn: the layer\'s add colour is not read' % (name, flo['_L1AddColor0Val']))
         ltex, limg, lte = layer
-        lrt = rest('Layer1UVTranslate')
-        lt = (lte['m_Offset']['x'] + lrt[0], lte['m_Offset']['y'] + lrt[1])
-        tint = colours.get('_L1ConstantColor0', (1, 1, 1, 1))[:3]
+        lbase = rest.get('Layer1UVTranslate', (flo['_Layer1BaseU'], flo['_Layer1BaseV']))
+        lt = (lte['m_Offset']['x'] + lbase[0], lte['m_Offset']['y'] + lbase[1])
+        if flo['_Layer1UvIndex'] == 0:
+            layer_tris = None
+        elif flo['_Layer1UvIndex'] == 1:
+            if raw_uv1 is None:
+                raise ValueError('%s: the layer reads the second UV set, which the mesh does not hold' % name)
+            layer_tris = [[raw_uv1[v] for v in t] for t in raw_tris]
+        else:
+            raise ValueError('%s: the layer reads UV set %r' % (name, flo['_Layer1UvIndex']))
+        over = rest.get('Layer1OverLerpValue', flo['_Layer1OverLerpValue'])
         baked, cover = ey.bake_layer(_pic(tex, img), _pic(ltex, limg), cs, ct, (lte['m_Scale']['x'], lte['m_Scale']['y']), lt,
-                                     [raw_uv[v] for v in sorted(used)], bool(flo.get('_SwitchPriority')), flo.get('_Layer1OverLerpValue', 1.0), tint)
+                                     [[raw_uv[v] for v in t] for t in raw_tris], bool(flo['_SwitchPriority']), over, colours['_L1ConstantColor0'][:3], layer_tris)
         png, wrap = ey.png_bytes(baked), (br.GL_CLAMP, br.GL_CLAMP)
         uvs = [ey.baked_uv(uv, cover) for uv in raw_uv]
-        rec['baked'] = 'EY-1' if flo.get('_SwitchPriority') else 'EY-2'
-        rec['layer'] = ltex.m_Name
+        rec.update(baked='EY-1' if flo['_SwitchPriority'] else 'EY-2', layer=ltex.m_Name, layer_uv_set=int(flo['_Layer1UvIndex']), layer_lerp=over,
+                   baked_size=[baked.W, baked.H])
     else:
         png, wrap = _png(img), _gl_wrap(tex)
         uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
-    # The alpha mode is the material's own (BD-9''): its blend state and cut-out keyword, never the picture's pixels; the render queue only orders
-    # the draw and is recorded. A material the file leaves open raises, and the kind fails, named.
-    alpha, blend, alpha_factor = ey.material_alpha_mode(mt['m_Name'], shader_name(ctx['shaders'], mo, mt), flo)
     for prop in bs.pictures_wanted()[1:]:
         extra = _read_tex(B, mo, mt, prop)
         if extra is not None:
             shade[prop] = (_png(extra[1]), _gl_wrap(extra[0]))
-    rec.update(written=alpha, shading=sorted(shade), unity_render_queue=mt.get('m_CustomRenderQueue', -1))
+    rec.update(written=alpha, shading=sorted(shade), unity_render_queue=mt['m_CustomRenderQueue'], double_sided=flo['_CullMode'] == 0.0)
     if blend:
         rec['blend'] = blend
     if alpha_factor != 1.0:
         rec['alpha_factor'] = alpha_factor
     report.append(rec)
-    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap, double=cullback, alpha=alpha,
-               blend=blend, alpha_factor=alpha_factor, shader='Standard', colours=colours, shade_pngs=shade)
+    out = dict(name=(name if not rec.get('baked') else '%s__%s' % (name, renderer)) + ('__blend' if alpha == 'BLEND' else ''), png=png, wrap=wrap,
+               double=flo['_CullMode'] == 0.0, alpha=alpha, blend=blend, alpha_factor=alpha_factor, shader=shader.name, colours=colours, shade_pngs=shade)
     cache[key] = (out, uvs)
     return cache[key]
 
@@ -345,32 +398,56 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, used, tris):
 KIND_FOLDERS = ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations'))
 
 
-def role_clips_elsewhere(base, mons_no, loaded, roles):
-    """{role: file} for each role in `roles` whose clip (any of its codes, bdsp_clips.ROLES) is in one of the kind's own files (`pmNNNN_*` in the
-    five folders) that is not among `loaded`. Empty when the kind's files hold no such clip: the role is missing in the game's own files."""
+def roles_in_files(clip_names, roles, owners):
+    """{role: file} for each role in `roles` that has a clip (any of its codes, bdsp_clips.ROLES) among clip_names ({file: [clip names]}), the first
+    file in order. Only clips made for one of `owners` (bdsp_clips.clip_owner, e.g. 'pm0351_12_00') count: the kind's other forms keep their own
+    clips in the same folders (Castform's pm0351_11..14), and those are not this model's. Empty when no file holds one."""
+    codes = {c: r for r, cs in bc.ROLES if r in roles for c in cs}
+    found = {}
+    for path in sorted(clip_names):
+        for n in clip_names[path]:
+            if bc.clip_owner(n) in owners and bc.clip_code(n) in codes:
+                found.setdefault(codes[bc.clip_code(n)], path)
+    return found
+
+
+def role_clips_elsewhere(base, mons_no, loaded, roles, owners):
+    """{role: file} for each role in `roles` whose clip, made for one of `owners`, is in one of the kind's own files (`pmNNNN_*` in the
+    KIND_FOLDERS) that is not among `loaded`. Empty when the kind's files hold no such clip: the role is missing in the game's own files."""
     if not roles:
         return {}
-    codes = {c: r for r, cs in bc.ROLES if r in roles for c in cs}
-    done = {os.path.normcase(os.path.abspath(f)) for f in loaded}
-    found = {}
-    for sub in KIND_FOLDERS:
-        folder = os.path.join(base, sub)
-        if not os.path.isdir(folder):
+    names = {os.path.relpath(p, base): [o.peek_name() for o in Bundles([p]).env.objects if o.type.name == 'AnimationClip']
+             for p in kind_files(base, mons_no, loaded)}
+    return roles_in_files(names, roles, owners)
+
+
+def submesh_draws(renderer, submeshes, materials):
+    """Unity draws submesh i with material i (Renderer.sharedMaterials). Returns (the submesh indices drawn, a note for each one not drawn: a submesh
+    past the last material). A material past the last submesh draws the last submesh again over itself, a second pass the glTF cannot hold:
+    that raises, named."""
+    if materials > submeshes:
+        raise ValueError('%s: %d materials on %d submeshes: Unity draws its last submesh again with the extra ones' % (renderer, materials, submeshes))
+    return list(range(materials)), ['%s: submesh %d has no material, so Unity does not draw it' % (renderer, i) for i in range(materials, submeshes)]
+
+
+def visibility_nodes(trs, idle0):
+    """{renderer name: x of its CusAnimVis_<renderer> node at the idle's first frame (its own Transform's when the idle does not key it)}. Every
+    such node of the game hangs straight under the prefab's root (a survey of kinds 152-386, 12-08); one anywhere else raises."""
+    vis = {}
+    for pid, t in trs.items():
+        if not t['name'].startswith('CusAnimVis_'):
             continue
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if not name.startswith('pm%04d_' % mons_no) or not os.path.isfile(path) or os.path.normcase(os.path.abspath(path)) in done:
-                continue
-            for o in Bundles([path]).env.objects:
-                if o.type.name == 'AnimationClip' and bc.clip_code(o.peek_name()) in codes:
-                    found.setdefault(codes[bc.clip_code(o.peek_name())], os.path.join(sub, name))
-    return found
+        parent = t['parent']
+        if parent is None or trs[parent]['parent'] is not None:
+            raise ValueError('%s: a visibility node that is not a child of the prefab\'s root' % br.tpath(trs, pid))
+        vis[t['name'][len('CusAnimVis_'):]] = idle0.get(bc.crc_path(t['name']), {}).get('pos', t['t'])[0]
+    return vis
 
 
 def read_meshes(B, cab, sk, ctx, report):
     """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
     A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
-    frame), shaders (shader_table), hidden (the renderers the idle hides)."""
+    frame), shaders (shader_table), hidden (the renderers the idle hides). report: materials and undrawn_submeshes lists, added to."""
     _, MeshHandler = _unitypy()
     cache, materials, mat_index = {}, [], {}
     meshes = []
@@ -379,48 +456,45 @@ def read_meshes(B, cab, sk, ctx, report):
         rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
         mo = B.ref(ro, r['m_Mesh'])
         if mo is None:
-            report['skipped_renderers'].append('%s: its mesh is in a bundle that is not loaded' % rname)
-            continue
+            raise ValueError('%s: its mesh is in a bundle that is not loaded' % rname)
         mesh = mo.read()
         mtt = B.typetree(mo)
         h = MeshHandler(mesh)
         h.process()
         bones = [b['m_PathID'] for b in r['m_Bones']]
         if any(b not in sk.node_of for b in bones):
-            report['skipped_renderers'].append('%s: a bone outside the Origin tree' % rname)
-            continue
+            raise ValueError('%s: a bone outside the Origin tree' % rname)
         n = h.m_VertexCount
+        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0), ('bone weights', h.m_BoneWeights), ('bone indices', h.m_BoneIndices)) if n and not have]
+        if lacking:
+            raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
         pos = [br.convert_vertex(v) for v in h.m_Vertices]
-        nrm = [br.convert_vertex(br.unit(v)) for v in (h.m_Normals or [(0.0, 1.0, 0.0)] * n)]
-        raw_uv = list(h.m_UV0 or [(0.0, 0.0)] * n)
+        nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
+        raw_uv = list(h.m_UV0)
+        raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
         uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        bw = h.m_BoneWeights or [(1.0, 0, 0, 0)] * n
-        bi = h.m_BoneIndices or [(0, 0, 0, 0)] * n
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
+        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(h.m_BoneIndices, h.m_BoneWeights)]) if n else ((), ())
         ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
         step = 2 if h.m_Use16BitIndices else 4
         prims = []
         refs = r['m_Materials']
-        # Unity draws submesh i with material i. A submesh past the last material is not drawn; a material past the last submesh draws the last
-        # submesh again over itself (Renderer.sharedMaterials), a second pass the glTF cannot hold: that renderer fails the kind, named.
-        if len(refs) > len(mesh.m_SubMeshes):
-            raise ValueError('%s: %d materials on %d submeshes: Unity draws its last submesh again with the extra ones' % (rname, len(refs), len(mesh.m_SubMeshes)))
-        for si, sm in enumerate(mesh.m_SubMeshes):
-            if si >= len(refs):
-                report['undrawn_submeshes'].append('%s: submesh %d has no material, so Unity does not draw it' % (rname, si))
-                continue
+        drawn, undrawn = submesh_draws(rname, len(mesh.m_SubMeshes), len(refs))
+        report['undrawn_submeshes'] += undrawn
+        for si in drawn:
+            sm = mesh.m_SubMeshes[si]
+            if sm.indexCount % 3:
+                raise ValueError('%s: submesh %d holds %d indices, not whole triangles' % (rname, si, sm.indexCount))
             first = sm.firstByte // step
             idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
             raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
-            tris = br.convert_triangles(raw_tris)
-            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
+            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
             if got is None:
                 continue
             m, own = got
             if id(m) not in mat_index:
                 mat_index[id(m)] = len(materials)
                 materials.append(m)
-            prims.append((tris, mat_index[id(m)], own))
+            prims.append((br.convert_triangles(raw_tris), mat_index[id(m)], own))
         if not prims:
             continue
         meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
@@ -449,42 +523,51 @@ def read_kind(romfs, row):
             break
         files += more
         B = Bundles(files)
-    battle_cab = [cab_of(o.assets_file.name) for o in B.of_type('Animator')][0]
+    animators = {cab_of(o.assets_file.name) for o in B.of_type('Animator')} & bundle_cabs(paths['battle'])
+    if len(animators) != 1:
+        raise ValueError('%s: the battle prefab holds %d Animators' % (row['AssetBundleName'], len(animators)))
+    battle_cab = animators.pop()
     trs = transforms(B, battle_cab)
     # The clips first: Origin's scale in them is the rest scale (BD-5).
     codes = {}
+    owners = set()
     for o in B.of_type('AnimationClip'):
         clip = bc.Clip(B.typetree(o))
         codes[bc.clip_code(clip.name)] = clip
+        owners.add(bc.clip_owner(clip.name))
     chosen, missing = bc.pick_roles(codes)
-    # A role with no clip is the game's own only if no file of the kind holds a clip of its codes: one that does is a clip not found, and fails the kind.
-    elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing)
+    # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
+    # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
+    elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
     if elsewhere:
         raise ValueError('clips for %s are in files that were not loaded: %s' % (', '.join(sorted(elsewhere)), '; '.join('%s in %s' % kv for kv in sorted(elsewhere.items()))))
+    if 'Idle' not in chosen:
+        raise ValueError('%s: no idle clip, the rest pose of the materials and visibility nodes' % row['AssetBundleName'])
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
-    clip_scale = None
-    if 'Idle' in chosen:
-        clip_scale = chosen['Idle'][1].sample(chosen['Idle'][1].start).get(origin_hash, {}).get('scale')
-    sk = br.Skeleton(trs, clip_scale)
-    # The material animation at the idle's first frame (BD-21, BD-24): which node moves which material property, and the visibility nodes.
-    idle0 = chosen['Idle'][1].sample(chosen['Idle'][1].start) if 'Idle' in chosen else {}
+    idle = chosen['Idle'][1]
+    idle0 = idle.sample(idle.start)
+    sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
+    # The material animation at the idle's first frame (BD-21): each property's CusAnimMat node, named by its GameObject in the prefab's
+    # mCustomNodeMaterials.
+    tr_of_go = {t['go']: pid for pid, t in trs.items()}
     cn = {}
     for o in B.of_type('MonoBehaviour'):
-        tt = B.typetree(o)
-        for e in tt.get('mCustomNodeMaterials') or []:
+        if cab_of(o.assets_file.name) != battle_cab:
+            continue
+        for e in B.typetree(o).get('mCustomNodeMaterials') or []:
             mo_ = B.ref(o, e['mp']['mat'])
+            if mo_ is None:
+                raise ValueError('mCustomNodeMaterials names a material in a bundle that is not loaded')
+            mname = B.typetree(mo_)['m_Name']
             for prop in e.get('cnProperties') or []:
-                bo = B.ref(o, prop['bone'])
-                if mo_ is None or bo is None or bo.path_id not in trs:
-                    continue
-                cn.setdefault(mo_.path_id, {})[prop['propertyName']] = (bc.crc_path(br.tpath(trs, bo.path_id)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[bo.path_id]['t'])
-    vis = {}
-    for pid in trs:
-        path = br.tpath(trs, pid)
-        if path.startswith('CusAnimVis_'):
-            vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', trs[pid]['t'])[0]     # not moved by the idle: its own Transform's x
-    hidden = ey.hidden_renderers(vis)
+                go = B.ref(o, prop['bone'])
+                if go is None or go.type.name != 'GameObject' or cab_of(go.assets_file.name) != battle_cab or go.path_id not in tr_of_go:
+                    raise ValueError('%s: the node of its animated %s is not a GameObject of the battle prefab' % (mname, prop['propertyName']))
+                pid = tr_of_go[go.path_id]
+                cn.setdefault((cab_of(mo_.assets_file.name), mo_.path_id), {})[prop['propertyName']] = (
+                    bc.crc_path(br.tpath(trs, pid)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[pid]['t'], prop['pType'])
+    hidden = ey.hidden_renderers(visibility_nodes(trs, idle0))
     ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
-    report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[], undrawn_submeshes=[])
+    report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
     meshes, materials = read_meshes(B, battle_cab, sk, ctx, report)
     return sk, meshes, materials, chosen, report

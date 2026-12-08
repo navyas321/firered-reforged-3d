@@ -1,7 +1,7 @@
 """Brilliant Diamond: what a Pokemon shader does with a material's blend and alpha floats, read from the shader itself (the facts the alpha rule
 of bdsp_eyes.material_alpha_mode stands on). A research tool, not part of the import; it needs UnityPy 1.24.2 like the importer.
 
-    python -I tools/letsgo/bdsp_shader_facts.py <romfs> [shader name ...]     (default: Mitake/MitakeStandardBumpShader)
+    python -I tools/letsgo/bdsp_shader_facts.py <romfs> [--uv] [shader name ...]     (default: Mitake/MitakeStandardBumpShader)
 
 For each pass: the blend state rtBlend0 sets (a property name such as _SrcBlend when the material decides it) and alpha-to-coverage. For each
 fragment program (the Switch's Maxwell code in the shader blob): how many discard instructions (KIL) it has, and every instruction that reads
@@ -10,6 +10,10 @@ What it prints for Mitake/MitakeStandardBumpShader: pass 0 blends with [_SrcBlen
 have no KIL. In each, P0 = (_BlendMode == 1 or 2 or 3) and P1 = (_BlendMode == 4); the output alpha R3 is first
 FSET (alpha * _ConstantAlpha >= _DiscardValue) ? 1 : 0, then, @!P1, the picture's alpha (R7), then, @P0, times _ConstantAlpha. So _DiscardValue
 decides the alpha only under _BlendMode 4, and _BlendMode 1, 2 and 3 multiply the alpha by _ConstantAlpha.
+Pass 1 is a UsePass (m_Type 1) of Legacy Shaders/VertexLit/SHADOWCASTER with no programs of its own.
+--uv prints, for the first vertex program of pass 0, the instructions that build the colour and layer UVs: what it prints is
+FFMA R19 = R24 * R7 + c[_Col0Tex_ST.z] (R7 = c[_Col0Tex_ST.x]), then FADD R24 = R19 + c[_ColorBaseU.x], then AST a[0x80] = R24: the UV the
+fragment program reads is uv * scale + offset + _ColorBase, and the same for V and for the layer with _Layer1Base.
 """
 import os
 import struct
@@ -17,6 +21,7 @@ import sys
 
 FC = ['F', 'LT', 'EQ', 'LE', 'GT', 'NE', 'GE', 'NUM', 'NAN', 'LTU', 'EQU', 'LEU', 'GTU', 'NEU', 'GEU', 'T']
 WATCHED = ('_BlendMode', '_DiscardValue', '_ConstantAlpha')
+UV_UNIFORMS = ('_Col0Tex_ST', '_ColorBaseU', '_ColorBaseV', '_L1Col0Tex_ST', '_Layer1BaseU', '_Layer1BaseV')
 KIL, FSETP_IMM = 0xE33, 0x36B
 
 
@@ -31,17 +36,54 @@ def shader_programs(t):
     return ShaderProgram(EndianBinaryReader(blob, endian='<'), (2019, 4, 0, 0))
 
 
+def constant_names(rev, sp):
+    """{constant-buffer byte offset: uniform name (with .x .y .z .w for a vector)} of a sub-program."""
+    name_at = {}
+    for cb in sp['m_ConstantBuffers']:
+        for vp in cb['m_VectorParams']:
+            for k in range(vp['m_Dim']):
+                name_at[vp['m_Index'] + 4 * k] = rev[vp['m_NameIndex']] + ('.' + 'xyzw'[k] if vp['m_Dim'] > 1 else '')
+    return name_at
+
+
+def code_words(prog, sp):
+    code = bytes(prog.m_SubPrograms[sp['m_BlobIndex']].m_ProgramCode)
+    return [struct.unpack_from('<Q', code, a)[0] for a in range(0, len(code) - 7, 8)]
+
+
+def vertex_uv_facts(prog, ps):
+    """The instructions of the first vertex program that read the UV uniforms (MOV, FFMA and FADD with a constant), and the attribute stores
+    (AST) of the registers the FADDs write."""
+    rev = {v: k for k, v in dict(ps['m_NameIndices']).items()}
+    sp = ps['progVertex']['m_SubPrograms'][0]
+    name_at = constant_names(rev, sp)
+    lines, added = [], set()
+    for i, w in enumerate(code_words(prog, sp)):
+        if i % 4 == 2 or w == 0:
+            continue
+        op, d, a, c = w >> 48, w & 0xff, (w >> 8) & 0xff, (w >> 39) & 0xff
+        name = name_at.get(((w >> 20) & 0x3fff) * 4, '')
+        if not name.startswith(UV_UNIFORMS):
+            if op == 0xeff0 and d in added:
+                lines.append('%d AST a[0x%x] = R%d' % (i, (w >> 20) & 0x3ff, d))
+                added.discard(d)
+            continue
+        if op == 0x4c98:
+            lines.append('%d MOV R%d = c[%s]' % (i, d, name))
+        elif op == 0x51a0:
+            lines.append('%d FFMA R%d = R%d * R%d + c[%s]' % (i, d, a, c, name))
+        elif op == 0x4c58:
+            lines.append('%d FADD R%d = R%d + c[%s]' % (i, d, a, name))
+            added.add(d)
+    return lines
+
+
 def fragment_facts(prog, ps):
     rev = {v: k for k, v in dict(ps['m_NameIndices']).items()}
     out = []
     for sp in ps['progFragment']['m_SubPrograms']:
-        name_at = {}
-        for cb in sp['m_ConstantBuffers']:
-            for vp in cb['m_VectorParams']:
-                for k in range(vp['m_Dim']):
-                    name_at[vp['m_Index'] + 4 * k] = rev[vp['m_NameIndex']] + ('.xyzw'[k] if vp['m_Dim'] > 1 else '')
-        code = bytes(prog.m_SubPrograms[sp['m_BlobIndex']].m_ProgramCode)
-        words = [struct.unpack_from('<Q', code, a)[0] for a in range(0, len(code) - 7, 8)]
+        name_at = constant_names(rev, sp)
+        words = code_words(prog, sp)
         kil, lines = 0, []
         for i, w in enumerate(words):
             if i % 4 == 2 or w == 0:      # every fourth word of Maxwell code is a scheduling word
@@ -75,6 +117,8 @@ def fragment_facts(prog, ps):
 
 def main(argv):
     import UnityPy
+    uv = '--uv' in argv
+    argv = [a for a in argv if a != '--uv']
     romfs, names = argv[0], set(argv[1:] or ['Mitake/MitakeStandardBumpShader'])
     env = UnityPy.load(os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'shaders'))
     seen = set()
@@ -94,6 +138,13 @@ def main(argv):
                 print('%s subshader %d pass %d: Blend %s %s, alpha-to-coverage %s, tags %s' % (
                     pf['m_Name'], si, pi, b['srcBlend']['name'] if b['srcBlend']['name'] != '<noninit>' else b['srcBlend']['val'],
                     b['destBlend']['name'] if b['destBlend']['name'] != '<noninit>' else b['destBlend']['val'], st['alphaToMask']['val'], st.get('m_Tags')))
+                if ps['m_Type'] != 0:
+                    print('  a %s pass (m_Type %d) of %r, no programs of its own' % ({1: 'UsePass', 2: 'GrabPass'}.get(ps['m_Type'], 'other'), ps['m_Type'], ps['m_UseName']))
+                    continue
+                if uv:
+                    print('  vertex program 0, the UVs:')
+                    for ln in vertex_uv_facts(prog, ps):
+                        print('    ' + ln)
                 for blob, kws, kil, lines in fragment_facts(prog, ps):
                     print('  fragment %d %s: KIL %d' % (blob, ' '.join(map(str, kws)), kil))
                     for ln in lines:

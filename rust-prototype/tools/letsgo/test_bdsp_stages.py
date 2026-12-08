@@ -67,10 +67,16 @@ def test_the_games_numbers_are_read_by_name_and_a_missing_name_says_which_fields
 
 
 def test_hit_frames_are_the_nonnegative_numbers_of_the_attack_columns():
-    rows = [dict(timing(152, Buturi01=12, Kick=20, BodyBlow=5), Cry=3, Name='x'), timing(153)]
-    assert st.hit_frames(rows) == {(152, 0, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}
+    rows = [dict(timing(152, Buturi01=12, Kick=20, BodyBlow=5), Cry=3, Guard=8, LandingFall=2, LandingFallEase=1), timing(153)]
+    assert st.hit_frames(rows) == {(152, 0, 0): {'buturi01': 12, 'kick': 20, 'bodyblow': 5}}, 'Cry, Guard and the landing are no attack hits'
     with pytest.raises(st.TableError):
         st.hit_frames([dict(Kind=1)])
+
+
+def test_a_timing_column_the_importer_does_not_know_is_an_error_not_skipped():
+    with pytest.raises(st.TableError) as e:
+        st.hit_frames([dict(timing(152, Kick=20), Stomp=11)])
+    assert 'Stomp' in str(e.value)
 
 
 def test_a_missing_attack_column_is_an_error_not_a_motion_without_a_hit():
@@ -120,10 +126,12 @@ def made_up_bu(png_of):
         mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3,
                     uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2], ibm=[ibm],
                     prims=[(br.convert_triangles([(0, 1, 2)]), 0)], hidden=False)
-        mat = dict(name='Body', png=png_of(r), wrap=(br.GL_MIRROR, br.GL_REPEAT), double=False, alpha='OPAQUE')
+        mat = tr.material('Body', png_of(r), (br.GL_MIRROR, br.GL_REPEAT))
         clip = bc.Clip(tr.walk_clip())
         chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
-        return sk, [mesh], [mat], chosen, dict(missing_roles=['Faint'], materials=[], skipped_renderers=[])
+        rep = dict(missing_roles=['Faint'], materials=[dict(renderer='Body', material='Body', written='OPAQUE')],
+                   undrawn_submeshes=['Body: submesh 1 has no material, so Unity does not draw it'])
+        return sk, [mesh], [mat], chosen, rep
     return types.SimpleNamespace(read_kind=read_kind, read_motion_timing=lambda romfs: [timing(k, sex, Buturi01=7 + sex) for k in (152, 153) for sex in (0, 1)])
 
 
@@ -143,10 +151,15 @@ def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_p
     e = manifest[1]
     assert e['source'] == 'bdsp' and e['dex'] == 152 and e['shiny_file'] == 'models/bd0152/bd0152_shiny.glb' and 'shiny_sha256' in e
     assert e['bd_scale'] == 1.5 and e['bd_run'] == 3.0 and e['missing_roles'] == ['Faint']
-    assert e['clip_speed'][1] == pytest.approx(2.0, abs=1e-3), 'the walk clip travels 2 m in a second'
+    assert e['clip_speed'][1] == 2.0, 'the walk clip travels 2 m in a second'
     assert 'shiny_file' not in manifest[2]
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 2 and report['failed'] == {}
+    # every look's own lines reach the report: its materials, the submeshes Unity does not draw, the roles with no clip
+    assert sorted(report['kinds']) == ['bd0152', 'bd0153'] and sorted(report['kinds']['bd0152']) == ['normal', 'shiny']
+    look = report['kinds']['bd0152']['shiny']
+    assert look == dict(bundle='pm0152_00_01', materials=[dict(renderer='Body', material='Body', written='OPAQUE')],
+                        undrawn_submeshes=['Body: submesh 1 has no material, so Unity does not draw it'], missing_roles=['Faint'])
 
 
 def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
@@ -214,18 +227,20 @@ def test_a_kind_asked_that_the_table_does_not_hold_fails_the_run_and_a_kind_with
 
 def test_a_bundle_a_form_borrows_its_picture_from_is_found_among_the_kinds_own_files(tmp_path):
     """UNOWN's letters name the first form's colour bundle only as an external of their materials: dependency_files finds the file of the
-    kind (pmNNNN_*) whose head holds that bundle's CAB name, and no other (not a loaded one, not another kind's, not one with another CAB)."""
+    kind (pmNNNN_*) that holds that bundle's CAB, and no other (not a loaded one, not another kind's, not one with another CAB)."""
     base = tmp_path
     for sub in ('common', 'battle', 'field'):
         (base / sub).mkdir()
-    cab = 'b81fb577323fd6e46fad6d221ca6cf3d'
-    (base / 'common' / 'pm0201_11_00').write_bytes(b'UnityFS\0' + ('CAB-' + cab).encode() + b'\0' * 64)
-    (base / 'common' / 'pm0201_12').write_bytes(b'UnityFS\0CAB-00000000000000000000000000000001\0')
-    (base / 'common' / 'pm0202_11_00').write_bytes(('CAB-' + cab).encode())
+    cab = 'cab-b81fb577323fd6e46fad6d221ca6cf3d'
+    held = {base / 'common' / 'pm0201_11_00': {cab}, base / 'common' / 'pm0201_12': {'cab-00000000000000000000000000000001'},
+            base / 'common' / 'pm0202_11_00': {cab}}
+    for path in held:
+        path.write_bytes(b'UnityFS')
+    cabs_of = lambda path: held[type(base)(path)]
     loaded = [str(base / 'common' / 'pm0201_12')]
-    assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded) == [str(base / 'common' / 'pm0201_11_00')]
-    assert bu.dependency_files(str(base), 201, set(), loaded) == []
-    assert bu.dependency_files(str(base), 201, {'cab-' + cab}, loaded + [str(base / 'common' / 'pm0201_11_00')]) == []
+    assert bu.dependency_files(str(base), 201, {cab}, loaded, cabs_of) == [str(base / 'common' / 'pm0201_11_00')]
+    assert bu.dependency_files(str(base), 201, set(), loaded, cabs_of) == []
+    assert bu.dependency_files(str(base), 201, {cab}, loaded + [str(base / 'common' / 'pm0201_11_00')], cabs_of) == []
 
 
 def test_a_female_models_clips_are_found_in_the_animation_folders_by_the_cabs_its_prefab_names(tmp_path):
@@ -233,10 +248,12 @@ def test_a_female_models_clips_are_found_in_the_animation_folders_by_the_cabs_it
     base = tmp_path
     for sub in ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations')):
         (base / sub).mkdir(parents=True)
-    cab = '18fc9210ed9cefee134e3e33a709c9e3'
-    (base / 'battle' / 'animations' / 'pm0154_00').write_bytes(b'UnityFS\0CAB-' + cab.encode() + b'\0' * 32)
-    (base / 'battle' / 'animations' / 'pm0155_00').write_bytes(b'UnityFS\0CAB-' + cab.encode())
-    assert bu.dependency_files(str(base), 154, {'cab-' + cab}, []) == [str(base / 'battle' / 'animations' / 'pm0154_00')]
+    cab = 'cab-18fc9210ed9cefee134e3e33a709c9e3'
+    held = {base / 'battle' / 'animations' / 'pm0154_00': {cab}, base / 'battle' / 'animations' / 'pm0155_00': {cab}, base / 'common' / 'pm0154_00': {'cab-1'}}
+    for path in held:
+        path.write_bytes(b'UnityFS')
+    got = bu.dependency_files(str(base), 154, {cab}, [], lambda path: held[type(base)(path)])
+    assert got == [str(base / 'battle' / 'animations' / 'pm0154_00')]
 
 
 def test_a_prefabs_declared_dependencies_are_found_under_pokemon_database_or_dpr(tmp_path):
@@ -248,3 +265,69 @@ def test_a_prefabs_declared_dependencies_are_found_under_pokemon_database_or_dpr
         path.write_bytes(b'x')
     got = bu.declared_dependency_paths(str(tmp_path), ['pokemons/common/pm0165_00', 'pokemons/common/pm0165_00_00', 'shaders', 'shaders'])
     assert [os.path.relpath(p, str(tmp_path)).replace(os.sep, '/') for p in got] == ['Pokemon Database/pokemons/common/pm0165_00', 'Dpr/shaders']
+
+
+# ---- bdsp_unity's rules on plain inputs (the bundle-reading glue around them is the rule-19 run) ----
+
+def test_unity_draws_submesh_i_with_material_i_and_never_repeats_one():
+    assert bu.submesh_draws('Body', 2, 2) == ([0, 1], [])
+    assert bu.submesh_draws('Body', 3, 2) == ([0, 1], ['Body: submesh 2 has no material, so Unity does not draw it'])
+    with pytest.raises(ValueError) as e:
+        bu.submesh_draws('Body', 2, 3)
+    assert 'Body' in str(e.value) and '3 materials on 2 submeshes' in str(e.value)
+
+
+def test_a_role_with_no_clip_is_looked_for_in_every_file_of_the_kind():
+    names = {'battle/animations/pm0152_00': ['pm0152_00_00_ba10_waitA01'], 'field/animations/pm0152_00': ['pm0152_00_00_ba41_down01', 'pm0152_00_00_eye01']}
+    own = {'pm0152_00_00'}
+    assert bu.roles_in_files(names, ['Faint'], own) == {'Faint': 'field/animations/pm0152_00'}
+    assert bu.roles_in_files(names, ['Land'], own) == {}, 'no file of the kind holds a landing: the role is missing in the game\'s own files'
+    assert bu.roles_in_files({}, ['Faint'], own) == {}
+
+
+def test_another_forms_clip_in_the_kinds_folders_is_not_this_models():
+    names = {'common/pm0351_11': ['pm0351_11_00_kw01_wait01'], 'field/animations/pm0351_12': ['pm0351_12_00_ba41_down01']}
+    assert bu.roles_in_files(names, ['FieldIdle'], {'pm0351_12_00'}) == {}, 'Castform form 0 keeps its own field idle: not form 1\'s'
+    assert bu.roles_in_files(names, ['FieldIdle'], {'pm0351_11_00'}) == {'FieldIdle': 'common/pm0351_11'}
+    assert bc.clip_owner('pm0351_12_00_ba41_down01') == 'pm0351_12_00'
+    assert bc.clip_owner('pm0201_05_ba10_waitA01') == 'pm0201_05'
+    with pytest.raises(bc.ClipError):
+        bc.clip_owner('waitA01')
+
+
+def test_a_visibility_node_is_read_at_the_idles_first_frame_or_its_own_transform():
+    trs = tr.prefab()
+    trs[6] = dict(name='CusAnimVis_Feeler', parent=1, t=(-0.01, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=60)
+    trs[7] = dict(name='CusAnimVis_Flame', parent=1, t=(-0.01, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=70)
+    idle0 = {bc.crc_path('CusAnimVis_Flame'): dict(pos=(0.0, 0.0, 0.0))}
+    assert bu.visibility_nodes(trs, idle0) == {'Feeler': -0.01, 'Flame': 0.0}
+    trs[8] = dict(name='CusAnimVis_Tail', parent=2, t=(0, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=80)
+    with pytest.raises(ValueError) as e:
+        bu.visibility_nodes(trs, idle0)
+    assert 'Origin/CusAnimVis_Tail' in str(e.value)
+
+
+def test_an_animated_material_property_rests_at_its_nodes_value_at_the_idles_first_frame():
+    h = {p: bc.crc_path('CusAnimMat_Body_' + p) for p in ('C', 'A', 'E', 'S', 'L')}
+    anim = {'ColorUVTranslate': (h['C'], (-0.5, 0.0), (0.0, 0.0, 0.0), 2), 'ConstantAlpha': (h['A'], (0.0, 0.0), (0.0, 0.0, 0.0), 0),
+            'EmissionMaskVal': (h['E'], (0.0, 0.0), (0.0, 0.0, 0.0), 0), 'ColorUVScale': (h['S'], (0.0, 0.0), (0.0, 0.01, 0.0), 1),
+            'Layer1OverLerpValue': (h['L'], (0.0, 0.0), (0.0, 0.0, 0.0), 0)}
+    idle0 = {h['C']: dict(pos=(0.0, 0.005, 0.0)), h['A']: dict(pos=(-0.005, 0.0, 0.0)), h['L']: dict(pos=(-0.003, 0.0, 0.0))}
+    got = bu.material_animation('Body', anim, idle0)
+    assert got == pytest.approx({'ColorUVTranslate': (-0.5, 0.5), 'ConstantAlpha': 0.5, 'ColorUVScale': 1.0, 'Layer1OverLerpValue': 0.3}), \
+        'the emission strength is not carried; the scale node the idle does not key rests at its own Transform'
+    for bad in ({'Trans': (h['C'], (0, 0), (0, 0, 0), 1)}, {'ColorUVScale': (h['S'], (0, 0), (0.01, 0.01, 0.0), 1)},
+                {'ColorUVScale': (h['S'], (0, 0), (0.0, 0.01, 0.0), 2)}):
+        with pytest.raises(ValueError) as e:
+            bu.material_animation('Body', bad, {})
+        assert 'Body' in str(e.value)
+
+
+def test_a_shaders_defaults_are_read_from_its_own_property_table():
+    props = [dict(m_Name='_CullMode', m_Type=2, **{'m_DefValue[0]': 2.0, 'm_DefValue[1]': 0.0, 'm_DefValue[2]': 0.0, 'm_DefValue[3]': 0.0}),
+             dict(m_Name='_ConstantAlpha', m_Type=3, **{'m_DefValue[0]': 1.0, 'm_DefValue[1]': 0.0, 'm_DefValue[2]': 32.0, 'm_DefValue[3]': 0.0}),
+             dict(m_Name='_ConstantColorSd0', m_Type=0, **{'m_DefValue[0]': 0.0, 'm_DefValue[1]': 0.0, 'm_DefValue[2]': 0.0, 'm_DefValue[3]': 1.0}),
+             dict(m_Name='_Col0Tex', m_Type=4, **{'m_DefValue[0]': 0.0, 'm_DefValue[1]': 0.0, 'm_DefValue[2]': 0.0, 'm_DefValue[3]': 0.0})]
+    floats, colours = bu.shader_defaults(props)
+    assert floats == {'_CullMode': 2.0, '_ConstantAlpha': 1.0}, 'a range\'s default is its first value, not its bounds'
+    assert colours == {'_ConstantColorSd0': (0.0, 0.0, 0.0, 1.0)}

@@ -128,11 +128,13 @@ def keep_looks(made):
 # BD-19. The real run printed the real column names, so each is read by its exact name. PokemonInfo: BattleScale (the scale the battle draws the
 # model at; FieldScale and the others are for the field), WalkSpeed, RunSpeed. MotionTimingData (1,008 rows): the hit frame of each attack
 # motion per kind and form, in the columns Bite, BodyBlow, Buturi01-03 (physical), Dust, Kick, Peck, Punch, Radial, Shot, Tail and Tokusyu01-03
-# (special); Cry, LandingFall and LandingFallEase are not hits. A missing column is an error naming the row's fields.
+# (special); Cry (the cry motion), Guard (the guard motion), LandingFall and LandingFallEase (the fall onto the field) are the table's other
+# columns and are not attack hits. A missing column, or a column the table did not hold when this was written, is an error naming the row's fields.
 INFO_FIELDS = {'scale': 'BattleScale', 'walk': 'WalkSpeed', 'run': 'RunSpeed'}
 TIMING_KEYS = ('MonsNo', 'FormNo', 'Sex')
 TIMING_MOTIONS = ('Bite', 'BodyBlow', 'Buturi01', 'Buturi02', 'Buturi03', 'Dust', 'Kick', 'Peck', 'Punch', 'Radial', 'Shot', 'Tail',
                   'Tokusyu01', 'Tokusyu02', 'Tokusyu03')
+TIMING_NOT_HITS = ('Cry', 'Guard', 'LandingFall', 'LandingFallEase')
 
 
 class TableError(ValueError):
@@ -159,13 +161,16 @@ def kind_numbers(catalog):
 
 def hit_frames(rows):
     """{(kind, form, sex): {motion: frame}} from MotionTimingData rows (one row per sex, so the key holds it): each attack column (TIMING_MOTIONS) with a number (>= 0) is the frame the hit
-    lands on in that motion (keyed by the column name in lower case); a negative value is no hit frame (a column the row lacks is an error) (the fixed fraction of the clip
-    is used instead)."""
+    lands on in that motion (keyed by the column name in lower case); a negative value is no hit frame in that motion. A column the row lacks,
+    or one that is none of TIMING_KEYS, TIMING_MOTIONS and TIMING_NOT_HITS, is an error."""
     out = {}
     for r in rows:
         for name in TIMING_KEYS:
             if name not in r:
                 raise TableError('MotionTimingData: no %s (fields: %s)' % (name, ', '.join(sorted(r)[:40])))
+        other = sorted(set(r) - set(TIMING_KEYS) - set(TIMING_MOTIONS) - set(TIMING_NOT_HITS))
+        if other:
+            raise TableError('MotionTimingData: columns %s are not read (fields: %s)' % (', '.join(other), ', '.join(sorted(r)[:40])))
         frames = {}
         for col in TIMING_MOTIONS:
             v = field(r, col, 'MotionTimingData')      # a renamed or absent column is an error, not a motion without a hit
