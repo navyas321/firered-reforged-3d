@@ -16,18 +16,18 @@ use super::*;
 use bevy::asset::LoadState;
 use bevy::scene::SceneInstance;
 
-/// Frames the signal must have been true, one after the other, before a picture is taken: the textures of what was loaded go to the
-/// GPU a few MiB a frame (`RENDER_ASSET_BYTES_PER_FRAME`), after the files have landed. A count of frames, so the same at any frame rate.
-pub(super) const STEADY_FRAMES: u32 = 60;
-
 #[derive(Resource, Default)]
 pub(super) struct SceneryLoaded {
     /// The map the verdict is for.
     pub map: String,
     /// The scenery of `map` is drawn.
     pub loaded: bool,
-    /// Frames in a row `loaded` has been true for `map`.
-    pub steady: u32,
+    /// The render side's extract count when `loaded` last became true for `map` (`gpu_uploads`): what was loaded is on the GPU once
+    /// the render side reports two extracts later with its upload budget not used up.
+    pub loaded_at: u64,
+    /// Everything loaded for `map` is on the GPU and every mip chain is built: the textures of what was loaded go to the GPU a few MiB a
+    /// frame (`RENDER_ASSET_BYTES_PER_FRAME`) after the files have landed, and a picture taken before shows the sky.
+    pub uploaded: bool,
     /// What the scenery still waits for, named (empty when `loaded`).
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
@@ -39,9 +39,9 @@ impl SceneryLoaded {
     pub fn is(&self, map: &str) -> bool {
         self.loaded && self.map == map
     }
-    /// ...and has been for `STEADY_FRAMES` frames.
+    /// ...and all of it is on the GPU (the game's own state, no count of frames).
     pub fn settled(&self, map: &str) -> bool {
-        self.is(map) && self.steady >= STEADY_FRAMES
+        self.is(map) && self.uploaded
     }
 }
 
@@ -67,6 +67,7 @@ pub(super) fn track(
     server: Res<AssetServer>,
     fade: Option<Res<super::fade::Fade>>,
     pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
+    (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>,
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
@@ -108,6 +109,9 @@ pub(super) fn track(
     }
     // What is drawn must be there: a mesh whose asset is still on its way, or whose material or picture is, is counted in view by its visibility
     // and draws nothing (the pictures showed the trees with no ground, and a place with nothing at all, while every piece was "in view").
+    if let Some(mip) = mip.as_ref().filter(|m| m.0 > 0) {
+        waiting.push(format!("{} textures' mip chains are not built", mip.0));
+    }
     let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
     let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
     for (mesh, plain, lg) in &meshes {
@@ -185,7 +189,12 @@ pub(super) fn track(
         }
     }
     let loaded = waiting.is_empty() && failed.is_empty();
-    out.steady = if loaded && out.map == map { out.steady.saturating_add(1) } else { 0 };
+    // The upload: noted when everything has loaded, true once the render side says it has taken all of it (gpu_uploads).
+    let now = uploads.as_deref().copied().unwrap_or_default();
+    if loaded && !(out.loaded && out.map == map) {
+        out.loaded_at = now.extracts;
+    }
+    out.uploaded = loaded && now.done_since(out.loaded_at);
     if out.map != map || out.loaded != loaded || out.waiting != waiting || out.failed != failed {
         out.map = map;
         out.loaded = loaded;

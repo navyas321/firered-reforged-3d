@@ -52,7 +52,7 @@
 #   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn}
 #   story-fault.json     {kind, text, map, cell, script_label, beat, act, picture, state_at, ...} or {"faults":[...]}
 #       with kind one of panic, script-error, stuck, battle-endless, warp-unwalkable, flag-not-set, beat-timeout, spike.
-#   The game gets FR3D_STORY_FROM, _AFTER, _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
+#   The game gets FR3D_STORY_FROM, _AFTER, _ACT (the act a cut leg plays on at), _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
 #
 # The machine: one heavy hold per round (tools\pc-lock.ps1), at most two games in it, none over 20 minutes
 # (run-smoke -TimeoutSeconds 1140 with the game's own clock at 840 s); every game goes through tools\run-smoke.ps1.
@@ -701,6 +701,7 @@ function Get-JobEnv($Job) {
     if ($Job.start_state) { $e['FR3D_STORY_FROM'] = "$($Job.start_state)" } else { $e['FR3D_STORY_FROM'] = '' }
     if ($Job.start_state -and $Job.after) { $e['FR3D_STORY_AFTER'] = "$($Job.after)" } else { $e['FR3D_STORY_AFTER'] = '' }
     $e['FR3D_STORY_STOP_AFTER'] = "$($Job.end)"
+    if ($Job.start_state -and $Job.PSObject.Properties['start_act'] -and "$($Job.start_act)" -ne '') { $e['FR3D_STORY_ACT'] = "$($Job.start_act)" } else { $e['FR3D_STORY_ACT'] = '' }
     if ($Job.probe_seconds) { $e['FR3D_PLAYTEST_PROBE'] = '1' }
     return $e
 }
@@ -745,7 +746,9 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if (-not $rr.written) { continue }
             $start = ''
             $after = ''
-            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
+            $startAct = ''
+            # A leg the clock cut plays on at the act it was cut in (the `act` of the progress the cut left): a cut mid-Train does not redo the Heal trip.
+            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if ($r.PSObject.Properties['resume_progress'] -and $r.resume_progress) { $startAct = "$($r.resume_progress.act)" }; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
             elseif ($r.start_leg) {
                 if (-not $r.start_state -or -not (Test-Path -LiteralPath $r.start_state)) { continue }
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
@@ -753,7 +756,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 if (-not $after) { Say "$($r.id): its start state names no beat it stands after; not played"; continue }
             }
             $n = [int]$r.runs + 1
-            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; after = $after; end = $rr.end
+            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
                 start_made = [bool]$r.start_made; next_beat = ''; probe_seconds = 0; wait_file = ''; reached_before = @(); pr = '' })
         }
     }
@@ -1054,6 +1057,12 @@ function Copy-Resume($Oc, $Job) {
     Copy-Item -LiteralPath $Oc.resume_state -Destination $dest -Force
     return $dest
 }
+# The map and cell a game save begins on (its state's own `map` and `position`): what a run's end is compared with to know whether it made a step.
+function Get-StartPosition([string]$Path) {
+    $doc = Read-Json $Path
+    if ($null -eq $doc -or $null -eq $doc.state -or -not "$($doc.state.map)" -or $null -eq $doc.state.position) { throw "the start state $Path has no map and position to compare a run's end with" }
+    return [pscustomobject]@{ map = "$($doc.state.map)"; cell = (Get-CellText @($doc.state.position)) }
+}
 function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'owner_pid' 0
     Set-Prop $Row 'runs' ([int]$Row.runs + 1)
@@ -1080,7 +1089,17 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     if ($Oc.leg_cut) {
         $copy = Copy-Resume $Oc $Job
         $last = if ($Oc.reached.Count) { "$($Oc.reached[-1])" } else { "$($Job.after)" }
-        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg') {
+        # A beat longer than the clock (the Viridian Forest walk) is cut part-way and plays on from its saved state. A run is the chain driver's STUCK
+        # only when its game made no step: map, cell, act AND script label at the cut are all what they were when the run began. A run begins at
+        # the progress the cut before it left (resume_progress), or, from a saved state of a leg's start, on that state's own map and cell at act 0
+        # with no script.
+        $startProg = $null
+        if ($Row.PSObject.Properties['resume_progress'] -and $Row.resume_progress -and "$($Job.start_state)" -eq "$($Row.resume_state)") { $startProg = $Row.resume_progress }
+        else { $sp = Get-StartPosition $Job.start_state; $startProg = [pscustomobject]@{ map = $sp.map; cell = $sp.cell; act = '0'; label = '' } }
+        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
+        Set-Prop $Row 'resume_progress' $endProg
+        $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
             $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
@@ -1521,8 +1540,20 @@ function Invoke-SeedsCommand {
 # Every map reachable from the map data: the bedroom, the places FLY and a whiteout reach, and the ferry's ports, then every map a warp or a
 # connection of one of them leads into (nothing is listed by hand). The same rule as the tour smoke's own.
 function Get-ReachableMaps {
-    $world = Read-Json (Join-Path $Wt 'rust-prototype\data\world.json')
-    if (-not $world) { throw 'the map data (data\world.json) is not there' }
+    # The map list of the GAME UNDER TEST: the data folder the build was made with (FR3D_GAME_DATA), not the checked-in data\world.json, which holds the maps
+    # of an older import (396 of the 412 the game reaches on 12-08: the tour cut its batches from one list and the game from the other, so every batch
+    # after the first that differed was 'another list of maps than the plan' and made no result).
+    # With a game data folder named, its world.json is the list and nothing else: missing or unreadable stops here and names the file (no quiet
+    # read of the checked-in one). Without one (a dev checkout that runs on its own data folder) the checked-in data\world.json is the game's list.
+    if ($env:FR3D_GAME_DATA) {
+        $file = Join-Path $env:FR3D_GAME_DATA 'world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map list of the game under test is missing or unreadable: $file" }
+    } else {
+        $file = Join-Path $Wt 'rust-prototype\data\world.json'
+        $world = Read-Json $file
+        if (-not $world) { throw "the map data is missing or unreadable: $file" }
+    }
     $byId = @{}
     foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
     $seen = New-Object System.Collections.Generic.List[string]
