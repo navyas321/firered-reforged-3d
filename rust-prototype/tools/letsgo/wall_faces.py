@@ -89,10 +89,11 @@ def bare_cells(fm, samples):
 def map_samples(out, entry, fm, ground, bridge_cover):
     """Everything an area draws, from the scenes the importer wrote (the area's models, its fills): the cover samples, and
     the cells a fence, a sign or a building shows whole."""
-    mats = [t for s in entry['scenes'] for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True)]
+    by_scene = [(s, world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True)) for s in entry['scenes']]
+    mats = [t for _, ts in by_scene for t in ts]
     node_tris = [(p, t) for p, _, t in mats]
     import scenery_kinds
-    cells = world_fit.line_pieces(fm, node_tris, bool(entry.get('cave'))) | world_fit.building_cells(fm, world_fit.building_boxes(mats))
+    cells = world_fit.line_pieces(fm, node_tris, bool(entry.get('cave'))) | world_fit.building_cells(fm, world_fit.body_boxes(by_scene))
     # CE-3: a bridge's rails stand on cells FireRed blocks and cover them (the importer's cover says so too).
     cells |= set(bridge_cover(fm, [t for _, m_, t in mats if scenery_kinds.is_bridge(m_)], ground))
     return whole_cells(drawn_samples(node_tris, ground), cells)

@@ -735,7 +735,7 @@ def main(argv=None):
         mats = [t for scene in per_scene for t in scene]
         mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
         tris_of[i] = [(p, t) for p, _, t in mats]
-        boxes_of[i] = world_fit.building_boxes(mats)
+        boxes_of[i] = world_fit.body_boxes(list(zip(scenery[i]['scenes'], per_scene)))      # CM-1: a cave mouth is no building's body
     bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
     for i in order:
         if heights_of.get(i) is None:
