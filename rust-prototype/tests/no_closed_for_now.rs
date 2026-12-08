@@ -21,7 +21,10 @@ fn no_line_of_the_game_says_closed_for_now() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
-    assert!(files.len() > 100, "{} source files read", files.len());
+    // The walk reached the game's two crates (the library and the game): a wrong folder would read nothing and pass.
+    for root in ["lib.rs", "main.rs"] {
+        assert!(files.iter().any(|f| f.strip_prefix(&src).is_ok_and(|r| r == Path::new(root))), "src/{root} was not read");
+    }
     let mut found = Vec::new();
     for file in files {
         for (n, line) in std::fs::read_to_string(&file).unwrap().lines().enumerate() {
