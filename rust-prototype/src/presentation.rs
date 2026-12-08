@@ -2277,7 +2277,6 @@ pub(super) fn build_ahead_border(
     }
     let started = std::time::Instant::now();
     let until = started + std::time::Duration::from_secs_f32(AHEAD_SLICE_MS / 1000.);
-    let frame = neighbourhood(world, &cur, usize::MAX);
     let pending = ahead.jobs.iter().position(|j| !j.done);
     let (label, whole) = if let Some(n) = pending {
         let j = &mut ahead.jobs[n];
@@ -2286,9 +2285,9 @@ pub(super) fn build_ahead_border(
         j.next = fill_rows(&mut j.fill, &j.cells, j.next, Some(until), world, &j.around, &scenery, &preferences, Some((&a.kit_tree, &a.kit_trees_more[..])), &mut j.trees, &mut none);
         j.done = j.next >= j.cells.len();
         if j.done {
-            let place = frame.iter().find(|(k, _)| *k == j.via).map_or(Vec3::ZERO, |(_, o)| *o);
+            let place = place_of(world, &cur, &j.via);
             j.ground = std::mem::take(&mut j.fill).mesh().map(|mesh| {
-                c.spawn((Geometry, FillAhead, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(place), Visibility::Hidden)).id()
+                c.spawn((Geometry, MapPiece(0), FillAhead, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(place), Visibility::Hidden)).id()
             });
         }
         (j.via.clone(), j.done)
@@ -2308,13 +2307,18 @@ pub(super) fn build_ahead_border(
     eprintln!("[AHEAD] {label}: border fill {ms:.2} ms{}", if whole { " (whole)" } else { "" });
     super::stutter_smoke::record_spans(super::stutter_smoke::RebuildSpans { map: format!("ahead-border:{label}{}", if whole { ":whole" } else { "" }), border_fill: ms, scenery: ms, total: ms, ..default() });
 }
-/// The trees of the views made ahead, in the current map's frame (each view's trees moved by its map's place in it).
+/// Where a map across a border of `cur` stands in `cur`'s frame (a connection of it: `borders_near`).
+fn place_of(world: &firered_native_prototype::World, cur: &str, via: &str) -> Vec3 {
+    neighbourhood(world, cur, 1).into_iter().find(|(k, _)| k == via).map(|(_, o)| o).unwrap_or_else(|| panic!("{via} is not a neighbour of {cur}"))
+}
+/// The trees of the views made ahead, in the current map's frame (each view's trees moved by its map's place in it), one to a key (two
+/// views near a corner share cells; `tree_plan` keeps one index to a key).
 fn ahead_trees(world: &firered_native_prototype::World, cur: &str, jobs: &[FillJob]) -> Vec<TreeSpec> {
-    let frame = neighbourhood(world, cur, usize::MAX);
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for j in jobs.iter().filter(|j| j.done) {
-        let Some((_, o)) = frame.iter().find(|(k, _)| *k == j.via) else { continue };
-        out.extend(j.trees.iter().map(|t| TreeSpec { at: t.at + *o, ..t.clone() }));
+        let o = place_of(world, cur, &j.via);
+        out.extend(j.trees.iter().filter(|t| seen.insert(t.key)).map(|t| TreeSpec { at: t.at + o, ..t.clone() }));
     }
     out
 }
@@ -3555,7 +3559,9 @@ pub(super) fn build_ahead_scenery(
             let mut sp = super::stutter_smoke::RebuildSpans { map: format!("ahead-scenery:{id}"), ..default() };
             {
                 // (every way out of here puts the stamp back: a person or marker made later would carry this map)
-                let _stamp = AheadStamp::set(at + Vec3::Y * scenery.level(id), tag).held_back();
+                // (at the map's level as `rebuild` puts it: none with Let's Go's scenery off)
+                let base = if preferences.letsgo_scenery { scenery.level(id) } else { 0. };
+                let _stamp = AheadStamp::set(at + Vec3::Y * base, tag).held_back();
                 spawn_scenery(&mut c, &a, &mut meshes, world, &maps, id, &o, &preferences, &scenery, &kit, &rooms, &mut sp);
             }
             let ms = started.elapsed().as_secs_f32() * 1000.;
@@ -3733,9 +3739,11 @@ pub(super) struct BorderTrees {
     ahead: Vec<TreeSpec>,
 }
 impl BorderTrees {
+    /// The trees ahead are made a budget a frame while the player walks (after a door the rebuild's own trees are all made in its frame).
     fn set_ahead(&mut self, ahead: Vec<TreeSpec>) {
         self.ahead = ahead;
         self.dirty = true;
+        self.all_at_once = false;
     }
 }
 /// How many new border trees one frame makes (each is a whole glTF scene made by the scene spawner).
@@ -5228,6 +5236,7 @@ mod tests {
         }
         assert_eq!(calls, cells.len());
         assert_eq!(sliced.pos, whole.pos);
+        assert_eq!(sliced.nrm, whole.nrm);
         assert_eq!(sliced.uv, whole.uv);
         assert_eq!(sliced.idx, whole.idx);
         assert!(!whole_trees.is_empty(), "Route 1's view has border trees");
