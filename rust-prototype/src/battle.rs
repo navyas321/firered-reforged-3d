@@ -1475,7 +1475,7 @@ fn typed_damage_core(
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
 /// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
-pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18) | (1 << 22); // bit 22: PHANTOM FORCE (Modern's added moves)
 
 /// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
 /// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
@@ -2912,6 +2912,21 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen, by the Pokemon in battle here: ate_berry_slots keeps it through a switch), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
+    #[serde(default)]
+    pub ate_berry: Each<bool>,
+    /// The party slots (by side) whose Pokemon has eaten a berry this battle: `ateBerry` is on the Pokemon, not the place (pokemon.ts 450, 1826), so
+    /// it stays through a switch out and back in.
+    #[serde(default)]
+    pub ate_berry_slots: Side<u8>,
+    /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
+    #[serde(default)]
+    pub hits_taken: Each<Vec<(usize, u16)>>,
+    #[serde(default)]
+    pub used_moves: Each<u8>,
+    #[serde(default)]
+    pub throat_chop: Each<u8>,
     /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
     /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
     #[serde(default)]
@@ -3288,6 +3303,11 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
@@ -3467,6 +3487,11 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
@@ -3634,6 +3659,11 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
@@ -4156,6 +4186,7 @@ impl Battle {
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
         (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
+        self.hits_taken = Default::default();
         self.cancel_action = [false; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
@@ -4258,11 +4289,17 @@ impl Battle {
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
+    /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
+    pub fn record_ate_berry(&mut self, battler: usize) {
+        self.ate_berry[battler] = true;
+        self.ate_berry_slots[side_of(battler)] |= 1 << self.party_active[battler].min(7);
+    }
     /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
     /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
+        self.ate_berry[side] = self.ate_berry_slots[side_of(side)] & (1 << slot.min(7)) != 0;
         if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
@@ -4379,7 +4416,10 @@ impl Battle {
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.used_moves[side], self.throat_chop[side]) = (0, 0);
+        self.ate_berry[side] = false; // set_active gives the party slot's own record back
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hits_taken[side].clear();
         self.hit_by_this_turn[side] = [false; 4];
         self.cancel_action[side] = false;
         for victim in &mut self.hit_by_this_turn {
@@ -4427,6 +4467,7 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        self.hits_taken[side].push((by, dealt));
         if dealt != 0 {
             self.hit_by_this_turn[side][by] = true;
         }
@@ -4617,7 +4658,13 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i) || self.is_belch_or_chop_out(side, i)
+    }
+    /// BELCH before a berry is eaten (moves.ts belch onDisableMove) and a sound move under THROAT CHOP (its condition's onDisableMove).
+    pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
+        let Some(id) = self.mons[side].moves.get(i) else { return false };
+        (id == "MOVE_BELCH" && !self.ate_berry[side])
+            || (self.throat_chop[side] != 0 && crate::engine::active().is_some_and(|all| crate::engine::throat_chop_stops(all, id)))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.

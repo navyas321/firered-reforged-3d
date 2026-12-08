@@ -4895,10 +4895,9 @@ pub(super) fn update(
                             }
                             for (var, picture) in &out.gfx {
                                 let table = firered_native_prototype::people_models::table();
-                                let number = table
-                                    .number(picture)
-                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
-                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                // A picture with no number in people-models.json fails and says which (tower_sets::FALLBACK_OBJ_GFX is FireRed's own choice of
+                                // picture for a class with none, made before this; a picture the table cannot number is our data gap, never a stand-in).
+                                let number = table.number(picture).ok_or_else(|| format!("The Tower's picture {picture} has no number in people-models.json (its row has no \"id\")"))?;
                                 let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
                                 session.state.events.var_set(0x4010 + index, number)?;
                             }
@@ -10722,6 +10721,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;

@@ -605,7 +605,15 @@ mod tests {
         let t = table();
         let actors = Actors::source();
         let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
-        let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
+        let mut scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
+        // The Trainer Tower's floors set their trainers' pictures from the Tower's own sets, not from a map script (trainer_tower.c 559
+        // SetTrainerTowerNPCGraphics, the class tables at 105-201, and its YOUNGSTER fallback at 576 and 594): SIS_AND_BRO's TUBER_M_LAND is drawn there.
+        let sets = crate::trainer_tower::sets();
+        scripted.insert(crate::tower_sets::FALLBACK_OBJ_GFX.to_string());
+        for look in sets.looks.values() {
+            scripted.extend(look.single.iter().map(|l| l.obj_gfx.clone()));
+            scripted.extend(look.double.iter().flat_map(|d| d.obj_gfx.iter().cloned()));
+        }
         // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
         let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE", "REMAKER_DESK", "MEW_TRUCK", "MEW_SWITCH", "MEW_TRUCK_TAIL", "MEW_GATE"]; // REMAKER_DESK: placed by own-scenes.json (D-570(2)); MEW_TRUCK and MEW_SWITCH: own people of the empty dock (D-570(1)); none is on a FireRed map
         for (name, row) in &t.kinds {
