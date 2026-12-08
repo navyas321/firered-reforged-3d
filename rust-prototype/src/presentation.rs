@@ -2701,10 +2701,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // piece of its kind, one to a cell. Only a kind with no piece to stand gets a block of the room's wall, in its own picture.
     spawn_fill(c, a, &mut walls, m, plan, look);
     walls.spawn(c, meshes, look.wall.0.clone());
-    // The wall's second picture (a cabin's wood frame), over the sides of the wall blocks that reach the band.
+    // The wall's second picture (a cabin's wood frame), over the sides of the wall runs that reach the band: its end strips stand at
+    // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in drawn.iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
