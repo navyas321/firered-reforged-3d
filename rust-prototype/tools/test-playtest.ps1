@@ -424,7 +424,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $lastSeen = if ($lostOpen.Count) { @($lostOpen[0].seen)[-1] } else { $null }
     $tC5 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $c01 = @($tC5.rows) | Where-Object { $_.id -eq 'C01' }
-    Check ($c5 -match 'C01: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open' -and $c01.state -eq 'not-run' -and -not $c01.bug -and $lastSeen -and "$($lastSeen.text)" -match 'device lost at 9100 ms' -and (@($lastSeen.log_tail) -join ' ') -match 'memory at the loss, 9100 ms: own 900 MiB') "a check that lost its graphics device files the device-lost record with its own numbers and plays again ($($c01.state); $(Get-Oneline "$c5" 160))"
+    Check ($c5 -match 'C01: NOT A RESULT, the graphics device was lost \(BUG-\S+, device-lost\|gpu, open' -and $c01.state -eq 'not-run' -and -not $c01.bug -and $lastSeen -and "$($lastSeen.text)" -match 'device lost at 9100 ms' -and (@($lastSeen.log_tail) -join ' ') -match 'memory at the loss, 9100 ms: own 900 MiB') "a check that lost its graphics device files the device-lost record with its own numbers and plays again ($($c01.state); $(("$c5" -replace '\s+', ' ').Trim()))"
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
     # -Preflight: a fault outside the game stops the round with its cause, exit 3, and writes nothing (no table, no record, no log).
