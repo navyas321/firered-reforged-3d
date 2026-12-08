@@ -128,6 +128,12 @@ fn walking_in_from_the_lobby_and_east_along_the_row_starts_every_floors_battle()
         // The lobby's warp to the first floor, stepped onto from the cell beside it.
         let warp = app.world().resource::<Simulation>().world.map("trainer_tower_lobby").warps.iter().find(|w| w.map == "trainer_tower_1f").map(|w| w.at).expect("the lobby's warp to 1F");
         let what = format!("free {free} mode {mode}");
+        // The cell beside the warp the player can stand on, and the key that walks him onto it.
+        let (beside, toward) = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
+            .into_iter()
+            .map(|d| (Cell(warp.0 + d.0, warp.1 + d.1), Cell(-d.0, -d.1)))
+            .find(|(c, _)| app.world().resource::<Simulation>().world.map("trainer_tower_lobby").terrain_walkable(*c))
+            .expect("a cell beside the lobby's warp");
         let walk = |app: &mut App, key: Cell, frames: u32, until: &dyn Fn(&App) -> bool| {
             for _ in 0..frames {
                 {
@@ -149,13 +155,13 @@ fn walking_in_from_the_lobby_and_east_along_the_row_starts_every_floors_battle()
         {
             let mut sim = app.world_mut().resource_mut::<Simulation>();
             let sim = &mut *sim;
-            sim.game.position = Cell(warp.0, warp.1 + 1);
-            sim.game.facing = Cell(0, -1);
+            sim.game.position = beside;
+            sim.game.facing = toward;
             sim.game.motion = None;
             sim.free = firered_native_prototype::free::Controller::new(&sim.game);
             sim.free_active = free;
         }
-        walk(&mut app, Cell(0, -1), 600, &|a| a.world().resource::<Simulation>().game.map == "trainer_tower_1f");
+        walk(&mut app, toward, 600, &|a| a.world().resource::<Simulation>().game.map == "trainer_tower_1f");
         for _ in 0..400 {
             frame(&mut app, false);
         }
