@@ -557,9 +557,10 @@ pub fn call(env: &Env, state: &mut State, c: Call) -> Result<Out, String> {
             // GetFloorAlreadyCleared (src/trainer_tower.c 759-767), so the player can walk back down through cleared floors to the lobby's
             // nurse and mart. It asks for no floor: it reads CURR_FLOOR.floorIdx, floors[mapLayoutId - LAYOUT_TRAINER_TOWER_1F]. The roof
             // runs it too (TrainerTower_OnFrame's TrainerTower_EventScript_EnterFloor, data/scripts/trainer_tower.inc 74-87), where that
-            // is floors[8], one past the state's MAX_TRAINER_TOWER_FLOORS: the byte lies past the state's AllocZeroed block, in the
-            // heap's next block header (src/malloc.c struct MemBlock, bool16 flag first), whose second byte is 0. So 9 <= 0 is false
-            // and the roof answers TRUE.
+            // is floors[8], one past the state's MAX_TRAINER_TOWER_FLOORS: the byte lies just past the state's AllocZeroed block. In the
+            // field's heap AllocInternal splits a free block with 32 bytes or more to spare (src/malloc.c 64-89), so the bytes there are
+            // the next block's header (struct MemBlock, bool16 flag first), whose second byte is 0. So 9 <= 0 is false and the roof
+            // answers TRUE.
             let floor_idx = match floor {
                 Some(f) => f.floor_idx,
                 None if c.layout_offset == ROOF => 0,
