@@ -653,7 +653,12 @@ mod tests {
         let core = firered_native_prototype::core::Data::source();
         let trainers = route25_trainers(&firered_native_prototype::actors::Data::source(), &firered_native_prototype::field::Data::source()).unwrap();
         let names = ["TRAINER_HIKER_FRANKLIN", "TRAINER_YOUNGSTER_JOEY", "TRAINER_HIKER_WAYNE", "TRAINER_YOUNGSTER_DAN", "TRAINER_PICNICKER_KELSEY", "TRAINER_HIKER_NOB", "TRAINER_CAMPER_FLINT", "TRAINER_YOUNGSTER_CHAD", "TRAINER_LASS_HALEY"];
-        let want: Vec<(u16, u16)> = names.iter().enumerate().map(|(i, name)| (i as u16 + 1, TRAINER_FLAGS_START + core.ids[*name])).collect();
+        // The trainer table is keyed by FireRed's number (include/constants/opponents.h), each row naming its constant.
+        let number = |name: &str| -> u16 {
+            let (id, _) = core.trainers.iter().find(|(_, t)| t.key == name).unwrap_or_else(|| panic!("no {name} in the trainer table"));
+            id.parse().unwrap()
+        };
+        let want: Vec<(u16, u16)> = names.iter().enumerate().map(|(i, name)| (i as u16 + 1, TRAINER_FLAGS_START + number(name))).collect();
         assert_eq!(trainers, want);
     }
 }
