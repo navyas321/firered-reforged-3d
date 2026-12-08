@@ -54,7 +54,8 @@ fn trainers(app: &App) -> (Cell, Vec<(String, Cell)>) {
 #[test]
 fn every_floor_of_every_mode_walks_its_trainer_up_and_starts_the_battle() {
     let mut failures: Vec<String> = Vec::new();
-    for floor in 1..=8u16 {
+    // The grid walk and free movement (the game's default): the player steps on the trigger either way.
+    for (floor, free) in (1..=8u16).flat_map(|f| [(f, false), (f, true)]) {
         let map = format!("trainer_tower_{floor}f");
         for mode in 0..4u16 {
             let kind = kind_of(&mut fresh(&map, SINGLE.1, mode), floor);
@@ -62,11 +63,16 @@ fn every_floor_of_every_mode_walks_its_trainer_up_and_starts_the_battle() {
             for (label, cell) in triggers {
                 let mut app = fresh(&map, cell, mode);
                 at(&mut app, cell);
+                if free {
+                    let mut sim = app.world_mut().resource_mut::<Simulation>();
+                    sim.free_active = true;
+                    sim.free = firered_native_prototype::free::Controller::new(&sim.game);
+                }
                 start(&mut app, label);
                 let mut said = Vec::new();
                 settle(&mut app, &mut said);
                 let (player, found) = trainers(&app);
-                let what = format!("floor {floor} mode {mode} type {kind} {label}");
+                let what = format!("floor {floor} free {free} mode {mode} type {kind} {label}");
                 if !battle_on(&app) {
                     failures.push(format!("{what}: no battle began; the trainers stand at {found:?}, the player at {player:?}; said {said:?}"));
                     continue;
