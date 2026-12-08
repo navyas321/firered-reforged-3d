@@ -8950,7 +8950,6 @@ mod chooser_tests {
     #[test]
     fn the_mystery_event_club_woman_takes_a_profile_made_on_the_easy_chat_screen() {
         let table = firered_native_prototype::easy_chat::EasyChat::source();
-        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
         let go = |keys: Vec<KeyCode>, answers: &[u16]| {
             let mut app = app_in("PewterCity_PokemonCenter_1F", &[("CHARMANDER", 8)], &[], &[]);
             play_easy_chat(keys);
