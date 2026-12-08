@@ -729,7 +729,6 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
-    server: Res<AssetServer>,
 ) {
     let menu = &mut *menu;
     if !menu.open {
@@ -777,7 +776,6 @@ pub(super) fn draw(
             portrait: Some(portraits.picture(i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
-            held_picture: super::bag_draw::item_image(&server, &session.data, m.held_item),
         }))
         .map(|(_, m, info)| if m.is_egg { super::ui_parts::egg_card(info, portraits.egg_icon()) } else { info })
         .collect();

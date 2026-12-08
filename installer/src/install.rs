@@ -927,7 +927,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
-            for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon") || (made("letsgo_items") && !made("letsgo_people")))] {
+            for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() {
                     system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
@@ -1048,7 +1048,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 10] = [
+const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -1058,11 +1058,10 @@ const STAGES: [(&str, &str); 10] = [
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects"),
     ("import_letsgo_items.py", "item pictures"),
-    ("render_item_models.py", "item models"),
 ];
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 10] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0, STAGES[9].0];
+pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 

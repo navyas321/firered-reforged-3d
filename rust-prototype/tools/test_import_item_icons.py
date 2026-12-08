@@ -1,4 +1,4 @@
-"""FireRed's item icon importer (D-592 step 3): every named item has a row of FireRed's icon table whose picture and palette the shipped symbol map
+"""FireRed's item icon importer (D-592 step 3): every item has a row of FireRed's icon table whose picture and palette the shipped symbol map
 names, and the picture's decoding is the decomposition's own (tiles built from a decomp picture decode to its pixels in its palette).
 Where CI is set the data and the decomposition must be there; elsewhere the test skips without them."""
 import json
@@ -24,18 +24,27 @@ class Icons(unittest.TestCase):
             raise unittest.SkipTest('needs data/core.json and reference/pokefirered')
         cls.items = json.loads(core.read_text(encoding='utf-8'))['items']
 
-    def test_every_named_item_has_an_icon_and_a_palette_in_the_table_and_the_symbol_map(self):
+    def test_every_item_has_an_icon_and_a_palette_in_the_table_and_the_symbol_map(self):
         text = (REF / 'src/data/item_icon_table.h').read_text(encoding='utf-8')
         rows = {c: (p, q) for c, p, q in re.findall(r'\[(ITEM_\w+)\]\s*=\s*\{(gItemIcon_\w+),\s*(gItemIconPalette_\w+)\}', text)}
         symbols = {l.split('\t')[-1] for l in (ii.ROOT / 'data/symbols/firered.tsv').read_text().splitlines() if '\t' in l}
         self.assertIn('sItemIconTable', symbols)
         named = ii.plan(self.items)
-        self.assertGreater(len(named), 300)
+        self.assertEqual(len(named), 307, "FireRed's 375 rows less its 68 unused ones (ITEM_NONE)")
         for k, n in named.items():
             const = self.items[str(n)]['itemId']
             self.assertIn(const, rows, 'no icon row for %s' % const)
             for sym in rows[const]:
                 self.assertIn(sym, symbols, '%s: %s is not in the symbol map' % (const, sym))
+
+    def test_the_keys_are_the_lets_go_tables_files(self):
+        rows = json.loads((ii.ROOT / 'tools/letsgo/item_twins.json').read_text(encoding='utf-8'))['items']
+        named = ii.plan(self.items)
+        firered = [r for r in rows if r['firered'] in {it['itemId'] for it in self.items.values()}]
+        self.assertEqual(len(firered), 223, "the table's FireRed items (the rest are the game's own: Mega Stones and the like)")
+        for r in firered:
+            self.assertEqual(ii.key(r['firered']), r['file'])
+            self.assertIn(r['file'], named)
 
     def test_a_picture_decodes_to_the_decompositions_pixels_in_its_palette(self):
         from PIL import Image

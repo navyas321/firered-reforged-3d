@@ -32,13 +32,16 @@ pub(super) struct BagDraw {
     pub shown: Shown,
 }
 
-/// The picture file an item shows (D-592: Let's Go's render, Let's Go's icon, FireRed's icon, in that order), loaded; None when none of the
-/// three is in the assets and the drawn family picture is used.
-pub(super) fn item_image(server: &AssetServer, data: &Data, id: u16) -> Option<Handle<Image>> {
+/// The picture an item shows (D-592: the ball the game draws from its Let's Go model, Let's Go's icon, then FireRed's, found by the item's
+/// constant), loaded; None when none is there and the drawn family picture is used.
+pub(super) fn item_image(server: &AssetServer, balls: Option<&super::item_balls::BallPictures>, data: &Data, id: u16) -> Option<Handle<Image>> {
+    use firered_native_prototype::item_picture::{pick, Pick};
     let root = super::models::asset_root();
-    match firered_native_prototype::item_picture::pick(&bag_screen::item_name(data, id), &|f| root.join(f).is_file()) {
-        firered_native_prototype::item_picture::Pick::File(f) => Some(server.load(f)),
-        firered_native_prototype::item_picture::Pick::Drawn => None,
+    let constant = data.items.get(&id)?.fields.get("itemId")?.as_str()?;
+    match pick(constant, &|k| balls.is_some_and(|b| b.images.contains_key(k)), &|f| root.join(f).is_file()) {
+        Pick::Model(k) => balls.and_then(|b| b.of(&k)),
+        Pick::File(f) => Some(server.load(f)),
+        Pick::Drawn => None,
     }
 }
 
@@ -116,10 +119,11 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     shops: Res<super::shop_screen::ShopScreen>,
-    server: Res<AssetServer>,
+    (server, balls): (Res<AssetServer>, Option<Res<super::item_balls::BallPictures>>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
+    let balls = balls.as_deref();
     if !bag.open || bag.hidden {
         if let Some(root) = draw.root.take() {
             c.entity(root).despawn();
@@ -205,7 +209,7 @@ pub(super) fn draw(
                     }
                     for (i, (id, q)) in list.iter().enumerate().skip(top).take(rows_at_once) {
                         let count = if bag.pocket == 1 || (bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, *id)) { String::new() } else { format!("×{q}") };
-                        parts::list_row_item(col, &kit, icon_for(data, *id, bag.pocket), item_image(&server, data, *id), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
+                        parts::list_row_item(col, &kit, icon_for(data, *id, bag.pocket), item_image(&server, balls, data, *id), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
                     }
                     if let Some(h) = below {
                         col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
@@ -227,7 +231,7 @@ pub(super) fn draw(
                     |p| {
                         let Some((id, q)) = current else { return };
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, flex_shrink: 0., ..default() }).with_children(|top| {
-                            parts::big_disc_sized(top, &kit, Some(Portrait::Item(item_image(&server, data, id).unwrap_or_else(|| kit.icons.get(icon_for(data, id, bag.pocket))))), panel_at.disc);
+                            parts::big_disc_sized(top, &kit, Some(Portrait::Item(item_image(&server, balls, data, id).unwrap_or_else(|| kit.icons.get(icon_for(data, id, bag.pocket))))), panel_at.disc);
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
                                 n.spawn(kit.text(t::DETAIL_NAME, name_of(id), t::INK));
                                 if bag.pocket != 1 && !(bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, id)) {

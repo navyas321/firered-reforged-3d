@@ -10,6 +10,7 @@ macro_rules! eprintln {
     }};
 }
 mod bag_draw;
+mod item_balls;
 mod boxes_screen;
 mod ride_field;
 mod field_fx_draw;
@@ -1590,6 +1591,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
+        .init_resource::<item_balls::BallPictures>()
+        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))

@@ -163,17 +163,17 @@ def gba_audio_checkout():
 def letsgo_files():
     """Every file of the Let's Go import that travels in Setup: the repository's own files in tools/letsgo (git's list,
     so a data file a script reads from beside itself, such as the fine-tune table model_tuning.json, cannot be left
-    out by a name or a pattern), but not the Blender preview scripts (the render_* files that use bpy), which are not part of the import.
+    out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
     0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
     out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
     files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
-    files = [f for f in files if not (f.name.startswith('render_') and 'bpy' in f.read_text(encoding='utf-8'))]
+    files = [f for f in files if not f.name.startswith('render_')]
     if not any(f.name == 'import_all.py' for f in files):
         raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
     return sorted(files)
 
 
-TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py', 'import_item_icons.py')   # the importers that sit beside tools/letsgo
+TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')   # the importers that sit beside tools/letsgo
 
 
 # The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they

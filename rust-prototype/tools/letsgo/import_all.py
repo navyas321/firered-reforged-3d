@@ -101,7 +101,6 @@ STAGES = [
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
     ('import_letsgo_items.py', 'assets'),             # D-592: Let's Go's own item icons (assets/letsgo_items); takes the assets folder
-    ('render_item_models.py', 'models'),              # D-592: the balls' models drawn to icons (assets/letsgo_items/render); reads assets/models alone
 ]
 
 
@@ -114,8 +113,6 @@ AFTER = {
     'import_letsgo_kit.py': 'import_letsgo_field.py',
     'import_letsgo_trainers.py': 'import_letsgo_kit.py',
     'import_letsgo_pokemon.py': 'import_letsgo_trainers.py',
-    # the balls' models are the people's (import_letsgo_balls.py); it reads items.json, which the items importer writes
-    'render_item_models.py': ('import_letsgo_trainers.py', 'import_letsgo_pokemon.py', 'import_letsgo_items.py'),
 }
 RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
 # The share of the memory free at the start each stage's workers may hold (the scenery's parts are the biggest; par.workers reads it).
@@ -146,7 +143,7 @@ def main(romfs, only=None):
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
     effects = os.path.join(ASSETS, 'letsgo_effects')
-    arguments = {script: ([ASSETS] if takes_out == 'models' else [romfs, *([effects] if takes_out == 'effects' else [ASSETS] if takes_out == 'assets' else [out] if takes_out else [])]) for script, takes_out in stages}
+    arguments = {script: [romfs, *([effects] if takes_out == 'effects' else [ASSETS] if takes_out == 'assets' else [out] if takes_out else [])] for script, takes_out in stages}
     if par.workers() <= 1:
         for script, _ in stages:       # one core (FR3D_IMPORT_WORKERS=1, or a PC with one): the stages one after another, as they always were
             run(script, *arguments[script])
@@ -172,12 +169,11 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         env = dict(os.environ)
         if free:
             env['FR3D_IMPORT_MEMORY'] = str(int(free * MEMORY_SHARE.get(script, 0.25)))
-        need = AFTER.get(script, ())
-        for n in ((need,) if isinstance(need, str) else need):
-            if n in finished:
-                # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
-                while not finished[n].is_set() and not (script == 'import_letsgo_kit.py' and os.path.exists(mark)) and not failures:
-                    finished[n].wait(0.5)
+        need = AFTER.get(script)
+        if need in finished:
+            # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
+            while not finished[need].is_set() and not (script == 'import_letsgo_kit.py' and os.path.exists(mark)) and not failures:
+                finished[need].wait(0.5)
         if failures:
             return
         try:

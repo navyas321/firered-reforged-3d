@@ -133,8 +133,8 @@
       {"id": "letsgo_effects-1", "was": 1, "areas": "all", "changes": "The pictures and shapes Let's Go uses for its moves' effects, and when each one shows", "gains": "Let's Go's pictures and shapes for the moves' effects"},
       {"id": "letsgo_effects-2", "was": 2, "areas": "all", "changes": "Let's Go's own trade scene for in-game trades: its light tubes, balls, backdrops and cameras", "gains": "Let's Go's own scene for an in-game trade"}
     ]},
-    {"group": "letsgo_items", "folder": "assets/letsgo_items", "from": "Let's Go", "stages": ["import_letsgo_items.py", "render_item_models.py"], "recipe": 1, "rows": [
-      {"id": "letsgo_items-1", "was": 1, "areas": "all", "changes": "Let's Go's own pictures for the items in your bag and shops (the balls drawn from their models)", "gains": "Let's Go's own pictures for the items in your bag and shops (the balls drawn from their models)"}
+    {"group": "letsgo_items", "folder": "assets/letsgo_items", "from": "Let's Go", "stages": ["import_letsgo_items.py"], "recipe": 1, "rows": [
+      {"id": "letsgo_items-1", "was": 1, "areas": "all", "changes": "Let's Go's own pictures for the items in your bag and shops, and the view the game draws the five balls' models in", "gains": "Let's Go's own pictures for the items in your bag and shops, and its balls drawn from their models"}
     ]},
     {"group": "firered_items", "folder": "assets/items", "from": "FireRed", "stages": ["import_item_icons.py"], "recipe": 1, "rows": [
       {"id": "firered_items-1", "was": 1, "areas": "all", "changes": "FireRed's own item pictures, for any item Let's Go has none of", "gains": "FireRed's own item pictures, for any item Let's Go has none of"}

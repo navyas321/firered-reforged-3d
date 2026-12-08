@@ -1,0 +1,88 @@
+"""Write tools/letsgo/item_twins.json: which of the game's items is which Let's Go item (D-592; reviewer on #705: match items by id or a
+recorded rename table, never by the English name at run time).
+
+usage: python tools/make_item_twins.py <Let's Go RomFS root>      (run by hand when the game gains items; the table is committed and read by
+                                                                   import_letsgo_items.py and the game's src/item_picture.rs test)
+
+The game's items are FireRed's (data/core.json, by constant: ITEM_POTION) and the ones it adds (src/mega.rs, src/added_items.rs). A Let's Go
+item is a line of bin/message/English/common/itemname.dat, its number the line. An item is the Let's Go item whose English name, letters and
+digits only, is its constant's (ITEM_HYPER_POTION and "Hyper Potion"), or the Let's Go name RENAMED records for it: the items Let's Go renamed.
+A TM or HM is never matched (the same number teaches another move). Every row is checked against the file it was read from; a RENAMED item
+that finds no line stops the run. The file each picture is written to, and looked up by, is the constant's lowercase without ITEM_ (`file`).
+"""
+import json
+import os
+import re
+import sys
+import unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+
+# The items Let's Go calls by another name (FireRed's english name -> Let's Go's).
+RENAMED = {
+    'ITEM_X_SPECIAL': 'X Sp. Atk',      # X SPECIAL
+    'ITEM_X_DEFEND': 'X Defense',       # X DEFEND
+    'ITEM_OAKS_PARCEL': 'Parcel',       # OAK'S PARCEL
+    'ITEM_LIFT_KEY': 'Elevator Key',    # LIFT KEY
+    'ITEM_ITEMFINDER': 'Dowsing Machine',   # ITEMFINDER
+    'ITEM_ROOM_1_KEY': 'Key to Room 1',     # ROOM 1 KEY (Ruby and Sapphire's, in FireRed's table)
+    'ITEM_ROOM_2_KEY': 'Key to Room 2',
+    'ITEM_ROOM_4_KEY': 'Key to Room 4',
+    'ITEM_ROOM_6_KEY': 'Key to Room 6',
+}
+
+
+def plain(s):
+    """Letters and digits, lowercase, an accented letter its plain one."""
+    s = ''.join(c for c in unicodedata.normalize('NFKD', s) if not unicodedata.combining(c))
+    return re.sub(r'[^a-z0-9]+', '', s.lower())
+
+
+def constants():
+    """Every item constant of the game: FireRed's and the ones it adds."""
+    items = json.load(open(os.path.join(ROOT, 'data', 'core.json'), encoding='utf-8'))['items']
+    out = [v['itemId'] for k, v in sorted(items.items(), key=lambda kv: int(kv[0])) if v['itemId'] != 'ITEM_NONE']
+    for f in ('mega.rs', 'added_items.rs'):
+        for c in re.findall(r'"(ITEM_[A-Z0-9_]+)"', open(os.path.join(ROOT, 'src', f), encoding='utf-8').read()):
+            if not c.startswith('ITEM_TYPE_') and c not in out:
+                out.append(c)
+    return out
+
+
+def twins(names, consts):
+    """[{firered, letsgo, letsgo_name, file}] for every constant with a Let's Go line."""
+    by = {}
+    for n, name in enumerate(names):
+        k = plain(name)
+        if k and not re.fullmatch(r'(tm|hm)\d+', k):
+            by.setdefault(k, n)
+    rows = []
+    for c in consts:
+        n = by.get(plain(RENAMED.get(c, c[len('ITEM_'):])))
+        if n is not None:
+            rows.append(dict(firered=c, letsgo=n, letsgo_name=names[n], file=c[len('ITEM_'):].lower()))
+    for c in RENAMED:
+        if not any(r['firered'] == c for r in rows):
+            raise SystemExit('make_item_twins: Let\'s Go has no line named %r for %s' % (RENAMED[c], c))
+    return rows
+
+
+def main():
+    from import_letsgo_masters import messages
+    names = messages(os.path.join(sys.argv[1], 'bin', 'message', 'English', 'common', 'itemname.dat'))
+    rows = twins(names, constants())
+    head = dict(source="Let's Go bin/message/English/common/itemname.dat; written by tools/make_item_twins.py", renamed=RENAMED)
+    text = json.dumps(head, indent=1, ensure_ascii=False)[:-2] + ',\n "items": [\n' + ',\n'.join(
+        '  ' + json.dumps(r, ensure_ascii=False) for r in rows) + '\n ]\n}\n'
+    assert json.loads(text) == dict(head, items=rows)
+    with open(os.path.join(HERE, 'letsgo', 'item_twins.json'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+    print('item twins: %d of %d items' % (len(rows), len(constants())))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main()

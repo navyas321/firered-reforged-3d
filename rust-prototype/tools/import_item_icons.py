@@ -5,13 +5,12 @@ usage: python tools/import_item_icons.py          (Setup runs it with the file i
 FireRed draws an item with a 24 x 24 picture of 16 colours and a palette of its own: sItemIconTable[item] = {picture, palette} (item_icon_table.h),
 the picture an LZ77 block of nine 4-bit tiles in a 3 x 3 row (item_icon.c CopyItemIconPicTo4x4Buffer), the palette an LZ77 block of 16 colours (a TM's
 disc takes its move type's). The table, the symbol map Setup ships (data/symbols) and the file are all that is read. Each item's picture is written,
-colour 0 clear, made four times larger without smoothing (a pixel picture stays crisp), to assets/items/icons/<key>.png, <key> the item's English name
-with letters and digits lowercased and the rest left out (the game's src/item_picture.rs key), and listed in assets/items/icons/icons.json. An item named
-only by the placeholder ("?") has no picture here; items sharing a name go to the first.
+colour 0 clear, made four times larger without smoothing (a pixel picture stays crisp), to assets/items/icons/<key>.png, <key> the item's constant
+lowercase without ITEM_ (ITEM_PARALYZE_HEAL -> paralyze_heal: the game's src/item_picture.rs key, and the `file` of tools/letsgo/item_twins.json), and
+listed in assets/items/icons/icons.json. The table's unused rows (ITEM_NONE, named "????????") have no picture here.
 """
 import hashlib
 import json
-import re
 import struct
 import sys
 import zlib
@@ -23,9 +22,10 @@ SIDE = 24
 REVISIONS = {'41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc': 'firered.tsv', 'dd5945db9b930750cb39d00c84da8571feebf417': 'firered_rev1.tsv'}
 
 
-def key(name):
-    """An item's name as the game keys it (src/item_picture.rs key)."""
-    return re.sub(r'[^a-z0-9]+', '', name.replace('é', 'e').replace('É', 'e').replace('�', 'e').lower())
+def key(constant):
+    """The file an item's picture is written to and looked up by: its constant lowercase without ITEM_ (src/item_picture.rs key)."""
+    assert constant.startswith('ITEM_') and constant != 'ITEM_NONE', constant
+    return constant[len('ITEM_'):].lower()
 
 
 def lz(rom, offset):
@@ -88,12 +88,12 @@ def png(rows):
 
 
 def plan(items):
-    """{key: item number} for every item with a name (not the placeholder), the first of a shared name."""
+    """{key: item number} for every item of the table but its unused rows (ITEM_NONE)."""
     out = {}
     for n, it in sorted(items.items(), key=lambda kv: int(kv[0])):
-        k = key(it['english'])
-        if k:
-            out.setdefault(k, int(n))
+        if it['itemId'] != 'ITEM_NONE':
+            assert key(it['itemId']) not in out, it['itemId']
+            out[key(it['itemId'])] = int(n)
     return out
 
 
