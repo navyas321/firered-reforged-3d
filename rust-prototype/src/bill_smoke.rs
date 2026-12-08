@@ -72,7 +72,7 @@ pub(super) struct BillSmoke {
 const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
 /// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
 const HIDE_NUGGET_BRIDGE_ROCKET: u16 = 0x031;
-/// The story's end line (field_screen STORY_END_LINE), as the smoke reads it (lower case).
+/// The retired "as far as the story goes" line (it is gone from the game), as the smoke reads it (lower case): it must never be said.
 const END_LINE: &str = "as far as the story goes";
 
 impl BillSmoke {
@@ -126,7 +126,7 @@ pub(super) fn drive(
     let shot = |sm: &mut BillSmoke, c: &mut Commands, n: usize| {
         if !sm.taken[n] {
             sm.taken[n] = true;
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{}.png", SHOTS[n]))));
+            crate::flat_check::shoot_screen(c, path.with_file_name(format!("{}.png", SHOTS[n])));
             sm.shots.push(format!("{}.png", SHOTS[n]));
         }
     };
@@ -282,7 +282,7 @@ pub(super) fn drive(
                 sm.next(Stage::South);
             }
         }
-        // With the ticket: Cerulean City's south way, then Route 5, where the end line is said once.
+        // With the ticket: Cerulean City's south way, then Route 5, where the smoke ends once the player stands there free.
         Stage::South => {
             if sm.t == 20 {
                 s.place("cerulean", CERULEAN_NORTH, Some(SOUTH));
@@ -306,17 +306,17 @@ pub(super) fn drive(
             }
             if s.game.map == "route5" {
                 let quiet = !field.active() && !field.entering() && s.game.dialogue.is_none() && !s.game.script_locked && s.game.pending_script.is_none();
-                // The end line, held a moment for its picture, then read on.
-                if !sm.taken[6] && text.as_deref().is_some_and(|l| l.contains(END_LINE)) {
-                    shot(sm, &mut c, 6);
-                    sm.last_press = sm.frames + 40;
-                }
+                // BILL's last words may still be open on the way: read them on. Once the player stands free on Route 5 the picture is taken.
                 if ready && reading {
                     press(sm, &mut keys);
                 }
+                if quiet && !reading && !sm.taken[6] {
+                    shot(sm, &mut c, 6);
+                    sm.last_press = sm.frames + 40;
+                }
                 if quiet && sm.taken[6] {
                     let said = sm.lines.iter().filter(|l| l.contains(END_LINE)).count();
-                    sm.check("the end line is said once, on Route 5", said == 1, format!("{said} times: {:?}", sm.lines));
+                    sm.check("no end line is said on Route 5 (the story goes on)", said == 0, format!("{said} times: {:?}", sm.lines));
                     sm.check("FLAG_HIDE_NUGGET_BRIDGE_ROCKET is set", session.state.events.flag_get(HIDE_NUGGET_BRIDGE_ROCKET), String::new());
                     sm.check("every picture was taken", sm.taken.iter().all(|t| *t), format!("{:?}", sm.taken));
                     finish(sm, &path, &session, &mut exit);

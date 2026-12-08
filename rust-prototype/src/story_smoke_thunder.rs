@@ -132,7 +132,7 @@ mod tests {
     /// script reads (the fourth beat of the second half's own run).
     #[test]
     fn the_third_half_starts_where_the_second_ends_and_trains_by_the_game_s_own_data() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pewter");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         assert_eq!(leader_level(&session, SURGE), Some(24));

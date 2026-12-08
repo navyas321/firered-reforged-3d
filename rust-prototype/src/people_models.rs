@@ -167,7 +167,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 None => format!("kit_{kit}"),
             })
         } else {
-            row.pokemon.as_ref().map(|s| crate::battle::kind_key_of(s.trim_start_matches("SPECIES_")))
+            row.pokemon.as_ref().map(|s| crate::fr_forms::world_key(s))
         };
         if let Some(v) = &row.variable {
             variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
@@ -536,7 +536,7 @@ mod tests {
     fn a_ball_on_a_map_spawns_as_a_thing_and_stays_one() {
         use crate::actors::Actors as Placed;
         let (core, actor_data) = (crate::core::Data::source(), Actors::source());
-        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let ball = actor_data.maps["route2"].objects.iter().find(|o| o.script == "Route2_EventScript_ItemEther").unwrap().clone();
         assert!(ball.flag != 0, "the ball hides behind a flag");
         let mut state = crate::core::State::new(&core, 1, 2);
@@ -721,7 +721,7 @@ mod tests {
     /// field draws it by, turns it so it reaches into no solid cell, at the size it has.
     #[test]
     fn cerulean_s_slowbro_does_not_reach_into_the_house() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let map = world.map("cerulean");
         let foot = table().foot_of_key(table().row("OBJ_EVENT_GFX_SLOWBRO").and_then(Row::key).unwrap()).expect("SLOWBRO's footprint");
         assert!(foot[1] > 1.0, "its tail is longer than a cell: {foot:?}");
@@ -738,7 +738,7 @@ mod tests {
     /// 2.9 m across in a pen two cells high): the model keeps Let's Go's size, so nothing can be turned or nudged to clear them.
     #[test]
     fn no_placed_pokemon_reaches_into_a_solid_cell() {
-        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
         let t = table();
         const TOO_NARROW: [(&str, &str); 1] = [("fuchsia", "OBJ_EVENT_GFX_KANGASKHAN")];
         let mut bad = Vec::new();

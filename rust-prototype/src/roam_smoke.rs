@@ -370,7 +370,7 @@ fn aura_close(sm: &mut RoamSmoke, s: &mut Simulation, roamers: &roaming::Roamers
             if sm.count.close_wait == 120 {
                 if let Some(dir) = count_args().2.clone() {
                     let _ = std::fs::create_dir_all(&dir);
-                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("close.png")));
+                    crate::flat_check::shoot(commands, dir.join("close.png"));
                 }
                 sm.notes.push(format!("close: picture taken, auras {:?}", roamers.auras()));
             }
@@ -1057,7 +1057,7 @@ pub(super) fn check(
                 sm.notes.push(format!("auras at the picture: {:?}", roamers.auras()));
                 if let Some(dir) = count_args().2.clone() {
                     let _ = std::fs::create_dir_all(&dir);
-                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join("count.png")));
+                    crate::flat_check::shoot(&mut commands, dir.join("count.png"));
                 }
             }
         }
@@ -1133,7 +1133,7 @@ pub(super) fn check(
                 if let Some(dir) = esc_args().clone() {
                     let _ = std::fs::create_dir_all(&dir);
                     let file = format!("escape-{:02}-{}.png", i + 1, ESC_STILLS[i]);
-                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                    crate::flat_check::shoot(&mut commands, dir.join(file));
                     sm.esc.hold = 20;
                     vtime.pause();
                 }
@@ -1218,7 +1218,7 @@ pub(super) fn check(
                 if let Some(dir) = fish_args().clone() {
                     let _ = std::fs::create_dir_all(&dir);
                     let file = format!("fish-{:02}-{}.png", sm.fish.taken + 1, FISH_STILLS[sm.fish.taken]);
-                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(file)));
+                    crate::flat_check::shoot(&mut commands, dir.join(file));
                 }
                 sm.fish.taken += 1;
             }

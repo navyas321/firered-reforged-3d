@@ -483,7 +483,7 @@ pub(super) fn drive(
     let shot = |c: &mut Commands, sm: &mut BattleFlowSmoke, name: String| {
         if !sm.shots.contains(&name) {
             let file = path.with_file_name(format!("battle-flow-{name}.png"));
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            crate::flat_check::shoot(c, file);
             sm.shots.push(name);
         }
     };
@@ -511,7 +511,7 @@ pub(super) fn drive(
                 sm.ball_shots += 1;
                 let name = format!("ball-{}-{:02}-{at}", case_name_of(sm), sm.ball_shots);
                 let file = path.with_file_name(format!("battle-flow-{name}.png"));
-                c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+                crate::flat_check::shoot(&mut c, file);
                 sm.shots.push(name);
             }
         }
@@ -1764,7 +1764,13 @@ pub(super) fn drive(
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("data was") && has("was added to your team.") && sm.mark_seen == Some(false) && sm.dex_pages == 1,
                     Case::Mark => has("Gotcha!") && !has("data was") && has("was added to your team.") && sm.mark_seen == Some(true) && sm.dex_pages == 0,
-                    Case::CatchFull => has("Gotcha!") && has("data was") && has("was transferred to") && has("It was placed in") && !has("was added to your team.") && session.state.party.iter().all(|m| m.nickname.is_none() || m.nickname.as_deref() == Some("A")),
+                    // CT-4 with CT-3: the question answered YES and "A" typed; the name is on the Pokemon in the Box the line names, and on none in the team.
+                    Case::CatchFull => {
+                        let boxed = session.state.storage.boxes.iter().enumerate().find_map(|(b, slots)| slots.iter().flatten().find(|m| m.nickname.as_deref() == Some("A")).map(|_| b));
+                        has("Gotcha!") && has("data was") && has("was transferred to") && !has("was added to your team.")
+                            && session.state.party.iter().all(|m| m.nickname.is_none())
+                            && boxed.is_some_and(|b| has(&format!("BOX \u{201c}{}.\u{201d}", session.state.storage.name(b))))
+                    }
                     // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
                     // the selected ball.
                     Case::Ball => {

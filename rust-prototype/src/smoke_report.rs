@@ -18,7 +18,7 @@ pub const COMMIT: &str = env!("FR3D_COMMIT");
 pub static BUILD_STAMP_BLOCK: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 
 /// Each smoke's flag and its result file, next to the exe.
-pub const RESULTS: [(&str, &str); 25] = [
+pub const RESULTS: [(&str, &str); 26] = [
     ("--smoke", "smoke-result.json"),
     ("--diagonal-smoke", "smoke-result.json"),
     ("--free-smoke", "smoke-result.json"),
@@ -33,6 +33,7 @@ pub const RESULTS: [(&str, &str); 25] = [
     ("--service-smoke", "service-smoke-result.json"),
     ("--shop-smoke", "shop-smoke-result.json"),
     ("--launcher-smoke", "launcher-smoke-result.json"),
+    ("--report-smoke", "report-smoke-result.json"),
     ("--story-smoke", "story-smoke-result.json"),
     ("--choice-smoke", "choice-smoke-result.json"),
     ("--battle-looks-smoke", "battle-looks-smoke-result.json"),
@@ -68,14 +69,25 @@ pub fn clear(base: &Path, args: &[String]) {
 
 /// Writes a result (a JSON object) with this run's commit and start time added; used like `std::fs::write`.
 pub fn write(path: impl AsRef<Path>, json: impl AsRef<[u8]>) -> std::io::Result<()> {
-    std::fs::write(path, stamp(json.as_ref()))
+    let out = std::fs::write(path.as_ref(), stamp_for(json.as_ref(), Some(path.as_ref())));
+    crate::flat_check::wrote(path.as_ref());
+    out
 }
 
 /// The result with "commit" and "started" added. Anything that is not a JSON object is kept as it is,
 /// and the runner then fails it for having neither.
 fn stamp(json: &[u8]) -> Vec<u8> {
+    stamp_for(json, None)
+}
+
+/// `stamp`, and judged by the pictures saved beside `report` (flat_check).
+fn stamp_for(json: &[u8], report: Option<&Path>) -> Vec<u8> {
     match serde_json::from_slice::<serde_json::Value>(json) {
         Ok(serde_json::Value::Object(mut m)) => {
+            // A flat picture among those saved fails the result, whatever the smoke said (flat_check).
+            if let Some(report) = report {
+                crate::flat_check::judge(&mut m, report);
+            }
             m.insert("commit".into(), COMMIT.into());
             m.insert("started".into(), started().into());
             serde_json::to_vec_pretty(&m).unwrap_or_else(|_| json.to_vec())

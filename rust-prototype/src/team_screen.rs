@@ -175,6 +175,13 @@ pub(super) struct Team {
     pub deleter: bool,
     /// The slot the Move Deleter's chooser has answered this press (MAX_MON_MOVES for none), for `controls` to put in VAR_0x8005.
     pub deleter_answer: Option<u16>,
+    /// A script's Move Reminder (Two Island's Move Maniac): `Choose` while `special ChooseMonForMoveRelearner`'s chooser is up (the answer is the
+    /// slot in VAR_0x8004 and how many moves it can remember in VAR_0x8005), `Moves` while `special TeachMoveRelearnerMove`'s list is up.
+    pub relearn: Relearn,
+    /// The Move Reminder's list has taught a move: the screen closes when its line is read, answering VAR_0x8004 = 1.
+    pub relearned: bool,
+    /// What the Move Reminder's list has answered this press (1 learned, 0 none), for `controls` to put in VAR_0x8004.
+    pub relearn_answer: Option<u16>,
     /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once
     /// `judge::unlocked`); any other page, or closing the screen, ends it.
     pub judge: bool,
@@ -276,6 +283,32 @@ pub(super) enum Effect {
     Follow(usize),
 }
 
+/// Which half of the Move Reminder the screen is (a script's `special ChooseMonForMoveRelearner`, then `TeachMoveRelearnerMove`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Relearn {
+    #[default]
+    No,
+    Choose,
+    Moves,
+}
+
+/// The Move Reminder's moves for the Pokemon in the highlighted card: its level-up moves it can remember (`learn::relearnable`) for his
+/// script's list, MOVE MEMORY's list (`learn::rememberable`) otherwise.
+pub fn remember_list(team: &Team, data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> Vec<u16> {
+    if team.relearn == Relearn::Moves {
+        firered_native_prototype::learn::relearnable(data, m)
+    } else {
+        firered_native_prototype::learn::rememberable(data, m)
+    }
+}
+
+/// The Move Reminder's list has answered: VAR_0x8004 is 1 when a move was learned, 0 when the list was left (move_relearner.c).
+pub(super) fn answer_relearn(state: &mut firered_native_prototype::core::State, team: &mut Team) {
+    if let Some(v) = team.relearn_answer.take() {
+        let _ = state.events.var_set(0x8004, v);
+    }
+}
+
 /// The item a move tutor's lesson stands in for in the item flow (no item has this number).
 pub(super) const TUTOR_ITEM: u16 = u16::MAX;
 
@@ -315,6 +348,9 @@ impl Team {
         self.from_party = false;
         self.deleter = false;
         self.deleter_answer = None;
+        self.relearn = Relearn::No;
+        self.relearned = false;
+        self.relearn_answer = None;
         self.boxed = false;
     }
     /// A script's Move Deleter (`special SelectMoveDeleterMove`, party_menu_specials.c 44): the moves of the Pokemon in `slot`, "Which
@@ -325,6 +361,19 @@ impl Team {
         self.move_cursor = 0;
         self.mode = Mode::Forget(0);
         self.deleter = true;
+    }
+    /// A script's Move Reminder chooser (`special ChooseMonForMoveRelearner`, party_menu.c: the same chooser as ChoosePartyMon); the answer is
+    /// VAR_0x8004 (the slot, or SLOT_CANCEL) and VAR_0x8005, how many moves the Pokemon can remember.
+    pub fn open_for_relearn_choice(&mut self) {
+        self.open_for_choice();
+        self.relearn = Relearn::Choose;
+    }
+    /// A script's Move Reminder list (`special TeachMoveRelearnerMove`): the moves the Pokemon in `slot` can remember, the cursor on the first.
+    pub fn open_for_relearn(&mut self, slot: usize) {
+        self.open_at(false);
+        self.cursor = slot;
+        self.mode = Mode::Remember(0);
+        self.relearn = Relearn::Moves;
     }
     /// A script's naming screen for the team's Pokemon in `slot` (field_specials.c ChangePokemonNickname: the naming
     /// screen opens empty, with the Pokemon's picture; naming_screen.h NAMING_SCREEN_NICKNAME, ten letters).
@@ -578,6 +627,26 @@ impl Team {
     }
 }
 
+/// ChangeBoxPokemonNickname's start (field_specials.c 1629): the Pokemon at box `b`, place `p` takes the party's place for the naming
+/// screen (the party is kept in `lend`, nothing is written while it is). False when that place is empty.
+pub(super) fn begin_box_naming(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>, b: usize, p: usize) -> bool {
+    let Some(boxed) = state.storage.boxes.get(b).and_then(|bx| bx.get(p)).cloned().flatten() else { return false };
+    let Ok(mon) = boxed.into_pokemon(data) else { return false };
+    *lend = Some((std::mem::replace(&mut state.party, vec![mon]), b, p));
+    true
+}
+
+/// The naming screen of a boxed Pokemon closed (ChangeBoxPokemonNickname_CB, SetBoxMonNickAt): the party is back and the boxed
+/// Pokemon keeps the name given (or its own name). Returns whether a naming was open.
+pub(super) fn end_box_naming(state: &mut firered_native_prototype::core::State, lend: &mut Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>) -> bool {
+    let Some((party, b, p)) = lend.take() else { return false };
+    let named = std::mem::replace(&mut state.party, party);
+    if let (Some(m), Some(Some(boxed))) = (named.first(), state.storage.boxes.get_mut(b).and_then(|bx| bx.get_mut(p))) {
+        boxed.nickname = m.nickname.clone();
+    }
+    true
+}
+
 /// The name kept on the team's Pokemon in `slot`: what was typed, or, left empty (or the kind's own name typed back),
 /// no nickname, so its own name stays (naming_screen.c: an empty name is the species' name).
 pub(super) fn rename(data: &firered_native_prototype::core::Data, state: &mut firered_native_prototype::core::State, slot: usize, name: Option<String>) {
@@ -762,6 +831,10 @@ pub(super) fn controls(
         // A script's name entry closes the screen when it ends: the key that ended it must not also act on the field.
         team.just_closed = !team.open;
         if was_open && !team.open {
+            let persistence::Session { state, box_naming, party_lent, .. } = &mut *session;
+            if end_box_naming(state, box_naming) {
+                *party_lent = false;
+            }
             hand.by_key();
         }
         return;
@@ -856,7 +929,14 @@ That is a truly impeccable name!"));
                     firered_native_prototype::held_items::Take::Took(item) => firered_native_prototype::held_items::took_line(&name, &firered_native_prototype::held_items::item_name(data, item)),
                 });
             }
-            effect @ (Effect::Chosen(_) | Effect::Cancelled) => answer_choice(&mut session.state, &effect),
+            effect @ (Effect::Chosen(_) | Effect::Cancelled) => {
+                answer_choice(&mut session.state, &effect);
+                // The Move Reminder's chooser also answers how many moves the Pokemon can remember (move_relearner.c GetNumMovesSelectedMonCanLearn).
+                if let (Effect::Chosen(slot), Relearn::Choose) = (&effect, team.relearn) {
+                    let n = session.state.party.get(*slot).map_or(0, |m| firered_native_prototype::learn::relearnable(&session.data, m).len());
+                    let _ = session.state.events.var_set(0x8005, n as u16);
+                }
+            }
             Effect::FieldMove(k) => use_field_move(&mut team, &mut field, &mut s, &session, k),
             Effect::Follow(slot) => {
                 let model = session.state.party.get(slot).is_some_and(|m| {
@@ -1281,6 +1361,7 @@ fn mode_press(team: &mut Team, press: Press, session: &mut persistence::Session,
     }
     if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
         remember_press(team, press, session, battle);
+        answer_relearn(&mut session.state, team);
         return true;
     }
     if matches!(team.mode, Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..)) && press != Press::Close {
@@ -1299,6 +1380,12 @@ fn mode_press(team: &mut Team, press: Press, session: &mut persistence::Session,
 /// free slot, else "Forget which move?"), B goes back; a move the battles can't run yet says so instead.
 fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) {
     if team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        // The Move Reminder's list closes once the line of the move it taught is read.
+        if team.relearned {
+            team.relearned = false;
+            team.relearn_answer = Some(1);
+            team.close();
+        }
         return;
     }
     let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
@@ -1308,12 +1395,16 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
         return;
     };
     let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
-    let list = firered_native_prototype::learn::rememberable(data, m);
+    let list = remember_list(team, data, m);
     let step = |c: usize, n: usize, back: bool| if n == 0 { 0 } else if back { (c + n - 1) % n } else { (c + 1) % n };
     let label = |id: u16| firered_native_prototype::learn::move_label(data, id);
     match (team.mode.clone(), press) {
         (Mode::Remember(c), Press::Up) => team.mode = Mode::Remember(step(c, list.len(), true)),
         (Mode::Remember(c), Press::Down) => team.mode = Mode::Remember(step(c, list.len(), false)),
+        (Mode::Remember(_), Press::Back) if team.relearn == Relearn::Moves => {
+            team.relearn_answer = Some(0);
+            team.close();
+        }
         (Mode::Remember(_), Press::Back) => team.mode = Mode::MovesMenu(0),
         (Mode::Remember(c), Press::Confirm) => {
             let Some(&mv) = list.get(c) else {
@@ -1328,7 +1419,8 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                     // A move learned closes the MOVE MEMORY and the screen is back on the MOVES page, the learned line said (BL: the
                     // owner's 0.17.4 report); a refusal or a cancel leaves the list as it was.
                     team.note = Some(format!("{name} learned {}!", label(mv)));
-                    team.mode = Mode::Summary(2);
+                    team.relearned = team.relearn == Relearn::Moves;
+                    team.mode = if team.relearned { Mode::Remember(0) } else { Mode::Summary(2) };
                 }
             } else {
                 team.mode = Mode::RememberForget(mv, 0);
@@ -1347,7 +1439,8 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
         (Mode::RememberForget(mv, c), Press::Confirm) => {
             if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
                 team.note = Some(format!("{name} forgot {}. {name} learned {}!", label(old), label(mv)));
-                team.mode = Mode::Summary(2);
+                team.relearned = team.relearn == Relearn::Moves;
+                team.mode = if team.relearned { Mode::Remember(0) } else { Mode::Summary(2) };
             }
         }
         _ => {}
@@ -1356,6 +1449,53 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
 
 #[cfg(test)]
 mod tests {
+    /// The Move Reminder's two halves (Two Island's Move Maniac): the chooser answers how many level-up moves the Pokemon can remember, the list is the
+    /// kind's level-up moves it does not know (not MOVE MEMORY's forgotten ones), a move learned closes the screen when its line is read and answers
+    /// VAR_0x8004 = 1, and leaving the list answers 0.
+    #[test]
+    fn the_move_reminder_lists_level_up_moves_and_answers_what_it_taught() {
+        use firered_native_prototype::{core, Game, World};
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let battle = battle_screen::Screen::new(true);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = Pokemon::create(&d, &mut rng, d.ids["SPECIES_CHARMANDER"], 30, 31, Some(0), core::OtId::Player, 1).unwrap();
+        mon.moves = [d.ids["MOVE_SCRATCH"], 0, 0, 0];
+        mon.forgotten.push(d.ids["MOVE_SURF"]);
+        session.state.party = vec![mon];
+        let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        let list = firered_native_prototype::learn::relearnable(&session.data, &session.state.party[0]);
+        let at = list.iter().position(|m| runnable.contains(m)).expect("a level-up move the battles run");
+        assert!(!list.contains(&d.ids["MOVE_SURF"]) && firered_native_prototype::learn::rememberable(&session.data, &session.state.party[0]).contains(&d.ids["MOVE_SURF"]), "the Reminder's list is the level-up moves only");
+
+        let mut team = Team::default();
+        team.open_for_relearn(0);
+        assert!(team.open && team.mode == Mode::Remember(0) && team.relearn == Relearn::Moves);
+        assert_eq!(remember_list(&team, &session.data, &session.state.party[0]), list);
+        // B leaves the list with nothing learned: VAR_0x8004 = 0 and the screen is closed.
+        session.state.events.var_set(0x8004, 5).unwrap();
+        remember_press(&mut team, Press::Back, &mut session, &battle);
+        answer_relearn(&mut session.state, &mut team);
+        assert!(!team.open && session.state.events.var_get(0x8004).unwrap() == 0);
+        // A on a move: it is learned (a free slot), its line is shown, and the screen closes when the line is read, answering 1.
+        team.open_for_relearn(0);
+        team.mode = Mode::Remember(at);
+        remember_press(&mut team, Press::Confirm, &mut session, &battle);
+        assert!(team.open && team.relearned && team.note.is_some() && session.state.party[0].moves.contains(&list[at]), "{:?} {:?}", team.note, team.mode);
+        answer_relearn(&mut session.state, &mut team);
+        assert_eq!(session.state.events.var_get(0x8004).unwrap(), 0, "not answered until the line is read");
+        remember_press(&mut team, Press::Confirm, &mut session, &battle);
+        answer_relearn(&mut session.state, &mut team);
+        assert!(!team.open && session.state.events.var_get(0x8004).unwrap() == 1);
+        // The chooser: a card's answer carries the count.
+        let n = firered_native_prototype::learn::relearnable(&session.data, &session.state.party[0]).len();
+        let mut chooser = Team::default();
+        chooser.open_for_relearn_choice();
+        assert!(chooser.open && chooser.mode == Mode::Choose && chooser.relearn == Relearn::Choose && n + 1 == list.len());
+    }
+
     /// receipts 2026-12-06 #4: Y (the BOXES key) opens the boxes on the screen X opens from the field (party-order mode), not only from the start menu.
     #[test]
     fn the_boxes_key_opens_the_boxes_also_in_order_mode() {
@@ -1502,7 +1642,7 @@ mod tests {
     fn follow_picked_in_the_team_screen_stands_on_the_tile_red_left_after_each_step() {
         use super::super::follow_field;
         use firered_native_prototype::{Cell, Game, Input, NORTH, World, core, follower};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let d = core::Data::source();
@@ -1646,7 +1786,7 @@ mod tests {
     fn every_press_of_the_teach_remember_and_forget_flows_leads_to_a_drawn_state() {
         use super::super::pokemon_screen as ps;
         use firered_native_prototype::{Game, World, core, tm_case};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);
@@ -1887,7 +2027,7 @@ mod tests {
     #[test]
     fn select_switches_two_moves_with_their_pp_and_pp_ups() {
         use firered_native_prototype::{Game, World, core};
-        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let battle = battle_screen::Screen::new(true);
@@ -2006,5 +2146,31 @@ mod tests {
         let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
         rename(&data, &mut state, slot, name);
         assert_eq!(state.party[0].nickname, None, "empty: the kind's own name");
+    }
+
+    /// ChangeBoxPokemonNickname: a boxed Pokemon is named through the party's place and keeps the name in its box; the party comes back.
+    #[test]
+    fn a_boxed_pokemon_is_named_in_its_box() {
+        use firered_native_prototype::core::{Data, State};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        for _ in 0..7 {
+            let mon = firered_native_prototype::core::Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_CATERPIE"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id);
+            state.give_mon(&data, mon.unwrap()).unwrap();
+        }
+        assert_eq!(state.party.len(), 6, "six in the team, the seventh went to the box");
+        let (b, p) = (usize::from(state.events.var_get(0x8010).unwrap()), usize::from(state.events.var_get(0x8011).unwrap()));
+        let mut lend = None;
+        assert!(begin_box_naming(&data, &mut state, &mut lend, b, p) && state.party.len() == 1);
+        let mut t = Team::default();
+        t.open_for_nickname(0);
+        for c in "BOXY".chars() {
+            t.name_press(name_entry::Press::Type(c));
+        }
+        let Effect::Rename(slot, name) = t.name_press(name_entry::Press::Finish) else { panic!("finishing renames") };
+        rename(&data, &mut state, slot, name);
+        assert!(end_box_naming(&mut state, &mut lend) && state.party.len() == 6);
+        assert_eq!(state.storage.boxes[b][p].as_ref().unwrap().nickname.as_deref(), Some("BOXY"), "the name is in the Box");
+        assert!(!begin_box_naming(&data, &mut state, &mut lend, b, p + 1), "an empty place is not named");
     }
 }

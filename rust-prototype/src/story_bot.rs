@@ -229,7 +229,7 @@ pub(super) fn run(
         "capture" => {
             if t == 1 {
                 let path = format!("../captures/bot_{arg}.png");
-                commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+                crate::flat_check::shoot(&mut commands, path);
             }
             if t > 20 { done(&mut bot); }
         }

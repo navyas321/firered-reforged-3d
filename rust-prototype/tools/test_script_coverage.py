@@ -82,37 +82,10 @@ NOT_YET_GROUPS = {
     'move tutors': {
     },
     'Cable Club': {
-        'messageautoscroll': "the Centers' Cable Club rooms (link play): VermilionCity_PokemonCenter_2F and the other Centers' 2F",
-        'CloseLink': "the Centers' Cable Club rooms (link play)",
-        'DoCableClubWarp': "the Centers' Cable Club rooms (link play)",
-        'DoesPartyHaveEnigmaBerry': "the Centers' Cable Club rooms (link play)",
-        'Field_AskSaveTheGame': "the Centers' Cable Club rooms (link play): saving before a link",
-        'LoadPlayerBag': "the Centers' Cable Club rooms (link play)",
-        'SavePlayerParty': "the Centers' Cable Club rooms (link play)",
-        'SetCableClubWarp': "the Centers' Cable Club rooms (link play)",
-        'TryBattleLinkup': "the Centers' Cable Club rooms (link play)",
-        'TryTradeLinkup': "the Centers' Cable Club rooms (link play)",
-        'ShowBerryCrushRankings': "Cerulean House 5's BERRY CRUSH rankings (link play)",
-        'HasAtLeastOneBerry': "the Centers' DIRECT CORNER attendant (Common_EventScript_DirectCornerAttendant, link play)",
-        'IsBadEggInParty': "the Centers' Union Room and Direct Corner attendants (link play)",
-        'IsWirelessAdapterConnected': "the Centers' Union Room and Direct Corner attendants (link play)",
-        'RunUnionRoom': 'Common_EventScript_UnionRoomAttendant (link play)',
-        'Script_ResetUnionRoomTrade': 'Common_EventScript_UnionRoomAttendant (link play)',
-        'TryBecomeLinkLeader': 'Common_EventScript_DirectCornerAttendant (link play)',
-        'TryJoinLinkGroup': 'Common_EventScript_DirectCornerAttendant (link play)',
-        'warpspinenter': 'Common_EventScript_UnionRoomAttendant (link play): the spin into the Union Room',
-        'trywondercardscript': "CableClub_EventScript_MysteryGiftMan (the Centers' Mystery Gift)",
         'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
-        'ChooseMonForWirelessMinigame': "TwoIsland_JoyfulGameCorner's wireless minigames (link play)",
-        'IsDodrioInParty': "TwoIsland_JoyfulGameCorner's Dodrio Berry-Picking (link play)",
-        'IsPokemonJumpSpeciesInParty': "TwoIsland_JoyfulGameCorner's Pokemon Jump (link play)",
-        'ShowDodrioBerryPickingRecords': "TwoIsland_JoyfulGameCorner's records of Dodrio Berry-Picking (link play)",
-        'ShowPokemonJumpRecords': "TwoIsland_JoyfulGameCorner's records of Pokemon Jump (link play)",
     },
     'Braille (the dot-letter signs)': {
-        'braillemessage': "the Ruby Path's B4F and B5F and the Sapphire Room's braille signs: the dotted font and its window are not built",
-        'getbraillestringwidth': "the Ruby Path's B5F and the Sapphire Room's braille signs (the window's width)",
         'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
     },
     "Bill's teleporter": {
@@ -127,9 +100,6 @@ NOT_YET_GROUPS = {
     },
     'the Cycling Road (0.17.0, being built)': {
     },
-    'Seagallop (the Sevii ferry)': {
-        'DoSeagallopFerryScene': 'a sailing to a place the game has no map for (Navel Rock, Birth Island): the Rainbow Pass lists them, the boat sails to Vermilion, Cinnabar and One to Seven Island',
-    },
 }
 NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() for name, why in names.items()}
 
@@ -141,17 +111,24 @@ STUB_GROUPS = {
     },
     'the PCs in the field': {
         'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
-        'ChangeBoxPokemonNickname': "the naming screen of a Pokemon sent to a box after a catch (the Centers' PC and pc_transfer.inc) does not open",
     },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
 # sees: FireRed's own effect is invisible, or belongs to something the game does not have. Each with its reason. Two-way, as the others.
 NOOP_ON_PURPOSE = {
+    'SetCableClubWarp': "link play: reached only after a link was made (a try that answers LINKUP_SUCCESS), and no partner is ever found, so the try ends as FireRed's does with none and no room is entered",
+    'DoCableClubWarp': "link play: reached only after a link was made, which never happens here (see SetCableClubWarp)",
+    'RunUnionRoom': "link play: the Union Room's task, reached only by entering the Union Room, whose door is gone from the world and whose attendant says FireRed's adapter-not-connected line",
+    'Script_ResetUnionRoomTrade': "link play: reached only by entering the Union Room (see RunUnionRoom)",
+    'SavePlayerParty': "FireRed copies the live team to the save block's before a link; this game keeps one team, saved as a whole, so there is nothing to copy (and no link starts)",
+    'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
+    'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
+    'trywondercardscript': "no Mystery Gift: FireRed runs the wonder card's saved script when the save holds a valid one; this game's saves hold none, so the script goes on as FireRed's does with none",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
     'QuestLog_StartRecordingInputsAfterDeferredEvent': 'no quest log',

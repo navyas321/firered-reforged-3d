@@ -125,7 +125,7 @@ pub(super) fn drive(
     let shot = |sm: &mut PcSmoke, c: &mut Commands, n: usize| {
         if !sm.taken[n] {
             sm.taken[n] = true;
-            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{}.png", SHOTS[n]))));
+            crate::flat_check::shoot_screen(c, path.with_file_name(format!("{}.png", SHOTS[n])));
             sm.shots.push(format!("{}.png", SHOTS[n]));
         }
     };

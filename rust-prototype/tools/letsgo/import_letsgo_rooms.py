@@ -45,7 +45,6 @@ from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
-RECIPE = 21
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
@@ -1758,6 +1757,70 @@ def handrail_meshes(glb_path):
     return sorted(set(out))
 
 
+def rail_points(glb_path, meshes, scale):
+    """D-699: the (x, z) of every vertex of the handrail meshes `meshes` of the scene, in the scene's cells (positions times `scale`)."""
+    data = open(glb_path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+    out = []
+    for mi in meshes:
+        for pr in j["meshes"][mi]["primitives"]:
+            a = j["accessors"][pr["attributes"]["POSITION"]]
+            bv = j["bufferViews"][a["bufferView"]]
+            off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+            for i in range(a["count"]):
+                x, _, z = struct.unpack_from("<3f", binary, off + 12 * i)
+                out.append((x * scale, z * scale))
+    return out
+
+
+RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
+
+
+def rail_outline(points):
+    """D-699: the outline of the model's own rail on the deck plane: the convex hull (counter-clockwise) of its parts' footprint `points`."""
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+    lo, hi = half(pts), half(pts[::-1])
+    return lo[:-1] + hi[:-1]
+
+
+def inside_outline(outline, p):
+    """Whether point `p` lies inside the convex counter-clockwise `outline`."""
+    if len(outline) < 3:
+        return False
+    return all((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0 for a, b in zip(outline, outline[1:] + outline[:1]))
+
+
+def rail_edges(walk, pieces, floor_cells, own_rail):
+    """The edges [x, z, side] the deck's rail is hung on: a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a cell that is
+    neither walkable nor a piece of the plan's and that has the deck's floor under it, unless the edge lies inboard of the model's own
+    rail (its middle falls inside the outline of `own_rail`, the footprint of the model's rail parts in map cells, or on a part of it), where a rail along the
+    staircase edge of FireRed's blocked cells would cross the open deck as a zigzag (D-699). With no rail of its own, every edge is hung."""
+    outline = rail_outline(own_rail)
+    edges = []
+    for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
+        for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+            nb = (x + dx, z + dz)
+            if nb in walk or nb in pieces or nb not in floor_cells:
+                continue
+            mid = (x + dx / 2, z + dz / 2)
+            if inside_outline(outline, mid) or any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+                continue
+            edges.append([x, z, side])
+    return edges
+
+
 def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
@@ -1782,13 +1845,11 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
     pieces = {(c[0], c[1]) for pc in (plan or []) for c in pc.get("cells", [])}
     ax, az = round(at[0]), round(at[2])
     floor_cells = {(x + ax, z + az) for x, z in scene_fit.turned(ground, turn)}
-    edges = []
-    for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
-        for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
-            nb = (x + dx, z + dz)
-            if nb in walk or nb in pieces or nb not in floor_cells:
-                continue
-            edges.append([x, z, side])
+    # D-699: the model draws a smooth rail of its own round the outer deck; an edge of FireRed's staircase-shaped blocked cells that lies
+    # inside it is not hung (it showed as a zigzag across the open bow). The blocked cells stay blocked.
+    own = [(x * c_ + z * s_ + ax, -x * s_ + z * c_ + az) for x, z in rail_points(dst, meshes, 1.0 / UNIT)
+           for s_, c_ in [(round(math.sin(math.radians(turn))), round(math.cos(math.radians(turn))))]]
+    edges = rail_edges(walk, pieces, floor_cells, own)
     out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
            "rail_edges": edges}
     if post:
@@ -1844,7 +1905,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         base = os.path.join(romfs, "bin", "field", "model", folder)
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
 
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled = []
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     thawed = set()  # (room, kind) of a released room's pin let go because its part was squeezed under the bound (D-505)
@@ -2443,7 +2504,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(line)
             said(row["map"])
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
-    manifest = {"recipe": RECIPE, "rooms": {}}
+    manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
         manifest["rooms"].update(made["rooms"])

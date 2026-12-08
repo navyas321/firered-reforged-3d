@@ -166,7 +166,7 @@ struct Row {
 
 /// One row per area, in the README's words.
 fn facts() -> Vec<Row> {
-    let world = World::load(&root().join("data/world.json")).expect("data/world.json (run the importers)");
+    let world = World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json (run the importers)");
     let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
     let reached = reached(&world);
     let fitted = fitted();
@@ -256,7 +256,7 @@ fn the_readme_says_how_far_you_can_go_as_the_game_does() {
 /// 0.5.0, and "to Fuchsia City" while the story ended in Pewter City).
 #[test]
 fn the_readme_box_names_how_far_the_game_is_built() {
-    let world = World::load(&root().join("data/world.json")).expect("data/world.json (run the importers)");
+    let world = World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json (run the importers)");
     let reached = reached(&world);
     // The towns in the order the road reaches them: the box names the last one the story plays in.
     let towns = [

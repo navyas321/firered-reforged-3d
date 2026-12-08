@@ -85,6 +85,33 @@ Setup.exe --unattended --uninstall --dir <folder> [--keep-save] --result <json>
 Setup.exe --uninstall          # opens on the remove page
 ```
 
+### When an import changes what it makes: add a row
+
+`installer/recipes.json` lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
+the `rows` its import is made by. Setup writes the ids of those rows into the group's note
+(`import.json` beside the files) and makes a group again for a player when the table has a row the
+note lacks. So when a change to an importer changes what a group's files are, add **one row at the end
+of that group's `rows`**, and nothing else:
+
+```json
+{"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs"}
+```
+
+- `id` is the id of your board piece. It is unique, so two branches never pick the same one and the
+  order they merge in does not matter. Never a number.
+- `areas` is what the change touches: map ids, or `kit`, `battle`, `spawns`; `"all"` when it touches
+  everything, and always for a group that is not the field's.
+- `changes` says what the row adds; `gains` ends Setup's sentence "Choose your files again to get ...".
+- A row is never edited, renumbered or removed. A later change to the same area is a new row.
+- Do not raise `recipe`, and do not type a recipe number anywhere else. The number is frozen at the
+  last one typed by hand and stays only so older versions can read the notes; the rows with `was` are
+  those old numbers (a note that says recipe R holds every row with `was` up to R).
+
+`installer/src/notes.rs` (Setup), `rust-prototype/src/imports.rs` (the game's one line) and
+`tools/letsgo/scenery_kinds.py` (`older_import`, for the tools that read an import) all read the rows;
+`test_scenery_kinds.py` and the installer's tests hold that every id is unique and every `areas` entry
+names a map that exists.
+
 ## Testing
 
 Work for a release goes to one working branch (`next/<version>`) as small commits. Two local gates:

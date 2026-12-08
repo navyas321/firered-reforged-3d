@@ -24,7 +24,7 @@ pub struct EasyChat {
 impl EasyChat {
     /// The table as the importer made it (data/easy_chat.json).
     pub fn source() -> Self {
-        serde_json::from_str(&crate::made(include_str!("../data/easy_chat.json"))).expect("Original Easy Chat words")
+        serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/easy_chat.json")))).expect("Original Easy Chat words")
     }
 
     /// The text of one word: "" for none (`0xFFFF`), the unknown text for a name the table does not have.

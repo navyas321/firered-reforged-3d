@@ -330,7 +330,7 @@ mod tests {
     /// beside the quantity box), from the game's own line.
     #[test]
     fn the_amount_popup_says_how_many_are_in_the_bag() {
-        let shops = Shops::load(std::path::Path::new("data/shops.json")).unwrap();
+        let shops = Shops::load(&firered_native_prototype::game_data("shops.json")).unwrap();
         let bag = shops.say("gText_InBagVar1", &["5"]);
         assert!(bag.contains("IN BAG") && bag.contains('5'), "{bag}");
         let popup = count_line("×01   \u{E000}200", Some(&bag));
