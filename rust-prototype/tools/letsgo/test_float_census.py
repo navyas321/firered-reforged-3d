@@ -14,19 +14,22 @@ TRUNK = 'area02_tree2_tree_miki'          # Route 1's trunk (FieldObjectShader) 
 CROWN = 'tree002_newsha'
 
 
-def pieces(tris):
+def pieces(tris, owner=None):
     """standing_pieces over triangles given by their corners' places (the census's way: a vertex is its place)."""
-    return scenery_kinds.standing_pieces([(m, s, t) for m, s, t in tris], lambda v: v)
+    return scenery_kinds.standing_pieces([(m, s, t) for m, s, t in tris], lambda v: v, owner)
 
 
-def test_a_tree_stands_on_its_trunk_and_the_crown_hangs_from_the_nearest_trunk():
+def test_a_tree_stands_on_its_trunk_and_the_crown_hangs_from_the_trunk_it_belongs_to():
     trunk = [(TRUNK, 'FieldObjectShader', ((2.0, 0.5, 3.0), (2.2, 0.5, 3.0), (2.0, 2.0, 3.0))),
              (TRUNK, 'FieldObjectShader', ((2.2, 0.5, 3.0), (2.2, 2.0, 3.0), (2.0, 2.0, 3.0)))]
     far = [(TRUNK, 'FieldObjectShader', ((9.0, 0.0, 3.0), (9.2, 0.0, 3.0), (9.0, 2.0, 3.0)))]
     crown = [(CROWN, 'FieldTreeShader05', ((1.5, 0.1, 2.5), (2.5, 0.1, 2.5), (2.0, 3.0, 3.5)))]      # a card hanging lower than the trunk's foot
-    got = pieces(trunk + far + crown)
+    owner = {v: (2.0, 0.5, 3.0) for v in crown[0][2]}                                                 # tree_crowns.owners' answer
+    got = pieces(trunk + far + crown, owner)
     assert [(p['kind'], p['foot'], p['follows']) for p in got] == [('tree', (2.0, 0.5, 3.0), None), ('tree', (9.0, 0.0, 3.0), None),
-                                                                     ('tree', None, 0)], 'the crown hangs from the trunk under it, not the lower one'
+                                                                     ('tree', None, 0)], 'the crown hangs from its own trunk'
+    owner = {v: (9.0, 0.0, 3.0) for v in crown[0][2]}
+    assert pieces(trunk + far + crown, owner)[2]['follows'] == 1, 'never from the nearest: from the one tree_crowns names'
     # In a mesh with no trunk, a tree drawn by its crown shader alone stands on its own lowest vertex.
     assert [p['foot'] for p in pieces(crown)] == [(1.5, 0.1, 2.5)]
 
@@ -94,12 +97,14 @@ def test_the_importer_sets_each_foot_on_the_ground_and_the_crown_moves_with_its_
     stand = lambda x, z: 0.25 * x + 7.0                  # the ground the game draws (model units)
     tris = gf2glb.standing_tris(m, mesh, lambda pi, t: True)
     assert all(t[0] != 'area02_tree2_shadow1' for t in tris), 'the shadow is not drawn'
-    dy, exact, clash = scenery_kinds.standing_seats(scenery_kinds.standing_pieces([t[:3] for t in tris], lambda v: pos[v]), pos, comps, stand)
+    crowns = {9: 0, 10: 0, 11: 0, 12: 6, 13: 6, 14: 6}                     # each card's trunk (tree_crowns.owners)
+    dy, exact, clash = scenery_kinds.standing_seats(scenery_kinds.standing_pieces([t[:3] for t in tris], lambda v: pos[v], crowns), pos, comps,
+                                                    stand)
     owner = {v: ci for ci, comp in enumerate(comps) for v in comp}
     assert exact[0] == 7.0 and exact[1] == 7.0 and exact[3] == 7.0, 'trunk A\'s lowest vertices on the ground at its foot (x 0)'
     assert dy[owner[0]] == dy[owner[3]] == -3.0, 'both parts of trunk A move as one'
     assert dy[owner[6]] == 25.0 + 7.0 - 30.0 and exact[6] == 32.0
-    assert dy[owner[9]] == dy[owner[0]] and dy[owner[12]] == dy[owner[6]], 'each crown card moves with the trunk under it'
+    assert dy[owner[9]] == dy[owner[0]] and dy[owner[12]] == dy[owner[6]], 'each crown card moves with its own trunk'
     assert owner[15] not in dy and not clash
 
 

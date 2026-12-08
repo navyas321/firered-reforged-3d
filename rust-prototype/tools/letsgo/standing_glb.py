@@ -97,7 +97,7 @@ class Glb:
 
     def pieces(self, node, m):
         """(scenery_kinds.standing_pieces of a mesh node's standing triangles, {vertex key: world place}, [every triangle's keys]); a vertex
-        key is (POSITION accessor, vertex index)."""
+        key is (POSITION accessor, vertex index). Its crowns hang from the trunks the file names (mesh extras `lg_crowns`)."""
         mesh = self.j['meshes'][self.j['nodes'][node]['mesh']]
         tris, places, every = [], {}, []
         for p in mesh['primitives']:
@@ -115,7 +115,14 @@ class Glb:
                         if k not in places:
                             places[k] = world(m, pos[k[1]])
                     tris.append((lg, self.shader_of.get(mat), keys))
-        return scenery_kinds.standing_pieces(tris, places.__getitem__), places, every
+        # The tree each crown part hangs from, as gf2glb.convert decided it from the file (mesh extras `lg_crowns`, gf2glb.owner_runs: runs
+        # of the vertex numbers of the POSITION accessor every primitive shares).
+        owner = {}
+        for ai in {k[0] for t in tris for k in t[2]}:
+            for first, count, trunk in (mesh.get('extras') or {}).get('lg_crowns', []):
+                for v in range(first, first + count):
+                    owner[(ai, v)] = (ai, trunk)
+        return scenery_kinds.standing_pieces(tris, places.__getitem__, owner), places, every
 
 
 def seat_fill(thing, point, ground, out):

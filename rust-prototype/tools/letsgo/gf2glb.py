@@ -11,6 +11,7 @@ import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
 import scenery_kinds
+import tree_crowns
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -44,6 +45,29 @@ def load_model(mdl_path):
     if key not in _MODELS:
         _MODELS[key] = gfbmdl.load(d)
     return _MODELS[key]
+
+
+_OWNERS = {}
+
+
+def crown_owners(m, mesh, where=''):
+    """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object."""
+    if id(mesh) not in _OWNERS:
+        tris = [x[:3] for x in standing_tris(m, mesh, lambda pi, t: True)]
+        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(tris, decoded(mesh)[1], where) if tris else {})
+    return _OWNERS[id(mesh)][1]
+
+
+def owner_runs(owner):
+    """A mesh's crown owners as the GLB keeps them (mesh extras `lg_crowns`): [[first vertex, count, trunk vertex]], runs of consecutive
+    crown vertices with one owner trunk."""
+    runs = []
+    for v in sorted(owner):
+        if runs and runs[-1][0] + runs[-1][1] == v and runs[-1][2] == owner[v]:
+            runs[-1][1] += 1
+        else:
+            runs.append([v, 1, owner[v]])
+    return runs
 
 
 def decoded(mesh):
@@ -703,14 +727,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if (gi, min(comp)) in skip_parts:
                         gone0.update(comp)
             tris0 = standing_tris(m, mesh, lambda pi, t: mesh['polys'][pi]['faces'][t] not in gone0, leave_out)
-            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces([x[:3] for x in tris0], lambda v: pos[v]))
+            # The tree each crown part hangs from: decided once from the file's own places (tree_crowns), never from where it is drawn.
+            owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
+            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces([x[:3] for x in tris0], lambda v: pos[v], owner))
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
                 whole_at[key] = (cols[0][fv][0], cols[0][fv][2])
             if stand is not None:
                 # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
                 drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
-                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v])
+                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v], owner)
         bent_all = False
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
@@ -1002,6 +1028,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if not primitives:
             continue
         g.j['meshes'].append(dict(name=bone['name'] if bone else 'mesh%d' % grp['mesh'], primitives=primitives))
+        owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
+        if owner:
+            # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
+            # vertex numbers.
+            g.j['meshes'][-1]['extras'] = dict(lg_crowns=owner_runs(owner), lg_mesh=grp['mesh'])
         mesh_i = len(g.j['meshes']) - 1
         if bone is not None and 'mesh' not in g.j['nodes'][grp['bone']]:
             g.j['nodes'][grp['bone']]['mesh'] = mesh_i

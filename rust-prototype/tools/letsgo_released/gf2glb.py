@@ -11,6 +11,7 @@ import gfbmdl
 # C39 (0.19.x): the one rule of what stands on the ground and where (tools/letsgo/scenery_kinds.py), after this folder's own modules.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo'))
 import scenery_kinds  # noqa: E402
+import tree_crowns  # noqa: E402
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -287,6 +288,18 @@ def f32(v):
     return struct.unpack('<f', struct.pack('<f', v))[0]
 
 
+def owner_runs(owner):
+    """A mesh's crown owners as the GLB keeps them (mesh extras `lg_crowns`, read by tools/letsgo/standing_glb.py): [[first vertex, count, trunk
+    vertex]], runs of consecutive crown vertices with one owner trunk."""
+    runs = []
+    for v in sorted(owner):
+        if runs and runs[-1][0] + runs[-1][1] == v and runs[-1][2] == owner[v]:
+            runs[-1][1] += 1
+        else:
+            runs.append([v, 1, owner[v]])
+    return runs
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             stand=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
@@ -341,6 +354,23 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         x, y, z = moved[v]
                         moved[v] = (x + d[0], y, z + d[1])
             pos = moved
+        # C39: the tree each crown part hangs from (tree_crowns, from the file's own places), and the place a standing triangle's `drop` is
+        # told: its piece's foot (a crown's: its trunk's), so a tree, hedge or boulder is drawn whole by the model whose side holds its foot.
+        standing = []
+        for poly in mesh['polys']:
+            mat = m['materials'][poly['material']]
+            if (mat['shader'] or '') not in SKIP_SHADERS and scenery_kinds.standing_piece(mat['name'] or '') is not None:
+                f = poly['faces']
+                standing.extend((mat['name'] or '', mat['shader'] or '', (f[t], f[t + 1], f[t + 2])) for t in range(0, len(f) - 2, 3))
+        owner = tree_crowns.owners(standing, cols, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if standing else {}
+        feet = scenery_kinds.piece_feet(scenery_kinds.standing_pieces(standing, lambda v: tuple(cols[0][v][:3]), owner))
+        standing_mats = {x[0] for x in standing}
+
+        def drop_at(name, tri):
+            if name in standing_mats:
+                fv = feet[tri[0]]
+                return (cols[0][fv][0], cols[0][fv][2])
+            return ((cols[0][tri[0]][0] + cols[0][tri[1]][0] + cols[0][tri[2]][0]) / 3, (cols[0][tri[0]][2] + cols[0][tri[1]][2] + cols[0][tri[2]][2]) / 3)
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
             # middle, so a tree across a step is set down whole rather than sheared (BL-3047 option B).
@@ -382,11 +412,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     f = poly['faces']
                     for t in range(0, len(f) - 2, 3):
                         a, b2, c = f[t], f[t + 1], f[t + 2]
-                        if drop is not None and drop(name, ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
-                                                            (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3)):
+                        if drop is not None and drop(name, drop_at(name, (a, b2, c))):
                             continue
                         tris.append((name, shader, (a, b2, c)))
-                seats, exact, _ = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v]), pos, comps, stand)
+                seats, exact, _ = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner), pos, comps, stand)
                 for ci, d in seats.items():
                     dy[roots[ci]] = d
             pos = [(x, exact[v] if v in exact else y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]
@@ -421,8 +450,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 a, b2, c = f[t], f[t + 1], f[t + 2]
-                if drop is not None and drop(mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
-                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3)):
+                if drop is not None and drop(mat['name'] or '', drop_at(mat['name'] or '', (a, b2, c))):
                     continue
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                 tc = (colr[a] + colr[b2] + colr[c]) / 3
@@ -453,6 +481,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if not primitives:
             continue
         g.j['meshes'].append(dict(name=bone['name'] if bone else 'mesh%d' % grp['mesh'], primitives=primitives))
+        if owner:
+            g.j['meshes'][-1]['extras'] = dict(lg_crowns=owner_runs(owner))
         mesh_i = len(g.j['meshes']) - 1
         if bone is not None and 'mesh' not in g.j['nodes'][grp['bone']]:
             g.j['nodes'][grp['bone']]['mesh'] = mesh_i

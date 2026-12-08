@@ -1,0 +1,276 @@
+"""tree_crowns: which trunk each crown part hangs from (design/TREE-CROWN-SEAT.md). Batched meshes are built here as Let's Go stores them:
+copies of one tree, each turned and moved, every coordinate rounded once to 32 bits. The real-model checks (road015_1 meshes 22 and 23, road013
+meshes 16 and 21, a convert with a seam, a fill's seat read back) need your own Let's Go files (FIRERED_LETSGO_ROMFS) and are skipped without them.
+"""
+import math
+import os
+import sys
+import tempfile
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gf2glb  # noqa: E402
+import scenery_kinds  # noqa: E402
+import standing_glb  # noqa: E402
+import tree_crowns  # noqa: E402
+
+TRUNK, TRUNK_SHADER = 'area02_tree2_tree_miki', 'FieldObjectShader'
+CROWN, CROWN_SHADER = 'tree004_sha', 'FieldTreeShader02'
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
+
+
+def f32(v):
+    return float(np.float32(v))
+
+
+def tree_shape(weld=False):
+    """One tree in its own frame: (trunk places, trunk keys, trunk triangles, crown places, crown keys, crown triangles). The trunk is a
+    six-sided prism (every corner its own picture place); the crown is cards whose corners repeat picture places, two of them touching at a
+    place with one key (as Let's Go's cards do). `weld`: the prism's top front corner is kept once where the others keep it twice."""
+    tp, tk, tt = [], [], []
+    for i in range(6):
+        a = 2 * math.pi * i / 6
+        for y in (0.0, 30.0):
+            tp.append((8.0 * math.cos(a), y, 8.0 * math.sin(a)))
+            tk.append(((i / 6, y / 30), (0.0, 0.0), (128, 96, 64, 255)))
+    for i in range(6):
+        j = (i + 1) % 6
+        tt += [(2 * i, 2 * j, 2 * i + 1), (2 * j, 2 * j + 1, 2 * i + 1)]
+    if not weld:
+        tp.append(tp[1])                     # the top of the seam: one place, two vertices, two picture places
+        tk.append(((1.0, 1.0), (0.0, 0.0), (128, 96, 64, 255)))
+        tt[-1] = (2 * 0, len(tp) - 1, 2 * 5 + 1)
+    cp, ck, ct = [], [], []
+    for c in range(5):
+        a = 2 * math.pi * c / 5
+        x, z, y = 20.0 * math.cos(a), 20.0 * math.sin(a), 40.0 + 6.0 * c
+        base = len(cp)
+        corners = [(-12, -10), (12, -10), (12, 10), (-12, 10)]
+        for q, (u, w) in enumerate(corners):
+            cp.append((x + u * math.cos(a + 1), y + w, z + u * math.sin(a + 1)))
+            ck.append(((q % 2, q // 2), (0.25 * (q % 2), 0.25 * (q // 2)), (90, 140, 70, 255)))     # each card wears the same picture
+        ct += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+    # A card hanging under the first, sharing one of its places and that place's key (a different vertex).
+    base = len(cp)
+    cp += [cp[0], (cp[0][0] + 5, cp[0][1] - 9, cp[0][2]), (cp[0][0] - 5, cp[0][1] - 9, cp[0][2])]
+    ck += [ck[0], ((0.5, 0.5), (0.1, 0.1), (90, 140, 70, 255)), ((0.5, 0.0), (0.1, 0.0), (90, 140, 70, 255))]
+    ct += [(base, base + 1, base + 2)]
+    return tp, tk, tt, cp, ck, ct
+
+
+def place_tree(shape, yaw, at, scale=1.0):
+    """The shape turned by `yaw` about y, scaled and moved to `at`, each coordinate rounded once to 32 bits."""
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def move(p):
+        x, y, z = p
+        return (f32(at[0] + scale * (c * x - s * z)), f32(at[1] + scale * y), f32(at[2] + scale * (s * x + c * z)))
+    tp, tk, tt, cp, ck, ct = shape
+    return [move(p) for p in tp], tk, tt, [move(p) for p in cp], ck, ct
+
+
+def batch(trees, crowns_first=False):
+    """One mesh of placed trees as gf2glb reads it: (tris [(material, shader, (a, b, c))], cols, {crown vertex: its own trunk's least vertex}).
+    All trunks come first, then all crowns (Let's Go's order), unless crowns_first."""
+    pos, keys, tris, truth = [], [], [], {}
+    trunk_first = []
+    for tp, tk, tt, _, _, _ in trees:
+        base = len(pos)
+        trunk_first.append(base)
+        pos += tp
+        keys += tk
+        tris += [(TRUNK, TRUNK_SHADER, tuple(base + i for i in t)) for t in tt]
+    crown_tris = []
+    for n, (_, _, _, cp, ck, ct) in enumerate(trees):
+        base = len(pos)
+        pos += cp
+        keys += ck
+        crown_tris += [(CROWN, CROWN_SHADER, tuple(base + i for i in t)) for t in ct]
+        for v in range(base, base + len(cp)):
+            truth[v] = trunk_first[n]
+    tris = crown_tris + tris if crowns_first else tris + crown_tris
+    cols = {0: [p + (1.0,) for p in pos], 3: [k[0] for k in keys], 4: [k[1] for k in keys], 7: [k[2] for k in keys]}
+    return tris, cols, truth
+
+
+FOREST = [(0.3, (100.0, 5.0, 200.0)), (2.1, (400.0, -3.0, 250.0)), (4.0, (150.0, 12.0, 600.0)), (5.5, (-300.0, 0.0, -80.0))]
+
+
+def test_each_crown_hangs_from_its_own_trunk_in_a_batched_mesh():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    tris, cols, truth = batch(trees)
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'forest', rep) == truth
+    assert (rep.trees, rep.classes, rep.alone, rep.parts, rep.owned) == (4, 1, 0, 24, 24)
+    assert rep.worst_pass['crown'][1] <= rep.worst_pass['crown'][2] and rep.best_fail['crown'][0] > 1.0
+
+
+def test_a_crown_far_from_its_trunk_and_near_another_is_still_its_own():
+    # Two trees placed close and turned so each one's crown reaches over the other's trunk: nearness would swap them, congruence does not.
+    trees = [place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0)), place_tree(tree_shape(), math.pi, (30.0, 0.0, 0.0)),
+             place_tree(tree_shape(), 1.0, (500.0, 0.0, 500.0))]
+    tris, cols, truth = batch(trees)
+    assert tree_crowns.owners(tris, cols) == truth
+
+
+def test_the_template_is_the_trunk_with_the_most_places_even_when_the_first_trunk_is_the_smallest():
+    trees = [place_tree(tree_shape(weld=True), 0.7, (0.0, 0.0, 0.0))] + [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[1:]]
+    tris, cols, truth = batch(trees)
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'welded first', rep) == truth
+    assert rep.classes == 1, 'the welded trunk joins the class of its unwelded copies'
+
+
+def test_a_tree_alone_in_its_class_owns_the_parts_no_class_took():
+    big = place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0), scale=1.0)
+    other = tree_shape()
+    tp = [(x * 1.5, y, z * 1.5) for x, y, z in other[0]]          # a different trunk: no similarity carries the prism onto it
+    lone = place_tree((tp,) + other[1:], 2.0, (900.0, 0.0, 0.0))
+    trees = [big, place_tree(tree_shape(), 1.3, (300.0, 0.0, 0.0)), lone]
+    tris, cols, truth = batch(trees)
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'one alone', rep) == truth
+    assert (rep.classes, rep.alone) == (2, 1)
+
+
+def test_two_trees_alone_with_parts_left_stop_with_unmatched():
+    other = tree_shape()
+    wide = place_tree(([(x * 1.5, y, z * 1.5) for x, y, z in other[0]],) + other[1:], 0.0, (0.0, 0.0, 0.0))
+    tall = place_tree(([(x, y * 1.7, z) for x, y, z in other[0]],) + other[1:], 0.0, (600.0, 0.0, 0.0))
+    tris, cols, _ = batch([wide, tall])
+    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownUnmatched'):
+        tree_crowns.owners(tris, cols)
+
+
+def test_one_crown_vertex_nudged_past_the_bound_stops_with_unmatched():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    tris, cols, truth = batch(trees)
+    v = max(truth)                                              # the last crown vertex of the last tree
+    x, y, z, w = cols[0][v]
+    cols[0][v] = (float(np.nextafter(np.float32(x), np.float32(1e9))) + 0.05, y, z, w)
+    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownUnmatched'):
+        tree_crowns.owners(tris, cols)
+
+
+def test_a_crown_two_trees_of_one_class_fit_stops_with_ambiguous():
+    # Two trees turned half a turn about the middle between them, each with a card on that middle that the half turn keeps: a's card fits
+    # b as well as a.
+    shape = tree_shape()
+    tp, tk, tt, cp, ck, ct = shape
+    mid = [(-5.0, 50.0, -40.0), (5.0, 50.0, -40.0), (0.0, 60.0, -40.0)]
+    shape = (tp, tk, tt, cp + mid, ck + [((0.9, 0.9), (0.9, 0.9), (1, 2, 3, 255))] * 3, ct + [(len(cp), len(cp) + 1, len(cp) + 2)])
+    a = place_tree(shape, 0.0, (0.0, 0.0, 0.0))
+    b = place_tree(shape, math.pi, (0.0, 0.0, -80.0))
+    tris, cols, _ = batch([a, b])
+    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownAmbiguous'):
+        tree_crowns.owners(tris, cols)
+
+
+def test_crown_cards_with_no_trunk_own_nothing_and_stand_on_their_own():
+    _, _, _, cp, ck, ct = place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0))
+    tris = [(CROWN, CROWN_SHADER, t) for t in ct]
+    cols = {0: [p + (1.0,) for p in cp], 3: [k[0] for k in ck], 4: [k[1] for k in ck], 7: [k[2] for k in ck]}
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'cards', rep) == {} and rep.trunkless == 1
+    got = scenery_kinds.standing_pieces(tris, lambda v: tuple(cols[0][v][:3]), {})
+    assert all(p['foot'] is not None for p in got)
+
+
+def test_owner_runs_keep_every_owner():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    _, _, truth = batch(trees)
+    runs = gf2glb.owner_runs(truth)
+    assert len(runs) == 4
+    assert {v: t for first, n, t in runs for v in range(first, first + n)} == truth
+
+
+def test_one_tree_set_down_moves_its_own_crown_and_no_other():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    tris, cols, truth = batch(trees)
+    owner = tree_crowns.owners(tris, cols)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    comps = gf2glb.components(len(pos), [t[2] for t in tris])
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner)
+    # The ground under the first tree's foot is 7 higher than its foot; every other foot is on its ground already.
+    ground = {(pos[p['foot']][0], pos[p['foot']][2]): pos[p['foot']][1] + (7.0 if 0 in p['verts'] else 0.0) for p in pieces if p['foot'] is not None}
+    dy, exact, clash = scenery_kinds.standing_seats(pieces, pos, comps, lambda x, z: ground[(x, z)])
+    part_of = {v: ci for ci, comp in enumerate(comps) for v in comp}
+    moved = {v for v in truth if dy.get(part_of[v], 0.0) != 0.0}
+    assert moved == {v for v, t in truth.items() if t == 0}, "only the first tree's crown moves, all of it"
+    assert {dy[part_of[v]] for v in moved} == {7.0} and not clash
+
+
+def test_standing_pieces_stop_when_a_crown_has_no_owner():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[:2]]
+    tris, cols, truth = batch(trees)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    with pytest.raises(scenery_kinds.TreeCrownOwner):
+        scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})
+    part = dict(truth)
+    part.pop(max(truth))
+    with pytest.raises(scenery_kinds.TreeCrownOwner):
+        scenery_kinds.standing_pieces(tris, lambda v: pos[v], part)
+
+
+# --- On the real models (your own Let's Go files) ---
+
+def real_mesh(area, name, mi):
+    import gfbmdl
+    import gfpak
+    files = gfpak.read(os.path.join(ROMFS, 'bin', 'archive', 'field', area, name + '.gfpak'))
+    m = gfbmdl.load(max(files, key=lambda x: len(x[1]))[1])
+    return m, m['meshes'][mi]
+
+
+needs_romfs = pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS or ''), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+
+
+@needs_romfs
+@pytest.mark.parametrize('name,mi,trees,alone', [('road015_1_00', 22, 20, 0), ('road015_1_00', 23, 13, 1), ('road013_00', 16, 8, 0),
+                                                  ('road013_00', 21, 12, 0)])
+def test_every_crown_part_of_the_real_meshes_has_one_owner(name, mi, trees, alone):
+    m, mesh = real_mesh('area08', name, mi)
+    tris = [x[:3] for x in gf2glb.standing_tris(m, mesh, lambda pi, t: True)]
+    rep = tree_crowns.Report()
+    owner = tree_crowns.owners(tris, gf2glb.decode_vertices(mesh)[1], f'{name} mesh {mi}', rep)
+    assert (rep.trees, rep.alone, rep.owned) == (trees, alone, rep.parts)
+    crown_v = {v for mt, sh, t in tris if not scenery_kinds.is_foot_part('tree', mt, sh) for v in t}
+    assert set(owner) == crown_v and len(set(owner.values())) == trees
+    if (name, mi) == ('road015_1_00', 23):
+        assert [ok for _, _, ok in rep.reshaped] == [True], 'tree 4 (a reshaped trunk) owns its template\'s crown, triangle for triangle'
+
+
+@needs_romfs
+def test_a_convert_with_a_seam_and_a_shift_writes_the_files_owners_and_the_glb_reads_them_back():
+    import import_letsgo_field as imp
+    work = tempfile.mkdtemp()
+    rec = imp.Models(ROMFS, work).get('area08', 'road015_1_00', (0.0, 0.0, 0.01))
+    m = rec['m']
+    want = {}
+    for mi, mesh in enumerate(m['meshes']):
+        tris = [x[:3] for x in gf2glb.standing_tris(m, mesh, lambda pi, t: True)]
+        if tris:
+            want[mi] = tree_crowns.owners(tris, gf2glb.decode_vertices(mesh)[1])
+    gi = next(i for i, g in enumerate(m['groups']) if g['mesh'] == 22)
+    xs = sorted(c[0] for c in gf2glb.decode_vertices(m['meshes'][22])[1][0])
+    mid = xs[len(xs) // 2]
+    out = os.path.join(work, 'west.glb')
+    # A seam through the middle of mesh 22 (each tree drawn whole by its foot's side), the first part of it moved, every foot stood at 0.
+    gf2glb.convert(rec['tmp'], rec['texdir'], out, drop=lambda name, info: info[4] is not None and info[4][0] > mid,
+                   shift={(gi, 0): (3.0, 0.0)}, lift=lambda x, z: 0.0, stand=lambda x, z: 0.0)
+    g = standing_glb.Glb(out)
+    got = {}
+    for mesh_j in g.j['meshes']:
+        ex = mesh_j.get('extras') or {}
+        if 'lg_crowns' in ex:
+            got[ex['lg_mesh']] = {v: t for first, n, t in ex['lg_crowns'] for v in range(first, first + n)}
+    assert all(got[mi] == want[mi] for mi in got), 'every mesh drawn keeps the owners read from the file, before the seam and the shift'
+    assert 22 in got
+    drawn = 0
+    for path, _, mtx in g.mesh_nodes():
+        pieces, _, _ = g.pieces(path[-1], mtx)
+        assert all(p['foot'] is not None or p['follows'] is not None for p in pieces)
+        drawn += sum(p['follows'] is not None for p in pieces)
+    assert drawn > 0

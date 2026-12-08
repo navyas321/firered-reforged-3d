@@ -1,0 +1,364 @@
+"""Which tree's trunk each crown part of a batched Let's Go tree mesh hangs from (design/TREE-CROWN-SEAT.md, row tree-crown-seat-by-trunk-class).
+
+Let's Go batches the trees of a map: one mesh holds N trees, each a trunk (the parts no FieldTreeShader draws) and a crown (FieldTreeShader
+cards), with no pivot and no tree id. A crown moves by its own trunk's seat (scenery_kinds.standing_seats), so each crown part needs its owner.
+It is decided once, from the file's raw places (cols[0], before any cut or move), by congruence:
+
+0. A corner is a distinct (place, key) of the mesh, key = the bit-equal (uv0, uv1, colour) of the vertex (the attributes of those three the mesh
+   holds). Copies of one tree duplicate vertices differently (road015_1 mesh 22: one crown part is 41 vertices in one tree and 43 in another,
+   39 corners in both), so parts are matched corner to corner, never vertex to vertex.
+1. A crown part is an index-joined part of crown triangles. A trunk is the trunk triangles joined by a shared vertex or place (a trunk split at
+   its picture's seams is one trunk, as scenery_kinds.standing_pieces joins it).
+2. Trunk classes: two trunks are one class when the similarity fit (Umeyama, no reflection) of one onto the class template matches corner to
+   corner: every corner of the trunk has a template corner of the same key as its pair (the nearest such one under the fit only proposes it),
+   no two on one, every place of the template paired (a welded trunk has fewer corners), and the refit's RMS is within `bound`. The fit
+   starts from the corners whose key is unique in both trunks. The template is the trunk with the most distinct places, then the most
+   corners (trunks are tried largest first).
+3. A class's template crown (two or more trees): the crown parts P such that, for every other member j, the template-to-j map carries P's
+   corners onto the corners of one crown part Q (as many, no two on one) and the joint refit (template trunk + P against trunk j + Q) is within
+   `bound`. Where two parts hold the same corners, either is Q: the refit is the same.
+4. Every crown part P is tried on every member k, the template included: the map from k to the template carries P onto one template crown
+   part, and the joint refit (trunk k + P against template trunk + that part) is within `bound`. Exactly one tree may pass (two:
+   TreeCrownAmbiguous).
+5. A tree alone in its class (class of one) owns, by elimination, the parts no class took, when it is the only one in its mesh. When its trunk
+   is a reshaped copy of another class's template trunk (same triangles less the first index, bit-equal keys vertex for vertex), those parts
+   must also equal that template's crown in the same exact way (road015_1 mesh 23 tree 4). Two classes of one with parts left over, or parts
+   left over with none: TreeCrownUnmatched. A mesh of crown cards with no trunk owns nothing: its cards stand on their own feet.
+
+bound(s, c) = (1 + s) * (sqrt(3) / 2) * ulp(c): each stored coordinate is one float32 rounding (at most ulp/2), the template's carried through
+the map scaled by s plus the copy's own; c is the largest |coordinate| of the two point sets. The bound is never widened: a true copy that
+fails it stops the import (crown_census.py prints the worst passing and the best failing fits).
+"""
+import math
+
+import numpy as np
+
+UV0, UV1, COLOUR = 3, 4, 7
+
+
+class TreeCrownError(Exception):
+    """A crown part with no owner, two owners, no trunk, or trunks that cannot be paired: the import stops with its name."""
+
+
+def ulp(c):
+    """The spacing of 32-bit floats at |c|."""
+    return float(np.spacing(np.float32(abs(c))))
+
+
+def bound(s, c):
+    """The largest RMS a true copy's fit can have (module doc)."""
+    return (1.0 + s) * (math.sqrt(3.0) / 2.0) * ulp(c)
+
+
+def umeyama(a, b):
+    """(s, R, t) with b ~ s R a + t, R a rotation (no reflection): Umeyama 1991, the least-squares similarity."""
+    ma, mb = a.mean(0), b.mean(0)
+    da, db = a - ma, b - mb
+    u, sv, vt = np.linalg.svd(db.T @ da / len(a))
+    d = np.diag([1.0, 1.0, -1.0 if np.linalg.det(u @ vt) < 0 else 1.0])
+    r = u @ d @ vt
+    s = float(np.trace(np.diag(sv) @ d) / ((da ** 2).sum() / len(a)))
+    return s, r, mb - s * r @ ma
+
+
+def fit(a, b):
+    """(s, R, t, rms, bound) of the similarity carrying the points `a` onto `b`, the RMS of the distances left and its bound."""
+    s, r, t = umeyama(a, b)
+    left = b - (s * (a @ r.T) + t)
+    rms = float(np.sqrt((left ** 2).sum(1).mean()))
+    return s, r, t, rms, bound(s, max(float(np.abs(a).max()), float(np.abs(b).max())))
+
+
+class _Join:
+    def __init__(self):
+        self.parent = {}
+
+    def find(self, a):
+        p = self.parent
+        while p.setdefault(a, a) != a:
+            p[a] = p[p[a]]
+            a = p[a]
+        return a
+
+    def join(self, a, b):
+        self.parent[self.find(a)] = self.find(b)
+
+
+class Report:
+    """What crown_census.py prints: the fits' worst pass and best failure against their bounds, and the counts."""
+
+    def __init__(self):
+        self.meshes = self.trees = self.classes = self.alone = self.parts = self.owned = self.trunkless = 0
+        self.worst_pass = {'trunk': None, 'crown': None}     # (rms / bound, rms, bound, where)
+        self.best_fail = {'trunk': None, 'crown': None}
+        self.reshaped = []                                   # (where, tree, passed)
+
+    def note(self, what, rms, b, where):
+        r = (rms / b, rms, b, where)
+        if rms <= b:
+            if self.worst_pass[what] is None or r[0] > self.worst_pass[what][0]:
+                self.worst_pass[what] = r
+        elif self.best_fail[what] is None or r[0] < self.best_fail[what][0]:
+            self.best_fail[what] = r
+
+
+class _Mesh:
+    """The mesh's raw places and keys, and its corners (module doc, 0)."""
+
+    def __init__(self, cols, where):
+        self.where = where
+        if UV0 not in cols:
+            raise TreeCrownError(f'TreeCrownNoKey({where}): the mesh has no uv0, so no corner can be paired')
+        typs = [t for t in (UV0, UV1, COLOUR) if t in cols]
+        n = len(cols[0])
+        self.key = [tuple(tuple(cols[t][v]) for t in typs) for v in range(n)]
+        self.place = [tuple(c[:3]) for c in cols[0]]
+        ids = {}
+        self.corner = [ids.setdefault((self.place[v], self.key[v]), len(ids)) for v in range(n)]
+        self.ckey = [None] * len(ids)
+        cp = np.zeros((len(ids), 3))
+        for (place, key), c in ids.items():
+            self.ckey[c] = key
+            cp[c] = place
+        self.CP = cp
+
+    def corners(self, verts):
+        return sorted({self.corner[v] for v in verts})
+
+    def pool(self, corners):
+        g = {}
+        for c in corners:
+            g.setdefault(self.ckey[c], []).append(c)
+        return {k: (np.array(cs, dtype=np.int64), self.CP[cs]) for k, cs in g.items()}
+
+    def nearest(self, pts, corners, pool):
+        """For each point pts[i] (the image of corner corners[i]), the corner of `pool` (a {key: (corner array, place array)}) of the same key
+        nearest it (a proposal only), or -1 where the pool has no corner of that key."""
+        out = np.full(len(corners), -1, dtype=np.int64)
+        by = {}
+        for i, c in enumerate(corners):
+            by.setdefault(self.ckey[c], []).append(i)
+        for k, idx in by.items():
+            got = pool.get(k)
+            if got is None:
+                continue
+            cand, cp = got
+            d = ((pts[idx][:, None, :] - cp[None, :, :]) ** 2).sum(2)
+            out[idx] = cand[d.argmin(1)]
+        return out
+
+
+def _pair_trunk(mesh, T, t, report):
+    """The fit of trunk t onto the class template T (corner lists): (fit T -> t, [(T corner, t corner)]) when they match corner to corner
+    within the bound, else None (a different trunk). A trunk Let's Go welded (two template vertices at one place kept as one) has fewer
+    corners than its template: each of its corners pairs with one of the template's, and every place of the template is paired."""
+    if len(t) > len(T):
+        return None
+
+    def unique(cs):
+        seen = {}
+        for c in cs:
+            seen.setdefault(mesh.ckey[c], []).append(c)
+        return {k: x[0] for k, x in seen.items() if len(x) == 1}
+    uT, ut = unique(T), unique(t)
+    common = [k for k in uT if k in ut]
+    if len(common) < 3:
+        return None
+    s, r, tr = umeyama(mesh.CP[[uT[k] for k in common]], mesh.CP[[ut[k] for k in common]])
+    back = ((mesh.CP[t] - tr) @ r) / s                       # t's corners in T's frame
+    got = mesh.nearest(back, t, mesh.pool(T))
+    if (got < 0).any() or len(set(got.tolist())) != len(t) or {tuple(x) for x in mesh.CP[got]} != {tuple(x) for x in mesh.CP[T]}:
+        return None
+    s, r, tr, rms, b_ = fit(mesh.CP[got], mesh.CP[t])
+    report.note('trunk', rms, b_, f'{mesh.where} trunks at corners {min(T)}/{min(t)}')
+    if rms > b_:
+        return None
+    return (s, r, tr), list(zip(got.tolist(), t))
+
+
+def _onto(mesh, src, pts_of, pool, parts_at, pc, part_pool):
+    """For each corner list of `src`, the proposals [(part Q, the image corners)]: Q is a part one of whose corners is the nearest same-key
+    corner of `pool` to some image point (pts_of(corners)), with as many corners; the image is then each point's nearest same-key corner of Q
+    alone, every one found and no two on one. Two touching cards hold near-equal corners of one key closer than the copies' rounding, so the
+    nearest of the whole pool may lie in the neighbour: every part it names is proposed, and the caller's refit decides."""
+    out = []
+    for cs in src:
+        pts = pts_of(cs)
+        img = mesh.nearest(pts, cs, pool)
+        qs = sorted({q for c in img.tolist() if c >= 0 for q in parts_at[c]})
+        got = []
+        for q in qs:
+            if len(pc[q]) != len(cs):
+                continue
+            if q not in part_pool:
+                part_pool[q] = mesh.pool(pc[q])
+            im = mesh.nearest(pts, cs, part_pool[q])
+            if (im < 0).any() or len(set(im.tolist())) != len(cs):
+                continue
+            got.append((q, im))
+        out.append(got)
+    return out
+
+
+def _index_pattern(tris_of, verts):
+    lo = min(verts)
+    return [tuple(x - lo for x in t) for t in tris_of]
+
+
+def owners(tris, cols, where='', report=None, is_trunk=None):
+    """{crown vertex: the least vertex of the trunk it hangs from} for one mesh. `tris`: [(Let's Go material, shader, (a, b, c))] the mesh's
+    standing triangles (gf2glb.standing_tris, raw, nothing cut); `cols` the mesh's decoded attributes (gf2glb.decode_vertices); `is_trunk`
+    (material, shader) says a tree triangle is its trunk's (scenery_kinds.is_foot_part); a triangle of another kind is not read."""
+    import scenery_kinds
+    report = report if report is not None else Report()
+    trunk_of = is_trunk or (lambda m_, s_: scenery_kinds.is_foot_part('tree', m_, s_))
+    trunk_t, crown_t = [], []
+    for material, shader, t in tris:
+        if scenery_kinds.standing_piece(material) != 'tree':
+            continue
+        (trunk_t if trunk_of(material, shader) else crown_t).append(t)
+    if crown_t and not trunk_t:
+        report.trunkless += 1
+    if not crown_t or not trunk_t:
+        # A mesh of crown cards alone (road013 meshes 22 and 23: tree06_01, FieldTreeShader01) is small trees drawn by their crown shader
+        # only: no crown hangs from anything, each stands on its own lowest vertex (scenery_kinds.standing_pieces).
+        return {}
+    mesh = _Mesh(cols, where)
+    j = _Join()
+    first_at = {}
+    for t in trunk_t:
+        for v in t:
+            j.join(v, first_at.setdefault(mesh.place[v], v))
+        j.join(t[1], t[0])
+        j.join(t[2], t[0])
+    g, trunk_tris = {}, {}
+    for t in trunk_t:
+        r = j.find(t[0])
+        g.setdefault(r, set()).update(t)
+        trunk_tris.setdefault(r, []).append(t)
+    troots = sorted(g, key=lambda r: min(g[r]))
+    trunks = [sorted(g[r]) for r in troots]
+    ttris = [trunk_tris[r] for r in troots]
+    tc = [mesh.corners(t) for t in trunks]
+    jc = _Join()
+    for t in crown_t:
+        jc.join(t[1], t[0])
+        jc.join(t[2], t[0])
+    cg, ctris = {}, {}
+    for t in crown_t:
+        r = jc.find(t[0])
+        cg.setdefault(r, set()).update(t)
+        ctris.setdefault(r, []).append(t)
+    roots = sorted(cg, key=lambda r: min(cg[r]))
+    parts = [sorted(cg[r]) for r in roots]
+    part_tris = [ctris[r] for r in roots]
+    pc = [mesh.corners(p) for p in parts]
+    parts_at = {}
+    for i, cs in enumerate(pc):
+        for c in cs:
+            parts_at.setdefault(c, set()).add(i)
+    report.meshes += 1
+    report.trees += len(trunks)
+    report.parts += len(parts)
+
+    # Classes, largest template first.
+    order = sorted(range(len(trunks)), key=lambda i: (-len({mesh.place[v] for v in trunks[i]}), -len(tc[i]), trunks[i][0]))
+    classes = []                 # [(template index, [(member index, fit T->member, [(T corner, member corner)])])]
+    for i in order:
+        for c in classes:
+            got = _pair_trunk(mesh, tc[c[0]], tc[i], report)
+            if got is not None:
+                c[1].append((i, got[0], got[1]))
+                break
+        else:
+            classes.append((i, [(i, (1.0, np.eye(3), np.zeros(3)), [(x, x) for x in tc[i]])]))
+    report.classes += len(classes)
+    owner = [None] * len(parts)
+    every = mesh.pool(list(parts_at))
+    all_parts = list(range(len(parts)))
+
+    part_pool = {}
+
+    def passes(pairs, src, proposals, what):
+        """Whether one proposal's joint refit (trunk pairs + src corners onto their image) is within the bound; the best is noted."""
+        best = None
+        for _, img in proposals:
+            a = np.concatenate([mesh.CP[[x for x, _ in pairs]], mesh.CP[src]])
+            b = np.concatenate([mesh.CP[[y for _, y in pairs]], mesh.CP[img]])
+            _, _, _, rms, b_ = fit(a, b)
+            if best is None or rms / b_ < best[0] / best[1]:
+                best = (rms, b_)
+        if best is None:
+            return False
+        report.note('crown', best[0], best[1], what)
+        return best[0] <= best[1]
+
+    def claim(p, k, what):
+        if owner[p] is not None and owner[p] != k:
+            raise TreeCrownError(f'TreeCrownAmbiguous({where}, part {parts[p][0]}, trees {trunks[owner[p]][0]} and {trunks[k][0]}): {what}')
+        owner[p] = k
+
+    for T, members in classes:
+        if len(members) < 2:
+            continue
+        # The template crown: parts every other member's map carries onto one of its parts within the bound.
+        tmpl = set(all_parts)
+        for k, (s, r, tr), pairs in members[1:]:
+            cand = sorted(tmpl)
+            imgs = _onto(mesh, [pc[p] for p in cand], lambda cs: s * (mesh.CP[cs] @ r.T) + tr, every, parts_at, pc, part_pool)
+            tmpl &= {p for p, got in zip(cand, imgs)
+                     if passes(pairs, pc[p], got, f'{where} template crown part {parts[p][0]} -> tree {trunks[k][0]}')}
+        if not tmpl:
+            raise TreeCrownError(f'TreeCrownUnmatched({where}, class of tree {trunks[T][0]}): no crown part of its template is carried onto '
+                                 f'every other member within the bound')
+        for p in tmpl:
+            claim(p, T, 'a template crown part')
+        tpool = mesh.pool(sorted({c for p in tmpl for c in pc[p]}))
+        tparts_at = {c: {q for q in qs if q in tmpl} for c, qs in parts_at.items()}
+        # Every part is tried on every tree of the class (the template too, by its own frame, and the template's own parts too): a part two
+        # trees fit is never given to either.
+        for k, (s, r, tr), pairs in members:
+            back = [(y, x) for x, y in pairs]
+            imgs = _onto(mesh, [pc[p] for p in all_parts], lambda cs: ((mesh.CP[cs] - tr) @ r) / s, tpool, tparts_at, pc, part_pool)
+            for p, got in zip(all_parts, imgs):
+                if passes(back, pc[p], got, f'{where} crown part {parts[p][0]} -> tree {trunks[k][0]}'):
+                    claim(p, k, 'two trees fit it (a placement symmetric about their middle)')
+
+    left = [p for p in all_parts if owner[p] is None]
+    alone = [c for c in classes if len(c[1]) == 1]
+    report.alone += len(alone)
+    if left:
+        if len(alone) != 1:
+            raise _unmatched(where, parts, left, alone, trunks)
+        o = alone[0][0]
+        # A reshaped copy of another class's template trunk: its crown must be that template's crown, exactly.
+        for T, members in classes:
+            if len(members) < 2 or T == o:
+                continue
+            if _same(mesh, ttris[T], trunks[T], ttris[o], trunks[o]):
+                tmpl = [p for p in all_parts if owner[p] == T]
+                tv = sorted(v for p in tmpl for v in parts[p])
+                lv = sorted(v for p in left for v in parts[p])
+                ok = _same(mesh, [t for p in tmpl for t in part_tris[p]], tv, [t for p in left for t in part_tris[p]], lv)
+                report.reshaped.append((where, trunks[o][0], ok))
+                if not ok:
+                    raise TreeCrownError(f'TreeCrownUnmatched({where}, tree {trunks[o][0]}): its trunk is a reshaped copy of tree {trunks[T][0]}\'s, '
+                                         f'and the {len(left)} parts left to it are not that tree\'s crown, triangle for triangle')
+        for p in left:
+            owner[p] = o
+    report.owned += len(parts)
+    return {v: trunks[owner[p]][0] for p in all_parts for v in parts[p]}
+
+
+def _same(mesh, tris_a, verts_a, tris_b, verts_b):
+    """Whether two vertex runs are one shape's copies: as many vertices, the same triangles less their run's least index (in triangle order),
+    and bit-equal keys vertex for vertex."""
+    if len(verts_a) != len(verts_b) or _index_pattern(tris_a, verts_a) != _index_pattern(tris_b, verts_b):
+        return False
+    la, lb = min(verts_a), min(verts_b)
+    return all(mesh.key[v] == mesh.key[v - la + lb] for v in verts_a)
+
+
+def _unmatched(where, parts, left, alone, trunks):
+    return TreeCrownError(f'TreeCrownUnmatched({where}): {len(left)} crown part(s) (first {parts[left[0]][0]}) owned by no tree, with '
+                          f'{len(alone)} tree(s) alone in their class ({[trunks[c[0]][0] for c in alone][:6]})')
