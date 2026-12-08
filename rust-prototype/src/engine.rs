@@ -1021,6 +1021,8 @@ fn compare(op: &str, x: usize, y: usize) -> Option<bool> {
 struct Run {
     /// MA-3 part 1: an added trapping move's place in gTrappingMoves (Modern's table), so its own line is chosen.
     trap_chooser: Option<usize>,
+    /// GRAVITY: the battlers brought down from FLY or BOUNCE, each told after the move's own line (Showdown's -activate).
+    fell: Vec<usize>,
     /// MA-3 part 2b: an added move's drain and recoil shares where they are not FireRed's (its row).
     drain_share: Option<[i64; 2]>,
     recoil_share: Option<[i64; 2]>,
@@ -2851,6 +2853,11 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
 fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     let Some(row) = data.moves.get(&r.move_id) else { return Ok(()) };
     let worked = r.out.result & NO_EFFECT == 0;
+    for &i in &r.fell {
+        let n = b.mons[i].name.to_uppercase();
+        let who = if battle::side_of(i) == 0 { n } else if b.is_wild { format!("Wild {n}") } else { format!("Foe {n}") };
+        b.log.push(format!("{who} fell from the sky\ndue to the gravity!")); // data/text/default.ts gravity.activate
+    }
     let recoil_effect = matches!(r.mv.effect.as_str(), "EFFECT_RECOIL" | "EFFECT_DOUBLE_EDGE");
     if row.recoil.is_some() && !recoil_effect && worked && r.hp_dealt != 0 && b.mons[r.actor].hp != 0 {
         let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
@@ -3010,6 +3017,7 @@ fn modern_extra_boosts(b: &mut Battle, actor: usize, move_id: &str, before: [u8;
 
 fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves_later: bool) -> Run {
     Run {
+        fell: vec![],
         pc,
         stack: vec![],
         actor,
@@ -3347,8 +3355,7 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     }
     // WONDER ROOM (sim/battle-actions.ts getDamage: the defensive stat is the other one): DEFENSE and SP. DEF, with their stages, swapped.
     if b.wonder_room_turns != 0 {
-        def.stats.swap(2, 5);
-        def.stages.swap(1, 4);
+        def.stats.swap(2, 5); // the stat values only: Showdown's wonderroom swaps the stat, the boosts stay with their own stat
     }
     // HUGE POWER and PURE POWER (pokemon.c 2437-2438): the ATTACK doubled, before the badges and the items.
     if physical && !b.modern_abilities && matches!(atk.ability, 37 | 74) {
@@ -4259,7 +4266,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // GRAVITY's onModifyAccuracy (moves.ts gravity): the accuracy times 6840/4096.
                 let mut rolled = r.mv.clone();
                 if b.gravity_turns != 0 && rolled.accuracy != 0 {
-                    rolled.accuracy = (u32::from(rolled.accuracy) * 6840 / 4096).min(u32::from(u16::MAX)) as u16;
+                    rolled.accuracy = ((u32::from(rolled.accuracy) * 6840 + 2048 - 1) / 4096).min(u32::from(u16::MAX)) as u16; // modify(): rounded to nearest, 100 -> 167, 70 -> 117
                 }
                 if !battle::accuracy_roll_for(&rolled, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle) {
                     r.out.result |= MISSED;
@@ -4271,7 +4278,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // CheckWonderGuardAndLevitate (battle_script_commands.c 1102, 1345-1362): a damaging GROUND move
                     // (not STRUGGLE) that misses a LEVITATE target says the ground miss, the ability recorded. The type
                     // is GET_MOVE_TYPE's: r.mv carries the computed one (hiddenpowercalc writes it before this command).
-                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 {
+                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 && !is_grounded(b, r.foe) {
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                         record_ability(b, r.foe, 26);
                     }
@@ -4348,8 +4355,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.damage = r.damage * 15 / 10;
                     }
                     r.modern_stab = stab;
-                    let t = b.mons[r.foe].clone();
-                    if t.ability == 26 && move_type == 4 {
+                    let mut t = b.mons[r.foe].clone();
+                    if move_type == 4 && is_grounded(b, r.foe) {
+                        t.types = t.types.map(|ty| if ty == 2 { 255 } else { ty }); // GRAVITY, INGRAIN: the FLYING type's GROUND immunity is ignored (isGrounded)
+                    }
+                    if t.ability == 26 && move_type == 4 && !is_grounded(b, r.foe) {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                         r.miss_type = 4; // B_MSG_GROUND_MISS
                     } else {
@@ -4615,12 +4625,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "adjustsetdamage" => hang_on(b, data, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
             "typecalc2" => {
-                let t = b.mons[r.foe].clone();
+                let mut t = b.mons[r.foe].clone();
                 // gBattleMoves[].type (not a dynamic type); a 0 for either type ends the walk with DOESNT_AFFECT_FOE;
                 // the SE / NVE flags it gathers feed WONDER GUARD (4423-4433).
                 let mv = move_of(data, &r.move_id)?;
                 let move_type = mv.move_type;
-                if t.ability == 26 && move_type == 4 {
+                if move_type == 4 && is_grounded(b, r.foe) {
+                    t.types = t.types.map(|ty| if ty == 2 { 255 } else { ty }); // GRAVITY, INGRAIN: the FLYING type's GROUND immunity is ignored (isGrounded)
+                }
+                if t.ability == 26 && move_type == 4 && !is_grounded(b, r.foe) {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
@@ -6576,6 +6589,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                     if b.mons[i].status3 & (1 << 6) != 0 {
                                         b.mons[i].status3 &= !(1 << 6);
                                         cancel_multi(b, i);
+                                        r.fell.push(i);
                                     }
                                 }
                                 true
@@ -7619,7 +7633,7 @@ pub fn fainted_actions_case6(b: &mut Battle, data: &BattleData) -> Result<(), St
 fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) -> Result<(), String> {
     // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
     // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
-    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && !b.mons[side].types.contains(&2) && b.mons[side].ability != 26 {
+    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && is_grounded(b, side) {
         let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
         b.mons[side].hp -= damage;
         let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
@@ -9799,6 +9813,7 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.gravity_turns, 5, "{:?}", b.log);
         assert!(b.log.iter().any(|l| l == "Gravity intensified!"), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("PIDGEY fell from the sky") && l.contains("due to the gravity!")), "{:?}", b.log);
         assert!(is_grounded(&b, 1) && b.mons[1].status3 & (1 << 6) == 0, "grounded, and out of the air");
         assert!(b.is_limited(0, 1), "SPLASH cannot be chosen");
         b.log.clear();
@@ -9810,6 +9825,23 @@ mod tests {
         b.gravity_turns = 1;
         end_of_turn_effects(&mut b, &all).unwrap();
         assert!(b.gravity_turns == 0 && b.log.iter().any(|l| l == "Gravity returned to normal!") && !is_grounded(&b, 1), "{:?}", b.log);
+    }
+
+    /// GRAVITY grounds a FLYING type and a LEVITATE holder: a GROUND move that did nothing to them now hits (Showdown's isGrounded in runImmunity).
+    #[test]
+    fn gravity_lets_ground_moves_hit_the_flying_and_levitating() {
+        let hit = |gravity: u8, levitate: bool| {
+            let (mut b, all) = own_battle(&["MOVE_EARTHQUAKE"], "Pidgey");
+            if levitate {
+                b.mons[1].types = [0, 0];
+                b.mons[1].ability = 26;
+            }
+            b.gravity_turns = gravity;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        assert_eq!((hit(0, false), hit(0, true)), (0, 0));
+        assert!(hit(5, false) > 0 && hit(5, true) > 0);
     }
 
     /// MAGIC ROOM (moves.ts magicroom): the held items have no effect for five turns; used again it ends.
@@ -9846,6 +9878,12 @@ mod tests {
         };
         let (plain, swapped) = (damage(0), damage(5));
         assert!(plain > 0 && swapped > plain * 3, "{plain} -> {swapped}");
+        // The stat is swapped, the stat stages are not: a boosted DEFENSE stage still counts on the (now low) value that stands in its place.
+        let (mut b2, all2) = own_battle(&["MOVE_TACKLE"], "Rattata");
+        (b2.mons[1].stats[2], b2.mons[1].stats[5], b2.wonder_room_turns) = (300, 30, 5);
+        b2.mons[1].stages[1] = 12;
+        run_move(&mut b2, &all2, 0, 0).unwrap();
+        assert!(999 - b2.mons[1].hp < swapped, "{}", 999 - b2.mons[1].hp);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.wonder_room_turns, 5, "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();

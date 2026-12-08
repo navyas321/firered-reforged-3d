@@ -252,22 +252,22 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
     ),
     (
         "STRINGID_MODERN_MAGIC_ROOM",
-        "{B_ATK_NAME_WITH_PREFIX} created a bizarre area in\nwhich held items lose their effects!",
+        "It created a bizarre area in\nwhich POKéMON's held items\nlose their effects!",
         "MAGIC ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_MAGIC_ROOM_ENDS",
-        "The held items' effects\nreturned to normal!",
+        "Magic Room wore off, and\nheld items' effects\nreturned to normal!",
         "MAGIC ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_WONDER_ROOM",
-        "{B_ATK_NAME_WITH_PREFIX} created a bizarre area in\nwhich DEFENSE and SP. DEF are swapped!",
+        "It created a bizarre area in\nwhich DEFENSE and SP. DEF\nstats are swapped!",
         "WONDER ROOM set (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (
         "STRINGID_MODERN_WONDER_ROOM_ENDS",
-        "DEFENSE and SP. DEF\nreturned to normal!",
+        "Wonder Room wore off, and\nDEFENSE and SP. DEF stats\nreturned to normal!",
         "WONDER ROOM ended (Modern's added moves, added-moves-rooms-gravity-tailwind)",
     ),
     (

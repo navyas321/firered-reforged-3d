@@ -4454,7 +4454,7 @@ impl Battle {
             stockpile: ends.map(|b| self.stockpile[b]),
             taunted: ends.map(|b| self.taunt_timer[b] != 0),
             hold_effect: ends.map(|b| {
-                all.and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
+                all.filter(|_| self.magic_room_turns == 0).and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
             }),
             used_item: ends.map(|b| self.used_held_item[b].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
         }
@@ -4574,7 +4574,8 @@ impl Battle {
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
-        self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
+        self.magic_room_turns == 0 // MAGIC ROOM: held items have no effect
+            && self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
             && crate::engine::active()
                 .and_then(|all| crate::engine::mon_held(all, &self.mons[side]))
                 .is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND")
@@ -5720,7 +5721,7 @@ impl Battle {
         // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
-        let held = |side: usize| engine_on.and_then(|_| engine_held(&self.mons[side]));
+        let held = |side: usize| engine_on.filter(|_| self.magic_room_turns == 0).and_then(|_| engine_held(&self.mons[side]));
         let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
         let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
         let first = if acted {
