@@ -2956,7 +2956,9 @@ mod tests {
             bad.extend(b);
         }
         eprintln!("stairs census: {decided} drawn stairs have a FireRed stairs warp (up or down), {undecided} have none, {} disagree", bad.len());
-        assert_eq!((decided, undecided), (usize::MAX, usize::MAX), "STAIRS-COUNT probe: the exact counts");
+        // The exact counts the census finds in the built decomp data (read from CI on 2026-12-08): 143 drawn stairs have a FireRed stairs warp, 18 have none
+        // (ladders and stairs drawn with no warp). A change in the data or the plan that moves one must say so here.
+        assert_eq!((decided, undecided), (143, 18), "the stairs census found a different number of stairs");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
