@@ -425,7 +425,7 @@ def read_kind(romfs, row):
             vis[path[len('CusAnimVis_'):]] = idle0.get(bc.crc_path(path), {}).get('pos', trs[pid]['t'])[0]     # not moved by the idle: its own Transform's x
     hidden = ey.hidden_renderers(vis)
     ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs))
-    report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[])
+    report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], skipped_renderers=[], undrawn_submeshes=[])
     cache, materials, mat_index = {}, [], {}
     meshes = []
     for ro in [o for o in B.of_type('SkinnedMeshRenderer') if cab_of(o.assets_file.name) == battle_cab]:
@@ -454,13 +454,20 @@ def read_kind(romfs, row):
         ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
         step = 2 if h.m_Use16BitIndices else 4
         prims = []
+        refs = r['m_Materials']
+        # Unity draws submesh i with material i. A submesh past the last material is not drawn; a material past the last submesh draws the last
+        # submesh again over itself (Renderer.sharedMaterials), a second pass the glTF cannot hold: that renderer fails the kind, named.
+        if len(refs) > len(mesh.m_SubMeshes):
+            raise ValueError('%s: %d materials on %d submeshes: Unity draws its last submesh again with the extra ones' % (rname, len(refs), len(mesh.m_SubMeshes)))
         for si, sm in enumerate(mesh.m_SubMeshes):
+            if si >= len(refs):
+                report['undrawn_submeshes'].append('%s: submesh %d has no material, so Unity does not draw it' % (rname, si))
+                continue
             first = sm.firstByte // step
             idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
             raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
             tris = br.convert_triangles(raw_tris)
-            refs = r['m_Materials']
-            got = _material(B, ro, refs[min(si, len(refs) - 1)], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
+            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, {v for t in raw_tris for v in t}, tris)
             if got is None:
                 continue
             m, own = got
