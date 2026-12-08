@@ -166,7 +166,7 @@ mod tests {
                     }
                     match name.as_str() {
                         "CreatePCMenu" => state.events.var_set(0x800d, *answers.next().expect("an answer")).map(drop).unwrap(),
-                        // The field's stand-in: the HALL OF FAME's own exit answers 4 (LOG OFF).
+                        // The HALL OF FAME's screen is the field's; the test stands for the list asked again after it and answers LOG OFF (4).
                         "HallOfFamePCBeginFade" => state.events.var_set(0x800d, 4).map(drop).unwrap(),
                         _ => {
                             if let Some(dest) = destination {

@@ -1179,6 +1179,9 @@ fn step(
         // MOVEMENT_ACTION_JUMP_2_DOWN/UP/LEFT/RIGHT (event_object_movement.c 5816-5880: InitJumpRegular with
         // JUMP_DISTANCE_FAR): two cells in DoJumpSpriteMovement's 32 frames (one pixel a frame), below.
         0x14..=0x17 => (Some(action - 0x14), 32, true),
+        // MOVEMENT_ACTION_JUMP_IN_PLACE_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6878-6944: InitJumpRegular with JUMP_DISTANCE_IN_PLACE,
+        // JUMP_TYPE_HIGH): turned that way, lifted, and back on the same cell after DoJumpSpriteMovement's 16 frames (9089-9120).
+        0x52..=0x55 => (Some(action - 0x52), 16, false),
         0x18..=0x1c => (None, 1 << (action - 0x18), false),
         0x1d..=0x20 => (Some(action - 0x1d), 8, true),
         0x21..=0x24 => (Some(action - 0x21), 32, false),
@@ -1248,7 +1251,7 @@ fn step(
     if !matches!(action, 0x68 | 0x69) {
         t.cut = false;
     }
-    t.jump = (0x14..=0x17).contains(&action);
+    t.jump = (0x14..=0x17).contains(&action) || (0x52..=0x55).contains(&action);
     t.duration = frames;
     t.remaining = frames;
     Ok(false)
@@ -1680,6 +1683,26 @@ mod tests {
         }
         assert_eq!((at, face), (Cell(5, 7), SOUTH));
         assert_eq!(frames, 1 + 32, "the jump's 32 frames after the step that starts it");
+    }
+
+    /// MOVEMENT_ACTION_JUMP_IN_PLACE_* (the Cape Brink tutor's hops): the person turns to the way it names, hops on its own cell and is lifted for
+    /// DoJumpSpriteMovement's 16 frames (event_object_movement.c 6878-6944, 9089-9120).
+    #[test]
+    fn a_jump_in_place_stays_on_its_cell_turned_and_lifted_for_16_frames() {
+        let scripts = Scripts::source();
+        for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
+            let pc = scripts.labels[label];
+            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, locked: false };
+            let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
+            let mut frames = 0;
+            while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {
+                frames += 1;
+                assert!(frames < 100);
+                assert!(t.jump, "{label}: the person is lifted");
+            }
+            assert_eq!((at, turned), (Cell(5, 5), face), "{label}");
+            assert_eq!(frames, 1 + 16, "{label}: the hop's 16 frames after the step that starts it");
+        }
     }
 
     /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands

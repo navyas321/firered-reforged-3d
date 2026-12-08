@@ -67,6 +67,12 @@ pub fn clear(base: &Path, args: &[String]) {
     }
 }
 
+/// Whether this run is one of the smokes (a smoke's flag is on the command line).
+pub fn in_smoke() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    RESULTS.iter().any(|(flag, _)| args.iter().any(|a| a == flag))
+}
+
 /// Writes a result (a JSON object) with this run's commit and start time added; used like `std::fs::write`.
 pub fn write(path: impl AsRef<Path>, json: impl AsRef<[u8]>) -> std::io::Result<()> {
     let out = std::fs::write(path.as_ref(), stamp_for(json.as_ref(), Some(path.as_ref())));

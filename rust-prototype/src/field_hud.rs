@@ -38,6 +38,9 @@ pub(super) struct Shown {
     pub powder: Option<u32>,
     /// The sun or the moon beside the place name (TD-14), none under ALWAYS DAY.
     pub mark: Option<Icon>,
+    /// A braille sign's text cursor (special BrailleCursorToggle): its place in GBA screen pixels, and whether this half second shows it.
+    pub braille: Option<(u16, u16)>,
+    pub braille_on: bool,
     /// D-565: SELECT's picker while it is open: the name of the item on each of the D-pad's up, right, down and left (none where nothing is).
     pub picker: Option<[Option<String>; 4]>,
 }
@@ -223,6 +226,8 @@ pub(super) fn draw(
         coins: field.coins_box.then_some(session.state.coins).filter(|_| !screen_over),
         powder: field.powder_box.then_some(session.state.berry_powder).filter(|_| !screen_over),
         mark: day_mark(&session),
+        braille: field.braille_cursor.filter(|_| !screen_over),
+        braille_on: field.braille_cursor.is_some() && (time.elapsed_secs() * 2.) as u32 % 2 == 0,
         picker: picker.open.then(|| {
             let name = |i: usize| picker.items.get(i).map(|id| super::bag_screen::item_name(&session.data, *id));
             [name(0), name(1), name(2), name(3)]
@@ -238,7 +243,7 @@ pub(super) fn draw(
     }
     hud.drawn = Some(state);
     hud.shown = shown.clone();
-    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() && shown.money.is_none() && shown.coins.is_none() && shown.powder.is_none() {
+    if !shown.visible && shown.prompts.is_empty() && shown.floor.is_none() && shown.money.is_none() && shown.coins.is_none() && shown.powder.is_none() && shown.braille.is_none() {
         return;
     }
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
@@ -278,6 +283,13 @@ pub(super) fn draw(
                         parts::info_chip(x, &kit, Icon::Coin, &format!("POWDER {p:>5}"), None);
                     }
                 });
+            }
+            // The braille sign's text cursor: a small bar at its GBA place (240 by 160) scaled to the 1280 by 720 layout, blinking.
+            if let (Some((x, y)), true) = (shown.braille, shown.braille_on) {
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, left: px(x as f32 * 1280. / 240.), top: px(y as f32 * 720. / 160.), width: px(24.), height: px(6.), ..default() },
+                    BackgroundColor(t::INK),
+                ));
             }
             // D-565: SELECT's picker, the D-pad's four directions around the middle of the screen.
             if let Some(names) = &shown.picker {

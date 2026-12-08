@@ -1188,6 +1188,11 @@ impl Vm {
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
             }
+            // scrcmd.c ScrCmd_setstepcallback (705-709): ActivatePerStepCallback(ScriptReadByte). The one script that sets one is the Icefall
+            // Cave 1F's OnResume (STEP_CB_ICE, field_tasks.h 8); the field runs the ice's step rule by the map (`specials_rest::ice_step`).
+            "setstepcallback" => {
+                let _callback = self.byte(data)?;
+            }
             // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
             "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
             // scrcmd.c ScrCmd_setflashlevel: SetFlashLevel(VarGet(half)). The level is never kept apart here: it is what the map's

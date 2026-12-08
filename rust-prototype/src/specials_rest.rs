@@ -81,9 +81,24 @@ pub fn ice_step(source: &str, at: Cell, state: &mut State) -> Result<IceStep, St
     }
 }
 
+/// BrailleCursorToggle (field_specials.c 2478-2492): the text cursor of a braille sign's window. VAR_0x8004 is the cursor's x less 27, 0x8005 its
+/// y, and 0x8006 the action: 0 puts the cursor up (`CreateTextCursorSprite(0, x + 27, y, 0, 0)`), anything else takes it down. The place
+/// it stands at (GBA screen pixels), or none once it is down. (The quest log's playback, which skips it, is not in this game.)
+pub fn braille_cursor(x_less_27: u16, y: u16, action: u16) -> Option<(u16, u16)> {
+    (action == 0).then_some((x_less_27 + 27, y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sign's two calls (EventScript_BrailleCursorWaitButton): up at the place the variables name, then down when 0x8006 is 1.
+    #[test]
+    fn the_braille_cursor_goes_up_where_the_variables_say_and_down_on_one() {
+        assert_eq!(braille_cursor(10, 149, 0), Some((37, 149)));
+        assert_eq!(braille_cursor(10, 149, 1), None);
+        assert_eq!(braille_cursor(0, 0, 0), Some((27, 0)));
+    }
 
     fn fresh() -> State {
         State::new(&crate::core::Data::source(), 42, 1234)

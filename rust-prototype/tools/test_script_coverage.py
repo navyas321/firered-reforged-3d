@@ -1,8 +1,14 @@
-"""Every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, 0.12.0's stretch: Cerulean City,
+"""THE GATE (unported-zero-gate): every command, special and movement action reachable from ANY map of the game (the decompilation's maps that
+are in the game; the others are named in NOT_IN_THE_GAME with why) is built, a no-op on purpose with its reason (NOOP_ON_PURPOSE), a stand-in
+a player sees (STUBS), or closed for now (CLOSED_FOR_NOW_GROUPS, each with the decision that left it out, and on own_words::CLOSED_FOR_NOW so the
+game says so plainly). There is no list of known unported things: any other name fails. The two fallback lines ("Unported original command",
+"Unported original special") stay in the code for safety, and a smoke run that reaches one stops (field_screen::end_early).
+
+Earlier text of this file: every script of the built story's maps (the first part, Pallet Town to Route 4 with Mt. Moon, 0.12.0's stretch: Cerulean City,
 Routes 24 and 25 with Bill's house, and the stretch to the THUNDERBADGE: Route 5 and the Day Care, the Underground Path,
 Route 6, Vermilion with its buildings, the S.S. ANNE, Route 11 and its gate, Diglett's Cave, and 0.15.0's Pokemon Tower, 1F to 7F) uses only commands, specials and
 movement actions the game's script runner has: the next gap is a red test, not a player's dead end. What is not built waits on
-NOT_YET by name, grouped by the piece that will build it; what the runner answers with a stand-in that is not FireRed's
+CLOSED_FOR_NOW by name, grouped by the piece that will build it; what the runner answers with a stand-in that is not FireRed's
 behaviour waits on STUBS.
 
 The walk starts from everything a map starts, as the game's own data names it (T-2): every object, sign and trigger (coord event)
@@ -14,10 +20,11 @@ read to its end (step_end) and each action is checked against the action decoder
 from its source: the commands matched in field.rs's runner, the specials it answers itself (field::VM_SPECIALS), and the
 specials the field answers (field_screen.rs).
 
-A gap listed in NOT_YET (or a stand-in listed in STUBS), with its reason, is known and allowed; any other fails, and so does a
+A gap listed in CLOSED_FOR_NOW (or a stand-in listed in STUBS), with its reason, is known and allowed; any other fails, and so does a
 listed one that is gone (the list stays true).
 
 usage: python -I tools/test_script_coverage.py   (needs data/field.json and reference/pokefirered)
+       python -I tools/test_script_coverage.py --table   (prints every command and special the scripts reach, its status, and the maps that reach it)
 """
 import json
 import os
@@ -65,6 +72,16 @@ NOT_IN_THE_GAME = {
     'Route6_UnusedHouse': 'the unused house of Route 6 (FireRed never links a door to it)',
     'Route19_UnusedHouse': 'the unused house of Route 19 (FireRed never links a door to it)',
     'Route23_UnusedHouse': 'the unused house of Route 23 (FireRed never links a door to it)',
+    'SevenIsland_UnusedHouse': 'the unused house of Seven Island (FireRed never links a door to it)',
+    'Prototype_SeviiIsle_6': 'a prototype map FireRed never links to (the Sevii islands before their final layout)',
+    'Prototype_SeviiIsle_7': 'a prototype map FireRed never links to (see Prototype_SeviiIsle_6)',
+    'Prototype_SeviiIsle_8': 'a prototype map FireRed never links to (see Prototype_SeviiIsle_6)',
+    'Prototype_SeviiIsle_9': 'a prototype map FireRed never links to (see Prototype_SeviiIsle_6)',
+    'BattleColosseum_2P': 'link play (ROAD item 7, AL-3): the Cable Club battle room, two players; the Cable Club has no door in the game',
+    'BattleColosseum_4P': 'link play (ROAD item 7, AL-3): the Cable Club battle room, four players',
+    'TradeCenter': 'link play (ROAD item 7, AL-3): the Cable Club trade room',
+    'UnionRoom': 'link play (ROAD item 7, AL-3): the Union Room (wireless)',
+    'RecordCorner': 'link play (ROAD item 7, AL-3): the Cable Club record corner (Dodrio Berry Picking and Pokemon Jump are link games)',
 }
 # Scripts the ENGINE starts with no map event (T-2): FireRed's C names them (field_control_avatar.c, field_specials.c, the
 # metatile behaviors). Every label of these files of the decompilation's data/scripts, and the single labels below.
@@ -76,32 +93,17 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
                  # man outside, the woman inside, and the hatch script the step counter starts (field_control_avatar.c 664-675).
                  'FourIsland_EventScript_DaycareMan', 'FourIsland_PokemonDayCare_EventScript_DaycareWoman', 'EventScript_EggHatch')
 
-# Known gaps, grouped by the piece that will build them; each name with the script that uses it and why it waits. Commands and
-# specials by their FireRed names; a movement action as `movement:` and its name in asm/macros/movement.inc.
-NOT_YET_GROUPS = {
-    'move tutors': {
-    },
-    'Cable Club': {
-        'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat)',
+# CLOSED FOR NOW: the things FireRed has that the game does not build, each with the decision that left it out. Every name here is on
+# own_words::CLOSED_FOR_NOW (a script that reaches it ends on the one closed line, "Sorry, this is closed for now."), and is in the census
+# only while some script of some map reaches it. Commands and specials by their FireRed names; a movement action as `movement:` and its name
+# in asm/macros/movement.inc. Nothing else is allowed to be missing: this is not a list of things to build, it is the decisions.
+CLOSED_FOR_NOW_GROUPS = {
+    'link play (ROAD item 7 and AL-3: no Cable Club, Union Room or wireless games)': {
+        'ShowEasyChatScreen': 'MysteryEventClub_EventScript_Woman (the Pewter Center: the Mystery Event Club, easy chat for a Mystery Gift or e-Reader partner)',
         'ShowEasyChatMessage': 'MysteryEventClub_EventScript_Woman (easy chat)',
     },
-    'Braille (the dot-letter signs)': {
-        'BrailleCursorToggle': "the Ruby Path's B5F braille sign (the blinking cursor of the window)",
-    },
-    "Bill's teleporter": {
-    },
-    'the S.S. ANNE (0.13.0 R3)': {
-    },
-    'the PCs (the engine script EventScript_PC)': {
-    },
-    'the Move Deleter (0.17.0, being built)': {
-    },
-    'the Safari Zone (0.17.0, being built)': {
-    },
-    'the Cycling Road (0.17.0, being built)': {
-    },
 }
-NOT_YET = {name: f'{group}: {why}' for group, names in NOT_YET_GROUPS.items() for name, why in names.items()}
+CLOSED_FOR_NOW = {name: f'{group}: {why}' for group, names in CLOSED_FOR_NOW_GROUPS.items() for name, why in names.items()}
 
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
 # on the runner's source holds; the day a builder replaces it the test below fails until the name is taken off the list.
@@ -109,8 +111,8 @@ STUB_GROUPS = {
     'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    'the PCs in the field': {
-        'HallOfFamePCBeginFade': 'the PC menu HALL OF FAME row with no team recorded (cannot happen once the game is cleared): one line, then LOG OFF; with records the screen opens',
+    'the slot machines': {
+        'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
     },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
@@ -128,6 +130,12 @@ NOOP_ON_PURPOSE = {
     'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
     'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
+    'setstepcallback': "the Icefall Cave 1F's OnResume sets STEP_CB_ICE (the only use): the field runs the ice's step rule by the map (specials_rest::ice_step), so there is no callback to set",
+    'LoadPlayerParty': "FireRed puts the saved team back after a link or the Seven Island house's battle (see SavePlayerParty): this game keeps one team, saved as a whole",
+    'ReducePlayerPartyToThree': "e-Reader trainers are closed (no e-Reader): reached only after ValidateEReaderTrainer found a trainer stored, which never happens, so the visiting-trainer battle is never started",
+    'StartSpecialBattle': "e-Reader trainers are closed (see ReducePlayerPartyToThree)",
+    'BufferEReaderTrainerGreeting': "e-Reader trainers are closed (see ReducePlayerPartyToThree)",
+    'SetEReaderTrainerGfxId': "e-Reader trainers are closed (see ReducePlayerPartyToThree)",
     'trywondercardscript': "no Mystery Gift: FireRed runs the wonder card's saved script when the save holds a valid one; this game's saves hold none, so the script goes on as FireRed's does with none",
     # the quest log, the fame checker, the help system, link play, the VS SEEKER, Mystery Gift: not in this game
     'QuestLog_CutRecording': 'no quest log: FireRed records the player\'s inputs for a replay screen',
@@ -438,7 +446,10 @@ def walk_scripts(starts, archive, seen=None):
     return gaps, seen
 
 
-def coverage(pattern_list=(FIRST_PART, STRETCH, TOWER, SOUL, MARSH, VOLCANO, LEAGUE, ISLES, SEVII)):
+ALL_MAPS = re.compile(r'')
+
+
+def coverage(pattern_list=(ALL_MAPS,)):
     """The walk over the covered maps and the engine's scripts. Returns a dict: maps (walked), absent (decomp maps of the
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
@@ -470,6 +481,46 @@ def first_part_gaps():
     return c['maps'], len(c['starts']), c['gaps']
 
 
+def status_of(name, gaps):
+    """One word for a command or special a script reaches: what the game does with it."""
+    if name in CLOSED_FOR_NOW:
+        return 'closed for now'
+    if name in NOOP_ON_PURPOSE:
+        return 'no-op on purpose'
+    if name in STUBS:
+        return 'stand-in'
+    return 'UNPORTED' if name in gaps else 'built'
+
+
+def reach_table(c):
+    """The table of every command and special the game's scripts reach: (name, status, the maps that reach it). Each map is walked on
+    its own (the walk of `coverage` follows each script once, so it credits a shared script to the first map only); the engine's own
+    scripts are the map `(the engine)`."""
+    archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+    by_map = {}
+    for start in c['starts']:
+        by_map.setdefault(start[0], []).append(start)
+    maps_of = {}
+    for m, starts in by_map.items():
+        gaps, _seen = walk_scripts(starts, archive, set())
+        for name in gaps['@reached']:
+            maps_of.setdefault(name, set()).add(m)
+    return [(name, status_of(name, c['gaps']), sorted(maps_of[name])) for name in sorted(maps_of)]
+
+
+def print_table(rows):
+    counts = {}
+    for _, status, _ in rows:
+        counts[status] = counts.get(status, 0) + 1
+    print('| command or special | status | maps that reach it |')
+    print('| --- | --- | --- |')
+    for name, status, maps in rows:
+        shown = ', '.join(maps[:6]) + (f' and {len(maps) - 6} more' if len(maps) > 6 else '')
+        print(f'| {name} | {status} | {len(maps)}: {shown} |')
+    print()
+    print(', '.join(f'{n} {k}' for k, n in sorted(counts.items())))
+
+
 class Coverage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -481,40 +532,37 @@ class Coverage(unittest.TestCase):
         c = coverage()
         cls.c, cls.maps, cls.gaps, cls.uses, cls.seen, cls.labels, cls.reached = c, c['maps'], c['gaps'], c['uses'], c['seen'], c['labels'], c['reached']
 
-    def test_every_script_of_the_covered_maps_runs_on_the_runner(self):
-        first = [m for m in self.maps if FIRST_PART.match(m)]
-        stretch = [m for m in self.maps if STRETCH.match(m)]
-        tower = [m for m in self.maps if TOWER.match(m)]
-        soul = [m for m in self.maps if SOUL.match(m)]
-        marsh = [m for m in self.maps if MARSH.match(m)]
-        volcano = [m for m in self.maps if VOLCANO.match(m)]
-        league = [m for m in self.maps if LEAGUE.match(m)]
-        isles = [m for m in self.maps if ISLES.match(m)]
-        sevii = [m for m in self.maps if SEVII.match(m)]
-        self.assertEqual(len(first), 51, "the built story's maps in the game: the first part's 37 and 0.12.0's stretch's 13 (Cerulean City, Routes 24 and 25)")
-        self.assertEqual(len(stretch), 52, "the stretch to the THUNDERBADGE in the game: 53 of the decompilation, less two named in NOT_IN_THE_GAME")
-        self.assertEqual(len(tower), 7, "the Pokemon Tower's floors in the game: 1F to 7F, all of the decompilation's")
-        self.assertEqual(len(soul), 37, "stretch 5 in the game: 37 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(marsh), 24, "stretch 6 in the game: 24 of the decompilation, less the Center's Cable Club floor named in NOT_IN_THE_GAME")
-        self.assertEqual(len(volcano), 22, "stretch 7 in the game: 23 of the decompilation, less the Center's Cable Club floor and Route 19's unused house named in NOT_IN_THE_GAME")
-        self.assertEqual(len(league), 13, "stretch 8 in the game: 14 of the decompilation, less Route 23's unused house named in NOT_IN_THE_GAME")
-        self.assertEqual(len(isles), 24, "Navel Rock's 22 maps and Birth Island's two, all of the decompilation's")
-        self.assertEqual(len(sevii), 22, "the Sevii story's maps in the game: Celio's Center, Mt. Ember's exterior and the Ruby Path (8), the Sapphire Room, Five Isle Meadow, the Warehouse, the Lost Cave room, Resort Gorgeous (2), the Game Corner, the Berry Forest, Three Island's house, Four Island (2), the Water Labyrinth")
-        self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a covered map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
-        self.assertGreater(len(self.c['starts']), 1400, 'their scripts: the table entries, objects, signs, triggers, labels and the engine\'s')
+    def test_every_command_special_and_movement_reachable_from_any_map_is_built_or_closed(self):
+        # THE GATE: the walk covers every map of the decompilation that is in the game (ALL_MAPS), and the maps that are not are named.
+        decomp = sorted(d.name for d in (REF / 'data/maps').iterdir() if d.is_dir())
+        self.assertEqual(len(self.maps) + len(self.c['absent']), len(decomp), 'every map directory of the decompilation is walked or named')
+        self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
+        self.assertGreater(len(self.maps), 390, 'the maps of the game')
+        self.assertGreater(len(self.c['starts']), 5000, 'their scripts: the table entries, objects, signs, triggers, labels and the engines')
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
-        new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in NOT_YET}
-        self.assertEqual(new, {}, 'commands, specials or movement actions the runner lacks (port them, or list them in NOT_YET with the script that uses them)')
-        # Review row 9 (2026-12-04): everything reachable but not built answers with the closed-for-now line (src/own_words.rs
-        # CLOSED_FOR_NOW), but the pieces other open work builds now.
+        new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in CLOSED_FOR_NOW}
+        self.assertEqual(new, {}, 'commands, specials or movement actions a script of some map reaches that the runner lacks: build them, or (a decision) close them in CLOSED_FOR_NOW_GROUPS')
+        # What is closed answers with the closed-for-now line (src/own_words.rs CLOSED_FOR_NOW), and that list is exactly this one.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
         listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        being_built = ('berry powder', 'the Fan Club')
-        open_gap = sorted(k for k, why in NOT_YET.items() if k in self.gaps and not why.startswith(being_built) and k not in listed)
-        self.assertEqual(open_gap, [], 'in NOT_YET and reachable, but no closed-for-now line answers it: add it to CLOSED_FOR_NOW in src/own_words.rs')
-        gone = sorted(k for k in NOT_YET if k not in self.gaps)
-        self.assertEqual(gone, [], 'listed in NOT_YET but no longer missing: take them off the list')
+        self.assertEqual(sorted(listed), sorted(CLOSED_FOR_NOW), 'own_words::CLOSED_FOR_NOW and CLOSED_FOR_NOW_GROUPS name the same things')
+        gone = sorted(k for k in CLOSED_FOR_NOW if k not in self.gaps)
+        self.assertEqual(gone, [], 'closed, but no script reaches it any more or the runner builds it: take it off the list')
+
+    def test_the_table_gives_every_reached_name_one_status_and_the_maps_that_reach_it(self):
+        rows = reach_table(self.c)
+        names = [n for n, _, _ in rows]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(set(self.reached) <= set(names), 'every name the walk reached is in the table')
+        # The gate says no UNPORTED name exists; the table agrees, and each map's walk reaches only what the whole walk did.
+        self.assertEqual([n for n, status, _ in rows if status == 'UNPORTED'], [])
+        every_map = {m for _, _, maps in rows for m in maps}
+        self.assertEqual(sorted(every_map - {'(the engine)'}), sorted(m for m in self.maps if any(s[0] == m for s in self.c['starts'])),
+                         'every map that starts a script reaches some command, and the table says which')
+        for name, status, maps in rows:
+            self.assertTrue(maps, name)
+            self.assertIn(status, ('built', 'closed for now', 'no-op on purpose', 'stand-in'), name)
 
     def test_every_label_of_every_map_script_file_is_in_the_data(self):
         # R-0: the assembler silently dropped every label starting with a capital L (Lavender Town's 94, three Saffron Fan Club
@@ -553,4 +601,7 @@ class Coverage(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    if '--table' in sys.argv:
+        print_table(reach_table(coverage()))
+        sys.exit(0)
     sys.exit(0 if unittest.main(exit=False, verbosity=2).result.wasSuccessful() else 1)

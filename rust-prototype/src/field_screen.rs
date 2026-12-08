@@ -185,6 +185,11 @@ pub(super) struct Field {
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
     pub(super) hof_pc: bool,
+    /// The PC's HALL OF FAME row was taken (hof_pc.c HallOfFamePCBeginFade): when its screen (or its line) is done the PC's list is asked again
+    /// (ReshowPCMenuAfterHallOfFamePC: CreatePCMenu and the startup prompt), and its answer is the script's.
+    pub(super) hof_reshow: bool,
+    /// A braille sign's text cursor (special BrailleCursorToggle): where it stands in GBA screen pixels, blinking, until the script takes it down.
+    pub(super) braille_cursor: Option<(u16, u16)>,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -477,6 +482,8 @@ impl Field {
             town_map_fly: None,
             hall_of_fame: 0,
             hof_pc: false,
+            hof_reshow: false,
+            braille_cursor: None,
             flash_use: false,
             hm_use: None,
             fx_shake: 0.,
@@ -636,6 +643,7 @@ impl Field {
         // A circle still opening when the script ends any way is open (the flag is set: the level is full light).
         self.flash_open = None;
         self.money_box = false;
+        self.braille_cursor = None;
         self.elevator_frames = 0;
         self.ferry_frames = 0;
         self.legend = Default::default();
@@ -2781,6 +2789,10 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    // A smoke run that reaches a thing FireRed has and the game neither builds nor lists as closed fails: the panic leaves no result file.
+    if super::smoke_report::in_smoke() && firered_native_prototype::own_words::unported_fault(error) {
+        panic!("a smoke reached an unported original thing at {label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1);
+    }
     // A release build shows no console: the cause is kept in crash-log.txt beside the saves (the time, version, map and the last input
     // are the entry's own), so the next stop names it.
     firered_native_prototype::crash_log::record("script ended early", &format!("{label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1));
@@ -3000,6 +3012,20 @@ impl FieldMoveFx {
         Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
+/// ReshowPCMenuAfterHallOfFamePC (hof_pc.c): back from the HALL OF FAME's screen the PC's list is asked again under FireRed's startup prompt
+/// ("Which PC should be accessed?"), and the player's pick is what the script's `waitstate` ends with.
+fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut persistence::Session) -> Result<(), String> {
+    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+    let prompt = field.data.labels.get("Text_AccessWhichPC").copied().and_then(|a| field.data.text(a).ok()).map(str::to_string);
+    if let Some(prompt) = prompt {
+        simulation.game.dialogue = Some((field.speaker.clone(), vec![prompt], 0));
+    }
+    field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
+    field.choice_answer = None;
+    field.waiting = Some(Host::Choice(Request::PcMenu));
+    Ok(())
+}
+
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
 fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
     simulation.game.dialogue = Some((field.name.clone(), vec![line.into()], 0));
@@ -4055,6 +4081,9 @@ pub(super) fn update(
                     if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
                     }
+                    if std::mem::take(&mut field.hof_reshow) {
+                        return reshow_pc_menu(&mut field, &mut simulation, &mut session);
+                    }
                 }
                 // `waitmoncry`: until the cry has sounded.
                 Host::WaitCry => {
@@ -4518,6 +4547,9 @@ pub(super) fn update(
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
                         }
+                        if std::mem::take(&mut field.hof_reshow) {
+                            return reshow_pc_menu(&mut field, &mut simulation, &mut session);
+                        }
                     }
                     // scrcmd.c ScrCmd_animateflash: AnimateFlash(level) from the level the map itself is at (the flag FldEff_UseFlash set
                     // does not change the level until setflashlevel), then ScriptContext_Stop until the circle has grown.
@@ -4700,12 +4732,21 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
-                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
+                        // BrailleCursorToggle (field_specials.c 2478): the sign window's text cursor, up at (0x8004 + 27, 0x8005) on 0x8006 = 0, else down.
+                        "BrailleCursorToggle" => {
+                            let var = |n: u16| session.state.events.var_get(n);
+                            field.braille_cursor = firered_native_prototype::specials_rest::braille_cursor(var(0x8004)?, var(0x8005)?, var(0x8006)?);
+                        }
+                        // The PC's HALL OF FAME row (hof_pc.c, hall_of_fame.c Task_HofPC_CopySaveData): the teams recorded, newest first
+                        // (hall_of_fame_screen.rs); with no record the screen's own line (gText_HOFCorrupted) is read and A leaves. Either way the
+                        // PC's list is asked again when it is done (`hof_reshow`, ReshowPCMenuAfterHallOfFamePC), not answered for the player.
                         "HallOfFamePCBeginFade" => {
-                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
+                            field.hof_reshow = true;
                             if session.state.hall_of_fame.is_empty() {
-                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
+                                // FireRed's own line (gText_HOFCorrupted), read until A (Task_HofPC_ExitOnButtonPress).
+                                simulation.game.dialogue = Some((field.name.clone(), vec!["The HALL OF FAME data is\ncorrupted.".into()], 0));
+                                field.message_ack = false;
+                                field.waiting = Some(Host::WaitButton);
                             } else {
                                 // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
                                 field.hall_of_fame = 1;
@@ -5454,9 +5495,9 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::link_answers::LINKUP_FAILED)?;
                         }
                         // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
-                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerBag copy between FireRed's live party and bag
+                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerParty, LoadPlayerBag copy between FireRed's live party and bag
                         // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
-                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerBag" => {}
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerParty" | "LoadPlayerBag" => {}
                         // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
                         "IsPokemonJumpSpeciesInParty" => {
                             let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
