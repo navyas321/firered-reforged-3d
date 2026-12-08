@@ -3,8 +3,8 @@
 //! on a big disc with FireRed's description; USE, TOSS, CANCEL. TOSS is FireRed's flow (item_menu.c): how
 //! many, "Throw away N of this item?", "Threw away N ITEM(s)."; Key Items have no TOSS. GIVE (0.16.0, held items): the
 //! item goes to a Pokémon to hold (item_flow.rs `begin_give`); and opened from a card's ITEM menu the BAG only picks (`give`). USE (D-98): an item FireRed itself refuses in the field gets FireRed's own
-//! line (Oak's); an item FireRed would let you use whose family isn't built yet (medicine, Repels, stones,
-//! TMs: healing items are BL-2964 E2) gets "This can't be used yet." Neither is used up. LB and RB (Q and E), or left and right, change the pocket (D-97).
+//! line (Oak's); an item FireRed lets you use does it (medicine, Repels, flutes, the POWDER JAR, stones, TMs).
+//! No item is used up by USE alone. LB and RB (Q and E), or left and right, change the pocket (D-97).
 //! Opened from the start menu's BAG; the world stands still while it is open. Drawn by bag_draw.rs.
 use super::persistence;
 use bevy::prelude::*;
@@ -371,9 +371,6 @@ pub(super) fn mail_card(data: &Data, id: u16) -> Option<String> {
     uses.then(|| format!("battle/mail_{}.png", word.to_lowercase()))
 }
 
-/// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
-pub(super) const NOT_YET: &str = "This can't be used yet.";
-
 /// What the COIN CASE says when used (FieldUseFunc_CoinCase, item_use.c 337-346; gText_CoinCase, strings.c 193): the coins held.
 /// The wait for a button (PAUSE_UNTIL_PRESS) is the message's own here.
 pub(super) fn coin_case_line(coins: u16) -> String {
@@ -382,7 +379,7 @@ pub(super) fn coin_case_line(coins: u16) -> String {
 }
 
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
-/// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
+/// use, or FieldUseFunc_OakStopsYou); FireRed's refusal for the rest.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     // The BICYCLE (FieldUseFunc_Bike) is used on the field itself: no line here, the riding answers (ride_field.rs).
     if data.ids.get("ITEM_BICYCLE") == Some(&id) {
@@ -396,9 +393,12 @@ pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     if matches!(firered_native_prototype::item_use::field_use(data, id), firered_native_prototype::item_use::FieldUse::Party | firered_native_prototype::item_use::FieldUse::Pouch(_)) {
         return String::new();
     }
+    // The flutes, the POWDER JAR and the TEACHY TV are said in the BAG (use_rest): no line here.
     match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
-        None | Some("NULL") | Some("FieldUseFunc_OakStopsYou") => cant_use_line(player),
-        Some(_) => NOT_YET.to_string(),
+        Some("FieldUseFunc_BlackWhiteFlute" | "FieldUseFunc_PowderJar" | "FieldUseFunc_TeachyTv") => String::new(),
+        // The MACH BIKE and the ACRO BIKE are not in FireRed's play (nothing gives them, bag_uses_rest_census), the ENIGMA BERRY has no
+        // effect without the e-Reader (OakStopsYou): FireRed's refusal, never a "can't be used yet".
+        _ => cant_use_line(player),
     }
 }
 
@@ -604,6 +604,22 @@ pub(super) fn controls(
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) && current.is_some_and(|(id, _)| mail_card(&session.data, id).is_some()) {
             bag.mode = Mode::Mail;
             break;
+        }
+        // The flutes, the POWDER JAR, the ENIGMA BERRY and the TEACHY TV (item_use.c; item_use::use_rest), said in the BAG, which stays open.
+        if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
+            if let Some((id, _)) = current {
+                let used = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    firered_native_prototype::item_use::use_rest(data, state, id)
+                };
+                if let Some((line, flute)) = used {
+                    if flute {
+                        super::sound_device::ask("item.flute");
+                    }
+                    bag.mode = Mode::Message(line);
+                    break;
+                }
+            }
         }
         // The COIN CASE (FieldUseFunc_CoinCase): the coins the player holds, said in the BAG, which stays open.
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
@@ -868,6 +884,31 @@ mod tests {
             b.mode = Mode::Mail;
             assert_eq!(b.press(key, 1, mail, ""), Effect::None);
             assert_eq!(b.mode, Mode::List, "{key:?} closes the card and the BAG is back");
+        }
+    }
+
+    /// Every item a player can hold has a field use, a battle use, a hold effect or FireRed's own refusal: none says "can't be used yet"
+    /// (the constant is gone). An item with a field use of its own is on the list of the ones this game does; the list is checked
+    /// against the items' own fieldUseFunc, so a new one in the data fails here until it is built.
+    #[test]
+    fn every_item_has_a_use_or_firereds_refusal_and_none_is_not_yet() {
+        const DONE: [&str; 25] = [
+            "NULL", "FieldUseFunc_OakStopsYou", "FieldUseFunc_Medicine", "FieldUseFunc_Ether", "FieldUseFunc_PpUp", "FieldUseFunc_RareCandy",
+            "FieldUseFunc_EvoItem", "FieldUseFunc_SacredAsh", "FieldUseFunc_TmCase", "FieldUseFunc_BerryPouch", "FieldUseFunc_BlackWhiteFlute",
+            "FieldUseFunc_PowderJar", "FieldUseFunc_TeachyTv", "FieldUseFunc_Mail", "FieldUseFunc_Bike", "FieldUseFunc_CoinCase", "FieldUseFunc_Rod",
+            "FieldUseFunc_PokeFlute", "FieldUseFunc_Repel", "FieldUseFunc_TownMap", "FieldUseFunc_VsSeeker", "FieldUseFunc_FameChecker",
+            "ItemUseOutOfBattle_EscapeRope", "ItemUseOutOfBattle_Itemfinder", "ItemUseOutOfBattle_EnigmaBerry",
+        ];
+        let data = Data::source();
+        for (id, item) in &data.items {
+            let func = item.fields.get("fieldUseFunc").and_then(|v| v.as_str()).unwrap_or("NULL");
+            assert!(DONE.contains(&func), "item {id} has {func}, which no screen does");
+            let says = use_line(&data, *id, "RED");
+            assert!(!says.contains("can't be used yet"), "item {id}: {says}");
+        }
+        // The two bikes FireRed's play never gives get its refusal.
+        for bike in ["ITEM_MACH_BIKE", "ITEM_ACRO_BIKE"] {
+            assert_eq!(use_line(&data, data.ids[bike], "RED"), cant_use_line("RED"), "{bike}");
         }
     }
 

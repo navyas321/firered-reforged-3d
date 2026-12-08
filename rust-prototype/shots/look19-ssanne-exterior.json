@@ -1,0 +1,53 @@
+[
+ {
+  "name": "ride-look19-anne-1-north",
+  "map": "ssanne_exterior",
+  "x": 32,
+  "z": 12,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the gangway running north to the door row, rails at x 31 and 33 only, Vermilion's waterfront and town behind it; no green field, no second water colour"
+ },
+ {
+  "name": "ride-look19-anne-2-door",
+  "map": "ssanne_exterior",
+  "x": 32,
+  "z": 7,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the wide part of the gangway (x 31-33) and the door row 5 meeting the harbour wall; nothing standing on the walk"
+ },
+ {
+  "name": "ride-look19-anne-3-ship",
+  "map": "ssanne_exterior",
+  "x": 32,
+  "z": 9,
+  "look": 180,
+  "pitch": 0.42,
+  "wait": 10,
+  "ship": true,
+  "must": "the ship across the gangway's end, bow west, the dock door on it; open sea behind"
+ },
+ {
+  "name": "ride-look19-anne-4-truck",
+  "map": "ssanne_exterior",
+  "x": 57,
+  "z": 6,
+  "look": 0,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "the truck yard and the causeway with its rail at x 59; the town's far land cut, sea to the east and south"
+ },
+ {
+  "name": "ride-look19-anne-5-vermilion",
+  "map": "vermilion",
+  "x": 23,
+  "z": 33,
+  "look": 180,
+  "pitch": 0.42,
+  "wait": 10,
+  "must": "from the town side: the door onto the dock and the pier beyond, the same place seen from the other map (the two must agree)"
+ }
+]

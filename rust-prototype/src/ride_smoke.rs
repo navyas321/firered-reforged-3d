@@ -21,9 +21,6 @@ use std::path::PathBuf;
 /// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
 /// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
 /// of them drew sky). The places capture and the tour wait the same seconds.
-/// The most real seconds a place may take: past it the place fails with "scenery never loaded at <place>".
-const SCENERY_CAP_SECS: f32 = 60.;
-
 /// A next place's ground and textures land later than NEW_MAP's 5 s (the 5 s pictures had streaked or missing ground; the shots files that draw whole ask `wait: 10`):
 /// the places capture holds a place this long.
 const SETTLE_NEXT_SECS: f32 = 12.;
@@ -201,8 +198,6 @@ pub(super) struct RideSmoke {
     tour_all: Vec<String>,
     tour_reached: Vec<String>,
     tour_failed: Vec<(String, String)>,
-    /// Places pictured after the cap because their scenery never reported loaded (D-630): pictured anyway, named here.
-    tour_slow: Vec<String>,
     /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
     tour_warp_gaps: Vec<(String, i32, i32, String)>,
 }
@@ -312,19 +307,19 @@ impl RideSmoke {
 /// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
 fn bicycle_script() -> Vec<Step> {
     // The made model and RED's clips load a little after the ride starts: each picture waits for them.
-    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Wait(90), Step::Shot(name), Step::Wait(10)];
+    let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Scenery, Step::Shot(name), Step::Wait(10)];
     // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Wait(60), Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Scenery, Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
         Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
     v.extend(still("bike-03-idle-behind", Cell(0, -1)));
-    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Wait(60), Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
-    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Wait(90), Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed"), Step::Check("the bicycle is drawn")]);
+    v.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::RideHold(KeyCode::ArrowUp, "bike-04-route1-riding"), Step::Check("the bicycle's speed")]);
+    v.extend([Step::Place("cerulean", 30, 30, Cell(-1, 0)), Step::Scenery, Step::RideHold(KeyCode::ArrowLeft, "bike-05-cerulean-riding"), Step::Check("the bicycle's speed"), Step::Check("the bicycle is drawn")]);
     // The owner's photo (0.17.3): the rider on no bicycle in Vermilion City.
-    v.extend([Step::Place("vermilion", 26, 19, Cell(1, 0)), Step::Wait(90), Step::Shot("bike-05b-vermilion-still"), Step::RideHold(KeyCode::ArrowRight, "bike-05c-vermilion-riding")]);
+    v.extend([Step::Place("vermilion", 26, 19, Cell(1, 0)), Step::Scenery, Step::Shot("bike-05b-vermilion-still"), Step::RideHold(KeyCode::ArrowRight, "bike-05c-vermilion-riding")]);
     // The owner's find (0.17.3): Vermilion City, with Let's Go's scenery on, RED rode with no bicycle drawn.
-    v.extend([Step::Place("vermilion", 14, 14, Cell(1, 0)), Step::Scenery, Step::Wait(120), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-08-vermilion")]);
+    v.extend([Step::Place("vermilion", 14, 14, Cell(1, 0)), Step::Scenery, Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-08-vermilion")]);
     v.extend([Step::BikeAsk, Step::Wait(2), Step::Shot("bike-b1-off-f2"), Step::Wait(6), Step::Shot("bike-b2-off-f8"), Step::Wait(50), Step::Check("off the bicycle"), Step::Shot("bike-06-off"), Step::Wait(10)]);
     v.extend([Step::SetupBicycle(true), Step::Wait(30), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-c1-pokemon-f2"), Step::Wait(6), Step::Shot("bike-c2-pokemon-f8"), Step::Wait(142), Step::Check("the Pokemon first"), Step::Shot("bike-07-with-pokemon"), Step::Wait(60)]);
     v
@@ -451,12 +446,13 @@ fn look45_script() -> Vec<Step> {
     ];
     let mut v = vec![Step::Wait(40)];
     for (map, x, y, name) in PLACES {
-        v.push(Step::Place(map, x, y, Cell(0, -1)));
-        // A warp to a dark cave clears FLASH (a place is a warp): it is used there, as the game's own FLASH does, to light the cave for the picture.
+        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery]);
+        // A warp to a dark cave clears FLASH (a place is a warp, and its clearing came after the flag was set here, so the first cave was dark): FLASH is used
+        // once the place is built and settled, as the game's own FLASH is, and the scenery signal is waited for again with the light on. No frame count decides a picture.
         if map.starts_with("rock_tunnel") {
-            v.push(Step::FlashOn);
+            v.extend([Step::FlashOn, Step::Scenery]);
         }
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -533,6 +529,8 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
+/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
+const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
     v.extend(look8_script());
@@ -609,7 +607,34 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
+/// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
+/// One `[shot-log]` line per still, written the frame it is asked for.
+pub(super) fn shot_log(
+    sm: Res<RideSmoke>,
+    s: Res<Simulation>,
+    clear: Res<ClearColor>,
+    mut seen: Local<usize>,
+    cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
+    roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
+    meshes: Query<(&Mesh3d, &ViewVisibility)>,
+    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
+) {
+    if sm.result.is_none() || sm.shots.len() <= *seen {
+        return;
+    }
+    *seen = sm.shots.len();
+    let name = sm.shots.last().cloned().unwrap_or_default();
+    let cam = cameras.single().map(|(c, t, g, p)| format!("active {} target {:?} at {:?} global {:?} projection {:?}", c.is_active, c.target, t.translation, g.translation(), p)).unwrap_or_else(|e| format!("no camera: {e}"));
+    let hidden = roots.iter().filter(|(v, _)| v.is_some_and(|v| *v == Visibility::Hidden)).count();
+    let in_view = roots.iter().filter(|(_, v)| v.get()).count();
+    let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
+    // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
+    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
@@ -619,7 +644,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     field: Res<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, scenes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Query<(&super::presentation::LetsGoScene, Option<&super::scenery_fit::Fitted>, &Visibility)>),
+    (team, bag, menu, loaded, asked): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -631,6 +656,11 @@ pub(super) fn drive(
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // A picture asked for waits for the render side's uploads (flat_check::release_shots): the script holds still till it is taken, so it shows
+    // the place it was asked for in.
+    if !asked.is_empty() {
         return;
     }
     sm.frames += 1;
@@ -1193,6 +1223,8 @@ pub(super) fn drive(
             }
             if sm.t == 1 {
                 s.place(&map, cell, Some(Cell(0, 1)));
+                // Named in the log the moment it is placed: a place whose scenery never loads ends the run at the runner's time limit, and the runner files the last place named here.
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1201,19 +1233,19 @@ pub(super) fn drive(
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
+                // The game's own signal (scenery_loaded): the scenery of this place is drawn and has stayed so. No time decides it; the first place of
+                // the run is also held the real seconds the pipelines and the area models need.
                 let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-                let loaded = held_enough(waited, sm.tour_i == 0);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (s.world.map(&s.game.map).indoor && sm.t >= 60 && loaded);
-                if ready {
-                    sm.sub = 1;
-                    sm.walked = Some(u64::from(sm.t));
-                } else if waited > SCENERY_CAP_SECS {
-                    sm.tour_slow.push(format!("{name}: scenery slow, pictured after {SCENERY_CAP_SECS} s"));
+                if !loaded.failed.is_empty() {
+                    sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                } else if loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true)) {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                 }
+                // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
+                // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
                 let local = sm.t - sm.walked.unwrap_or(0) as u32;
                 if local == 12 {
@@ -1265,11 +1297,11 @@ pub(super) fn drive(
                 // The list is done: the coverage, beside the result, and one check that says whether every map got its pictures.
                 let all: Vec<&str> = s.world.maps.iter().map(|m| m.id.as_str()).collect();
                 let doc = serde_json::json!({ "reachable_total": sm.tour_reachable, "reachable": sm.tour_all, "visited": sm.tour, "reached": sm.tour_reached,
-                    "slow": sm.tour_slow, "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len(),
+                    "failed": sm.tour_failed.iter().map(|(m, why)| serde_json::json!({"map": m, "why": why})).collect::<Vec<_>>(), "maps_in_data": all.len(),
                     "warp_gaps": sm.tour_warp_gaps.iter().map(|(m, x, z, to)| serde_json::json!({"map": m, "x": x, "z": z, "to": to})).collect::<Vec<_>>() });
                 let _ = std::fs::write(path.with_file_name("tour-result.json"), serde_json::to_string_pretty(&doc).unwrap_or_default());
                 let ok = sm.tour_failed.is_empty() && sm.tour_reached.len() == sm.tour.len();
-                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}, slow {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed, sm.tour_slow));
+                sm.check("tour: every map of the batch was pictured", ok, format!("{} of {} maps pictured ({} reachable in all), failed {:?}", sm.tour_reached.len(), sm.tour.len(), sm.tour_reachable, sm.tour_failed));
                 let flat = flat_pictures();
                 sm.check("tour: no picture is flat (the world was drawn)", flat.is_empty(), format!("flat: {flat:?}"));
                 sm.next();
@@ -1277,17 +1309,13 @@ pub(super) fn drive(
             };
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
             let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-            let loaded_now = held_enough(waited, sm.tour_i == 0);
-            let ready = |s: &Simulation, sm: &RideSmoke| {
-                let loaded = loaded_now;
-                let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-                let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60 && loaded) || (s.world.map(&s.game.map).indoor && sm.t >= 60 && loaded)
-            };
+            // The game's own signal (scenery_loaded): drawn and steady. No time decides it; the run's first place also holds the real seconds the pipelines need.
+            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true));
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
                 s.place(&map, spawn, Some(Cell(0, 1)));
+                println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
                 sm.placed_secs = drawn.3.elapsed_secs();
@@ -1296,16 +1324,20 @@ pub(super) fn drive(
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                if ready(&s, sm) {
+                if !loaded.failed.is_empty() {
+                    sm.tour_failed.push((map.clone(), format!("scenery failed to load: {:?}", loaded.failed)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
+                } else if ready(&s, sm) {
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if waited > SCENERY_CAP_SECS {
-                    // D-630: the cap takes the picture anyway; the place is named as slow so the reader knows the scenery may be missing.
-                    sm.tour_slow.push(format!("{map}: scenery slow, pictured after {SCENERY_CAP_SECS} s"));
-                    sm.sub = 1;
-                    sm.cell_from = None;
-                    sm.walked = Some(u64::from(sm.t));
+                } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
+                    // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
+                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
@@ -1521,18 +1553,15 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Scenery => {
-            // Every scene of the map is fitted (a map with none, indoors, is not waited for past a moment).
-            // One rule for every place: the scenes of THIS map (not the map he came from) are all there and fitted, for 30 frames;
-            // a map with none, indoors, is waited for 240 frames. At 1800 frames the place failed to load and the run says so.
-            let mine: Vec<bool> = scenes.iter().filter(|(sc, _, _)| sc.0 == s.game.map).map(|(_, fitted, _)| fitted.is_some()).collect();
-            // The rebuild shows a map's scenes (they are made hidden): none shown yet is a place not yet drawn.
-            let shown = scenes.iter().any(|(sc, _, v)| sc.0 == s.game.map && *v != Visibility::Hidden);
-                let ready = (!mine.is_empty() && shown && mine.iter().all(|f| *f) && sm.t >= 60) || (mine.is_empty() && s.world.map(&s.game.map).indoor && sm.t >= 240);
-            if ready {
+            // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (and the game has built the place the script just made: not dirty, not mid-way-through, taken in by the field, so a verdict of the place before is never read). No time decides it: a file that failed
+            // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
+            if !loaded.failed.is_empty() {
+                sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if sm.t > 1800 {
-                sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("{} scene(s) of this map, {} fitted, after {} frames", mine.len(), mine.iter().filter(|f| **f).count(), sm.t));
+            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
                 sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
             }
         }
         Step::ScriptsOn => {

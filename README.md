@@ -13,8 +13,8 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 
 Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world where the wild Pokémon are out in the open.
 
-- **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves.
-- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story through Mt. Moon, Cerulean City and the S.S. ANNE to Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on (not yet played through) to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's own music and fades. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
+- **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves, and double battles follow FireRed's rules too (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). A move the game cannot fully play yet fails cleanly ("But it failed!") instead of stopping the battle.
+- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story through Mt. Moon, Cerulean City and the S.S. ANNE to Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on (not yet played through) to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's own music and fades. Teleport pads, spin tiles and holes bring you in the way FireRed does, lifts take your floor choice, and the legendary Pokémon waiting in the world start their battles. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
 - **Every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
 - **Battles happen right where you stand.** There is no cut away to a separate battle screen: when a wild Pokémon or a trainer takes you on, the battle plays out on that very spot in the world, on the route's own ground with its grass, trees and sky around you, and after a win you walk on from that same spot. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, as many and as often as Let's Go has them, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
@@ -25,7 +25,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Real rooms.** Some rooms are built from Let's Go's own furniture on FireRed's floor plan: your house, your rival's house, Professor Oak's lab, the houses of Viridian City, Pewter City and Route 2, Viridian City's school, Pokémon Center and Gym, the Marts of Viridian City and Pewter City, Pewter's Gym, both floors of the Pewter Museum, the Route 22 gate, Route 2's three gates, the Pokémon Centers' upper floors, the ground floors of Pewter City's and Route 4's Centers, Cerulean City's nine rooms (its Gym, Center, Mart, Bike Shop and five houses), BILL's cottage, and Vermilion City's Pokémon Center, Mart, Gym, Fan Club, houses and gates and the S.S. ANNE's cabins and halls. The rest are still being built; the table below says how many of each area's are done.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick. It stays back: a wall behind you, it rises over it; a tree behind you fades so you still see yourself.
-- **A team that grows.** Catch Pokémon with the ball you choose (a first catch opens its POKéDEX page, and a kind you have caught shows its mark in battle), fish with a rod, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
+- **A team that grows.** Catch Pokémon with the ball you choose (a first catch opens its POKéDEX page, and a kind you have caught shows its mark in battle), fish with a rod, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes (a Pokémon caught with a full team can be named too, and the game says which Box it went to), see your Hall of Fame teams on a Pokémon Center's PC, and save whenever you like.
 - **Scenes where FireRed has them.** Healing at a Pokémon Center puts your team's balls on the machine one by one; an evolution gathers its lights and bursts; Viridian City's old man catches his WEEDLE to show you how; people you talk to stand still, face you and gesture as they speak; the Pewter Museum shows its fossils close up while the guide describes them. In a story game the two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **No HMs: CUT, FLASH and FLY are yours** (the MODERN rules; FIRERED ORIGINAL keeps FireRed's HMs exactly). Once you hold a technique's badge and have been given its HM, it works with no Pokémon that knows the move and no move slot taken: a team Pokémon that could learn it steps out to do it, and if none could, the technique's own Pokémon is lent for the moment (FARFETCH'D for CUT, STARYU for FLASH, PIDGEOT for FLY). It cuts the tree with one press and goes back, and the tree is back when you return, as in FireRed. A save that already has the badge and the HM has it at once.
 - **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off). The BICYCLE is used from the BAG, or from SELECT once you have registered it.
@@ -33,29 +33,19 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
+  <br><img src="docs/screenshots/trainer-card.jpg" width="60%" alt="The Trainer Card: name, trainer number, money, Pokédex count and play time, with the eight badge discs">
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
+- **An automatic play test.** A play test walks the whole story from the start, photographs the maps it reaches and writes down the bugs it hits, so faults are found by playing and not only by people reporting them. If the game ever closes by itself, the next start says so and offers to report it.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
 
 ## A look at the game
 
-| | |
-|---|---|
-| ![Viridian City](docs/screenshots/reforged-viridian-city.jpg) | ![Pewter City](docs/screenshots/reforged-pewter-city.jpg) |
-| *Viridian City in Let's Go's scenery.* | *Pewter City, on the way to Brock's Gym.* |
-| ![The Pewter Museum](docs/screenshots/reforged-pewter-museum.jpg) | ![The Pewter Museum from above](docs/screenshots/reforged-pewter-museum-top.jpg) |
-| *The Museum's ground floor: Let's Go's reception counter, bookcases and glass cases.* | *The Museum's ground floor plan, seen from above.* |
-| ![Route 2](docs/screenshots/reforged-route2.jpg) | ![Viridian Forest](docs/screenshots/reforged-viridian-forest.jpg) |
-| *Route 2, between Viridian City and the forest.* | *Viridian Forest, with its trees and grass.* |
-| ![A following ARCANINE](docs/screenshots/reforged-follower-walking.jpg) | ![A following PIDGEOT](docs/screenshots/reforged-follower-flying.jpg) |
-| *A Pokémon that follows you: ARCANINE walks beside you.* | *A flier such as PIDGEOT flies above you.* |
-| ![A move's look](docs/screenshots/reforged-move-look.jpg) | ![Fishing](docs/screenshots/reforged-fishing.jpg) |
-| *Every move has its own look and sound.* | *Fishing in Viridian City's pond.* |
-| ![A first catch](docs/screenshots/reforged-first-catch.jpg) | ![A trainer's battle begins](docs/screenshots/reforged-battle-start.jpg) |
-| *A first catch opens its POKéDEX page.* | *A trainer's battle opens face to face, as in Let's Go.* |
-| ![Viridian City's Pokémon Center](docs/screenshots/reforged-center.jpg) | ![Viridian City's Mart](docs/screenshots/reforged-mart-room.jpg) |
-| *Healing at a Pokémon Center: your team's balls on the machine.* | *Viridian City's Mart, built from Let's Go's furniture.* |
-| ![The start menu](docs/screenshots/screen-start-menu.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
-| *The start menu, with your team.* | *OPTION's RULES: Modern, FireRed original, or your own mix.* |
+<table>
+<tr><td width="50%"><img src="docs/screenshots/reforged-viridian-city.jpg" width="100%" alt="Viridian City in Let's Go's scenery"><br><sub>Viridian City in Let's Go's scenery</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Route 1: a wild PIDGEY and RATTATA in the tall grass"><br><sub>Route 1: a wild PIDGEY and RATTATA in the tall grass</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="Viridian Forest: tall grass between the trees, the gatehouse behind"><br><sub>Viridian Forest: tall grass between the trees, the gatehouse behind</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="A battle in the field: CHARIZARD against ONIX, with the move's own look"><br><sub>A battle in the field: CHARIZARD against ONIX, with the move's own look</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="A LAPRAS at Pallet Town's pond, ready to carry you across the water"><br><sub>A LAPRAS at Pallet Town's pond, ready to carry you across the water</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="A flying Pokemon follows you through Route 1's grass"><br><sub>A flying Pokemon follows you through Route 1's grass</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/reforged-center.jpg" width="100%" alt="Healing at a Pokémon Center"><br><sub>Healing at a Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/reforged-mart-room.jpg" width="100%" alt="Viridian City's Mart, from Let's Go's furniture"><br><sub>Viridian City's Mart, from Let's Go's furniture</sub></td></tr>
+</table>
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
 
@@ -81,14 +71,14 @@ An area is **Done** when FireRed's story plays there, its outdoors wear Let's Go
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
 | The rest of Kanto | Partly done | The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE | In part | 149 of 177 | In part |
 
-Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
+Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
-The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto (not Saffron City, the Power Plant or the north and west of the Safari Zone). Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
+The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto (not the Power Plant or the north and west of the Safari Zone). Saffron City's four gates are guarded as in FireRed: the guard says the road is closed until you hand over a TEA, which the woman in Celadon City's Condominiums gives you. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
 
 ## What's coming
 
-- **A real world:** more rooms built with Let's Go's furniture, and the north and west of Kanto fitted with its scenery.
-- **The story goes on** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
+- **A real world:** more rooms built with Let's Go's furniture, and the rest of Kanto fitted with its scenery.
+- **The story played through** after the RAINBOWBADGE and the POKé FLUTE, with the Cycling Road and Saffron City.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas, and battles drawn in the place where you stand.
 
 ## Install
@@ -182,7 +172,15 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup. An update makes again by itself what a new version makes differently, when your files are still where they were. If they have moved, open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after the RAINBOWBADGE and the POKé FLUTE; a line on Route 13 or Route 17 tells you so. Past that the game is not built yet: you can walk on, but Saffron City is closed. Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter. FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Buildings whose rooms are not yet built (see the table) use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+
+- Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
+- FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
+- In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
+- In battle, each move's own sound is still missing.
+
+The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 

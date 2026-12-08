@@ -83,6 +83,13 @@ pub struct Move {
     /// D-374 (MM-5): after a hit that worked, the target is forced out (DRAGON TAIL, CIRCLE THROW).
     #[serde(default)]
     pub force_switch: bool,
+    /// added-moves-formula: the name of the power or hit formula the engine reads for this row ("acrobatics", "electro_ball", "hex",
+    /// "freeze_dry", "hurricane"...; calculate_base_damage, the accuracy and the type tests).
+    #[serde(default)]
+    pub formula: Option<String>,
+    /// added-moves-formula: what the move does after it ("fell_stinger", "smack_down", "autotomize"; row_after).
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -191,9 +198,59 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "WORRY SEED (Modern's added moves, added-moves-swaps-splits): the ability it gives",
     ),
     (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN",
+        "An electric current runs across\nthe battlefield!",
+        "ELECTRIC TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_GRASSY_TERRAIN",
+        "Grass grew to cover\nthe battlefield!",
+        "GRASSY TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN",
+        "Mist swirled about\nthe battlefield!",
+        "MISTY TERRAIN set (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN_ENDS",
+        "The electric current disappeared\nfrom the battlefield.",
+        "ELECTRIC TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_GRASSY_TERRAIN_ENDS",
+        "The grass disappeared from\nthe battlefield.",
+        "GRASSY TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN_ENDS",
+        "The mist disappeared from\nthe battlefield.",
+        "MISTY TERRAIN ended (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_ELECTRIC_TERRAIN_PROTECTS",
+        "{B_EFF_NAME_WITH_PREFIX} surrounds itself\nwith electrified terrain!",
+        "ELECTRIC TERRAIN keeping a grounded battler awake (Modern's added moves, added-moves-terrains)",
+    ),
+    (
+        "STRINGID_MODERN_MISTY_TERRAIN_PROTECTS",
+        "{B_EFF_NAME_WITH_PREFIX} surrounds itself\nwith a protective mist!",
+        "MISTY TERRAIN keeping a grounded battler from a status (Modern's added moves, added-moves-terrains)",
+    ),
+    (
         "STRINGID_MODERN_SOAK",
         "{B_DEF_NAME_WITH_PREFIX} transformed\\ninto the WATER type!",
         "SOAK (Modern's added moves, added-moves-swaps-splits)",
+    ),
+    (
+        "STRINGID_MODERN_SMACK_DOWN",
+        "{B_DEF_NAME_WITH_PREFIX} fell straight\\ndown!",
+        "SMACK DOWN grounding its target (Modern's added moves, added-moves-formula)",
+    ),
+    (
+        "STRINGID_MODERN_AUTOTOMIZE",
+        "{B_ATK_NAME_WITH_PREFIX} became\\nnimble!",
+        "AUTOTOMIZE lightening its user (Modern's added moves, added-moves-formula)",
     ),
     (
         "STRINGID_MODERN_REFLECT_TYPE",
@@ -326,6 +383,36 @@ impl BattleData {
         script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
         // added-moves-swaps-splits: a status move with a part of its own (Move::own), done by `modernown` at the point FireRed's status moves
         // test their target (after the accuracy check, before the "used" line) and said with the row's own line in place of SPLASH's.
+        // added-moves-terrains: the three terrains' lines. The ends and the blocks are said from tables (printfromtable) by the terrain's number;
+        // the blocks sit in FireRed's own gUproarAwakeStringIds as its entries 3 (ELECTRIC) and 4 (MISTY), so the sleep moves' and REST's
+        // "can't make asleep" scripts say them; the end-of-turn effects and a status block from a secondary effect use the two scripts below.
+        out.string_tables.insert("gModernTerrainEnds".into(), vec![
+            "STRINGID_MODERN_ELECTRIC_TERRAIN_ENDS".into(),
+            "STRINGID_MODERN_GRASSY_TERRAIN_ENDS".into(),
+            "STRINGID_MODERN_MISTY_TERRAIN_ENDS".into(),
+        ]);
+        if let Some(t) = out.string_tables.get_mut("gUproarAwakeStringIds") {
+            t.truncate(3);
+            t.push("STRINGID_MODERN_ELECTRIC_TERRAIN_PROTECTS".into());
+            t.push("STRINGID_MODERN_MISTY_TERRAIN_PROTECTS".into());
+        }
+        script(&mut out, "BattleScript_ModernTerrainEnds", &[
+            ("printfromtable", &["gModernTerrainEnds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernTerrainBlocks", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printfromtable", &["gUproarAwakeStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("return", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernTerrainHeal", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("end2", &[]),
+        ]);
         script(&mut out, "BattleScript_ModernOwn", &[
             ("attackcanceler", &[]),
             ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
@@ -388,6 +475,10 @@ impl BattleData {
             // The simulator's pulse flag (WATER PULSE), which MEGA LAUNCHER reads under Modern.
             if crate::battle::modern_table()["moves"][id.as_str()]["pulse"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PULSE") {
                 mv.flags.push("FLAG_PULSE".into());
+            }
+            // The simulator's punch flag, which IRON FIST reads under Modern.
+            if crate::battle::modern_table()["moves"][id.as_str()]["punch"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PUNCH") {
+                mv.flags.push("FLAG_PUNCH".into());
             }
             // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
             if let Some(move_type) = move_type {

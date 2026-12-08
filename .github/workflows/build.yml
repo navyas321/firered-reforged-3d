@@ -407,6 +407,9 @@ jobs:
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
+          # The README's "What doesn't work yet?" list is made from docs/known-faults.json, the one list of known faults.
+          python -I tools/test_known_faults.py
+          if ($LASTEXITCODE) { throw 'the README lists something docs/known-faults.json does not (test_known_faults.py)' }
           python -I tools/test_script_songs.py
           if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
@@ -483,6 +486,10 @@ jobs:
       - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-playtest.ps1
+
+      - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-tour-plan.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
