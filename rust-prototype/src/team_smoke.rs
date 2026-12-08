@@ -1667,11 +1667,22 @@ pub(super) fn drive(
             sm.step = 608;
             sm.wait = 15;
         }
+        // Up from PRESET wraps to the list's last rule, TEXT SPEED, on the MODERN preset's FAST (MODERN BATTLES' change leaves it).
         608 => {
-            let on = option.shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
-            sm.check("RULES: up from PRESET is the last rule, EGG CYCLES, with rules hidden above", on == "EGG CYCLES" && option.shown.more_above && !option.shown.more_below, format!("{:?}", option.shown));
+            let row = option.shown.rows.iter().find(|r| r.2).cloned().unwrap_or_default();
+            let last = option.shown.rows.last().cloned().unwrap_or_default();
+            sm.check(
+                "RULES: up from PRESET is the last rule, TEXT SPEED on FAST, with rules hidden above",
+                row == ("TEXT SPEED".to_string(), "FAST".to_string(), true) && last == row && option.shown.more_above && !option.shown.more_below,
+                format!("{:?}", option.shown),
+            );
             let wide = overflow(option.root);
             sm.check("RULES: the list's end, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "rules-text-speed");
+            sm.step = 611;
+            sm.wait = 10;
+        }
+        611 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 609;
             sm.wait = 10;
