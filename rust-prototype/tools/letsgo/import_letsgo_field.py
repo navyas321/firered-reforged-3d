@@ -531,16 +531,17 @@ def _level_once(fm, grid, res, cap, log, free=()):
     return len(delta)
 
 
+FLOAT_NOISE = 1e-9   # the rounding of the height arithmetic
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
-LEDGE_MIN = 0.45   # a drop under this is no ledge: the line world_gaps_report.py (`drop < 0.45`) and world_fill.rs's ledge lip use, Route 1's own step as measured from Let's Go's ground
+LEDGE_MIN = 0.45   # the RELEASED maps' rule (the branch of `ledge_ground` for maps without `north`): unchanged, byte for byte
 
 
 def ledge_stepped(res, grid, x, z, d):
-    """R24: a ledge is judged in its own jump direction across its whole jump: the ground at the ledge cell's middle against the
-    ground at the middle of the cell it is jumped onto (`LEDGE_DROPS`'s way), a ledge's drop (LEDGE_MIN, the one line under which FireRed's
-    step is no ledge, the line world_gaps_report uses; measured over the whole jump) or more higher. No number of its own."""
-    return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_MIN
+    """R24: a ledge is a cell with a jump behaviour (MB_JUMP_*, `LEDGE_DROPS`: the way it is jumped is the behaviour's). The model steps at it when
+    the ground falls across its whole jump: the ground at the ledge cell's middle is higher than at the middle of the cell it is jumped onto. No
+    number: a ground that does not fall there has no ledge and gets FireRed's drop."""
+    return terrain.sample(res, grid, x, z) - terrain.sample(res, grid, x + d[0], z + d[1]) > FLOAT_NOISE
 
 
 def ledge_cells(fm):
@@ -565,7 +566,7 @@ def in_ledge_jump(cells, px, pz):
 
 def ledge_ground(fm, grid, res, log=print, north=False):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
-    does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
+    does not step across (a north map: the ground does not fall across the jump) gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
     the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])

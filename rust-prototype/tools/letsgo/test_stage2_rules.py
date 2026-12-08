@@ -39,8 +39,7 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
 
 
 def test_s2_the_model_steps_at_a_ledge_by_firered_s_own_drop_and_no_number_of_its_own():
-    """R24: a ledge cell (its jump behaviour) is stepped by the model when the ground falls across its whole jump by a ledge's drop, the one
-    line (LEDGE_MIN) under which FireRed's half tile is no ledge; there is no further number for it."""
+    """R24: a ledge cell (its jump behaviour) is stepped by the model when the ground falls across its whole jump; no number for it."""
     assert not hasattr(imp, 'LEDGE_SEEN')
     res = 4
     d = imp.LEDGE_DROPS[0x3b]                       # jumped south
