@@ -602,8 +602,8 @@ pub(super) fn drive(
             shot(&mut c, sm, "trainer-prize-waits".into());
         }
     }
-    // TEXT SPEED: a picture of the box waits for its line to be printed, by the printer's own done state (talk::printing), never by a frame count:
-    // the counts below run only while nothing is printing, and the key that turns the page is held back until the picture is taken.
+    // TEXT SPEED: a picture of the box is taken only once its line is printed (the printer's own done state, talk::printing); the 30-frame
+    // counts below (older than TEXT SPEED) start only then.
     let printed = !firered_native_prototype::talk::printing();
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));

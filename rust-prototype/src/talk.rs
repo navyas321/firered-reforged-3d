@@ -1,64 +1,76 @@
-//! When a person speaks: the talking move plays while the line they say is being printed, and they stand in their Idle
-//! while the line waits for the button and after it (0.10.4).
+//! FireRed's text printer and the TEXT SPEED option, for the field's box and the battle's message box; and who is talking: a person's
+//! talking move plays while the page they say is printing, and they stand in their Idle while it waits for the button and after it (0.10.4).
 //!
-//! FireRed's printer (text.c RenderText, RENDER_STATE_HANDLE_CHAR) is ported in `Typed`: a letter prints, then `textSpeed` frames of delay
-//! pass, so a letter takes textSpeed + 1 frames (SLOW 9, MID 5, FAST 2); a fresh A or B press while a line prints only speeds it up
-//! (`hasPrintBeenSpedUp`), after which holding A or B takes the delay away (a letter every frame).
+//! `Typed` is FireRed's printer (pokefirered src/text_printer.c AddTextPrinter 68-108, RenderFont 140-149; src/text.c RenderText's
+//! RENDER_STATE_HANDLE_CHAR 638-668), run one game frame (TICK_HZ) at a time:
+//! - The option's value is sTextSpeedFrameDelays (new_menu_helpers.c 27-32: SLOW 8, MID 4, FAST 1), and AddTextPrinter lowers it by one
+//!   (text_printer.c 91-94), so the printer's `textSpeed` is 7, 3 or 0.
+//! - A letter is printed and `delayCounter = textSpeed`; each later frame lowers the counter, and the next character is read once it is 0.
+//!   So a letter takes textSpeed + 1 frames: SLOW 8, MID 4, FAST 1.
+//! - A line break sets the counter too and returns RENDER_REPEAT; RenderFont calls RenderText again in the same frame, which starts the
+//!   delay at once. So a line break takes `textSpeed` frames: SLOW 7, MID 3, FAST 0.
+//! - After the last letter the delay runs out, then the end of the string is read and the printer is done (IsTextPrinterActive false).
+//! - A fresh A or B press (JOY_NEW) while the delay runs sets hasPrintBeenSpedUp and clears the counter; from then on a held A or B
+//!   (JOY_HELD) clears it every frame. A held button alone, with no fresh press on the page, speeds nothing.
+//! - INSTANT (this game's fourth value) is AddTextPrinter's speed 0 (text_printer.c 96-108): the page is all rendered at once.
 
-/// FireRed's text-speed delays, the `textSpeed` the printer is given (new_menu_helpers.c sTextSpeedFrameDelays). A letter takes this + 1 frames.
-pub const SLOW: f32 = 8.;
-pub const MID: f32 = 4.;
-pub const FAST: f32 = 1.;
+/// The option values handed to AddTextPrinter (new_menu_helpers.c 27-32, sTextSpeedFrameDelays).
+pub const SLOW: u32 = 8;
+pub const MID: u32 = 4;
+pub const FAST: u32 = 1;
 
-/// Seconds FireRed's printer takes to print `page` when the delay after a letter is `delay` frames (a letter takes `delay + 1` frames).
-pub fn printing_secs(page: &str, delay: f32) -> f32 {
-    let letters = page.chars().filter(|c| *c != '\n').count() as f32;
-    letters * (delay.max(0.) + 1.) / crate::TICK_HZ as f32
-}
+/// The OPTIONS row TEXT SPEED (`Rules::text_speed`): 0 SLOW, 1 MID, 2 FAST, 3 INSTANT, with the value AddTextPrinter is given (None: INSTANT,
+/// the page at once).
+pub const SPEEDS: [(&str, Option<u32>); 4] = [("SLOW", Some(SLOW)), ("MID", Some(MID)), ("FAST", Some(FAST)), ("INSTANT", None)];
+/// OPTIONS_TEXT_SPEED_MID.
+pub const MID_SETTING: u8 = 1;
 
-/// The OPTIONS row TEXT SPEED (`Rules::text_speed`): 0 SLOW, 1 MID, 2 FAST, 3 INSTANT. Frames a letter takes at each (FireRed's
-/// sTextSpeedFrameDelays; INSTANT prints a page at once).
-pub const SPEEDS: [(&str, f32); 4] = [("SLOW", SLOW), ("MID", MID), ("FAST", FAST), ("INSTANT", 0.)];
-
-/// The delay after a letter at a TEXT SPEED value (a value past the last is INSTANT: 0, and the page is printed at once).
-pub fn frames_per_letter(speed: u8) -> f32 {
-    SPEEDS[usize::from(speed).min(SPEEDS.len() - 1)].1
-}
-
-/// Whether a TEXT SPEED value prints the page at once (INSTANT).
-pub fn instant(speed: u8) -> bool {
-    usize::from(speed) >= SPEEDS.len() - 1
-}
-
-/// Letters a second at a TEXT SPEED value: a letter takes delay + 1 frames (the whole page at once when INSTANT: infinite).
-pub fn letters_per_sec(speed: u8) -> f32 {
-    if instant(speed) { f32::INFINITY } else { crate::TICK_HZ as f32 / (frames_per_letter(speed) + 1.) }
+/// GetTextSpeedSetting (new_menu_helpers.c 658-664): a saved value past the last is set back to MID.
+pub fn setting(saved: u8) -> u8 {
+    if usize::from(saved) < SPEEDS.len() { saved } else { MID_SETTING }
 }
 
 /// The row's label for a TEXT SPEED value.
 pub fn speed_label(speed: u8) -> &'static str {
-    SPEEDS[usize::from(speed).min(SPEEDS.len() - 1)].0
+    SPEEDS[usize::from(setting(speed))].0
 }
 
-/// What the boxes are doing now, for the parts that must agree with them: the TEXT SPEED in force (set by the game each frame from the rule), and
-/// whether the field's box or the battle's is still printing a line. A smoke's picture of a box waits for `printing()` to be false (the
-/// printer's own done state), never for a frame count.
-static SPEED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+/// The printer's `textSpeed` at a TEXT SPEED value: the option's frame delay less one (AddTextPrinter, text_printer.c 91-94); None for INSTANT.
+fn printer_speed(speed: u8) -> Option<u32> {
+    SPEEDS[usize::from(setting(speed))].1.map(|delay| delay - 1)
+}
+
+/// What the boxes are doing now, for the parts that must agree with them: the TEXT SPEED in force (set by the game each frame from the rule),
+/// whether the field's box or the battle's is still printing a line, and how far the field's page is printed. A smoke's picture of a box waits
+/// for `printing()` to be false (the printer's own done state).
+static SPEED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(MID_SETTING);
 static FIELD_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static BATTLE_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FIELD_SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FIELD_LETTERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub fn set_speed(speed: u8) {
     SPEED.store(speed, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn speed() -> u8 {
     SPEED.load(std::sync::atomic::Ordering::Relaxed)
 }
-pub fn set_printing(field: bool, now: bool) {
-    let flag = if field { &FIELD_PRINTING } else { &BATTLE_PRINTING };
-    flag.store(now, std::sync::atomic::Ordering::Relaxed);
+/// The field's box this frame: printing or not, and the letters on it of the page's letters.
+pub fn set_field(printing: bool, shown: usize, letters: usize) {
+    FIELD_PRINTING.store(printing, std::sync::atomic::Ordering::Relaxed);
+    FIELD_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
+    FIELD_LETTERS.store(letters, std::sync::atomic::Ordering::Relaxed);
+}
+/// The battle's message box this frame: printing or not.
+pub fn set_battle_printing(now: bool) {
+    BATTLE_PRINTING.store(now, std::sync::atomic::Ordering::Relaxed);
 }
 /// Whether the field's box is still printing a line: a press then only speeds it up (text.c), it never turns the page.
 pub fn field_printing() -> bool {
     FIELD_PRINTING.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// The letters on the field's box and the page's letters.
+pub fn field_progress() -> (usize, usize) {
+    (FIELD_SHOWN.load(std::sync::atomic::Ordering::Relaxed), FIELD_LETTERS.load(std::sync::atomic::Ordering::Relaxed))
 }
 /// The same for the battle's message box.
 pub fn battle_printing() -> bool {
@@ -66,199 +78,160 @@ pub fn battle_printing() -> bool {
 }
 /// Whether a box is still printing a line.
 pub fn printing() -> bool {
-    FIELD_PRINTING.load(std::sync::atomic::Ordering::Relaxed) || BATTLE_PRINTING.load(std::sync::atomic::Ordering::Relaxed)
+    field_printing() || battle_printing()
 }
 
-/// A page being printed as FireRed's printer prints it (text.c RenderText, RENDER_STATE_HANDLE_CHAR), a frame at a time. A new page starts again.
-#[derive(Clone, Debug, Default)]
+/// RenderText's answers that matter here (text.h RENDER_PRINT, RENDER_FINISH, RENDER_REPEAT, RENDER_UPDATE).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Render {
+    Print,
+    Finish,
+    Repeat,
+    Update,
+}
+
+/// A page being printed as FireRed's printer prints it, a game frame at a time. A new page (a new key) starts again.
+#[derive(Clone, Debug)]
 pub struct Typed {
-    page: String,
-    /// Letters printed so far (a line break is none).
-    printed: usize,
+    /// Which page this is: the caller's count of pages put on the box. A new key starts the printer again (AddTextPrinter); the same key
+    /// with changed words (the prize counting up) keeps printing where it was.
+    key: u64,
+    page: Vec<char>,
+    /// `printerTemplate.currentChar`: characters read so far.
+    read: usize,
     /// `textPrinter->delayCounter`.
     counter: u32,
-    /// `subStruct->hasPrintBeenSpedUp`: a fresh A or B press came while this page was printing.
+    /// `subStruct->hasPrintBeenSpedUp`.
     sped_up: bool,
-    /// Seconds not yet run as frames.
-    owed: f32,
-    /// A press that came between frames, for the next one.
+    /// The end of the string has been read (RENDER_FINISH): the printer is no longer active.
+    done: bool,
+    /// Game frames not yet run, as a share of a frame. It starts half a frame in hand, as the field's frame clock does in its tests
+    /// (field_screen.rs `actor_time`): a stretch of n frames' seconds runs n frames, the frame edges falling between steps, not on them.
+    owed: f64,
+    /// A fresh press that came in a stretch with no whole frame, for the next frame (JOY_NEW lasts one frame).
     pending: bool,
 }
 
-impl Typed {
-    fn letters(&self) -> usize {
-        self.page.chars().filter(|c| *c != '\n').count()
+impl Default for Typed {
+    fn default() -> Self {
+        Self { key: 0, page: Vec::new(), read: 0, counter: 0, sped_up: false, done: false, owed: 0.5, pending: false }
     }
-    /// One game frame of the printer. `new_press`: A or B newly pressed this frame (JOY_NEW); `held`: held (JOY_HELD).
-    fn frame(&mut self, delay: u32, new_press: bool, held: bool) {
-        if self.printed >= self.letters() {
-            return;
+}
+
+impl Typed {
+    /// RenderText's RENDER_STATE_HANDLE_CHAR for a printer of `text_speed` (text.c 638-668), the dialogue and battle boxes'
+    /// gTextFlags (canABSpeedUpPrint on, autoScroll off).
+    fn handle_char(&mut self, text_speed: u32, new_press: bool, held: bool) -> Render {
+        if self.done {
+            return Render::Finish;
         }
         if held && self.sped_up {
             self.counter = 0;
         }
-        if self.counter != 0 && delay != 0 {
+        if self.counter != 0 && text_speed != 0 {
             self.counter -= 1;
-            // gTextFlags.canABSpeedUpPrint: the dialogue and battle boxes allow it.
             if new_press {
                 self.sped_up = true;
                 self.counter = 0;
             }
-            return;
+            return Render::Update;
         }
-        self.counter = delay;
-        self.printed += 1;
-    }
-    /// `dt` seconds on `page` at TEXT SPEED `speed`. `new_press`: A or B was newly pressed in this stretch; `held`: held.
-    /// Returns what is on the box now.
-    pub fn show(&mut self, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
-        if self.page != page {
-            *self = Self { page: page.to_string(), ..Self::default() };
-        }
-        if instant(speed) {
-            self.printed = self.letters();
-            return page.to_string();
-        }
-        let delay = frames_per_letter(speed) as u32;
-        self.owed += dt.max(0.) * crate::TICK_HZ as f32;
-        self.pending |= new_press;
-        while self.owed >= 1. {
-            self.owed -= 1.;
-            let press = std::mem::take(&mut self.pending);
-            self.frame(delay, press, held);
-        }
-        let mut letters = 0;
-        let mut out = String::new();
-        for c in page.chars() {
-            if c != '\n' {
-                letters += 1;
-                if letters > self.printed {
-                    break;
-                }
-            }
-            out.push(c);
-        }
-        out
-    }
-    /// Whether the whole page is on the box (the printer is done).
-    pub fn done(&self, speed: u8) -> bool {
-        instant(speed) || self.printed >= self.letters()
-    }
-}
-
-/// Who is talking now, from the page shown to whom (the person a script is speaking for).
-#[derive(Clone, Debug, Default)]
-pub struct Talk {
-    who: u16,
-    page: String,
-    left: f32,
-}
-
-impl Talk {
-    /// One frame of `dt` game seconds. `line`: the person spoken to (a local id, 0 for none) and the page on the box, or
-    /// None when no line is up. Returns the person whose line is printing, if any.
-    pub fn advance(&mut self, dt: f32, line: Option<(u16, &str)>, frames_per_letter: f32) -> Option<u16> {
-        match line.filter(|(who, _)| *who != 0) {
+        self.counter = text_speed;
+        match self.page.get(self.read) {
             None => {
-                *self = Self::default();
-                None
+                self.done = true;
+                Render::Finish
             }
-            Some((who, page)) => {
-                if self.who != who || self.page != page {
-                    *self = Self { who, page: page.to_string(), left: printing_secs(page, frames_per_letter) };
-                }
-                let talking = self.left > 0.;
-                self.left = (self.left - dt.max(0.)).max(0.);
-                talking.then_some(who)
+            Some('\n') => {
+                self.read += 1;
+                Render::Repeat
+            }
+            Some(_) => {
+                self.read += 1;
+                Render::Print
             }
         }
     }
+    /// One game frame: RenderFont calls RenderText again while it answers RENDER_REPEAT (text_printer.c 140-149).
+    fn frame(&mut self, text_speed: u32, new_press: bool, held: bool) {
+        while self.handle_char(text_speed, new_press, held) == Render::Repeat {}
+    }
+    /// Puts `page` on the box as page `key` (a new key is a new printer) and runs `frames` game frames of it at TEXT SPEED `speed`.
+    /// `new_press`: A or B newly pressed (JOY_NEW, the first of the frames); `held`: held (JOY_HELD). Returns what is on the box now.
+    pub fn run(&mut self, key: u64, page: &str, frames: u32, speed: u8, new_press: bool, held: bool) -> String {
+        if key != self.key {
+            // AddTextPrinter: a new printer; the frame clock goes on.
+            *self = Self { key, owed: self.owed, ..Self::default() };
+        }
+        self.page = page.chars().collect();
+        self.read = self.read.min(self.page.len());
+        match printer_speed(speed) {
+            // AddTextPrinter's speed 0: every character rendered at once, and the printer is not left active.
+            None => {
+                self.read = self.page.len();
+                self.done = true;
+            }
+            Some(text_speed) => {
+                self.pending |= new_press;
+                for _ in 0..frames {
+                    let press = std::mem::take(&mut self.pending);
+                    self.frame(text_speed, press, held);
+                }
+            }
+        }
+        self.page[..self.read].iter().collect()
+    }
+    /// The same for `dt` seconds of the game's clock, counted in game frames (TICK_HZ).
+    pub fn show(&mut self, key: u64, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        self.owed += f64::from(dt) * crate::TICK_HZ;
+        let frames = self.owed.floor();
+        self.owed -= frames;
+        self.run(key, page, frames as u32, speed, new_press, held)
+    }
+    /// Whether the printer is done with the page (IsTextPrinterActive false).
+    pub fn done(&self) -> bool {
+        self.done
+    }
+    /// Letters on the box, and the page's letters (a line break is no letter).
+    pub fn progress(&self) -> (usize, usize) {
+        let letters = |c: &[char]| c.iter().filter(|c| **c != '\n').count();
+        (letters(&self.page[..self.read]), letters(&self.page))
+    }
+}
+
+/// Who is talking now: the person a script is speaking for (a local id, 0 for none), while the field's box is printing their page.
+pub fn talking(spoken_to: Option<u16>, printing: bool) -> Option<u16> {
+    spoken_to.filter(|who| *who != 0 && printing)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // The printer's frames on a real FireRed page are tested in field_screen.rs (text_tests), through the field's own text decoding.
+
+    /// GetTextSpeedSetting: a value past the last is MID.
     #[test]
-    fn a_line_talks_for_as_long_as_firereds_printer_takes_then_waits_standing() {
-        let mut t = Talk::default();
-        let page = "Hello there!\nWelcome to the world of POKeMON!"; // 44 letters: 220 frames at 5 a letter, 3.7 s
-        let mut talking = 0.;
-        for _ in 0..600 {
-            if t.advance(0.01, Some((3, page)), MID) == Some(3) {
-                talking += 0.01;
-            }
-        }
-        assert!((talking - 44. * (MID + 1.) / crate::TICK_HZ as f32).abs() < 0.05, "{talking}");
-        // The next page starts it again; the box closing ends it at once.
-        assert_eq!(t.advance(0.01, Some((3, "Take care.")), MID), Some(3));
-        assert_eq!(t.advance(0.01, None, MID), None);
-        assert_eq!(t.advance(0.01, Some((0, "A sign says.")), MID), None);
+    fn a_saved_value_past_the_last_is_mid() {
+        assert_eq!((setting(3), setting(4), setting(255)), (3, MID_SETTING, MID_SETTING));
+        assert_eq!([speed_label(0), speed_label(1), speed_label(2), speed_label(3), speed_label(9)], ["SLOW", "MID", "FAST", "INSTANT", "MID"]);
     }
 
-    /// text.c RenderText: a letter, then `textSpeed` frames of delay, so a letter takes 9, 5 and 2 frames at SLOW, MID and FAST; INSTANT prints the page at
-    /// once. A fresh press mid-print only speeds it up (a letter a frame while A is then held); holding A on a new page without a fresh press does nothing.
+    /// An empty page: the end of the string is read on the printer's first frame (RENDER_FINISH).
     #[test]
-    fn the_printer_is_firereds_a_letter_takes_textspeed_plus_one_frames() {
-        let frame = 1. / crate::TICK_HZ as f32 + 1e-4;
-        let run = |speed: u8, frames: usize| {
-            let mut t = Typed::default();
-            let mut out = String::new();
-            for _ in 0..frames {
-                out = t.show("ABCDEFGHIJ", frame, speed, false, false);
-            }
-            out.len()
-        };
-        // Frame 1 prints the first letter; the next one comes `delay + 1` frames after.
-        assert_eq!((run(0, 1), run(0, 9), run(0, 10)), (1, 1, 2), "SLOW: 9 frames a letter");
-        assert_eq!((run(1, 1), run(1, 5), run(1, 6)), (1, 1, 2), "MID: 5 frames a letter");
-        assert_eq!((run(2, 1), run(2, 2), run(2, 3)), (1, 1, 2), "FAST: 2 frames a letter");
+    fn an_empty_page_ends_on_its_first_frame() {
         let mut t = Typed::default();
-        assert_eq!(t.show("ABC\nDEF", 0., 3, false, false), "ABC\nDEF", "INSTANT: the page at once");
-        assert!(t.done(3));
-        assert_eq!([speed_label(0), speed_label(1), speed_label(2), speed_label(3)], ["SLOW", "MID", "FAST", "INSTANT"]);
-        // A line break is no letter and takes no frame.
-        let mut t = Typed::default();
-        assert_eq!(t.show("A\nB", frame, 2, false, false), "A\n");
+        assert!(!t.done());
+        assert_eq!(t.run(1, "", 1, MID_SETTING, false, false), "");
+        assert!(t.done());
     }
 
-    /// text.c RenderText: only a fresh press (JOY_NEW) while a letter's delay runs sets hasPrintBeenSpedUp; from then on holding A takes the delay away
-    /// (a letter every frame) for the rest of that page. Holding A with no fresh press on the page (the press that turned the page) speeds nothing.
+    /// The person spoken to talks while the box prints, and stands once it is printed or when no one is spoken to.
     #[test]
-    fn a_fresh_press_speeds_the_page_and_a_held_one_alone_does_not() {
-        let frame = 1. / crate::TICK_HZ as f32 + 1e-4;
-        let page = "ABCDEFGHIJKLMNOP";
-        let letters = |t: &mut Typed, press: &[bool], held: bool, speed: u8| {
-            let mut out = String::new();
-            for p in press {
-                out = t.show(page, frame, speed, *p, held);
-            }
-            out.chars().filter(|c| *c != '\n').count()
-        };
-        // Held from the first frame with no fresh press: SLOW still takes 9 frames a letter.
-        let mut t = Typed::default();
-        assert_eq!(letters(&mut t, &[false; 18], true, 0), 2);
-        // A fresh press on the second frame, then held: a letter every frame.
-        let mut t = Typed::default();
-        let mut press = vec![false; 20];
-        press[1] = true;
-        let n = letters(&mut t, &press[..2], true, 0);
-        assert_eq!(n, 1, "the press frame prints no letter itself");
-        assert_eq!(letters(&mut t, &[false; 10], true, 0), 11, "then a letter a frame while held");
-        // A press that is let go goes back to the setting's pace.
-        let mut t = Typed::default();
-        assert_eq!(letters(&mut t, &[false, true], false, 0), 1);
-        let after = letters(&mut t, &[false; 9], false, 0);
-        assert_eq!(after, 2, "a letter is printed after the delay the press cut short");
-        // A new page forgets the press.
-        assert_eq!(t.show("Next.", 0., 0, false, true), "");
-        assert!(!t.done(0));
-    }
-
-    #[test]
-    fn an_empty_page_prints_in_no_time() {
-        assert_eq!(printing_secs("", MID), 0.);
-        let mut t = Talk::default();
-        assert_eq!(t.advance(0.1, Some((1, "")), MID), None);
+    fn the_person_talks_while_the_box_prints() {
+        assert_eq!(talking(Some(3), true), Some(3));
+        assert_eq!(talking(Some(3), false), None);
+        assert_eq!(talking(Some(0), true), None);
+        assert_eq!(talking(None, true), None);
     }
 }

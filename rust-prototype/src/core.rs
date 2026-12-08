@@ -2123,9 +2123,10 @@ impl Rules {
     pub fn battle_camera(self) -> u8 {
         self.battle_camera.unwrap_or(0).min(1)
     }
-    /// TEXT SPEED's value (0 SLOW, 1 MID, 2 FAST, 3 INSTANT): the row's own, else FAST with MODERN BATTLES and MID (FireRed's default) without.
+    /// TEXT SPEED's value (0 SLOW, 1 MID, 2 FAST, 3 INSTANT): the row's own, else FAST with MODERN BATTLES and MID (FireRed's default) without;
+    /// a value past the last is MID (GetTextSpeedSetting, talk::setting).
     pub fn text_speed(self) -> u8 {
-        self.text_speed.unwrap_or(if self.split { 2 } else { 1 }).min(3)
+        crate::talk::setting(self.text_speed.unwrap_or(if self.split { 2 } else { crate::talk::MID_SETTING }))
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -4124,7 +4125,7 @@ mod rules_tests {
         assert!(!json.contains("text_speed"), "{json}");
         let slow = Rules { text_speed: Some(0), ..Rules::modern() };
         assert_eq!((slow.text_speed(), slow.preset()), (0, Preset::Custom));
-        assert_eq!(Rules { text_speed: Some(9), ..Rules::modern() }.text_speed(), 3, "past the last is INSTANT");
+        assert_eq!(Rules { text_speed: Some(9), ..Rules::modern() }.text_speed(), 1, "past the last is MID (GetTextSpeedSetting)");
     }
 
     #[test]

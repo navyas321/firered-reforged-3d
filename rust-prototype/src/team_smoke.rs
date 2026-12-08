@@ -1679,10 +1679,6 @@ pub(super) fn drive(
             let wide = overflow(option.root);
             sm.check("RULES: the list's end, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "rules-text-speed");
-            sm.step = 611;
-            sm.wait = 10;
-        }
-        611 => {
             keys.press(KeyCode::ArrowDown);
             sm.step = 609;
             sm.wait = 10;

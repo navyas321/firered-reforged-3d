@@ -3,7 +3,6 @@
  "rows": {
   "BATTLE STYLE": "KeyO",
   "ENCOUNTER STYLE": "KeyJ",
-  "TEXT SPEED": "F8",
   "GAME SPEED": "KeyZ",
   "PRESET": "F13",
   "MODERN BATTLES": "F16",
@@ -14,6 +13,7 @@
   "BATTLE SCENES": "Convert",
   "BATTLE CAMERA": "NonConvert",
   "MASTER TRAINERS": "F6",
+  "TEXT SPEED": "IntlRo",
   "EGG CYCLES": "Lang5",
   "EGG ABILITY": "Lang4",
   "EGG BALL": "Lang3",
@@ -61,6 +61,7 @@
   "CHARACTER ANIMATIONS": "KeyA"
  },
  "reserved": {
-  "DENSE PARTICLES": "F34"
+  "DENSE PARTICLES": "F34",
+  "REPORT A PROBLEM (both sticks held, report.rs)": "F8"
  }
 }

@@ -10,7 +10,8 @@
 //! - Each choice: the turn's events one by one, then the buttons again, or the ending (A3): the last lines, then
 //!   the battle returns to the field by itself (fade out, back, fade in). Esc no longer leaves a world battle; the
 //!   practice battle on B keeps its own Esc and is not directed.
-//!   - a line stays as long as `line_secs` says, or as long as FireRed's waitmessage asks if that is more;
+//!   - a line is printed by FireRed's printer at the TEXT SPEED (talk.rs); the script goes on once it is printed (Cmd_printstring), after
+//!     the frames of a waitmessage that follows it (Cmd_waitmessage);
 //!   - an attack animation starts the attacker's own clip (physical, special or status) and waits for it; the hit
 //!     animation starts the target's hurt clip and shakes the camera; a miss or a move with no effect shows neither;
 //!   - the health bar runs from the old HP to the new at FireRed's own pace, and the number follows the bar;
@@ -48,15 +49,15 @@ pub(super) enum Beat {
     Fx(Fx),
     /// The stage's camera goes to this view (a cut), between events.
     View(View),
-    /// A line of battle text, shown until confirm or for `line_secs` of its length.
+    /// A line of battle text (printstring): the next beat starts once the printer is done with it, or on confirm after that.
     Line(String),
-    /// A line that stays at least this many seconds (FireRed's waitmessage after it).
+    /// A line and the waitmessage after it: it stays this many seconds once printed.
     Message(String, f32),
     /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
     Page(String),
     /// The prize line (STRINGID_PLAYERGOTMONEY: player got yen amount for winning): the amount counts up from 0 to `amount` over
-    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else for
-    /// its time. `before` and `after` are the text either side of the number.
+    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else until
+    /// it is printed (a waitmessage after it is its own Wait). `before` and `after` are the text either side of the number.
     Prize { before: String, amount: u32, after: String, waits: bool },
     /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
     /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
@@ -742,27 +743,10 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
     (0..4).find(|&n| firered_native_prototype::battle::Battle::break_out_line(data, n).is_some_and(|(text, _)| text == line))
 }
 
-/// How long a line and each half of the return take (seconds at 1x).
-/// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
-/// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
-/// on at once. It was 0.85 s for every line. A tenth quicker since 2026-12-01 (BL-3226: the lines that pass by themselves
-/// were 1.0 s + 0.03 s a letter, at most 2.4 s) now that the lines FireRed holds for a button hold for it.
-/// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
+/// The opening's two lines (design A5): each stays until it is printed and at least this long, so the start keeps its pace at MID and FAST.
+/// A turn's line goes on as FireRed's script does: once printed (Cmd_printstring), after its waitmessage's frames (Cmd_waitmessage).
 const OPENING_LINE_SECS: f32 = 0.85;
-const LINE_BASE_SECS: f32 = 0.9;
-const LINE_SECS_PER_LETTER: f32 = 0.027;
-const LINE_MAX_SECS: f32 = 2.16;
-pub(super) fn line_secs(line: &str) -> f32 {
-    (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
-}
-/// How long a line passing by itself stays (battle_message.c printstring, then waitmessage): the printer's time, then `wait` seconds, the script's
-/// waitmessage frames (B_WAIT_TIME_LONG, 64, when the line has none of its own).
-pub(super) fn line_stay(line: &str, letter_secs: f32, wait: f32) -> f32 {
-    let printing = line.chars().filter(|c| *c != '\n').count() as f32 * letter_secs.max(0.);
-    printing + wait
-}
-/// B_WAIT_TIME_LONG (include/constants/battle.h), in seconds.
-pub(super) const WAIT_MESSAGE_SECS: f32 = 64. / firered_native_prototype::TICK_HZ as f32;
+/// Each half of the return (seconds at 1x).
 const RETURN_FADE_SECS: f32 = 0.3;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
@@ -1234,7 +1218,7 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
-    /// The player has chosen at least once: the opening is over and lines take `line_secs`.
+    /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
     /// number (`ball_item`: which model), and the clip it plays with how many seconds in (`ball_clip`).
@@ -1317,9 +1301,17 @@ pub(super) struct Player {
     pub battle_scenes: firered_native_prototype::big_moments::Scenes,
     /// BATTLE CAMERA (BC-24), set by the game every frame from the rule: true DYNAMIC, false STATIC.
     pub battle_camera: bool,
-    /// TEXT SPEED, set by the game every frame from the rule: seconds one letter takes to print (0: INSTANT). A line passing by itself stays
-    /// until it is printed (`line_stay`).
-    pub letter_secs: f32,
+    /// TEXT SPEED, set by the game every frame from the rule (talk.rs). None: no message box is drawn (a headless director), and a line is
+    /// on the box whole at once.
+    pub text_speed: Option<u8>,
+    /// FireRed's printer for the message box (talk.rs Typed), what it shows, and which box line it is printing (`box_mark`): a new mark is a
+    /// new printer (AddTextPrinter).
+    printer: firered_native_prototype::talk::Typed,
+    printer_text: String,
+    printer_mark: Option<(usize, bool, bool)>,
+    printer_serial: u64,
+    /// When the current beat's line was printed (seconds into the beat).
+    printed_at: Option<f32>,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
     /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
@@ -1433,14 +1425,43 @@ impl Player {
             self.shown.last().cloned().unwrap_or_default()
         }
     }
+    /// Which line the box holds: the lines shown so far this battle, the prize counting, the box cleared.
+    fn box_mark(&self) -> (usize, bool, bool) {
+        (self.shown.len(), matches!(self.current, Some(Beat::Prize { .. })), self.line_cleared)
+    }
+    /// What the message box shows now: the printer's letters at the TEXT SPEED (the whole line with no box drawn).
+    pub fn box_shown(&self) -> String {
+        match self.text_speed {
+            None => self.box_line(),
+            Some(_) if self.printer_mark == Some(self.box_mark()) => self.printer_text.clone(),
+            Some(_) => String::new(),
+        }
+    }
+    /// The printer is done with the box's line (IsTextPrinterActive false); always with no box drawn.
+    pub fn printed(&self) -> bool {
+        self.text_speed.is_none() || (self.printer_mark == Some(self.box_mark()) && self.printer.done())
+    }
+    /// One stretch of `dt` game seconds of the box's printer (talk.rs: FireRed's, a game frame at a time). `press`: A newly pressed; `held`.
+    fn print(&mut self, dt: f32, press: bool, held: bool) {
+        let Some(speed) = self.text_speed else { return };
+        let mark = self.box_mark();
+        if self.printer_mark != Some(mark) {
+            self.printer_mark = Some(mark);
+            self.printer_serial += 1;
+        }
+        let line = self.box_line();
+        self.printer_text = self.printer.show(self.printer_serial, &line, dt, speed, press, held);
+    }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
         let played = std::mem::take(&mut self.tasks_played);
         let (inexact, not_ours) = (self.tasks_inexact, self.tasks_not_ours);
+        let text_speed = self.text_speed;
         *self = Self::default();
         self.exp_bar = exp_bar_before(&beats);
         self.exp_side = exp_side_of(&beats).unwrap_or(0);
         self.tasks_played = played;
+        self.text_speed = text_speed;
         self.tasks_inexact = inexact;
         self.tasks_not_ours = not_ours;
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
@@ -1530,8 +1551,10 @@ impl Player {
     /// FireRed's string does (a hidden run that found the battle's last page without its prompt, and so never pressed it).
     pub fn waiting_for_button(&self) -> bool {
         match &self.current {
-            Some(Beat::Page(_) | Beat::LevelUp { .. }) => true,
-            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS,
+            // TextPrinterWaitWithDownArrow: the prompt once the printer is done with the page.
+            Some(Beat::Page(_)) => self.printed(),
+            Some(Beat::LevelUp { .. }) => true,
+            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS && self.printed(),
             _ => false,
         }
     }
@@ -1988,9 +2011,8 @@ impl Player {
         let real = dt;
         self.wall += real;
         let dt = self.clock.tick(dt);
-        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
-        // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
-        let _ = held;
+        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
+        // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         for (left, ask) in std::mem::take(&mut self.later) {
             // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
             // must not land a frame late (a move's cues are counted in frames, ML-6).
@@ -2048,6 +2070,7 @@ impl Player {
                 }
             }
             self.t = 0.;
+            self.printed_at = None;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
                 self.line_cleared = false;
@@ -2094,6 +2117,11 @@ impl Player {
                 _ => {}
             }
         }
+        // The box's printer runs on the game's frames (`real`: the game speed, not the hold). A press while it prints only speeds it up
+        // (text.c); a press passes a line only once it is printed.
+        let printing_before = !self.printed();
+        self.print(real, confirm, held);
+        let confirm = confirm && !printing_before;
         let Some(beat) = self.current.clone() else {
             if let Some(v) = self.look_view.take() {
                 self.view = v;
@@ -2181,11 +2209,19 @@ impl Player {
                 over
             }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
-                let line = Self::text(&beat).unwrap_or_default();
-                let wait = if let Beat::Message(_, s) = &beat { *s } else { WAIT_MESSAGE_SECS };
-                let stay = if self.turns_begun { line_stay(line, self.letter_secs, wait) } else { OPENING_LINE_SECS };
+                // Cmd_printstring: the script goes on once the printer is done with the line; a waitmessage after it (Beat::Message) then
+                // counts its frames (Cmd_waitmessage, battle_script_commands.c). The opening's lines stay at least OPENING_LINE_SECS.
+                if self.printed() && self.printed_at.is_none() {
+                    self.printed_at = Some(self.t);
+                }
+                let wait = if let Beat::Message(_, s) = &beat { *s } else { 0. };
+                let read = match self.printed_at {
+                    Some(at) if self.turns_begun => self.t - at >= wait,
+                    Some(_) => self.t >= OPENING_LINE_SECS,
+                    None => false,
+                };
                 // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
-                let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
+                let read = if let Beat::LineOut(_, side) = &beat { read && self.t >= self.send_out_secs(*side) } else { read };
                 if let Beat::LineOut(_, side) = &beat {
                     for b in self.out_with(*side) {
                         self.send_out_sounds(*b, before, self.t);
@@ -2197,14 +2233,14 @@ impl Player {
                 }
                 // A press passes a text-only line (a comfort that changes no animation); a send-out's line carries its throw and
                 // runs to its own time whatever is pressed (D-462).
-                (confirm && !matches!(&beat, Beat::LineOut(..))) || self.t >= stay
+                (confirm && !matches!(&beat, Beat::LineOut(..))) || read
             }
             // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
             Beat::Prize { before, amount, after, waits } => {
                 let shown = (f64::from(*amount) * f64::from(prize_count_share(self.t / PRIZE_COUNT_SECS))).round() as u32;
                 self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
                 let counted = self.t >= PRIZE_COUNT_SECS;
-                if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
+                if *waits { confirm && counted } else { counted && self.printed() }
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
@@ -2791,7 +2827,7 @@ pub(super) fn run(
         d.player.speed = f32::from(p.game_speed.max(1));
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.battle_camera = session.state.rules().battle_camera() == 0;
-        d.player.letter_secs = 1. / firered_native_prototype::talk::letters_per_sec(session.state.rules().text_speed());
+        d.player.text_speed = Some(session.state.rules().text_speed());
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
@@ -2801,8 +2837,8 @@ pub(super) fn run(
         }
         d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
-        // text.c: a press while the line prints only speeds it up; it moves on once the line is all on the box.
-        let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !firered_native_prototype::talk::battle_printing();
+        // text.c JOY_NEW / JOY_HELD: a press while the line prints only speeds it up (Player::step); a pad's B is Space here (gamepad.rs).
+        let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
         if !p.menu {
             if let Some(Cue::LeaveBattle) = d.player.step(dt, confirm, held) {
@@ -2813,6 +2849,8 @@ pub(super) fn run(
             }
         }
     }
+    // The message box's printer, for the parts that must agree with it (a smoke's picture of the box): printing only while a battle is directed.
+    firered_native_prototype::talk::set_battle_printing((d.directing || d.player.fading_in) && !d.player.printed());
     // MG-14: a form seen (the player's own Mega Evolution, or the foe's) is a look on its kind's POKéDEX page.
     if !d.player.looks_seen.is_empty() {
         for key in std::mem::take(&mut d.player.looks_seen) {
@@ -4595,31 +4633,70 @@ RATTATA") } else { name.to_string() };
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
     }
 
-    /// A line stays long enough to read, longer for a longer line, never past the limit; confirm still
-    /// moves on at once (owner, 2026-11-29).
+    /// TEXT SPEED in battle, on FireRed's own "It's super effective!" (STRINGID_SUPEREFFECTIVE): a turn's line (Cmd_printstring) is printed by
+    /// FireRed's printer at the option's frames (talk.rs), and the next beat starts on the frame the printer is done; a press while it prints only
+    /// speeds it up (text.c), never passes it; a waitmessage after it counts from the end of the printing (Cmd_waitmessage); INSTANT and a
+    /// director with no box put it whole at once.
     #[test]
-    fn a_line_stays_by_its_length_and_confirm_moves_on() {
-        assert!((line_secs("Go! SKY!") - 1.116).abs() < 0.001);
-        assert!(line_secs("Bulbasaur used TACKLE!") > 1.49 && line_secs("Bulbasaur used TACKLE!") < 1.55);
-        assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
-        let turn = || {
+    fn a_turns_line_goes_on_once_printed_and_a_press_only_speeds_it_up() {
+        let data = firered_native_prototype::engine::active().expect("the engine's data");
+        let line = firered_native_prototype::engine::text_of(data, "STRINGID_SUPEREFFECTIVE", &[]).expect("STRINGID_SUPEREFFECTIVE");
+        assert_eq!(line, "It's super effective!");
+        let frame = 1. / firered_native_prototype::TICK_HZ as f32;
+        let turn = |speed: Option<u8>, beat: Beat| {
             let mut p = Player::default();
+            p.text_speed = speed;
             p.begin(vec![Beat::Choose]);
-            p.step(0.01, false, false);
-            p.chosen(vec![Beat::Line("Bulbasaur used TACKLE!".into()), Beat::Choose]);
-            p.step(0.01, false, false);
+            p.step(frame, false, false);
+            p.chosen(vec![beat, Beat::Choose]);
             p
         };
-        let mut p = turn();
-        p.step(0.9, false, false);
-        assert!(p.showing_line(), "a turn's line is still on screen after 0.9 s (it left at 0.85 s before)");
-        p.step(0.9, false, false);
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "gone by itself after its time");
-        let mut p = turn();
-        p.step(0.01, true, false);
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "confirm moves on at once");
+        // MID: 21 letters at 4 frames, then the end read: on the box for 84 frames, gone on the 85th.
+        let mut p = turn(Some(1), Beat::Line(line.clone()));
+        p.step(frame, false, false);
+        assert_eq!(p.box_shown(), "I");
+        for _ in 0..3 {
+            p.step(frame, false, false);
+        }
+        assert_eq!(p.box_shown(), "I");
+        p.step(frame, false, false);
+        assert_eq!(p.box_shown(), "It");
+        for _ in 5..84 {
+            p.step(frame, false, false);
+        }
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), line.as_str()), "printed, its last delay running");
+        p.step(frame, false, false);
+        assert!(!p.showing_line(), "gone on the frame the printer is done");
+        assert_eq!(p.box_shown(), line, "the box keeps the line until the next one");
+        p.step(frame, false, false);
+        assert!(p.choosing());
+        // A press on the second frame speeds the line up and does not pass it; held, a letter a frame: 20 more letters, then the end.
+        let mut p = turn(Some(1), Beat::Line(line.clone()));
+        p.step(frame, false, false);
+        p.step(frame, true, true);
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), "I"), "the press only sped it up");
+        p.step(frame, false, true);
+        assert_eq!(p.box_shown(), "It");
+        for _ in 0..19 {
+            p.step(frame, false, true);
+        }
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), line.as_str()));
+        p.step(frame, false, true);
+        assert!(!p.showing_line());
+        // A waitmessage of one second after it: on the box until a second after the printer is done.
+        let mut p = turn(Some(1), Beat::Message(line.clone(), 1.));
+        for _ in 0..85 + 59 {
+            p.step(frame, false, false);
+        }
+        assert!(p.showing_line(), "59 frames into its waitmessage");
+        p.step(frame, false, false);
+        assert!(!p.showing_line(), "60 frames into its waitmessage");
+        // INSTANT, and a director with no box: whole on the first frame, which goes on at once.
+        for speed in [Some(3), None] {
+            let mut p = turn(speed, Beat::Line(line.clone()));
+            p.step(frame, false, false);
+            assert_eq!((p.showing_line(), p.box_shown()), (false, line.clone()), "{speed:?}");
+        }
     }
 
     /// An attack animation waits for the stage to finish what it was asked, a stage that never answers is not waited on
@@ -4749,7 +4826,7 @@ RATTATA") } else { name.to_string() };
         p.chosen(beats);
         p.step(0.01, false, false);
         p.step(2.5, false, false);
-        assert!(p.showing_line(), "still up past line_secs");
+        assert!(p.showing_line(), "still up within its waitmessage");
         p.step(0.6, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());

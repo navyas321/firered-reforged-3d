@@ -2103,7 +2103,7 @@ fn input(
             session.state.rules = Some(r);
         }
         // TEXT SPEED: SLOW, MID, FAST, INSTANT, SLOW.
-        if pick == Some(KeyCode::F8) {
+        if pick == Some(KeyCode::IntlRo) {
             let mut r = session.state.rules();
             r.text_speed = Some((r.text_speed() + 1) % 4);
             session.state.rules = Some(r);
@@ -2452,7 +2452,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
-    (time, keys, mut typed): (Res<Time>, Res<ButtonInput<KeyCode>>, Local<firered_native_prototype::talk::Typed>),
+    (time, keys, mut typed, mut page_key): (Res<Time>, Res<ButtonInput<KeyCode>>, Local<firered_native_prototype::talk::Typed>, Local<(u64, Option<(usize, String)>)>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2529,21 +2529,34 @@ fn hud(
     } else if font.font_size != 19. || font.font != Handle::default() {
         **font = TextFont { font_size: 19., ..default() };
     }
-    // TEXT SPEED: one of FireRed's lines is printed a letter at a time at the OPTIONS row's speed (holding A prints it fast); the game's own
-    // longer texts (the hint, a notice) show whole.
-    // The speed in force follows the option at all times, not only while a box is open (the Talk clip and the stills read it).
-    firered_native_prototype::talk::set_speed(session.state.rules().text_speed());
-    let body = if box_of_a_line {
-        // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
-        let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
-        let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
-        let speed = session.state.rules().text_speed();
-        let shown = typed.show(&body, time.delta_secs(), speed, new_press, held);
-        firered_native_prototype::talk::set_printing(true, !typed.done(speed));
-        shown
-    } else {
-        firered_native_prototype::talk::set_printing(true, false);
-        body
+    // TEXT SPEED: one of FireRed's lines is printed a letter at a time by FireRed's printer (talk.rs Typed), one game frame at a time on the
+    // field's clock (the game speed setting, as field_screen's frames); the game's own longer texts (the hint, a notice) show whole.
+    // The speed in force follows the option at all times, not only while a box is open.
+    let speed = session.state.rules().text_speed();
+    firered_native_prototype::talk::set_speed(speed);
+    let page_index = s.game.dialogue.as_ref().map(|(_, _, i)| *i);
+    let body = match page_index.filter(|_| box_of_a_line) {
+        Some(i) => {
+            // Each page put on the box is a new printer (AddTextPrinter): a new page index or new words, or the box shown again.
+            let (serial, last) = &mut *page_key;
+            if last.as_ref().is_none_or(|(at, words)| *at != i || *words != body) {
+                *serial += 1;
+                *last = Some((i, body.clone()));
+            }
+            // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
+            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
+            let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
+            let dt = time.delta_secs().min(0.25) * f32::from(p.game_speed);
+            let shown = typed.show(*serial, &body, dt, speed, new_press, held);
+            let (on_box, letters) = typed.progress();
+            firered_native_prototype::talk::set_field(!typed.done(), on_box, letters);
+            shown
+        }
+        None => {
+            page_key.1 = None;
+            firered_native_prototype::talk::set_field(false, 0, 0);
+            body
+        }
     };
     if text.0 != body {
         text.0 = body;

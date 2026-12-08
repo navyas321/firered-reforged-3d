@@ -83,7 +83,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::Lang4, "EGG ABILITY", "ON: as in today's games, a hidden ability can pass to the egg, most often from the mother. OFF: as in FireRed, none passes."),
         row(KeyCode::Lang5, "EGG CYCLES", "ON: as in today's games, a FLAME BODY or MAGMA ARMOR in your team halves the steps an egg needs to hatch. OFF: as in FireRed, no ability does."),
         // TEXT (FireRed's own OPTION row, TEXT SPEED): how fast a line prints in the talk box and the battle message box.
-        row(KeyCode::F8, "TEXT SPEED", "SLOW, MID, FAST or INSTANT: how fast a line prints in a box. Holding A still prints it fast. MID is FireRed's own; FAST with the modern rules."),
+        row(KeyCode::IntlRo, "TEXT SPEED", "SLOW, MID, FAST or INSTANT: how fast a line prints in a box. Holding A still prints it fast. MID is FireRed's own; FAST with the modern rules."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
