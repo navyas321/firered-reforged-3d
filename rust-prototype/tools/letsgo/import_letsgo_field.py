@@ -2479,8 +2479,8 @@ def make_sevii(mid, fm, models, out, log=print):
     scenes = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
     # SV-6: a ladder warp takes the donor's usual ladder (MC-3: its parts stacked), upright across a south way as FireRed draws
-    # every ladder, its foot on the cell; a way out (stand_in.opened) takes the donor's usual light card (MC-5) at its far edge,
-    # across the way one goes. Each piece is made once (its middle at the origin, its foot at height 0) and stood on its places
+    # every ladder, its foot on the cell; a way out (stand_in.opened) takes the donor's usual light card (MC-5: the pool of light
+    # Let's Go lays on the floor at a way out) on the opened cell, across the way one goes. Each piece is made once (its middle at the origin, its foot at height 0) and stood on its places
     # in one scene of the map (glb_merge), as SF-6 stands the fills.
     rec = models.get(area, name, (0.0, 0.0, SCALE))
     things_ = area_rules.things(models.aparts(rec))
@@ -2498,7 +2498,7 @@ def make_sevii(mid, fm, models, out, log=print):
         dst_ = os.path.join(work, '%s_%s_%s_%d.glb' % (area, name, tag, round(math.degrees(yaw))))
         if not os.path.exists(dst_):
             low = min(p['low'] for p in thing['parts'])
-            gf2glb.convert(rec['tmp'], rec['texdir'], dst_, root=(-thing['centre'][0], -thing['centre'][1], SCALE),
+            gf2glb.convert(rec['tmp'], rec['texdir'], dst_, root=stand_in.turned_root(thing, yaw) + (SCALE,),
                            skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
                            place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
         return dst_
@@ -2506,8 +2506,7 @@ def make_sevii(mid, fm, models, out, log=print):
     for x, z in ladders:
         placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((float(x), round(ground(x, z), 3), float(z)))
     for (x, z), (sx, sz) in sorted(open_.items()):
-        ex, ez = x + sx * 0.5, z + sz * 0.5
-        placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((ex, round(ground(ex, ez), 3), ez))
+        placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((float(x), round(ground(x, z), 3), float(z)))
     if placed:
         things_path = os.path.join(out, '%s_things.glb' % mid)
         glb_merge.merge(sorted(placed.items()), things_path)

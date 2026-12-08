@@ -149,6 +149,15 @@ def yaw_across(thing, side):
     return 0.0 if along_x == across_x else math.pi / 2
 
 
+def turned_root(thing, yaw):
+    """SV-6: the root (tx, tz) in tiles that, with gf2glb.convert's `place` turning the model by `yaw` inside it, stands the
+    middle of `thing` (its box's middle, in the model's tiles) at the origin: the turned middle, moved back."""
+    x0, x1, z0, z1 = thing['bbox']
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    c, s = math.cos(yaw), math.sin(yaw)
+    return -(cx * c + cz * s), -(-cx * s + cz * c)
+
+
 # SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
 # as the importer calls a floor face (terrain/scenery_kinds FLOOR_NORMAL), and wall when it points up less than its complement.
 FLOOR_NORMAL = 0.65

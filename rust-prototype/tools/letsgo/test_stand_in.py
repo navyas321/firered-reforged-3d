@@ -117,6 +117,16 @@ def test_a_warp_takes_the_donors_usual_piece_stood_across_the_way_one_goes():
     assert abs(stand_in.yaw_across(a, (1, 0)) - 1.5707963) < 1e-6    # turned to stand across an east way
 
 
+def test_a_turned_piece_has_its_middle_at_the_origin():
+    import math
+    t = dict(bbox=(16.0, 18.0, -69.0, -68.0))             # a piece far from the model's origin, its middle (17, -68.5)
+    for yaw in (0.0, math.pi / 2):
+        tx, tz = stand_in.turned_root(t, yaw)
+        c, s = math.cos(yaw), math.sin(yaw)
+        x, z = 17.0 * c + -68.5 * s + tx, -17.0 * s + -68.5 * c + tz   # glTF's turn about y, then the root
+        assert abs(x) < 1e-9 and abs(z) < 1e-9
+
+
 def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_height():
     import tempfile
     fm = made(['XXX', 'X.X', 'XXX'], 'secondary/cave')
