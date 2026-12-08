@@ -10611,6 +10611,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;
