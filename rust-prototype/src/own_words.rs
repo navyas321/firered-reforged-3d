@@ -51,6 +51,14 @@ pub const CLOSED_FOR_NOW: [&str; 6] = [
     "BrailleCursorToggle",
 ];
 
+/// The people who would start link play (AL-3, A-57 confirmed by the owner 2026-11-29, D-145: "left out, each with one honest line"):
+/// the three Cable Club attendants upstairs in every Pokemon Center (the Union Room, Wireless Club and Direct Corner counters,
+/// event_scripts.s 1235-1245). A on one says the closed line and nothing else; the link rooms behind them are not in the game (their
+/// warps are deleted by name, tools/import_world.py LINK_ROOM_TARGETS). Under MODERN too: the trade from the Boxes is no link play
+/// and has no line of its own in own-words.json, so nothing is offered in their place.
+pub const CLOSED_FOR_NOW_SCRIPTS: [&str; 3] =
+    ["Common_EventScript_UnionRoomAttendant", "Common_EventScript_WirelessClubAttendant", "Common_EventScript_DirectCornerAttendant"];
+
 /// The closed line for the error a script ended with ("Unported original command X", "Unported original special: X"), when X
 /// is one of the places that are closed for now.
 pub fn closed_line(error: &str) -> Option<&'static str> {

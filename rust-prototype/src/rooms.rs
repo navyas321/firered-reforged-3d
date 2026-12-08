@@ -3259,4 +3259,51 @@ mod rail_tests {
         assert!((one[0].x - 3.5).abs() < 1e-6 && (one[0].turn + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!(rail_places(&[(3, 3, 1)], false).len(), 1);
     }
+
+    /// link-rooms-honest-upstairs: every Pokemon Center's upstairs (19) is a built room whose ways all lead to a map of the world, and whose
+    /// two link-room doors (the warps tools/import_world.py deleted by name, world-report.json `deleted_link_warps`: the Union Room's and the
+    /// Trade Center's, cells (5, 1) and (9, 1)) are drawn shut: FireRed's blocked doorway is the wall it stands in (no opening, no door, no mat,
+    /// no marker), and no mat on the floor stands at or beside one. Every warp of the floor shows its marker (D-563).
+    #[test]
+    fn every_center_upstairs_draws_its_link_doors_shut_and_leads_nowhere_missing() {
+        let w = world();
+        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world-report.json")).unwrap()).unwrap();
+        let deleted: Vec<(String, Cell)> = report["deleted_link_warps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["map"].as_str().unwrap().to_string(), Cell(d["at"][0].as_i64().unwrap() as i32, d["at"][1].as_i64().unwrap() as i32)))
+            .collect();
+        let ups: Vec<&Map> = w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_2F")).collect();
+        assert_eq!(ups.len(), 19);
+        let mut shut = 0;
+        for m in ups {
+            assert!(built(m), "{} is a built room", m.source);
+            for warp in &m.warps {
+                assert!(w.maps.iter().any(|n| n.id == warp.map), "{} {:?} leads to {}, which the world does not hold", m.source, warp.at, warp.map);
+            }
+            assert_eq!(warps_without_marker(&w, m), Some(Vec::new()), "{}", m.source);
+            let doors: Vec<Cell> = deleted.iter().filter(|(id, _)| *id == m.id).map(|(_, c)| *c).collect();
+            assert_eq!(doors, vec![Cell(5, 1), Cell(9, 1)], "{}: the Union Room's and the Trade Center's doors", m.source);
+            let p = plan(m);
+            let mats = crate::mats(m);
+            for c in doors {
+                assert!(!m.shipped_walkable(c), "{} {c:?}: FireRed blocks the doorway", m.source);
+                assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(c)), "{} {c:?}: drawn as the wall it stands in", m.source);
+                let near = |o: &Cell| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1;
+                assert!(
+                    !p.openings.iter().any(near)
+                        && !p.door_cells.contains(&c)
+                        && !p.doors.iter().any(|d| d.row.iter().any(near) || d.mat.iter().any(near))
+                        && !p.door_mats.iter().flatten().any(near)
+                        && !p.marked.iter().any(near)
+                        && !mats.iter().any(|x| x.cells.iter().any(near)),
+                    "{} {c:?}: nothing drawn there or beside it says it is a way",
+                    m.source
+                );
+                shut += 1;
+            }
+        }
+        assert_eq!(shut, 38);
+    }
 }
