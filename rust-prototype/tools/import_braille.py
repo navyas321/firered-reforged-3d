@@ -49,9 +49,12 @@ cursor_colors = {str(i): std[i] for i in used if i}  # the sprite uses gStandard
 text_c = (REF / 'src/text.c').read_text(encoding='utf-8')
 sources['src/text.c'] = hashlib.sha256((REF / 'src/text.c').read_bytes()).hexdigest()
 delay = int(re.search(r'#define CURSOR_DELAY (\d+)', text_c).group(1))
-# SpriteCB_TextCursor: states 0, 1, 2, 3 give y2 0, 1, 2, 1, each after sDelay (CURSOR_DELAY) frames counted down.
-bob = [0, 1, 2, 1]
-assert 'case 2:\n            sprite->y2 = 2;' in text_c
+# SpriteCB_TextCursor: its states 0, 1, 2, 3 in order, each setting y2 after sDelay (CURSOR_DELAY) frames counted down; read from its body.
+body = re.search(r'static void SpriteCB_TextCursor\(struct Sprite \*sprite\)\s*\{(.*?)\n\}', text_c, re.S)
+assert body, 'SpriteCB_TextCursor not found in src/text.c'
+cases = [(int(n), int(y)) for n, y in re.findall(r'case (\d+):\s*sprite->y2 = (\d+);', body.group(1))]
+assert [n for n, _ in cases] == [0, 1, 2, 3], cases
+bob = [y for _, y in cases]
 out = dict(revision=REV, glyphs=glyphs, font_colors=font_colors, cursor=rows(arrow, 0, 0, 16, 16), cursor_colors=cursor_colors,
            cursor_bob=bob, cursor_frames=delay + 1)
 (ROOT / 'data/braille.json').write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')
