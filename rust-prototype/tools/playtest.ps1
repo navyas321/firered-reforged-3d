@@ -1709,6 +1709,18 @@ function Get-PublicDate($At) {
     if ($At -is [datetime]) { return $At.ToUniversalTime().ToString('yyyy-MM-dd') }
     return ([DateTime]::Parse("$At", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)).ToString('yyyy-MM-dd')
 }
+$RouteAt = @{}
+function Get-RouteAt([string]$Commit) {
+    if (-not $RouteAt.ContainsKey($Commit)) {
+        $keep = [Console]::OutputEncoding
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        try { $text = (& git -C $Wt show "${Commit}:rust-prototype/playtest-route.json" | Out-String); $ok = ($LASTEXITCODE -eq 0) }
+        finally { [Console]::OutputEncoding = $keep }
+        if (-not $ok) { throw "-Publish: the route at $Commit cannot be read (git show in $Wt)" }
+        $RouteAt[$Commit] = (ConvertFrom-Json $text)
+    }
+    return $RouteAt[$Commit]
+}
 function Invoke-Publish {
     $t = Read-Table
     if (@($t.rows).Count -eq 0) { throw "-Publish: the table has no rows ($(Get-TablePath)); run -Init first" }
@@ -1716,10 +1728,24 @@ function Invoke-Publish {
     foreach ($r in @($t.rows)) {
         $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
         $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
-        if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
         $commit = "$($r.commit)"
-        $o['commit'] = $(if ($state -ne 'not-run' -and $commit -match '^[0-9a-f]{40}$') { $commit } else { $null })
-        $o['date'] = $(if ($state -ne 'not-run') { Get-PublicDate $r.at } else { $null })
+        if ($state -eq 'not-run') {
+            # A row with no result carries no run facts.
+            $o['commit'] = $null
+            $o['date'] = $null
+        } else {
+            if ($commit -notmatch '^[0-9a-f]{40}$') { throw "-Publish: row $($r.id) is $state and names no commit ($commit)" }
+            if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
+            $o['commit'] = $commit
+            $o['date'] = Get-PublicDate $r.at
+            if ($r.kind -eq 'leg') {
+                # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
+                # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
+                $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
+                if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
+                $o['proofs'] = @($ran[0].proofs)
+            }
+        }
         if ($state -eq 'bug') {
             $found = Find-RecordAnywhere "$($r.bug)"
             if (-not $found -or -not $found.Rec) { throw "-Publish: row $($r.id) ends in bug $($r.bug), and that record is in no folder of $QueueDir" }

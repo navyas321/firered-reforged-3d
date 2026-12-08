@@ -64,8 +64,7 @@ fn story_written(area: &str) -> &'static str {
 const NOT_PLAYED: &str = "Not played through yet";
 
 /// The play test's legs that play each area's story (design/PLAYTEST-0.18.0.md section 1; the beats of src/story_smoke*.rs).
-/// Cerulean City's rival waits at the bridge's foot, the first beat of K05 (story_smoke_thunder.rs, "North over the bridge
-/// to Route 25"); Vermilion City is reached at K05's end and its gym is K06's. An area with no story has no leg.
+/// Cerulean City's rival waits at the NUGGET BRIDGE, the first beat of K05 (story_smoke_thunder.rs); Vermilion City is reached at K05's end and its gym is K06's. An area with no story has no leg.
 fn legs(area: &str) -> &'static [&'static str] {
     match area {
         "Pallet Town" | "Route 1" | "Viridian City" => &["K01"],
@@ -80,15 +79,30 @@ fn legs(area: &str) -> &'static [&'static str] {
 }
 
 /// The play test's result as published in the repo (rust-prototype/playtest-results.json, written by tools/playtest.ps1
-/// -Publish): each leg's and check's state (reached, bug, owes, not-run), by id.
+/// -Publish): each leg's and check's state (reached, bug, owes, not-run), by id. Its rows must be the route's legs and checks
+/// as they are now (rust-prototype/playtest-route.json), and a leg reached on proofs the route no longer asks for (proofs
+/// added or changed after the run) is "stale", not reached: the file cannot speak for a route it was not run on.
 fn play_test() -> HashMap<String, String> {
-    let text = std::fs::read_to_string(root().join("playtest-results.json")).expect("rust-prototype/playtest-results.json (tools/playtest.ps1 -Publish)");
-    let doc: serde_json::Value = serde_json::from_str(&text).expect("playtest-results.json is JSON");
-    doc["rows"]
-        .as_array()
-        .expect("playtest-results.json has its rows")
-        .iter()
-        .map(|r| (r["id"].as_str().expect("a row's id").to_string(), r["state"].as_str().expect("a row's state").to_string()))
+    let read = |name: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(root().join(name)).unwrap_or_else(|e| panic!("rust-prototype/{name}: {e}"));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("rust-prototype/{name} is not JSON: {e}"))
+    };
+    let doc = read("playtest-results.json");
+    let route = read("playtest-route.json");
+    let legs = route["legs"].as_array().expect("playtest-route.json has its legs");
+    let checks = route["checks"].as_array().expect("playtest-route.json has its checks");
+    let rows = doc["rows"].as_array().expect("playtest-results.json has its rows");
+    let want: Vec<&str> = legs.iter().chain(checks).map(|r| r["id"].as_str().expect("a route row's id")).collect();
+    let have: Vec<&str> = rows.iter().map(|r| r["id"].as_str().expect("a row's id")).collect();
+    assert_eq!(have, want, "playtest-results.json's rows are not playtest-route.json's legs and checks (tools/playtest.ps1 -Publish)");
+    let proofs: HashMap<&str, &serde_json::Value> = legs.iter().map(|l| (l["id"].as_str().expect("a leg's id"), &l["proofs"])).collect();
+    rows.iter()
+        .map(|r| {
+            let id = r["id"].as_str().expect("a row's id");
+            let state = r["state"].as_str().expect("a row's state");
+            let stale = state == "reached" && r["kind"] == "leg" && proofs.get(id) != Some(&&r["proofs"]);
+            (id.to_string(), if stale { "stale".to_string() } else { state.to_string() })
+        })
         .collect()
 }
 
