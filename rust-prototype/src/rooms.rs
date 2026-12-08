@@ -463,6 +463,9 @@ impl Plan {
 }
 
 /// Ways between floors drawn as a piece with an entry side: stairs, and a Pokemon Center's escalators.
+/// Stairs FireRed draws with no warp on or beside them: set dressing, not a way between floors (pokefirered data/maps/<map>/map.json):
+/// the Celadon hotel's staircase (its warps are its three exits) and the Pokemon Mansion 1F's six (its warps to other floors are elsewhere).
+const SCENERY_STAIRS: [(&str, &str); 2] = [("CeladonCity_Hotel", "stairs up"), ("PokemonMansion_1F", "stairs")];
 const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up", "escalator down"];
 /// The kinds that react only from the south side (TV, wireless monitor, records machine): they face south
 /// (FA-7; research/furniture-facts.md finding 4).
@@ -875,16 +878,30 @@ pub fn plan(map: &Map) -> Plan {
                         .find(|w| feet.iter().any(|c| (c.0 - w.at.0).abs() + (c.1 - w.at.1).abs() == 1))
                         .map(|w| w.at)
                 });
-                let by_name = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
-                // Stairs point the way they go: where the stairs' own warp leads to a floor above or below this one, that decides.
-                // The stairs' own cell and its eight neighbours: Silph Co's stairs have their warp on the diagonal (1F, 3F, 5F and 9F were planned down for a warp that goes up).
-                let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(1, -1), Cell(-1, 1), Cell(-1, -1)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
-                let up = group.iter().copied().filter_map(leads).find_map(|w| level_of(&w.map).zip(level_of(&map.id)).filter(|(a, b)| a != b).map(|(a, b)| a > b)).unwrap_or(by_name);
+                // Stairs go the way FireRed's own stairs warp goes: the warp on the stairs' cells or beside them (diagonals too: Silph Co's
+                // stairs have theirs on the diagonal) has a stairs behaviour that says up (0x6A, 0x6C, 0x6D) or down (0x6B, 0x6E, 0x6F). Never the piece's name.
+                let leads = |c: Cell| {
+                    [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(1, -1), Cell(-1, 1), Cell(-1, -1)]
+                        .iter()
+                        .find_map(|d| map.warps.iter().find(|w| w.source_index != LANE && w.at == c.offset(*d) && matches!(map.behavior(w.at), 0x6A..=0x6F)))
+                };
+                let Some(warp) = group.iter().copied().find_map(leads) else {
+                    // No stairs warp on or beside it: scenery, and only the seven the census names. Anything else is a fault in the import.
+                    assert!(
+                        SCENERY_STAIRS.iter().any(|(source, kind)| *source == map.source && *kind == n),
+                        "{}: the {n} at {:?} has no FireRed stairs warp on or beside it and is not one of the named scenery stairs (SCENERY_STAIRS)",
+                        map.source,
+                        group
+                    );
+                    return None;
+                };
+                let up = matches!(map.behavior(warp.at), 0x6A | 0x6C | 0x6D);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                     .unwrap_or(front);
-                (up, entry)
-            });
+                Some((up, entry))
+            })
+            .flatten();
             let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
             out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
         }
@@ -2909,8 +2926,8 @@ mod tests {
     /// (GetStairsMovementDirection: the player moves up the screen for the UP stair warps 0x6C/0x6D and down for 0x6E/0x6F) and src/field_effect.c
     /// 1323-1328 (StartEscalatorWarp: up only for MB_UP_ESCALATOR), with include/constants/metatile_behaviors.h 82-87: MB_UP_ESCALATOR 0x6A,
     /// MB_DOWN_ESCALATOR 0x6B, MB_UP_RIGHT_STAIR_WARP 0x6C, MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F.
-    /// `plan` decides by the map ids (`level_of`) first and reads the landing's behaviour only when the ids say nothing, so the census can
-    /// disagree with it. A stairs with no such warp on or beside it is not judged and is returned as a line naming its cells and the warps beside it.
+    /// `plan` reads the same warp the same way and never the piece's name; a stairs with no warp is planned as scenery (no direction) and only the
+    /// ones in `SCENERY_STAIRS` may be, or `plan` stops with a named error. A stairs with no such warp on or beside it is not judged and is returned as a line naming its cells and the warps beside it.
     /// The stairs census's one rule, for one room and its plan: (the number of stairs whose warp says up or down, the stairs with no such warp
     /// as lines, the ones planned the other way as lines).
     fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, Vec<String>, Vec<String>) {
@@ -2922,8 +2939,7 @@ mod tests {
             0x6B | 0x6E | 0x6F => Some(false),
             _ => None,
         };
-        for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
-            let up = q.stairs.unwrap().0;
+        for q in p.pieces.iter().filter(|q| STAIRS.contains(&q.kind.as_str())) {
             let leads = |c: &Cell| {
                 AROUND
                     .iter()
@@ -2945,14 +2961,19 @@ mod tests {
             };
             decided += 1;
             let firered_up = way(m.behavior(warp.at)) == Some(true);
-            if firered_up != up {
+            let up = q.stairs.map(|(up, _)| up);
+            if up != Some(firered_up) {
                 bad.push(format!(
                     "{} ({}) draws its {} stairs at {:?} {} but FireRed's warp at {:?} (behaviour {:#04X}, to {}) goes {}",
                     m.id,
                     m.source,
                     q.kind,
                     q.cells,
-                    if up { "up" } else { "down" },
+                    match up {
+                        Some(true) => "up",
+                        Some(false) => "down",
+                        None => "as scenery (no direction)",
+                    },
                     warp.at,
                     m.behavior(warp.at),
                     warp.map,
