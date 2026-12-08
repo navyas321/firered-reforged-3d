@@ -2439,6 +2439,13 @@ def made_here(order, want):
     return [k for k in list(order) + list(HARBOURS) if not want or k in want]
 
 
+def sevii_maps(maps):
+    """SV-1, SV-7, SV-9: the maps make_sevii makes: the Sevii caves (stand_in.is_sevii, no sky) with no row of the table. A map
+    with a row is never among them, so every file of those maps is made as before (SV-9)."""
+    rows = plan()
+    return sorted(mid for mid, fm in maps.items() if stand_in.is_sevii(fm) and not stand_in.has_sky(fm) and mid not in rows)
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
@@ -2586,9 +2593,9 @@ def main(romfs, out, work, only=None, log=print):
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
-    for mid, fm in sorted(maps.items()):
-        if stand_in.is_sevii(fm) and not stand_in.has_sky(fm) and mid not in plan() and (want is None or mid in want):
-            manifest[mid] = make_sevii(mid, fm, models, out, log)
+    for mid in sevii_maps(maps):
+        if want is None or mid in want:
+            manifest[mid] = make_sevii(mid, maps[mid], models, out, log)
             json.dump(manifest, open(path, 'w'), indent=1)
     for mid in HARBOURS:
         if want is None or mid in want:

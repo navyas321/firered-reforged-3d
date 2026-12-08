@@ -126,6 +126,15 @@ def test_the_made_faces_stand_on_firered_ground_and_the_walls_reach_the_donors_h
     assert sum(1 for m, t, _ in made_back if m == 'sevii_wall' and facing_y(t) > 0) == 16   # each wall top shows its top
 
 
+def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
+    # SV-9: the maps the Sevii rules make are none the table makes, so every file of those is made as before.
+    import import_letsgo_field as field
+    maps = field.world()
+    made_ = field.sevii_maps(maps)
+    assert made_ and not set(made_) & set(field.plan())
+    assert all(maps[m]['region_section'] in stand_in.SEVII_MAPSECS and not stand_in.has_sky(maps[m]) for m in made_)
+
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):
