@@ -748,13 +748,14 @@ mod tests {
         // RULES has 25 rules where 5 are shown under PRESET: its last row hides the first twenty, its first row the last twenty.
         assert_eq!(find(&modern(at("REGIONAL FORMS")), "REGIONAL FORMS"), ("REGIONAL FORMS".to_string(), "ON".to_string(), true));
         assert_eq!(special_value("REGIONAL FORMS", false, 1, true, firered_native_prototype::core::Rules::firered()).as_deref(), Some("OFF"));
-        // AUTOSAVE has the egg rows below it; the last row (EGG CYCLES) has none and shows the last five rules, the egg rows' values ON in Modern and OFF in FireRed original.
+        // AUTOSAVE has the egg rows below it; the last row (TEXT SPEED, after EGG CYCLES) has none and shows the last five rules, the egg rows' values ON in Modern and OFF in FireRed original.
         assert!(plast.more_above && plast.more_below && plast.hidden_mark() == Some("More above and below"));
-        let end = shown(at("EGG CYCLES"), |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        let end = shown(at("TEXT SPEED"), |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert!(end.more_above && !end.more_below && end.hidden_mark() == Some("More above"));
-        assert_eq!(find(&end, "EGG CYCLES"), ("EGG CYCLES".to_string(), "OFF".to_string(), true));
+        assert_eq!(find(&end, "EGG CYCLES"), ("EGG CYCLES".to_string(), "OFF".to_string(), false));
+        assert_eq!(find(&end, "TEXT SPEED"), ("TEXT SPEED".to_string(), "MID".to_string(), true));
         assert_eq!(find(&modern(at("EGG CYCLES")), "EGG IVS"), ("EGG IVS".to_string(), "ON".to_string(), false));
-        assert_eq!(end.rows.iter().skip(1).map(|r| r.0.as_str()).collect::<Vec<_>>(), ["EGG IVS", "EGG MOVES FROM THE MOTHER", "EGG BALL", "EGG ABILITY", "EGG CYCLES"]);
+        assert_eq!(end.rows.iter().skip(1).map(|r| r.0.as_str()).collect::<Vec<_>>(), ["EGG MOVES FROM THE MOTHER", "EGG BALL", "EGG ABILITY", "EGG CYCLES", "TEXT SPEED"]);
         assert!(!pfirst.more_above && pfirst.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };
         assert_eq!(both.hidden_mark(), Some("More above and below"));
