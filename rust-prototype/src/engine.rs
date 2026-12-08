@@ -1738,7 +1738,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
-            // GRAVITY (moves.ts gravity onBeforeMove, priority 6: after DISABLE (7), before TAUNT (5), as Showdown asks it, so it shares TAUNT's step and goes first):
+            // GRAVITY (moves.ts 7825-7830 onBeforeMove, priority 6: after DISABLE (7), before TAUNT (5), as Showdown asks it, so it shares TAUNT's step and goes first):
             // a move flagged `gravity` stops with "can't use X because of gravity!".
             7 if b.gravity_turns != 0 && GRAVITY_BANNED.contains(&r.move_id.as_str()) => {
                 b.unable[a] = true;
@@ -3206,7 +3206,7 @@ fn who(r: &Run, arg: &str) -> usize {
 
 /// The hold effect of a battler's item from the battle data's item_holds (ItemId_GetHoldEffect and its param).
 fn held_of(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
-    // MAGIC ROOM (moves.ts magicroom): the held items of every battler have no effect while it lasts (Showdown's ignoringItem).
+    // MAGIC ROOM (moves.ts 10761-10804): the held items of every battler have no effect while it lasts (Showdown's ignoringItem).
     if b.magic_room_turns != 0 {
         return None;
     }
@@ -3317,7 +3317,7 @@ pub(crate) fn is_grounded(b: &Battle, i: usize) -> bool {
     }
     !m.types.contains(&2) && m.ability != 26
 }
-/// isGrounded() as the rules in force ask it: INGRAIN grounds a FLYING type from the fourth generation on (sim/pokemon.ts 2172, `gen >= 4`), so under
+/// isGrounded() as the rules in force ask it: INGRAIN grounds a FLYING type from the fourth generation on (the simulator's Pokemon.isGrounded, `gen >= 4`; outside the in-tree pin, which holds data/ only), so under
 /// FireRed's third-generation rules only GRAVITY (and SMACK DOWN's volatile, which only Modern's moves set) does (and the types and LEVITATE decide otherwise).
 fn grounded_in_force(b: &Battle, i: usize) -> bool {
     b.gravity_turns != 0 || b.smacked_down[i] || if b.modern_formula { is_grounded(b, i) } else { !b.mons[i].types.contains(&2) && b.mons[i].ability != 26 }
@@ -3352,12 +3352,14 @@ fn weight_hg_of(b: &Battle, data: &BattleData, i: usize) -> Result<u64, String> 
     Ok(w)
 }
 
-/// The simulator's getStat('spe') for a battler (ModifySpe: stages, paralysis, weather abilities and the held item, as the engine's turn order reads
-/// it), ELECTRO BALL's and GYRO BALL's reading.
+/// The simulator's getStat('spe') for a battler (ModifySpe: stages, paralysis, weather abilities, the held item and TAILWIND, as the engine's turn
+/// order reads it), ELECTRO BALL's and GYRO BALL's reading. TRICK ROOM is not in it: getActionSpeed turns it for the order alone.
 fn speed_stat(b: &Battle, data: &BattleData, i: usize) -> u32 {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
     // The turn order's own speed (strikes_first: stages, status, weather abilities, the held item); a random_turn that no QUICK CLAW passes.
-    battle::strike_speed(&b.mons[i], weather, built_held(b, data, i).as_ref(), u16::MAX, b.modern_status)
+    let s = battle::strike_speed(&b.mons[i], weather, built_held(b, data, i).as_ref(), u16::MAX, b.modern_status);
+    // TAILWIND's onModifySpe, chainModify(2) (moves.ts 18908-18910), part of getStat('spe').
+    if b.tailwind_turns[battle::side_of(i)] != 0 { s * 2 } else { s }
 }
 
 /// added-moves-formula: the base power the move's row formula gives (moves.ts basePowerCallback, or onBasePower's chainModify(2) for BRINE and
@@ -3534,7 +3536,7 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // only, D-275). The formula then reads copies with those stats.
     let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
     let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
-    // WONDER ROOM (sim/pokemon.ts 590-596 calculateStat: the stored DEFENSE is read as SP. DEF and the reverse; the stages stay with their own stat): the
+    // WONDER ROOM (moves.ts 20982-21030; the simulator's calculateStat, outside the in-tree pin: the stored DEFENSE is read as SP. DEF and the reverse; the stages stay with their own stat): the
     // values swapped first, so PSYSHOCK's own override below then reads the (swapped) DEFENSE value with the DEFENSE stage.
     if b.wonder_room_turns != 0 {
         def.stats.swap(2, 5);
@@ -4476,7 +4478,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
-                // GRAVITY's onModifyAccuracy (moves.ts gravity), after the move's own onModifyMove: the accuracy times 6840/4096 (a sure hit stays one).
+                // GRAVITY's onModifyAccuracy (moves.ts 7813-7815), after the move's own onModifyMove: the accuracy times 6840/4096 (a sure hit stays one).
                 if b.gravity_turns != 0 && mv.accuracy != 0 {
                     mv.accuracy = ((u32::from(mv.accuracy) * 6840 + 2048 - 1) / 4096).min(u32::from(u16::MAX)) as u16; // modify(): rounded to nearest, 100 -> 167, 70 -> 117
                 }
@@ -6783,7 +6785,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 }
                             }
                         }
-                        // moves.ts trickroom, magicroom, wonderroom: five turns of the room; used again while it is up it ends (onFieldRestart).
+                        // moves.ts 19947-19987 trickroom, 10761-10804 magicroom, 20982-21030 wonderroom: five turns of the room; used again while it is up it ends (onFieldRestart).
                         "trick_room" | "magic_room" | "wonder_room" => {
                             let (turns, number) = match own.as_str() {
                                 "trick_room" => (&mut b.trick_room_turns, 0),
@@ -6799,7 +6801,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             }
                             true
                         }
-                        // moves.ts gravity: five turns, it fails while up; whoever is in the air (FLY, BOUNCE) comes down with its move cancelled.
+                        // moves.ts 7760-7848 gravity: five turns, it fails while up; whoever is in the air (FLY, BOUNCE) comes down with its move cancelled.
                         "gravity" => {
                             if b.gravity_turns != 0 {
                                 false
@@ -6809,13 +6811,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                     if b.mons[i].status3 & (1 << 6) != 0 {
                                         b.mons[i].status3 &= !(1 << 6);
                                         cancel_multi(b, i);
+                                        // queue.cancelMove (moves.ts 7787-7790): a flyer that has yet to move this turn does not strike.
+                                        b.cancel_action[i] = true;
                                         r.fell.push(i);
                                     }
                                 }
                                 true
                             }
                         }
-                        // moves.ts tailwind: four turns of double speed for the user's side; it fails while up.
+                        // moves.ts 18882-18921 tailwind: four turns of double speed for the user's side; it fails while up.
                         "tailwind" => {
                             let side = battle::side_of(user);
                             if b.tailwind_turns[side] != 0 {
@@ -7391,7 +7395,6 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
         items_normal(b, data, side, true)?;
     }
-    pickup_today(b, data, &order);
     // The conditions of the rooms, gravity and tailwind (side residual 26 for TAILWIND; field residual 27, sub-orders 1 TRICK ROOM, 2 GRAVITY, then
     // the two rooms): a turn less each; at none left the end line.
     for side in 0..2usize {
@@ -7429,6 +7432,8 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
             interpret(b, data, r, 0)?;
         }
     }
+    // PICKUP (abilities.ts 3264-3265, residual order 28) after the side and field ends (26, 27).
+    pickup_today(b, data, &order);
     Ok(())
 }
 
@@ -9841,6 +9846,14 @@ mod tests {
         is_power("MOVE_GYRO_BALL", "Rattata", |_| 150, speeds(50, 300));
         is_power("MOVE_GYRO_BALL", "Rattata", |_| 5, speeds(300, 50));
         is_power("MOVE_GYRO_BALL", "Rattata", |_| 36, speeds(70, 100));
+        // TAILWIND is part of getStat('spe') (moves.ts 18908-18910 onModifySpe, chainModify(2)): 2 x 75 / 50 = 3 -> 120 (60 without it);
+        // 25 x 100 / (2 x 70) + 1 = 18 (36 without it).
+        let tailwind = |user: u16, foe: u16| move |b: &mut Battle| {
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (user, foe);
+            b.tailwind_turns[0] = 2;
+        };
+        is_power("MOVE_ELECTRO_BALL", "Rattata", |_| 120, tailwind(75, 50));
+        is_power("MOVE_GYRO_BALL", "Rattata", |_| 18, tailwind(70, 100));
     }
 
     /// HEAVY SLAM (moves.ts heavyslam) by the two weights: BULBASAUR (69) against PIDGEY (18) is 80; a PIDGEY lightened by AUTOTOMIZE (to 0.1 kg), 120.
@@ -10387,7 +10400,7 @@ mod tests {
         action_order(b, all, [false; 4])[0]
     }
 
-    /// TRICK ROOM (moves.ts trickroom, sim/pokemon.ts getActionSpeed): priority -7; five turns; the slower moves first; used again while up it ends;
+    /// TRICK ROOM (moves.ts 19947-19987; the simulator's getActionSpeed turns the speed): priority -7; five turns; the slower moves first; used again while up it ends;
     /// the end line after the fifth turn.
     #[test]
     fn trick_room_turns_the_speed_order_round_for_five_turns() {
@@ -10411,7 +10424,7 @@ mod tests {
         assert!(b.trick_room_turns == 0 && b.log.iter().any(|l| l.contains("The twisted dimensions")), "{:?}", b.log);
     }
 
-    /// The singles turn order (Battle::play_with) reads the same TAILWIND and TRICK ROOM speeds as the doubles one (sim/pokemon.ts 662-670).
+    /// The singles turn order (Battle::play_with) reads the same TAILWIND and TRICK ROOM speeds as the doubles one (`order_speed`).
     #[test]
     fn the_action_speed_of_tailwind_and_trick_room_is_one_rule_for_singles_and_doubles() {
         let (mut b, _) = own_battle(&["MOVE_SPLASH"], "Rattata");
@@ -10423,7 +10436,7 @@ mod tests {
         assert_eq!(b.action_speed(0, u32::MAX), u32::MAX, "a QUICK CLAW stays first");
     }
 
-    /// TAILWIND (moves.ts tailwind): four turns of double speed for the user's side; it fails while up; its own end line.
+    /// TAILWIND (moves.ts 18882-18921): four turns of double speed for the user's side; it fails while up; its own end line.
     #[test]
     fn tailwind_doubles_the_speed_of_its_side_for_four_turns() {
         let (mut b, all) = own_battle(&["MOVE_TAILWIND"], "Rattata");
@@ -10445,7 +10458,7 @@ mod tests {
         assert_eq!(first_to_move(&mut b, &all), 1);
     }
 
-    /// GRAVITY (moves.ts gravity): five turns; everyone is grounded; the moves it flags (SPLASH) cannot be chosen or used; whoever is in the air
+    /// GRAVITY (moves.ts 7760-7848): five turns; everyone is grounded; the moves it flags (SPLASH) cannot be chosen or used; whoever is in the air
     /// comes down; it fails while up.
     #[test]
     fn gravity_grounds_everyone_and_forbids_the_flagged_moves() {
@@ -10485,10 +10498,53 @@ mod tests {
             999 - b.mons[1].hp
         };
         assert_eq!((hit(0, false), hit(0, true)), (0, 0));
-        assert!(hit(5, false) > 0 && hit(5, true) > 0);
+        // Grounded, the FLYING type is left out of GROUND's matchup and LEVITATE does nothing: the damage a NORMAL-type PIDGEY without
+        // either takes (the same seed, so the same roll).
+        let plain = {
+            let (mut b, all) = own_battle(&["MOVE_EARTHQUAKE"], "Pidgey");
+            b.mons[1].types = [0, 0];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        assert!(plain > 0);
+        assert_eq!((hit(5, false), hit(5, true)), (plain, plain));
     }
 
-    /// MAGIC ROOM (moves.ts magicroom): the held items have no effect for five turns; used again it ends.
+    /// GRAVITY's onModifyAccuracy (moves.ts 7813-7815, chainModify([6840, 4096])): DYNAMIC PUNCH's 50 becomes (50 x 6840 + 2047) / 4096 = 83,
+    /// so a roll of 83 hits and 84 misses; without it 50 hits and 51 misses.
+    #[test]
+    fn gravity_raises_the_accuracy_by_6840_over_4096() {
+        for (gravity, roll, hits) in [(5u8, 83u64, true), (5, 84, false), (0, 50, true), (0, 51, false)] {
+            let (mut b, all) = own_battle(&["MOVE_DYNAMIC_PUNCH"], "Rattata");
+            b.gravity_turns = gravity;
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(roll))]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            assert_eq!(b.mons[1].hp != 999, hits, "gravity {gravity}, roll {roll}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.contains("attack missed")), !hits, "{:?}", b.log);
+        }
+    }
+
+    /// GRAVITY through the player's turns (Battle::play): a foe in the air from FLY comes down and its strike is taken off the turn (moves.ts
+    /// 7787-7790, queue.cancelMove); then a move GRAVITY forbids cannot be picked (onDisableMove, 7817-7823).
+    #[test]
+    fn gravity_through_the_turns_brings_a_flyer_down_and_refuses_splash() {
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        let (mut b, d2) = engine_battle(&d, &all, 4, &["MOVE_SPLASH", "MOVE_GRAVITY"], &["MOVE_FLY"]);
+        b.split = true;
+        b.play(&d2, 0).unwrap();
+        assert!(b.mons[1].status3 & (1 << 6) != 0, "PIDGEY flew up: {:?}", b.log);
+        let hp = b.mons[0].hp;
+        b.play(&d2, 1).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("PIDGEY fell from the sky")), "{:?}", b.log);
+        assert!(!b.log.iter().any(|l| l.contains("used FLY") || l.contains("because of gravity")), "its strike is gone, unsaid: {:?}", b.log);
+        assert_eq!((b.mons[0].hp, b.mons[1].status3 & (1 << 6), b.gravity_turns), (hp, 0, 4), "{:?}", b.log);
+        assert_eq!(b.play(&d2, 0), Err("BULBASAUR can't use SPLASH because of gravity!".to_string()));
+    }
+
+    /// MAGIC ROOM (moves.ts 10761-10804): the held items have no effect for five turns; used again it ends.
     #[test]
     fn magic_room_switches_off_the_held_items() {
         let (mut b, all) = own_battle(&["MOVE_MAGIC_ROOM"], "Rattata");
@@ -10501,14 +10557,21 @@ mod tests {
             999 - b.mons[1].hp
         };
         let (plain, charcoal, in_room) = (damage(None, 0), damage(Some("ITEM_CHARCOAL"), 0), damage(Some("ITEM_CHARCOAL"), 5));
-        assert!(charcoal > plain && in_room == plain, "{plain} / {charcoal} / {in_room}");
+        // CHARCOAL is SP. ATK x 110 / 100 (type_boost, pokemon.c 2450-2461): the damage of a holder of nothing with that SP. ATK.
+        let boosted = {
+            let (mut b, all) = own_battle(&["MOVE_EMBER"], "Rattata");
+            b.mons[0].stats[4] = (u32::from(b.mons[0].stats[4]) * 110 / 100) as u16;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        assert!(boosted > plain && (charcoal, in_room) == (boosted, plain), "{plain} / {charcoal} / {in_room} / {boosted}");
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.magic_room_turns, 5, "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.magic_room_turns == 0 && b.log.iter().any(|l| l.contains("returned to normal")), "{:?}", b.log);
     }
 
-    /// WONDER ROOM (moves.ts wonderroom, sim/battle-actions.ts getDamage): DEFENSE and SP. DEF swapped for the damage, five turns; used again it ends.
+    /// WONDER ROOM (moves.ts 20982-21030): DEFENSE and SP. DEF swapped for the damage, five turns; used again it ends.
     #[test]
     fn wonder_room_swaps_the_defences() {
         let (mut b, all) = own_battle(&["MOVE_WONDER_ROOM"], "Rattata");
@@ -10520,14 +10583,19 @@ mod tests {
             run_move(&mut b, &all, 0, 0).unwrap();
             999 - b.mons[1].hp
         };
+        // In the room TACKLE meets the SP. DEF (30) as the DEFENSE: the damage with a DEFENSE of 30 and no room.
+        let at = |defense: u16, stage: u8, room: u8| {
+            let (mut b, all) = own_battle(&["MOVE_TACKLE"], "Rattata");
+            (b.mons[1].stats[2], b.mons[1].stats[5], b.wonder_room_turns) = (defense, if room != 0 { 30 } else { b.mons[1].stats[5] }, room);
+            b.mons[1].stages[1] = stage;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
         let (plain, swapped) = (damage(0), damage(5));
-        assert!(plain > 0 && swapped > plain * 3, "{plain} -> {swapped}");
-        // The stat is swapped, the stat stages are not: a boosted DEFENSE stage still counts on the (now low) value that stands in its place.
-        let (mut b2, all2) = own_battle(&["MOVE_TACKLE"], "Rattata");
-        (b2.mons[1].stats[2], b2.mons[1].stats[5], b2.wonder_room_turns) = (300, 30, 5);
-        b2.mons[1].stages[1] = 12;
-        run_move(&mut b2, &all2, 0, 0).unwrap();
-        assert!(999 - b2.mons[1].hp < swapped, "{}", 999 - b2.mons[1].hp);
+        assert!(plain > 0 && plain != swapped);
+        assert_eq!((plain, swapped), (at(300, 6, 0), at(30, 6, 0)));
+        // The stat is swapped, the stat stages are not: a +6 DEFENSE stage counts on the value that stands in its place (30).
+        assert_eq!(at(300, 12, 5), at(30, 12, 0));
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.wonder_room_turns, 5, "{:?}", b.log);
         run_move(&mut b, &all, 0, 0).unwrap();

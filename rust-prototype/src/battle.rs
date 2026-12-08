@@ -1742,6 +1742,11 @@ pub struct AiView {
     pub modern_status: bool,
     /// gRandomTurnNumber, for QUICK CLAW in GetWhoStrikesFirst (if_user_faster, if_target_faster).
     pub random_turn: u16,
+    /// added-moves-rooms-gravity-tailwind: what the turn's order reads besides the two Pokemon (Battle::action_speed), so if_user_faster and
+    /// if_target_faster answer as the real order: TAILWIND on the user's side and on the target's, TRICK ROOM, and MAGIC ROOM (no held item counts).
+    pub tailwind: [bool; 2],
+    pub trick_room: bool,
+    pub magic_room: bool,
     /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
     /// abilities (gSpeciesInfo[].abilities), for get_ability.
     pub recorded_ability: u8,
@@ -1994,6 +1999,20 @@ pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
 }
 /// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
+/// The speed GetWhoStrikesFirst compares for the AI (`end` 0 the user, 1 the target), as the real order reads it (Battle::action_speed).
+fn ai_order_speed(m: &Mon, view: &AiView, end: usize) -> u32 {
+    let held = if view.magic_room { None } else { engine_held(m) };
+    order_speed(strike_speed(m, view.speed_weather, held.as_ref(), view.random_turn, view.modern_status), view.tailwind[end], view.trick_room)
+}
+/// A battler's speed for the order of the actions with TAILWIND (moves.ts 18908-18910 onModifySpe, chainModify(2)) and then TRICK ROOM
+/// (the simulator's getActionSpeed, outside the in-tree pin, which holds data/ only: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
+pub(crate) fn order_speed(s: u32, tailwind: bool, trick_room: bool) -> u32 {
+    if s == u32::MAX {
+        return s;
+    }
+    let s = if tailwind { s * 2 } else { s };
+    if trick_room { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
+}
 fn engine_held(mon: &Mon) -> Option<crate::engine_items::Held> {
     crate::engine::active().and_then(|all| crate::engine::mon_held(all, mon)).filter(|h| crate::engine_items::built(Some(h)))
 }
@@ -2324,8 +2343,8 @@ pub fn choose_picking_roots<'a>(
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
-                        let (u, t) = (speed(user), speed(foe));
+                        let speed = |m: &Mon, end: usize| ai_order_speed(m, &view, end);
+                        let (u, t) = (speed(user, 0), speed(foe, 1));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
                     // Cmd_if_level_compare (if_level_cond 0, 1, 2): the user's level above, below, equal to the
@@ -2408,9 +2427,8 @@ pub fn choose_picking_roots<'a>(
                     "if_target_faster" => {
                         // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
                         // engine's path; today's rules know no weather.
-                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
-                        let user_speed = speed(user);
-                        let target_speed = speed(foe);
+                        let user_speed = ai_order_speed(user, &view, 0);
+                        let target_speed = ai_order_speed(foe, &view, 1);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
                         // the target-faster branch cannot be taken on that tie.
                         if user_speed == target_speed {
@@ -2897,8 +2915,8 @@ pub struct Battle {
     pub terrain: u8,
     #[serde(default)]
     pub terrain_turns: u8,
-    /// Modern's field conditions of the added moves (added-moves-rooms-gravity-tailwind; moves.ts trickroom, gravity, magicroom, wonderroom,
-    /// tailwind): the turns each has left (0 none), TAILWIND for each side.
+    /// Modern's field conditions of the added moves (added-moves-rooms-gravity-tailwind; moves.ts 19947-19987 trickroom, 7760-7848 gravity,
+    /// 10761-10804 magicroom, 20982-21030 wonderroom, 18882-18921 tailwind): the turns each has left (0 none), TAILWIND for each side.
     #[serde(default)]
     pub trick_room_turns: u8,
     #[serde(default)]
@@ -4531,6 +4549,9 @@ impl Battle {
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
             modern_status: self.modern_status,
             random_turn: self.random_turn,
+            tailwind: ends.map(|b| self.tailwind_turns[side_of(b)] != 0),
+            trick_room: self.trick_room_turns != 0,
+            magic_room: self.magic_room_turns != 0,
             protect_uses: ends.map(|b| self.protect_uses[b]),
             first_turn: ends.map(|b| self.first_turn[b]),
             stockpile: ends.map(|b| self.stockpile[b]),
@@ -4655,14 +4676,9 @@ impl Battle {
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
-    /// A battler's speed for the order of the actions with TAILWIND (moves.ts tailwind onModifySpe, chainModify(2)) and then TRICK ROOM (sim/pokemon.ts 662-670
-    /// getActionSpeed: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
+    /// A battler's speed for the order of the actions: `order_speed` with its side's TAILWIND and the field's TRICK ROOM.
     pub(crate) fn action_speed(&self, side: usize, s: u32) -> u32 {
-        if s == u32::MAX {
-            return s;
-        }
-        let s = if self.tailwind_turns[side_of(side)] != 0 { s * 2 } else { s };
-        if self.trick_room_turns != 0 { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
+        order_speed(s, self.tailwind_turns[side_of(side)] != 0, self.trick_room_turns != 0)
     }
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
         self.magic_room_turns == 0 // MAGIC ROOM: held items have no effect
@@ -5267,6 +5283,10 @@ impl Battle {
         if self.is_imprisoned(b, slot) {
             refusal = Some(format!("{name} can't use the sealed {m}!"));
         }
+        // GRAVITY (moves.ts 7817-7823 onDisableMove): a move it forbids cannot be chosen, said with its canceller's line.
+        if self.is_gravity_out(b, slot) {
+            refusal = Some(format!("{name} can't use {m} because of gravity!"));
+        }
         if self.is_choiced_out(b, slot) {
             let held = self.choiced_move[b].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
             refusal = Some(format!("{}'s effect allows only {held} to be used!", self.mons[b].held_item_name.to_uppercase()));
@@ -5768,6 +5788,10 @@ impl Battle {
             // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
             if self.is_imprisoned(0, player_slot) {
                 refusal = Some(format!("{name} can't use the sealed {m}!"));
+            }
+            // GRAVITY (moves.ts 7817-7823 onDisableMove): a move it forbids cannot be chosen, said with its canceller's line.
+            if self.is_gravity_out(0, player_slot) {
+                refusal = Some(format!("{name} can't use {m} because of gravity!"));
             }
             // CHOICE BAND (345-351), after IMPRISON: sText_ItemAllowsOnlyYMove with gCurrentMove the move
             // it holds to.
@@ -7563,6 +7587,11 @@ mod tests {
         assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
         assert!(!branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, base.clone()));
         assert!(!branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
+        // The real order's TRICK ROOM and TAILWIND (order_speed): the slower user (30 against 40) goes first under TRICK ROOM; TAILWIND on the
+        // user's side doubles it to 60, first again; both, 60 under TRICK ROOM is now the later one.
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { trick_room: true, ..base.clone() }));
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { tailwind: [true, false], ..base.clone() }));
+        assert!(branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { tailwind: [true, false], trick_room: true, ..base.clone() }));
         // if_status_in_party: the player's party by AI_TARGET, the status equal to the mask.
         let mut party = [u32::MAX; 6];
         party[1] = 1 << 3;
