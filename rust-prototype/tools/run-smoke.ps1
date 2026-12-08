@@ -312,7 +312,11 @@ try {
         if ($gateOwned) { $gate.ReleaseMutex() }
         $gate.Dispose()
     }
-    if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
+    # A team-smoke is frame-locked (a fixed 1/60 s clock per frame): the game's own frame guard names a stuck step, so wall time never
+    # decides it. Another mode, or a team-smoke asked for a limit, keeps its seconds.
+    $noClock = $Mode -eq 'team-smoke' -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
+    if ($noClock) { $p.WaitForExit() }
+    elseif (!$p.WaitForExit($TimeoutSeconds * 1000)) {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
     }

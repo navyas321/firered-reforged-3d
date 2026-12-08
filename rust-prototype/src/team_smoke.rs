@@ -163,7 +163,6 @@ fn strip_due(stop: bool, shot: usize, phase: evolution_screen::Phase) -> Option<
 /// Frames Down is held in step 12: the game's own frames, not real time (BL-3111).
 const HOLD_FRAMES: u32 = 30;
 /// The longest the hold waits for the cursor's first move.
-const HOLD_LIMIT: u32 = 600;
 
 /// One frame of step 12: a cursor that differs from the one last seen is one move (the screen takes one press a
 /// frame, team_screen.rs).
@@ -172,6 +171,11 @@ fn track_cursor(seen: &mut usize, moves: &mut u32, cursor: usize) {
         *moves += 1;
         *seen = cursor;
     }
+}
+
+/// Step 12 holds Down until HOLD_FRAMES frames have gone and the game has moved the cursor once: its own signal, never a count that ends it.
+fn hold_is_over(frames_held: u32, cursor_moves: u32) -> bool {
+    frames_held >= HOLD_FRAMES && cursor_moves >= 1
 }
 
 /// Step 12's verdict: the player did not move, and the game moved the cursor at least once while Down was held.
@@ -208,6 +212,7 @@ pub(super) fn drive(
     (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
+    (residency, server): (Res<models::SceneResidency>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -263,12 +268,12 @@ pub(super) fn drive(
     let finish = sm.frames > limit || sm.step == 99;
     if finish {
         if sm.frames > limit {
-            let step = sm.step;
+            let (step, in_step) = (sm.step, sm.step_frames);
             sm.check(
                 "finishes in time",
                 false,
                 format!(
-                    "stopped at step {step}: script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
+                    "hang guard (the run is on a fixed 1/60 s clock, so {limit} frames is the same busy or idle; it decides no pass): stuck at step {step} for {in_step} frames: script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
                     field.script_label,
                     field.waiting_on(),
                     s.game.dialogue.as_ref().map(|d| d.1.clone()),
@@ -319,11 +324,14 @@ pub(super) fn drive(
             }
             s.place("route1", Cell(10, 6), None);
             sm.step = 1;
-            // Long enough for the route's scenery to load before the first picture.
-            sm.wait = 240;
+            // The route's scenery is waited for at step 1 by its own signal (the residency says the drawn map's scenes are in).
+            sm.wait = 1;
         }
         // The field prompt names T; open the screen with one Pokemon.
         1 => {
+            if prefs.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) > 0 {
+                return;
+            }
             // The field (D-102): the place chip and the prompt bar, no text box while nothing is to read.
             let fh = &field_hud.shown;
             let ok = fh.visible && fh.prompts.iter().any(|x| x.0 == "T" && x.1 == "TEAM") && !fh.place.is_empty() && text.is_empty();
@@ -399,11 +407,9 @@ pub(super) fn drive(
         }
         5 => {
             // The pictures of the new team are drawn first (the cards show a letter until they are): the pictures below show models.
-            sm.step_frames += 1;
-            if !pictures.done && sm.step_frames < 900 {
+            if !pictures.settled() {
                 return;
             }
-            sm.step_frames = 0;
             sm.check(
                 "six-Pokemon team: six cards, the nickname",
                 team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY"),
@@ -490,9 +496,9 @@ pub(super) fn drive(
         12 => {
             sm.step_frames += 1;
             track_cursor(&mut sm.cursor_seen, &mut sm.cursor_moves, team.cursor);
-            // Held for HOLD_FRAMES frames, and until the first move is seen (a very slow start is waited for, up to
-            // HOLD_LIMIT frames; a cursor that never moves then fails).
-            if (sm.step_frames < HOLD_FRAMES || sm.cursor_moves == 0) && sm.step_frames < HOLD_LIMIT {
+            // Held for HOLD_FRAMES frames, and until the first move is seen (the game's own signal: a cursor that never moves is
+            // a stuck step, named by the hang guard).
+            if !hold_is_over(sm.step_frames, sm.cursor_moves) {
                 return;
             }
             keys.release(KeyCode::ArrowDown);
@@ -535,7 +541,7 @@ pub(super) fn drive(
             keys.press(KeyCode::ArrowDown);
             sm.step_frames += 1;
             let moved = sm.position.is_some_and(|(cell, _)| cell != s.game.position);
-            if moved || sm.step_frames > 120 {
+            if moved {
                 keys.release(KeyCode::ArrowDown);
                 sm.check("the player can walk after it closes", moved, format!("{} frames, at {:?}", sm.step_frames, s.game.position));
                 sm.step = 16;
@@ -546,18 +552,15 @@ pub(super) fn drive(
         16 => {
             // The step just taken must be over: the menu does not open while the player is moving, and a
             // wait of a few frames is not always long enough (seen 2026-11-29: Enter came mid-step).
-            sm.step_frames += 1;
-            if s.game.busy() && sm.step_frames < 600 {
+            if s.game.busy() {
                 return;
             }
             keys.press(KeyCode::Enter);
-            sm.step_frames = 0;
             sm.step = 17;
             sm.wait = 20;
         }
         17 => {
-            sm.step_frames += 1;
-            if !pictures.done && sm.step_frames < 900 {
+            if !pictures.settled() {
                 return;
             }
             sm.check("Enter opens the start menu", menu.open, format!("open = {}", menu.open));
@@ -603,7 +606,8 @@ pub(super) fn drive(
         // The caught kind's live model in the disc (BL-3025 point 5), once it is framed.
         89 => {
             sm.step_frames += 1;
-            if live.ready || sm.step_frames > 600 {
+            // The model's own signals: framed, or its file failed to load (never a count of frames); no models in this run: nothing to wait for.
+            if live.ready || live.failed || sm.no_models {
                 let key = dex.model_key.clone().unwrap_or_default();
                 sm.check("the Pokédex shows the caught kind's model, live", live.picture(&key).is_some() || sm.no_models, format!("key {key:?}, ready {}", live.ready));
                 shot(sm, &mut c, "pokedex");
@@ -635,8 +639,8 @@ pub(super) fn drive(
             keys.press(KeyCode::ArrowDown);
             sm.step_frames += 1;
             let moved = dex.cursor.saturating_sub(pokedex_screen::ROWS - 1);
-            if moved >= 6 || sm.step_frames > 900 {
-                sm.check("Down held on the Pokédex repeats", moved >= 6, format!("moved {moved} in {} frames", sm.step_frames));
+            if moved >= 6 {
+                sm.check("Down held on the Pokédex repeats", true, format!("moved {moved} in {} frames", sm.step_frames));
                 sm.step = 94;
                 sm.wait = 10;
             }
@@ -1218,7 +1222,7 @@ pub(super) fn drive(
         }
         321 => {
             let h = bag_shown.shown.highlighted.clone().unwrap_or_default();
-            if h != "TM CASE" && sm.step_frames < 8 {
+            if h != "TM CASE" && (sm.step_frames as usize) < bag_shown.shown.rows.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
                 sm.wait = 6;
@@ -1261,7 +1265,7 @@ pub(super) fn drive(
         }
         327 => {
             let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
-            if team.cursor != target && sm.step_frames < 8 {
+            if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
                 sm.wait = 6;
@@ -1303,7 +1307,7 @@ pub(super) fn drive(
         }
         332 => {
             let target = session.state.party.iter().position(|m| m.species == session.data.ids["SPECIES_BULBASAUR"]).unwrap_or(0);
-            if team.cursor != target && sm.step_frames < 8 {
+            if team.cursor != target && (sm.step_frames as usize) < session.state.party.len() {
                 sm.step_frames += 1;
                 keys.press(KeyCode::ArrowDown);
                 sm.wait = 6;
@@ -1452,8 +1456,8 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         // BL-3132: RED's picture is drawn when his portrait is ready (portraits.rs, on its own time): wait for it
-        // (capped, as step 89 waits for the POKeDEX's model), never a fixed frame count.
-        76 if !card.shown.picture && !sm.no_models && sm.step_frames < 600 => {
+        // The portraits' own signal (settled: drawn or given up, with the card showing what they say), never a count of frames.
+        76 if !sm.no_models && (!pictures.settled() || card.shown.picture != pictures.trainer().is_some()) => {
             sm.step_frames += 1;
         }
         76 => {
@@ -1544,7 +1548,7 @@ pub(super) fn drive(
         }
         31 => {
             sm.step_frames += 1;
-            if menu.current(true, true) != Some(start_menu::Entry::Save) && sm.step_frames < 12 {
+            if menu.current(true, true) != Some(start_menu::Entry::Save) {
                 keys.press(KeyCode::ArrowDown);
                 sm.wait = 6;
                 return;
@@ -1592,7 +1596,7 @@ pub(super) fn drive(
         // OPTION (D-101): every group in turn, then back to the start menu.
         110 => {
             sm.step_frames += 1;
-            if menu.current(true, true) != Some(start_menu::Entry::Option) && sm.step_frames < 12 {
+            if menu.current(true, true) != Some(start_menu::Entry::Option) {
                 keys.press(KeyCode::ArrowDown);
                 sm.wait = 6;
                 return;
@@ -1731,7 +1735,7 @@ pub(super) fn drive(
         // BOXES (BL-3011): from the POKeMON screen, deposit the first Pokemon into BOX 1.
         130 => {
             sm.step_frames += 1;
-            if menu.current(true, true) != Some(start_menu::Entry::Pokemon) && sm.step_frames < 12 {
+            if menu.current(true, true) != Some(start_menu::Entry::Pokemon) {
                 keys.press(KeyCode::ArrowUp);
                 sm.wait = 6;
                 return;
@@ -2325,7 +2329,7 @@ pub(super) fn drive(
 
 #[cfg(test)]
 mod tests {
-    use super::{HOLD_FRAMES, HOLD_LIMIT, held_down_passes, track_cursor};
+    use super::{HOLD_FRAMES, held_down_passes, hold_is_over, track_cursor};
 
     /// Plays step 12's frames: the cursor the game shows on each frame, from the one seen when Down went down.
     fn hold(start: usize, frames: &[usize]) -> u32 {
@@ -2357,9 +2361,15 @@ mod tests {
     /// It cannot pass by accident: a cursor that never moves fails, whatever its slot; a player who moved fails.
     #[test]
     fn no_move_or_a_moving_player_fails() {
-        assert_eq!(hold(3, &[3; HOLD_LIMIT as usize]), 0);
+        // The hold ends on the cursor's first move, however many frames have gone: no number of still frames ends it.
+        let mut never = (3, 0);
+        for f in 1..=HOLD_FRAMES * 100 {
+            track_cursor(&mut never.0, &mut never.1, 3);
+            assert!(!hold_is_over(f, never.1), "a cursor that never moved ended the hold at frame {f}");
+        }
+        assert_eq!(never.1, 0);
+        assert!(!hold_is_over(HOLD_FRAMES - 1, 1) && hold_is_over(HOLD_FRAMES, 1));
         assert!(!held_down_passes(true, 0));
         assert!(!held_down_passes(false, 4));
-        assert!(HOLD_FRAMES < HOLD_LIMIT);
     }
 }

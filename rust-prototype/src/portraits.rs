@@ -31,12 +31,8 @@ pub(super) const FILL: f32 = 0.86;
 pub(super) const FIRST_FILL: f32 = 0.4;
 /// The three-quarter view the camera looks from (towards the model's face).
 pub(super) const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
-/// First passes retried at most this often (30 frames each) for a model still not drawn.
-const MAX_RETRIES: u32 = 20;
 /// A pixel counts as drawn above this alpha.
 const DRAWN: u8 = 8;
-/// A model not on screen after this many frames is given up (its card keeps the fallback picture).
-const WAIT_LIMIT: u32 = 600;
 
 #[derive(Component)]
 pub(super) struct PortraitPart;
@@ -81,8 +77,6 @@ pub(super) struct Portraits {
     egg_icon: Option<Portrait>,
     /// Drawn pictures whose model drew nothing at all.
     blank: Vec<bool>,
-    /// Frames spent waiting for the models to appear.
-    waited: u32,
     /// Kinds whose model never appeared (a missing or broken file): not drawn again.
     pub failed: HashSet<String>,
     /// A model was given up: draw the set again without it.
@@ -102,8 +96,9 @@ pub(super) struct Portraits {
     cameras: Vec<Entity>,
     phase: Phase,
     frames: u32,
-    /// First passes retried because a model had not been drawn yet (its shaders still compiling).
-    retries: u32,
+    /// A pipeline was queued or being made (Bevy's `PipelineCache`: Queued, Creating) at some frame of the pass: a model not drawn is then
+    /// drawn again once they are made; with none (all Ok or Err) a model still not drawn is given up.
+    compiling_seen: bool,
     pub done: bool,
     /// Each model's framing (for the style sheet's result file).
     pub framing: Vec<String>,
@@ -429,6 +424,11 @@ impl Portraits {
         self.stage_pics.get(&i).copied()
     }
 
+    /// Every picture of the set is drawn (or given up) and none waits to be drawn again: what `picture` and `trainer` say now is final.
+    pub fn settled(&self) -> bool {
+        self.done && !self.redraw
+    }
+
     /// A kind's picture cannot be made (its model never appeared, or drew nothing): the stage treats it as a model that is
     /// not there (Y-13c). False while it is still being drawn.
     pub fn unmakeable(&self, key: &str) -> bool {
@@ -613,6 +613,12 @@ pub(super) fn reframe_to(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4], f
     (new_aim, span * extent / (size * fill))
 }
 
+/// A model not drawn in a pass is tried again only while the render side was still making pipelines (Bevy's `PipelineCache` has some
+/// Queued or Creating, in this pass or now); once every one is Ok or Err, nothing more will come and the model is given up.
+fn retry_pass(compiling_seen: bool, idle_now: bool) -> bool {
+    compiling_seen || !idle_now
+}
+
 /// Drives the two passes: frame from the resting and posed bounds, measure the drawn pixels, reframe, copy.
 pub(super) fn update(
     mut c: Commands,
@@ -622,8 +628,9 @@ pub(super) fn update(
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
 ) {
-    step(&mut c, &mut portraits, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals));
+    step(&mut c, &mut portraits, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), pipelines.is_none_or(|p| p.0));
 }
 
 /// The PC boxes' set, driven the same way (`step`).
@@ -635,8 +642,9 @@ pub(super) fn box_update(
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
 ) {
-    step(&mut c, &mut boxes.set, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals));
+    step(&mut c, &mut boxes.set, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), pipelines.is_none_or(|p| p.0));
 }
 
 #[allow(clippy::type_complexity)]
@@ -648,19 +656,20 @@ fn step(
     meshes: &Query<(&Aabb, &GlobalTransform)>,
     cameras: &mut Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (&AssetServer, &Query<&SceneRoot>, &Query<&GlobalTransform>),
+    idle: bool,
 ) {
     if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
     }
+    portraits.compiling_seen |= !idle;
     match portraits.phase {
         Phase::Waiting => {
             let ready: Vec<bool> = portraits.models.iter().map(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get())).collect();
             if ready.contains(&false) {
                 // A model whose file is missing or broken never appears: give it up (its card keeps the
                 // fallback picture) and draw the others again.
-                portraits.waited += 1;
                 let broken = |d: usize| scenes.get(portraits.models[d]).is_ok_and(|s| matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_)));
-                let given_up: Vec<usize> = (0..ready.len()).filter(|&d| !ready[d] && (broken(d) || portraits.waited >= WAIT_LIMIT)).collect();
+                let given_up: Vec<usize> = (0..ready.len()).filter(|&d| !ready[d] && broken(d)).collect();
                 if !given_up.is_empty() {
                     for d in given_up {
                         let key = portraits.keys[portraits.slots[d]].clone();
@@ -716,8 +725,8 @@ fn step(
                 return;
             }
             // A model not drawn yet (its pipeline still compiling): draw and measure again.
-            if portraits.drawn.iter().any(Option::is_none) && portraits.retries < MAX_RETRIES {
-                portraits.retries += 1;
+            if portraits.drawn.iter().any(Option::is_none) && retry_pass(portraits.compiling_seen, idle) {
+                portraits.compiling_seen = false;
                 portraits.phase = Phase::Waiting;
                 portraits.frames = 1;
                 return;
@@ -884,6 +893,24 @@ mod tests {
         p.done = false;
         assert_eq!(p.picture(0), Portrait::Model(ha.clone()));
         assert_eq!(p.picture(1), Portrait::Model(hb));
+    }
+
+    /// The smoke waits for the set's own signal, not a count of frames: a set is settled only when it is drawn (or given up) and not to be drawn again.
+    #[test]
+    fn a_set_is_settled_only_when_drawn_and_not_to_be_drawn_again() {
+        let mut p = Portraits::default();
+        assert!(!p.settled(), "nothing drawn yet");
+        p.done = true;
+        assert!(p.settled());
+        p.redraw = true;
+        assert!(!p.settled(), "a model was given up: the set is drawn again");
+    }
+
+    #[test]
+    fn an_undrawn_model_is_tried_again_only_while_pipelines_are_being_made() {
+        assert!(retry_pass(true, true), "pipelines were being made during the pass");
+        assert!(retry_pass(false, false), "pipelines are being made now");
+        assert!(!retry_pass(false, true), "every pipeline is Ok or Err and the model is still not drawn: given up, however many passes went");
     }
 
     #[test]

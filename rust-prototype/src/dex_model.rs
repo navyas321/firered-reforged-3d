@@ -60,6 +60,8 @@ pub(super) struct DexModel {
     image: Handle<Image>,
     /// Framed and drawing: the disc may show it.
     pub ready: bool,
+    /// The model's file did not load: it will never be ready.
+    pub failed: bool,
     phase: Phase,
     frames: u32,
     idle_s: f32,
@@ -115,6 +117,7 @@ pub(super) fn update(
     time: Res<Time<Real>>,
     (mut roots, children, meshes, globals): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>, Query<&GlobalTransform>),
     mut transforms: Query<(&mut Transform, Option<&mut Projection>)>,
+    (server, scenes): (Res<AssetServer>, Query<&SceneRoot>),
     (field, session, screen, fame): (Res<super::field_screen::Field>, Res<super::persistence::Session>, Res<super::battle_screen::Screen>, Res<super::fame_screen::FameScreen>),
 ) {
     // The POKéDEX's highlighted kind while it is open; else the Pokémon a script shows (S-4's choosing scene, mon_pic).
@@ -170,6 +173,9 @@ pub(super) fn update(
             // An import from before FT-9 holds the start of its idle, as before FT-9 (its framing comes from that pose).
             if let (Some(t), Ok((mut r, _))) = (held_at(m.framed_by_envelope), roots.get_mut(model)) {
                 r.hold_at(t);
+            }
+            if scenes.get(model).is_ok_and(|s| matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_))) {
+                m.failed = true;
             }
             // Shown the frame the model has appeared, as before FT-9.
             if !roots.get(model).is_ok_and(|(r, v)| r.animated() && v.get()) {
