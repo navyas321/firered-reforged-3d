@@ -10072,6 +10072,7 @@ mod tests {
     fn own_battle(user_moves: &[&str], foe: &str) -> (Battle, BattleData) {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
+        set_modern(true); // this thread's data is Modern's, whatever test set the process's DATA first
         let mut b = Battle::new(&d, 21);
         (b.flags, b.split, b.modern_details, b.modern_types) = (3, true, true, true);
         b.mons[0] = mon(&d, "Bulbasaur", 30, user_moves, &all);
@@ -10468,12 +10469,12 @@ mod tests {
     fn rage_powder_draws_foes_moves() {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
-        let _ = DATA.set(Some(all.clone()));
+        set_modern(true); // the thread's own data, never the process's first DATA.set
         let d = d.with_modern_numbers().unwrap();
         assert!(runs_today(&all, "MOVE_RAGE_POWDER"), "{:?}", missing(&all, "MOVE_RAGE_POWDER", BUILT));
         let party = |a: &str, c: &str| vec![mon(&d, a, 30, &["MOVE_RAGE_POWDER"], &all), mon(&d, c, 30, &["MOVE_RAGE_POWDER"], &all)];
         let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu"), party("Pidgey", "Rattata"), 4).unwrap();
-        (b.split, b.modern_details, b.modern_types) = (true, true, true);
+        b.set_modern_rules(true);
         run_move_at(&mut b, &all, 2, 0, false, None).unwrap();
         assert!(b.follow_me[0] == Some(2) && b.rage_powder[0], "{:?}", b.log);
         assert_eq!(get_move_target_double(&mut b, &all, 1, "MOVE_TACKLE").unwrap(), 2);
@@ -10715,10 +10716,14 @@ mod tests {
     /// PHANTOM FORCE (moves.ts phantomforce): the user vanishes for a turn (nothing reaches it) and strikes on the next.
     #[test]
     fn phantom_force_vanishes_then_strikes() {
-        let (d, all) = data();
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        let d = d.with_modern_numbers().unwrap();
         assert!(runs_today(&all, "MOVE_PHANTOM_FORCE"), "{:?}", missing(&all, "MOVE_PHANTOM_FORCE", BUILT));
-        let _ = DATA.set(Some(all.clone()));
+        // The data is the thread's own (set_modern), never the process's first DATA.set: the tests share one process.
+        set_modern(true);
         let (mut b, d2) = engine_battle(&d, &all, 5, &["MOVE_PHANTOM_FORCE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.set_modern_rules(true);
         b.mons[1].types = [3, 3];
         b.mons[1].stats[0] = 999;
         b.mons[1].hp = 999;
