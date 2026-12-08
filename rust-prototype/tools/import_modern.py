@@ -411,6 +411,9 @@ def fire_move_row(sid, row):
     # The sound flag (FireRed's SOUNDPROOF ten, and PERISH SONG, HEAL BELL, HOWL): THROAT CHOP reads it under Modern.
     if re.search(r'\bsound: 1', field(row, 'flags') or ''):
         through['sound'] = True
+    # The failcopycat flag (COUNTER, PROTECT, METRONOME, ... among FireRed's moves): COPYCAT reads it under Modern (moves.ts copycat onHit).
+    if re.search(r'\bfailcopycat: 1', field(row, 'flags') or ''):
+        through['fails_copycat'] = True
     return {
         **through,
         'showdown': sid,

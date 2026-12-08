@@ -2727,13 +2727,12 @@ const FORBIDDEN_TO_COPY: [&str; 18] = [
     "MOVE_DESTINY_BOND", "MOVE_SLEEP_TALK", "MOVE_THIEF", "MOVE_FOLLOW_ME", "MOVE_SNATCH", "MOVE_HELPING_HAND", "MOVE_COVET", "MOVE_TRICK", "MOVE_FOCUS_PUNCH",
 ];
 
-/// The moves COPYCAT cannot copy (Showdown's failcopycat flag, data/moves.ts), those among the engine's moves.
-const FAILS_COPYCAT: [&str; 32] = [
-    "MOVE_ASSIST", "MOVE_BELCH", "MOVE_CELEBRATE", "MOVE_CIRCLE_THROW", "MOVE_COPYCAT", "MOVE_COUNTER", "MOVE_COVET", "MOVE_DESTINY_BOND", "MOVE_DETECT",
-    "MOVE_DRAGON_TAIL", "MOVE_ENDURE", "MOVE_FEINT", "MOVE_FOCUS_PUNCH", "MOVE_FOLLOW_ME", "MOVE_HELPING_HAND", "MOVE_METRONOME", "MOVE_MIMIC",
-    "MOVE_MIRROR_MOVE", "MOVE_NATURE_POWER", "MOVE_PROTECT", "MOVE_RAGE_POWDER", "MOVE_ROAR", "MOVE_SKETCH", "MOVE_SLEEP_TALK", "MOVE_SNATCH",
-    "MOVE_SPIKY_SHIELD", "MOVE_STRUGGLE", "MOVE_SWITCHEROO", "MOVE_THIEF", "MOVE_TRANSFORM", "MOVE_TRICK", "MOVE_WHIRLWIND",
-];
+/// A move COPYCAT cannot copy: the simulator's failcopycat flag (moves.ts copycat onHit, `move.flags['failcopycat']`), which Modern's table keeps
+/// for FireRed's own moves (import_modern.py fire_move_row: `fails_copycat`) and an added move's row has as FLAG_FAILS_COPYCAT (modern_class_a.py).
+fn copycat_refuses(data: &BattleData, id: &str) -> bool {
+    data.moves.get(id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_FAILS_COPYCAT"))
+        || crate::battle::modern_table()["moves"][id]["fails_copycat"].as_bool() == Some(true)
+}
 
 /// FireRed's move numbers (include/constants/moves.h, through the core data's ids): MOVE_NONE 0 to MOVE_PSYCHO_BOOST
 /// 354, MOVES_COUNT 355; a number with no move of the battle data is empty.
@@ -7043,7 +7042,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // COPYCAT cannot copy (Showdown's failcopycat flag): then it fails (MIRROR MOVE's own way). No move used yet: to the label, no line.
             "trycopycat" => match b.last_move_any.clone() {
                 None => jump(&mut r, arg(0))?,
-                Some(m) if !FAILS_COPYCAT.contains(&m.as_str()) && may_take(b, data, &m) => run_called_move(b, data, &mut r, actor, &m)?,
+                Some(m) if !copycat_refuses(data, &m) && may_take(b, data, &m) => run_called_move(b, data, &mut r, actor, &m)?,
                 Some(_) => r.no_pressure = true,
             },
             // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
@@ -8320,6 +8319,12 @@ fn sort_by_strike(b: &mut Battle, data: &BattleData, mut order: Vec<usize>, skip
         }
     }
     order
+}
+
+/// Battlers in a turn's order sorted again by GetWhoStrikesFirst with their priority and speed as they are now (QUASH's tail after each action:
+/// sim/battle.ts 2978-2985).
+pub fn order_by_strike(b: &mut Battle, data: &BattleData, order: Vec<usize>) -> Vec<usize> {
+    sort_by_strike(b, data, order, |_, _| false)
 }
 
 /// ENDTURN_ORDER (battle_util.c 485-500): every battler in battler order, then sorted by GetWhoStrikesFirst with this turn's
@@ -10976,7 +10981,7 @@ mod tests {
     }
 
     /// AFTER YOU and QUASH (moves.ts 204-212, 14466-14474): only in a double battle and only on a battler whose move action is still to come
-    /// (queue.willMove, sim/battle-queue.ts 324-332); AFTER YOU puts it next, QUASH after everyone, several quashed ones by speed.
+    /// (queue.willMove, sim/battle-queue.ts 324-332); AFTER YOU puts it next, QUASH after everyone, several quashed ones by their speed now.
     #[test]
     fn after_you_and_quash_move_an_action_in_the_double_turn() {
         let go = |aims: [usize; 4]| -> [battle::DoubleAction; 4] { std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some(aims[i]) }) };
@@ -11002,6 +11007,14 @@ mod tests {
         let (d, mut b) = modern_doubles([&["MOVE_QUASH"], &["MOVE_QUASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 31, false);
         b.play_double(&d, go([2, 3, 2, 2])).unwrap();
         assert_eq!((who(&b), fails(&b)), (vec![0, 1, 3, 2], 0), "{:?}", b.log);
+        // The quashed tail is sorted after each action by the speeds as they are then (sim/battle.ts 2978-2985: updateSpeed, getActionSpeed, the
+        // sort): with its SPEED at -6, 3 (50 * 2 / 8 = 12) now comes after 2 (20).
+        let (_, mut b) = modern_doubles([&["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 31, false);
+        let all = data().1;
+        b.chosen_move = std::array::from_fn(|_| Some("MOVE_SPLASH".to_string()));
+        assert_eq!(order_by_strike(&mut b, &all, vec![3, 2]), vec![3, 2]);
+        b.mons[3].stages[2] = 0;
+        assert_eq!(order_by_strike(&mut b, &all, vec![3, 2]), vec![2, 3]);
         // On a Pokemon sent in this turn in place of a fallen one: it has no action, so AFTER YOU fails.
         let (d, mut b) = modern_doubles([&["MOVE_SWIFT"], &["MOVE_SPLASH"], &["MOVE_AFTER_YOU"], &["MOVE_SPLASH"]], 31, true);
         b.mons[1].hp = 1;
@@ -11062,6 +11075,26 @@ mod tests {
 
     /// COPYCAT (moves.ts 2852-2873): the last move used in the battle by anyone, at the user's own aim; a failcopycat move (PROTECT) fails it; none
     /// used yet ends it with no line; ENCORE and MIMIC fail on it (failencore, failmimic).
+    /// COPYCAT's refusals come from the simulator's failcopycat flag (moves.ts, kept by import_modern.py and modern_class_a.py), walked over every
+    /// move of the game's data under Modern's numbers: exactly these 32 of the engine's moves have it (of the 52 moves.ts flags; the rest are
+    /// not in the game).
+    #[test]
+    fn copycat_refuses_exactly_the_moves_with_the_failcopycat_flag() {
+        let (_, all) = data();
+        let all = all.with_modern_numbers().unwrap();
+        let mut refused: Vec<&str> = all.moves.keys().map(String::as_str).filter(|m| copycat_refuses(&all, m)).collect();
+        refused.sort_unstable();
+        assert_eq!(
+            refused,
+            [
+                "MOVE_ASSIST", "MOVE_BELCH", "MOVE_CELEBRATE", "MOVE_CIRCLE_THROW", "MOVE_COPYCAT", "MOVE_COUNTER", "MOVE_COVET", "MOVE_DESTINY_BOND",
+                "MOVE_DETECT", "MOVE_DRAGON_TAIL", "MOVE_ENDURE", "MOVE_FEINT", "MOVE_FOCUS_PUNCH", "MOVE_FOLLOW_ME", "MOVE_HELPING_HAND", "MOVE_METRONOME",
+                "MOVE_MIMIC", "MOVE_MIRROR_MOVE", "MOVE_NATURE_POWER", "MOVE_PROTECT", "MOVE_RAGE_POWDER", "MOVE_ROAR", "MOVE_SKETCH", "MOVE_SLEEP_TALK",
+                "MOVE_SNATCH", "MOVE_SPIKY_SHIELD", "MOVE_STRUGGLE", "MOVE_SWITCHEROO", "MOVE_THIEF", "MOVE_TRANSFORM", "MOVE_TRICK", "MOVE_WHIRLWIND",
+            ]
+        );
+    }
+
     #[test]
     fn copycat_copies_the_move_last_used_by_anyone() {
         let (d, _) = data();
@@ -11143,6 +11176,13 @@ mod tests {
         assert_eq!(b.mons[1].stages[0], 6, "the other foe is not touched");
     }
 
+    /// COPYCAT used before any move of the battle (moves.ts 2862-2863: it does nothing and says nothing more): its "used COPYCAT!" line is said,
+    /// and before the other side's "used GROWL!". Both lines must be there.
+    fn copycat_went_first(log: &[String]) -> bool {
+        let at = |end: &str| log.iter().position(|l| l.ends_with(end));
+        matches!((at("used COPYCAT!"), at("used GROWL!")), (Some(c), Some(g)) if c < g)
+    }
+
     /// The owner's find of 2026-12-07 (IVYSAUR's SEED BOMB "looks like it's missing animation" in a trainer battle): every move added past
     /// FireRed's 354 that the engine plays is shown to the director by an AttackAnimation of its own id, used by the foe and by the player.
     #[test]
@@ -11178,7 +11218,7 @@ mod tests {
                 // FireRed plays no animation for a move that did not happen: a miss, a failure, a heal at full HP (ROOST, "HP is full!").
                 let no_effect = b.log.iter().any(|l| l.contains("attack missed!") || l.contains("But it failed!") || l.contains("HP is full!") || l.contains("avoided the attack"))
                     // COPYCAT before any move of the battle: it does nothing and says nothing more (moves.ts 2862-2863).
-                    || (m == "MOVE_COPYCAT" && b.log.iter().position(|l| l.ends_with("used COPYCAT!")) < b.log.iter().position(|l| l.ends_with("used GROWL!")));
+                    || (m == "MOVE_COPYCAT" && copycat_went_first(&b.log));
                 if shown {
                     played += 1;
                 } else if no_effect {

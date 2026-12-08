@@ -2562,8 +2562,6 @@ pub struct DoubleTurn {
     reported: [bool; 4],
     /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
     faints_pending: bool,
-    /// Each battler's place in `order` as the turn started (action_order: priority, then speed).
-    rank: [usize; 4],
     /// QUASH took the battler's action to the end of the turn (Showdown's action.order = 201).
     quashed: [bool; 4],
 }
@@ -5549,11 +5547,7 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
         let order = crate::engine::action_order(self, all, [false; 4]);
-        let mut rank = [0; 4];
-        for (i, &b) in order.iter().enumerate() {
-            rank[b] = i;
-        }
-        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, rank, quashed: [false; 4] })
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4] })
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
     /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
@@ -5630,23 +5624,24 @@ impl Battle {
             self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
             // AFTER YOU: the target's action goes to the front of what is left (queue.prioritizeAction, sim/battle-queue.ts 282-292).
-            // QUASH: it goes after every other action (order 201, moves.ts 14473); the queue sorts again after each action (sim/battle.ts
-            // 2978-2985, comparePriority 409-416), so several quashed actions keep priority-then-speed order among themselves: the turn's first order.
+            // QUASH: it goes after every other action (order 201, moves.ts 14473), at the end of what is left.
             if let Some((t, first)) = self.reorder.take() {
                 if let Some(i) = turn.order[turn.pos..].iter().position(|&x| x == t) {
                     let v = turn.order.remove(turn.pos + i);
-                    if first {
-                        turn.quashed[v] = false;
-                        turn.order.insert(turn.pos, v);
-                    } else {
-                        turn.quashed[v] = true;
-                        let at = (turn.pos..turn.order.len())
-                            .find(|&k| turn.quashed[turn.order[k]] && turn.rank[turn.order[k]] > turn.rank[v])
-                            .unwrap_or(turn.order.len());
-                        turn.order.insert(at, v);
-                    }
+                    turn.quashed[v] = !first;
+                    turn.order.insert(if first { turn.pos } else { turn.order.len() }, v);
                     self.turn_order = turn.order.clone();
                 }
+            }
+            // After each action the queue sorts again by the speeds as they are now (sim/battle.ts 2978-2985: updateSpeed, then getActionSpeed on
+            // every queued action, then sort by comparePriority 409-416). The quashed actions all have order 201, so among themselves only their
+            // priority and their speed now decide (a battler slowed this turn goes later). They are the end of the order (nothing is put after them).
+            let tail = (turn.pos..turn.order.len()).find(|&k| turn.quashed[turn.order[k]]).unwrap_or(turn.order.len());
+            if turn.order.len() - tail > 1 {
+                let sorted = crate::engine::order_by_strike(self, all, turn.order[tail..].to_vec());
+                turn.order.truncate(tail);
+                turn.order.extend(sorted);
+                self.turn_order = turn.order.clone();
             }
             // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
             // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
