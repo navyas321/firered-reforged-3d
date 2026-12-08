@@ -774,7 +774,14 @@ pub(super) fn drive(
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
-        super::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
+        // An older picture of the same name would pass for this one (the end waits for the file): it goes first, or the run fails naming it.
+        let file = path.with_file_name(format!("{name}.png"));
+        if file.exists()
+            && let Err(e) = std::fs::remove_file(&file)
+        {
+            sm.check(&format!("{name}: the old picture is removed"), false, format!("{}: {e}", file.display()));
+        }
+        super::flat_check::shoot(c, file);
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -796,10 +803,16 @@ pub(super) fn drive(
         return;
     }
     let Some(step) = sm.script.get(sm.at).cloned() else {
-        // The script's last picture is asked for, not yet on disk: the game exits only once every picture of the run is captured and
-        // saved (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came back).
-        if !sm.shots.iter().all(|f| super::flat_check::captured(&path.with_file_name(f))) {
-            return;
+        // The run ends as the story bot's `capture` does (#777): no picture pending (the drive returns above while one is) and every
+        // picture it asked for on disk (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came
+        // back). A capture the engine handed back with no file saved is a named error; a capture still on its way is waited for.
+        let missing: Vec<String> = sm.shots.iter().filter(|f| !path.with_file_name(f.as_str()).exists()).cloned().collect();
+        if !missing.is_empty() {
+            let lost: Vec<String> = missing.into_iter().filter(|f| super::flat_check::capture_recorded(&path.with_file_name(f.as_str()))).collect();
+            if lost.is_empty() {
+                return;
+            }
+            sm.check("every picture asked for is saved", false, format!("captured and not on disk: {lost:?}"));
         }
         finish(sm, &mut exit, &session);
         return;

@@ -81,9 +81,9 @@ fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
-/// Whether the picture of `file` has been captured and is on disk (its capture is recorded by `on_captured`, and the file exists).
-pub fn captured(file: &std::path::Path) -> bool {
-    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file)) && file.exists()
+/// Whether the capture of `file` has come back from the render side (`on_captured` recorded it).
+pub fn capture_recorded(file: &std::path::Path) -> bool {
+    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file))
 }
 
 /// The flat pictures so far (all folders), named with their colours.
