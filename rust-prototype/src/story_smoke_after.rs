@@ -6,15 +6,10 @@
 //! P09 MEWTWO in Cerulean Cave, P10 the League's second teams and the Hall of Fame again, P11 the Trainer Tower's roof, P12 ARTICUNO (its flag
 //! may already be set by the first visit; the beat then passes at once and the leg proves the way back), P13 Navel Rock and Birth Island, P14 one
 //! Master Trainer (master_trainers.rs, Route 4's), P15 MELTAN, the Power Plant's ball after the Hall of Fame (PR #458).
-use super::story_smoke::{Act, Beat, Goal, Seen, healthy};
+use super::story_smoke::{Act, Beat, Goal, Seen, healthy, won};
 
 /// The League's second teams are the first's level or more: the lead trains to this before the Plateau.
 const SECOND_LEAGUE_LEVEL: u8 = 65;
-
-/// How many trainer battles the map has seen.
-fn fights(w: &Seen, map: &str) -> usize {
-    w.fought.iter().filter(|m| m.as_str() == map).count()
-}
 
 fn flag(w: &Seen, n: u16) -> bool {
     w.session.state.events.flag_get(n)
@@ -36,11 +31,11 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "indigo_center" && healthy(w.session) && w.session.state.party.first().is_some_and(|m| m.level >= SECOND_LEAGUE_LEVEL),
         acts: &[Act::Go("indigo_center", None), Act::Heal("indigo_center"), Act::Train("victory_road_1f", Goal::Level(SECOND_LEAGUE_LEVEL), "indigo_center"), Act::Heal("indigo_center")],
     },
-    Beat { name: "LORELEI beaten again", reached: |w| fights(w, "league_lorelei") > 0, acts: &[Act::Go("league_lorelei", None), Act::Talk("league_lorelei", "Lorelei")] },
-    Beat { name: "BRUNO beaten again", reached: |w| fights(w, "league_bruno") > 0, acts: &[Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
-    Beat { name: "AGATHA beaten again", reached: |w| fights(w, "league_agatha") > 0, acts: &[Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
-    Beat { name: "LANCE beaten again", reached: |w| fights(w, "league_lance") > 0, acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
-    Beat { name: "The Champion fought again", reached: |w| fights(w, "league_champion") > 0, acts: &[Act::Go("league_champion", None)] },
+    Beat { name: "LORELEI beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LORELEI_2"), acts: &[Act::Go("league_lorelei", None), Act::Talk("league_lorelei", "Lorelei")] },
+    Beat { name: "BRUNO beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_BRUNO_2"), acts: &[Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
+    Beat { name: "AGATHA beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_AGATHA_2"), acts: &[Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
+    Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
+    Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
     Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
     // ---- P11: the Trainer Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
     Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
@@ -61,7 +56,7 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P14: one Master Trainer (Route 4's, the first kind), beaten.
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
-        reached: |w| fights(w, "route4") > 0,
+        reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
         acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame.

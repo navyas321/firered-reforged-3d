@@ -937,7 +937,7 @@ fn ship_doors(map: &Map, out: &mut Plan) {
     let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
     let reach = reachable_floor(map, out);
     // S7: an open cell nothing reaches (the kitchen's row 13, the 1F corridor's corners) is not room: wall mass, full height, not a pen.
-    let lost: Vec<Cell> = out.floor.iter().copied().filter(|c| map.terrain_walkable(*c) && !reach.contains(c)).collect();
+    let lost: Vec<Cell> = out.floor.iter().copied().filter(|c| map.shipped_walkable(*c) && !reach.contains(c)).collect();
     for c in &lost {
         out.floor.retain(|f| f != c);
         out.walls.push(WallBox { rect: Rect::of_cell(*c), height: WALL_HIGH });
@@ -1012,11 +1012,12 @@ fn ship_doors(map: &Map, out: &mut Plan) {
     }
 }
 
-/// The cells of the room reached by walking from a live warp over cells the map lets one walk (S7).
+/// The cells of the room reached by walking from a live warp over cells the map shipped open (S7): read as shipped like the rest of the plan, so a
+/// door a script shuts or a barrier it lowers never cuts the floor behind it off and turns it to wall (the League's rooms, BUG-4fc2a1f3).
 pub fn reachable_floor(map: &Map, plan: &Plan) -> HashSet<Cell> {
     let mut seen: HashSet<Cell> = HashSet::new();
     // The seeds: a warp's own cell where it is open (an arrow), else the open cell beside it (a door's blocked cell).
-    let open = |c: Cell| plan.floor.contains(&c) && map.terrain_walkable(c);
+    let open = |c: Cell| plan.floor.contains(&c) && map.shipped_walkable(c);
     let mut todo: Vec<Cell> = map
         .warps
         .iter()
@@ -1029,7 +1030,7 @@ pub fn reachable_floor(map: &Map, plan: &Plan) -> HashSet<Cell> {
         }
         for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
             let o = c.offset(d);
-            if plan.floor.contains(&o) && map.terrain_walkable(o) && !seen.contains(&o) {
+            if plan.floor.contains(&o) && map.shipped_walkable(o) && !seen.contains(&o) {
                 todo.push(o);
             }
         }
@@ -1375,11 +1376,14 @@ mod tests {
                     changed_maps.insert(map.source.clone());
                     let p = plan(&map);
                     assert!(p.complete(), "{label} (flags set: {flags}): the room is incomplete after the script (missing {:?}, unclear {:?})", p.missing, p.unclear);
+                    // The whole plan, not only that it is complete: the floor, walls, doors and every piece are those of the map as shipped (BUG-4fc2a1f3).
+                    assert_eq!(format!("{p:?}"), format!("{:?}", plan(m)), "{label} (flags set: {flags}): the room is drawn differently after the script");
                 }
             }
         }
         assert!(ran > 100, "scripts of room maps were run ({ran})");
         assert!(changed_maps.contains("VermilionCity_Gym"), "the Vermilion Gym's scripts were checked: {changed_maps:?}");
+        assert!(changed_maps.iter().any(|s| s.starts_with("PokemonLeague_")), "the League's scripts were checked: {changed_maps:?}");
         eprintln!("setmetatile on room maps checked: {changed_maps:?}");
     }
 
