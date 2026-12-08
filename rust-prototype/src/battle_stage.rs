@@ -2461,6 +2461,19 @@ pub(super) fn hud_style(
 mod tests {
     use super::*;
 
+    /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over
+    /// the 20/60 s absorb, and a Let's Go clip of the beat's own length, each at its first and last moment.
+    #[test]
+    fn a_ball_clip_is_stretched_over_its_beat() {
+        use super::super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+        let beats = [(0, ABSORB_SECS), (1, OPEN_SECS), (2, FALL_SECS), (3, ROCK_SECS[0]), (4, ROCK_SECS[1]), (5, ROCK_SECS[2]), (7, CLICK_SECS)];
+        for (i, beat) in beats {
+            for length in [0.6667_f32, beat] {
+                assert_eq!((clip_moment(i, 0., length), clip_moment(i, beat, length)), (0., length), "{} over {length}", BALL_CLIP_NAMES[i]);
+            }
+        }
+    }
+
     /// The safe zone's bottom is the text box's top from the layout's numbers: at 720 high it lies above the box's top edge (the
     /// bar's 132 px, the gaps and the two-line box under it), and a taller window gives a larger fraction.
     #[test]
