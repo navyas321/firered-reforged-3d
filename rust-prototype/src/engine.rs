@@ -11323,6 +11323,12 @@ mod tests {
         let from = b.log.len();
         assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED == 0, "full HP is not a failed move: {:?}", b.log);
         assert_eq!(said_since(&b, from), [used, "Foe RATTATA's HP is full!".into()]);
+        // A target with no HP is never healed (heal(): `if (!target?.hp) return false`, sim/battle.ts 2289).
+        b.mons[1].hp = 0;
+        let from = b.log.len();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 0, "{:?}", b.log);
+        assert!(!said_since(&b, from).iter().any(|l| l.contains("restored")), "{:?}", b.log);
         let (mut b, all) = own_battle(&["MOVE_LIFE_DEW"], "Rattata");
         assert!(runs_today(&all, "MOVE_LIFE_DEW"), "{:?}", missing(&all, "MOVE_LIFE_DEW", BUILT));
         (b.mons[0].stats[0], b.mons[0].hp) = (402, 100);
