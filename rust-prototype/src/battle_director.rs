@@ -755,12 +755,14 @@ const LINE_MAX_SECS: f32 = 2.16;
 pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
-/// How long a line passing by itself stays: `line_secs`, or the time its letters take to print and a beat more when that is longer (a SLOW or
-/// MID text speed; at FAST the line's own time is the longer, so nothing changes there).
-pub(super) fn line_stay(line: &str, letter_secs: f32) -> f32 {
+/// How long a line passing by itself stays (battle_message.c printstring, then waitmessage): the printer's time, then `wait` seconds, the script's
+/// waitmessage frames (B_WAIT_TIME_LONG, 64, when the line has none of its own).
+pub(super) fn line_stay(line: &str, letter_secs: f32, wait: f32) -> f32 {
     let printing = line.chars().filter(|c| *c != '\n').count() as f32 * letter_secs.max(0.);
-    line_secs(line).max(printing + LINE_BASE_SECS * 0.65)
+    printing + wait
 }
+/// B_WAIT_TIME_LONG (include/constants/battle.h), in seconds.
+pub(super) const WAIT_MESSAGE_SECS: f32 = 64. / firered_native_prototype::TICK_HZ as f32;
 const RETURN_FADE_SECS: f32 = 0.3;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
@@ -2180,8 +2182,8 @@ impl Player {
             }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
-                let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
-                let stay = if self.turns_begun { line_stay(line, self.letter_secs).max(floor) } else { OPENING_LINE_SECS };
+                let wait = if let Beat::Message(_, s) = &beat { *s } else { WAIT_MESSAGE_SECS };
+                let stay = if self.turns_begun { line_stay(line, self.letter_secs, wait) } else { OPENING_LINE_SECS };
                 // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
                 let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
                 if let Beat::LineOut(_, side) = &beat {
@@ -2799,7 +2801,8 @@ pub(super) fn run(
         }
         d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
-        let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+        // text.c: a press while the line prints only speeds it up; it moves on once the line is all on the box.
+        let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !firered_native_prototype::talk::battle_printing();
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
         if !p.menu {
             if let Some(Cue::LeaveBattle) = d.player.step(dt, confirm, held) {

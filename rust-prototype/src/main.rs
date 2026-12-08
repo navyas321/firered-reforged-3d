@@ -2252,7 +2252,8 @@ fn input(
             p.pitch = 0.42;
         }
     }
-    if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+    // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
+    if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !firered_native_prototype::talk::field_printing() {
         s.controls.interact = true;
     }
     let held = |a, b| i32::from(keys.pressed(a) || keys.pressed(b));
@@ -2519,11 +2520,14 @@ fn hud(
     }
     // TEXT SPEED: one of FireRed's lines is printed a letter at a time at the OPTIONS row's speed (holding A prints it fast); the game's own
     // longer texts (the hint, a notice) show whole.
+    // The speed in force follows the option at all times, not only while a box is open (the Talk clip and the stills read it).
+    firered_native_prototype::talk::set_speed(session.state.rules().text_speed());
     let body = if box_of_a_line {
-        let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
+        // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
+        let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
+        let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
         let speed = session.state.rules().text_speed();
-        firered_native_prototype::talk::set_speed(speed);
-        let shown = typed.show(&body, time.delta_secs(), speed, held);
+        let shown = typed.show(&body, time.delta_secs(), speed, new_press, held);
         firered_native_prototype::talk::set_printing(true, !typed.done(speed));
         shown
     } else {

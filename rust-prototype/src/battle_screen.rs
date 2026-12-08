@@ -2769,9 +2769,10 @@ pub(super) fn draw(
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
             // (A flow screen's question clears the box: BL-3288.)
             let line = director.player.box_line();
-            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter);
+            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let speed = session.state.rules().text_speed();
-            let shown = typed.show(&line, time.delta_secs(), speed, held);
+            let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
+            let shown = typed.show(&line, time.delta_secs(), speed, new_press, held);
             firered_native_prototype::talk::set_printing(false, !typed.done(speed));
             shown
         } else {
