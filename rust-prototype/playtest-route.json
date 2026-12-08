@@ -934,7 +934,7 @@
           {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
         ],
         "place": {"map": "one_island_center"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -956,7 +956,7 @@
           {"item": "ITEM_HM07", "quantity": 1}
         ],
         "place": {"map": "icefall_cave_back"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -976,7 +976,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "ruin_valley"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1002,7 +1002,7 @@
           {"item": "ITEM_SAPPHIRE", "quantity": 1}
         ],
         "place": {"map": "rocket_warehouse"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1025,7 +1025,7 @@
         ],
         "items": [],
         "place": {"map": "water_labyrinth"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1045,7 +1045,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "tanoby_ruins"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1067,7 +1067,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "one_island_center"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
@@ -1087,7 +1087,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "cerulean_cave_b1f"},
-        "healed_at": "home"
+        "healed_at": "one_island_center"
       }
     },
     {
