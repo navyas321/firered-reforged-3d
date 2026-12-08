@@ -624,7 +624,8 @@ pub(super) fn shot_log(
     mut seen: Local<usize>,
     cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
     roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
-    meshes: Query<&ViewVisibility, With<Mesh3d>>,
+    meshes: Query<(&Mesh3d, &ViewVisibility)>,
+    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
 ) {
     if sm.result.is_none() || sm.shots.len() <= *seen {
         return;
@@ -634,8 +635,11 @@ pub(super) fn shot_log(
     let cam = cameras.single().map(|(c, t, g, p)| format!("active {} target {:?} at {:?} global {:?} projection {:?}", c.is_active, c.target, t.translation, g.translation(), p)).unwrap_or_else(|e| format!("no camera: {e}"));
     let hidden = roots.iter().filter(|(v, _)| v.is_some_and(|v| *v == Visibility::Hidden)).count();
     let in_view = roots.iter().filter(|(_, v)| v.get()).count();
-    let meshes_in_view = meshes.iter().filter(|v| v.get()).count();
-    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {}", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
+    let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
+    // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
+    eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
 }
 
 pub(super) fn drive(
