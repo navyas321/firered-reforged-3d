@@ -307,6 +307,12 @@ fn beaten(session: &persistence::Session, trainer: u16) -> bool {
     session.state.events.flag_get(0x500 + trainer)
 }
 
+/// Whether the trainer of this key has been BEATEN (FireRed sets 0x500 + its number only when the player wins its battle). A battle beat is
+/// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
+pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
+    session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
+}
+
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
 /// way it looks) crosses one of the cells on its map, and has not been beaten. (script, map, highest level).
 fn seen_on(field: &field_screen::Field, session: &persistence::Session, way: &[(String, Cell)]) -> Vec<(String, String, u8)> {
