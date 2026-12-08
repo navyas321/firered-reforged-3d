@@ -9598,6 +9598,7 @@ mod tests {
     fn own_battle(user_moves: &[&str], foe: &str) -> (Battle, BattleData) {
         let (d, fire) = data();
         let all = fire.with_modern_numbers().unwrap();
+        set_modern(true); // this thread's data is Modern's, whatever test set the process's DATA first
         let mut b = Battle::new(&d, 21);
         (b.flags, b.split, b.modern_details, b.modern_types) = (3, true, true, true);
         b.mons[0] = mon(&d, "Bulbasaur", 30, user_moves, &all);
