@@ -37,7 +37,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Not built yet:**
 
-- Story: Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
 - Buildings: Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
 - Battle: In battle, each move's own sound is still missing.
 - Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).

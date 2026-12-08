@@ -6,16 +6,18 @@
 //! - Let's Go scenery: the maps the Let's Go field importer fits (tools/letsgo/import_letsgo_field.py);
 //! - wild battles: the game's own readiness check for wild Pokémon (roam::roamable with battle_ready);
 //! - buildings: the area's indoor maps, and whether they can be walked into;
-//! - story: how far the story runs (one line; the quick start is the only story the game plays today);
+//! - story: what of FireRed's story plays there, shown only when the automatic play test has played it through: every
+//!   leg of the play test that plays the area's story is `reached` in playtest-results.json (tools/playtest.ps1 -Publish);
+//!   an area whose story is in the game and not yet played through says so;
 //! - rooms: how many of the area's indoor maps the room builder makes from Let's Go's furniture (rooms::built);
-//! - state (the owner, 2026-12-01, BL-3201): an area is Done only with all three (the story plays there, every
+//! - state (the owner, 2026-12-01, BL-3201): an area is Done only with all three (the story played through there, every
 //!   outdoor map wears Let's Go's scenery, every room is built), Partly done with some of them, Not done with none.
 //!   The README's table shows the state, the story, the scenery, the rooms and the wild battles; walking and
 //!   entering buildings stay in the facts file.
 //! The facts go to docs/how-far-you-can-go.json; the test fails when that file or the README's table
 //! differs from what the game says. Run with FR3D_WRITE_FACTS=1 to write both, then read the diff.
 use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter, roam, rooms};
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The areas in story order, and which maps belong to each (the last one takes every other map).
@@ -37,10 +39,10 @@ const AREAS: [(&str, &[&str]); 15] = [
     ("The rest of Kanto", &[]),
 ];
 
-/// The story the game plays today, by area: NEW GAME plays FireRed's story from Oak's welcome to the
-/// THUNDERBADGE, and a line says where it ends for now (0.13.0). Changes with the story work
-/// (BL-2872).
-fn story(area: &str) -> &'static str {
+/// The story written for each area: NEW GAME plays FireRed's story from Oak's welcome on, and a line says where it
+/// ends for now (0.13.0). Changes with the story work (BL-2872). The README shows it only once the play test has
+/// played it through (`story`).
+fn story_written(area: &str) -> &'static str {
     match area {
         "Pallet Town" => "Oak's welcome, your first Pokémon and your rival",
         "Viridian City" => "OAK's PARCEL",
@@ -55,6 +57,67 @@ fn story(area: &str) -> &'static str {
         "The rest of Kanto" => "The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE",
         "Route 1" | "Route 2" | "Route 3" | "Route 4" => "Yes",
         _ => "Not yet",
+    }
+}
+
+/// What the README's story column says for an area whose story is in the game and not yet played through by the play test.
+const NOT_PLAYED: &str = "Not played through yet";
+
+/// The play test's legs that play each area's story (design/PLAYTEST-0.18.0.md section 1; the beats of src/story_smoke*.rs).
+/// Cerulean City's rival waits at the NUGGET BRIDGE, the first beat of K05 (story_smoke_thunder.rs); Vermilion City is reached at K05's end and its gym is K06's. An area with no story has no leg.
+fn legs(area: &str) -> &'static [&'static str] {
+    match area {
+        "Pallet Town" | "Route 1" | "Viridian City" => &["K01"],
+        "Route 22" | "Route 2" | "Viridian Forest" | "Pewter City" => &["K02"],
+        "Route 3" | "Mt. Moon" | "Route 4" => &["K03"],
+        "Cerulean City" => &["K04", "K05"],
+        "Route 24 and Route 25" | "Route 5 and Route 6" => &["K05"],
+        "Vermilion City" => &["K05", "K06"],
+        "The rest of Kanto" => &["K07", "K08", "K09", "K10"],
+        _ => &[],
+    }
+}
+
+/// The play test's result as published in the repo (rust-prototype/playtest-results.json, written by tools/playtest.ps1
+/// -Publish): each leg's and check's state (reached, bug, owes, not-run), by id. Its rows must be the route's legs and checks
+/// as they are now (rust-prototype/playtest-route.json), and a leg reached on proofs the route no longer asks for (proofs
+/// added or changed after the run) is "stale", not reached: the file cannot speak for a route it was not run on.
+fn play_test() -> HashMap<String, String> {
+    let read = |name: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(root().join(name)).unwrap_or_else(|e| panic!("rust-prototype/{name}: {e}"));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("rust-prototype/{name} is not JSON: {e}"))
+    };
+    let doc = read("playtest-results.json");
+    let route = read("playtest-route.json");
+    let legs = route["legs"].as_array().expect("playtest-route.json has its legs");
+    let checks = route["checks"].as_array().expect("playtest-route.json has its checks");
+    let rows = doc["rows"].as_array().expect("playtest-results.json has its rows");
+    let want: Vec<&str> = legs.iter().chain(checks).map(|r| r["id"].as_str().expect("a route row's id")).collect();
+    let have: Vec<&str> = rows.iter().map(|r| r["id"].as_str().expect("a row's id")).collect();
+    assert_eq!(have, want, "playtest-results.json's rows are not playtest-route.json's legs and checks (tools/playtest.ps1 -Publish)");
+    let proofs: HashMap<&str, &serde_json::Value> = legs.iter().map(|l| (l["id"].as_str().expect("a leg's id"), &l["proofs"])).collect();
+    rows.iter()
+        .map(|r| {
+            let id = r["id"].as_str().expect("a row's id");
+            let state = r["state"].as_str().expect("a row's state");
+            let stale = state == "reached" && r["kind"] == "leg" && proofs.get(id) != Some(&&r["proofs"]);
+            (id.to_string(), if stale { "stale".to_string() } else { state.to_string() })
+        })
+        .collect()
+}
+
+/// An area's story is played through when the play test reached every leg that plays it.
+fn played(area: &str, results: &HashMap<String, String>) -> bool {
+    let legs = legs(area);
+    !legs.is_empty() && legs.iter().all(|l| results.get(*l).map(String::as_str) == Some("reached"))
+}
+
+/// The README's story column: the story written for the area once the play test has played it through.
+fn story(area: &str, results: &HashMap<String, String>) -> &'static str {
+    match story_written(area) {
+        "Not yet" => "Not yet",
+        _ if !played(area, results) => NOT_PLAYED,
+        text => text,
     }
 }
 
@@ -126,7 +189,7 @@ fn all_some_none(n: usize, of: usize, all: &str, some: &str, none: &str) -> Stri
     if of > 0 && n == of { all } else if n > 0 { some } else { none }.to_string()
 }
 
-/// BL-3201, one rule for every area: Done needs the story, the scenery on every outdoor map and every room built;
+/// BL-3201, one rule for every area: Done needs the story played through, the scenery on every outdoor map and every room built;
 /// an area with none of the three is Not done; anything between is Partly done.
 fn state(story: bool, fitted: usize, outdoors: usize, built: usize, rooms: usize) -> &'static str {
     if story && fitted == outdoors && built == rooms {
@@ -170,6 +233,7 @@ fn facts() -> Vec<Row> {
     let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
     let reached = reached(&world);
     let fitted = fitted();
+    let results = play_test();
     AREAS
         .iter()
         .map(|(area, _)| {
@@ -187,7 +251,7 @@ fn facts() -> Vec<Row> {
                 (b, n) if b == n => format!("All {n}"),
                 (b, n) => format!("{b} of {n}"),
             };
-            let state = state(story(area) != "Not yet", with_scenery, outdoors.len(), built, buildings.len()).to_string();
+            let state = state(played(area, &results), with_scenery, outdoors.len(), built, buildings.len()).to_string();
             let tables: Vec<_> = outdoors.iter().filter_map(|m| wild.encounters.get(&m.id).and_then(|e| e.land.as_ref()).map(|t| (m.id.as_str(), t))).collect();
             let ready = tables.iter().filter(|(id, t)| roam::roamable(id, Some(t), |k, lo, hi| roam::battle_ready(&core, &battle, k, lo, hi))).count();
             let battles = if tables.is_empty() { "No wild Pokémon".to_string() } else { all_some_none(ready, tables.len(), "Yes", "In part", "Not yet") };
@@ -200,7 +264,7 @@ fn facts() -> Vec<Row> {
                 (_, true, false) => "Yes, with a Pokémon Center".to_string(),
                 _ => "Yes".to_string(),
             };
-            Row { area: area.to_string(), state, story: story(area).to_string(), scenery, rooms: rooms_built, battles, walk, buildings: inside }
+            Row { area: area.to_string(), state, story: story(area, &results).to_string(), scenery, rooms: rooms_built, battles, walk, buildings: inside }
         })
         .collect()
 }
@@ -269,7 +333,7 @@ fn the_readme_box_names_how_far_the_game_is_built() {
         ("celadon", "Celadon City"),
         ("fuchsia", "Fuchsia City"),
     ];
-    let (id, town) = towns.iter().rev().find(|(_, name)| story(name) != "Not yet").expect("the story plays in Pallet Town");
+    let (id, town) = towns.iter().rev().find(|(_, name)| story_written(name) != "Not yet").expect("the story plays in Pallet Town");
     assert!(reached.contains(*id), "{town} has a story and cannot be walked to");
     let want = format!("The game is built from Pallet Town to {town}");
     let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
@@ -279,6 +343,46 @@ fn the_readme_box_names_how_far_the_game_is_built() {
     for (_, later) in towns.iter().skip_while(|(_, name)| name != town).skip(1) {
         let short = later.split(' ').next().unwrap_or(later);
         assert!(!line.contains(short), "the README's opening names {later}, where the story does not play yet");
+    }
+}
+
+/// The README's table and the facts file call an area's story played only when the automatic play test reached every leg
+/// that plays it (rust-prototype/playtest-results.json, written by tools/playtest.ps1 -Publish). Read from the two files
+/// themselves, so a hand edit of either is caught as well as the generator.
+#[test]
+fn the_readme_calls_no_story_played_that_the_play_test_has_not_reached() {
+    let results = play_test();
+    let repo = root().join("..");
+    let mut claims: Vec<(&str, String, String)> = Vec::new();
+    let facts_text = std::fs::read_to_string(repo.join("docs/how-far-you-can-go.json")).expect("docs/how-far-you-can-go.json");
+    let facts: serde_json::Value = serde_json::from_str(&facts_text).expect("the facts file is JSON");
+    for row in facts.as_array().expect("the facts file is a list of areas") {
+        claims.push(("docs/how-far-you-can-go.json", row["area"].as_str().expect("an area").to_string(), row["story"].as_str().expect("its story").to_string()));
+    }
+    let readme = std::fs::read_to_string(repo.join("README.md")).unwrap().replace("\r\n", "\n");
+    let start = readme.find("| Area | State |").expect("the README's table");
+    let end = start + readme[start..].find("\n\n").expect("a blank line after the table");
+    for line in readme[start..end].lines().skip(2) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        assert!(cells.len() >= 4, "a row of the README's table has no story column: {line}");
+        claims.push(("README.md", cells[1].to_string(), cells[3].to_string()));
+    }
+    // Each file names every area exactly once, in AREAS' order.
+    let names: Vec<&str> = AREAS.iter().map(|(name, _)| *name).collect();
+    for file in ["docs/how-far-you-can-go.json", "README.md"] {
+        let listed: Vec<&str> = claims.iter().filter(|(f, _, _)| *f == file).map(|(_, area, _)| area.as_str()).collect();
+        assert_eq!(listed, names, "{file} does not list the areas of AREAS, each once and in order");
+    }
+    for (file, area, story) in claims {
+        if story == "Not yet" || story == NOT_PLAYED {
+            continue;
+        }
+        let legs = legs(&area);
+        assert!(!legs.is_empty(), "{file} says {area}'s story plays (\"{story}\"), and no leg of the play test plays it");
+        for leg in legs {
+            let state = results.get(*leg).map_or("missing", String::as_str);
+            assert_eq!(state, "reached", "{file} says {area}'s story plays (\"{story}\"), and the play test's leg {leg} is {state} in playtest-results.json");
+        }
     }
 }
 
