@@ -19,9 +19,6 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 pub const LAYER_BASE: usize = 24;
 /// Picture size in pixels: a card draws it at 86 px at 720p (172 at 1440p), the big disc at 274 (548).
 pub(super) const SIZE: u32 = 512;
-/// Frames drawn before each copy (textures and the material swap take a few frames after the scene is
-/// ready; a moved camera needs a frame or two).
-const FRAMES: u32 = 30;
 /// How far the camera stands from its aim (orthographic: only the direction matters).
 pub(super) const STAND_OFF: f32 = 20.;
 const LIGHT_LUX: f32 = 3000.;
@@ -77,6 +74,10 @@ pub(super) struct Portraits {
     egg_icon: Option<Portrait>,
     /// Drawn pictures whose model drew nothing at all.
     blank: Vec<bool>,
+    /// A model that drew nothing in a frame that drew every mesh it shows with its pipeline (or whose pipeline can never be made): not a
+    /// load still to come but a broken model or view. Each is said here; the smokes fail on any (`errors`), and its card keeps its other
+    /// picture. Kept across the set's redraws.
+    pub errors: Vec<String>,
     /// Kinds whose model never appeared (a missing or broken file): not drawn again.
     pub failed: HashSet<String>,
     /// A model was given up: draw the set again without it.
@@ -95,10 +96,9 @@ pub(super) struct Portraits {
     holds: Vec<f32>,
     cameras: Vec<Entity>,
     phase: Phase,
-    frames: u32,
-    /// A pipeline was queued or being made (Bevy's `PipelineCache`: Queued, Creating) at some frame of the pass: a model not drawn is then
-    /// drawn again once they are made; with none (all Ok or Err) a model still not drawn is given up.
-    compiling_seen: bool,
+    /// The extract count (`ViewsDrawn::extracts`) when the pass's pose and views were set: its copy is asked for once every camera's view
+    /// was drawn whole in a frame that cannot have missed them. None until the pass is set.
+    since: Option<u64>,
     pub done: bool,
     /// Each model's framing (for the style sheet's result file).
     pub framing: Vec<String>,
@@ -142,6 +142,10 @@ impl BoxPortraits {
     /// A kind's kept picture of its model.
     pub fn model(&self, key: &str) -> Option<Portrait> {
         self.cache.get(key).map(|h| Portrait::Model(h.clone()))
+    }
+    /// The models of the boxes' sets that drew nothing in a frame drawn whole, or whose pipeline can never be made (`Portraits::errors`).
+    pub fn errors(&self) -> &[String] {
+        &self.set.errors
     }
     /// A set is being drawn.
     pub fn busy(&self) -> bool {
@@ -283,8 +287,9 @@ impl Portraits {
         }
         let failed = std::mem::take(&mut self.failed);
         let kept = std::mem::take(&mut self.kept);
+        let errors = std::mem::take(&mut self.errors);
         let base = self.base;
-        *self = Portraits { failed, kept, base, ..default() };
+        *self = Portraits { failed, kept, errors, base, ..default() };
         let mark = |c: &mut Commands, e: Entity| {
             if base > 0 { c.entity(e).insert(BoxPart); } else { c.entity(e).insert(PortraitPart); }
         };
@@ -323,6 +328,7 @@ impl Portraits {
                     Tonemapping::None,
                     Msaa::Sample4,
                     layer.clone(),
+                    super::gpu_uploads::WatchDrawn,
                 ))
                 .id();
             mark(c, camera);
@@ -613,11 +619,34 @@ pub(super) fn reframe_to(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4], f
     (new_aim, span * extent / (size * fill))
 }
 
-/// A model not drawn in a pass is tried again only while the render side was still making pipelines (Bevy's `PipelineCache` has some
-/// Queued or Creating, in this pass or now); once every one is Ok or Err, nothing more will come and the model is given up.
-fn retry_pass(compiling_seen: bool, idle_now: bool) -> bool {
-    compiling_seen || !idle_now
+/// Where a pass stands against its cameras' views (`ViewsDrawn::since` of each, from the pass's extract): every one drawn whole (copy now),
+/// one that can never be (a pipeline that cannot be made: given up like a file that did not load), or not yet.
+#[derive(Debug, PartialEq, Eq)]
+enum PassDraw {
+    Whole,
+    Failed(usize),
+    NotYet,
 }
+
+fn pass_draw(views: &[Option<super::gpu_uploads::ViewDraw>]) -> PassDraw {
+    use super::gpu_uploads::ViewDraw;
+    if let Some(d) = views.iter().position(|v| *v == Some(ViewDraw::Failed)) {
+        PassDraw::Failed(d)
+    } else if !views.is_empty() && views.iter().all(|v| *v == Some(ViewDraw::Whole)) {
+        PassDraw::Whole
+    } else {
+        PassDraw::NotYet
+    }
+}
+
+/// The swap of a model's glTF materials for the game's (`letsgo_material::swap`) is done: no part of it still has a Let's Go material the
+/// swap has not seen. The picture is of the game's materials, so the pass is set only after it.
+fn swapped(model: Entity, children: &Query<&Children>, unswapped: &Query<(), Unswapped>) -> bool {
+    !children.iter_descendants(model).any(|e| unswapped.contains(e))
+}
+
+/// A mesh part with a Let's Go material not swapped yet.
+type Unswapped = (With<bevy::gltf::GltfMaterialExtras>, With<MeshMaterial3d<StandardMaterial>>, Without<super::letsgo_material::LgSeen>);
 
 /// Drives the two passes: frame from the resting and posed bounds, measure the drawn pixels, reframe, copy.
 pub(super) fn update(
@@ -628,9 +657,9 @@ pub(super) fn update(
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
-    pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
+    (drawn, unswapped): (Res<super::gpu_uploads::ViewsDrawn>, Query<(), Unswapped>),
 ) {
-    step(&mut c, &mut portraits, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), pipelines.is_none_or(|p| p.0));
+    step(&mut c, &mut portraits, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), (&drawn, &unswapped));
 }
 
 /// The PC boxes' set, driven the same way (`step`).
@@ -642,9 +671,9 @@ pub(super) fn box_update(
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
-    pipelines: Option<Res<super::title_gate::PipelinesIdle>>,
+    (drawn, unswapped): (Res<super::gpu_uploads::ViewsDrawn>, Query<(), Unswapped>),
 ) {
-    step(&mut c, &mut boxes.set, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), pipelines.is_none_or(|p| p.0));
+    step(&mut c, &mut boxes.set, &mut roots, &children, &meshes, &mut cameras, (&*server, &scenes, &globals), (&drawn, &unswapped));
 }
 
 #[allow(clippy::type_complexity)]
@@ -656,15 +685,20 @@ fn step(
     meshes: &Query<(&Aabb, &GlobalTransform)>,
     cameras: &mut Query<(&mut Transform, &mut Projection), With<Camera>>,
     (server, scenes, globals): (&AssetServer, &Query<&SceneRoot>, &Query<&GlobalTransform>),
-    idle: bool,
+    (drawn, unswapped): (&super::gpu_uploads::ViewsDrawn, &Query<(), Unswapped>),
 ) {
     if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
     }
-    portraits.compiling_seen |= !idle;
+    // Each camera's view as drawn in the first frame that cannot have missed the pass's pose and views.
+    let views: Vec<Option<super::gpu_uploads::ViewDraw>> = match portraits.since {
+        Some(since) => portraits.cameras.iter().map(|cam| drawn.since(*cam, since)).collect(),
+        None => Vec::new(),
+    };
     match portraits.phase {
         Phase::Waiting => {
-            let ready: Vec<bool> = portraits.models.iter().map(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get())).collect();
+            let ready: Vec<bool> =
+                portraits.models.iter().map(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get()) && swapped(*e, children, unswapped)).collect();
             if ready.contains(&false) {
                 // A model whose file is missing or broken never appears: give it up (its card keeps the
                 // fallback picture) and draw the others again.
@@ -680,7 +714,7 @@ fn step(
                 }
                 return;
             }
-            if portraits.frames == 0 {
+            if portraits.since.is_none() {
                 // One pose for both passes and the copy (BL-3106): an idle that moves between the measure and the
                 // final picture (CATERPIE, measured crouched, drawn upright) put a head over the edge.
                 // FT-8: the moment held is where the face is most level, worked out by the import for every kind (0, the
@@ -713,28 +747,33 @@ fn step(
                 for e in &portraits.models {
                     unbox(c, children.iter_descendants(*e).filter(|p| meshes.contains(*p)));
                 }
+                // The copy waits for the frame that drew all of this (the pose is held from the next frame on, the boxes go with this
+                // frame's commands): every camera's view whole in the report two extracts on.
+                portraits.since = Some(drawn.extracts);
+                return;
             }
-            portraits.frames += 1;
-            if portraits.frames >= FRAMES {
-                portraits.ask_copies(c);
-                portraits.phase = Phase::Measuring;
+            match pass_draw(&views) {
+                PassDraw::NotYet => {}
+                PassDraw::Whole => {
+                    portraits.ask_copies(c);
+                    portraits.phase = Phase::Measuring;
+                }
+                PassDraw::Failed(d) => give_up_unmakeable(portraits, d),
             }
         }
         Phase::Measuring => {
             if portraits.copied < portraits.copies.len() {
                 return;
             }
-            // A model not drawn yet (its pipeline still compiling): draw and measure again.
-            if portraits.drawn.iter().any(Option::is_none) && retry_pass(portraits.compiling_seen, idle) {
-                portraits.compiling_seen = false;
-                portraits.phase = Phase::Waiting;
-                portraits.frames = 1;
-                return;
-            }
             for i in 0..portraits.models.len() {
                 let (aim, span) = portraits.aim[i];
+                // The copy was of a frame that drew every mesh the camera shows with its pipeline: nothing drawn is no load still to come.
                 let Some(drawn) = portraits.drawn[i] else {
-                    portraits.framing.push(format!("slot {i}: nothing drawn in the first pass; the card shows its other picture"));
+                    let key = portraits.keys[portraits.slots[i]].clone();
+                    let error = format!("{key}: its model drew nothing in the first pass, though every mesh its view shows was drawn with its pipeline");
+                    error!("[portraits] {error}");
+                    portraits.framing.push(format!("{error}; the card shows its other picture"));
+                    portraits.errors.push(error);
                     portraits.blank[i] = true;
                     continue;
                 };
@@ -760,17 +799,31 @@ fn step(
                 portraits.framing.push(format!("{key}: first pass drawn box {drawn:?} of {SIZE}, view {span:.3} m -> {new_span:.3} m, aim {aim:.3} -> {new_aim:.3}; posed parts lo {plo:.3} hi {phi:.3}"));
             }
             portraits.phase = Phase::Reframed;
-            portraits.frames = 0;
+            // The final copy waits for the frame that drew the moved cameras' views whole.
+            portraits.since = Some(drawn.extracts);
         }
-        Phase::Reframed => {
-            portraits.frames += 1;
-            if portraits.frames >= FRAMES {
+        Phase::Reframed => match pass_draw(&views) {
+            PassDraw::NotYet => {}
+            PassDraw::Whole => {
                 portraits.ask_copies(c);
                 portraits.phase = Phase::Copying;
             }
-        }
+            PassDraw::Failed(d) => give_up_unmakeable(portraits, d),
+        },
         Phase::Copying => {}
     }
+}
+
+/// A model whose view has a pipeline that can never be made (its shader does not compile) will never be drawn: it is given up as a file
+/// that did not load is (its card keeps its other picture, the set is drawn again without it), and said as an error.
+fn give_up_unmakeable(portraits: &mut Portraits, d: usize) {
+    let key = portraits.keys[portraits.slots[d]].clone();
+    let error = format!("{key}: a pipeline of its model can never be made (its shader does not compile)");
+    error!("[portraits] {error}");
+    portraits.framing.push(format!("{error}; the card shows its other picture"));
+    portraits.errors.push(error);
+    portraits.failed.insert(key);
+    portraits.redraw = true;
 }
 
 /// A render copied: in the first pass its drawn box is measured; in the final pass it becomes that slot's
@@ -818,9 +871,13 @@ fn on_copy(event: &ScreenshotCaptured, portraits: &mut Portraits, c: &mut Comman
                 let small = if share < FILL * 0.8 { " TOO SMALL" } else { "" };
                 portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE}, clear of the edge, fills {share:.2}{small}"));
             }
-            // Nothing in the final picture: said, and the card shows its other picture rather than an empty disc.
+            // Nothing in the final picture of a frame drawn whole: an error (the smokes fail on it); the card shows its other picture
+            // rather than an empty disc.
             None => {
-                portraits.framing.push(format!("{key}: final picture EMPTY, nothing drawn; the card shows its other picture"));
+                let error = format!("{key}: final picture EMPTY, nothing drawn, though every mesh its view shows was drawn with its pipeline");
+                error!("[portraits] {error}");
+                portraits.framing.push(format!("{error}; the card shows its other picture"));
+                portraits.errors.push(error);
                 portraits.blank[slot] = true;
             }
         }
@@ -906,11 +963,16 @@ mod tests {
         assert!(!p.settled(), "a model was given up: the set is drawn again");
     }
 
+    /// A pass's copy is asked for only when every camera's view was drawn whole in a frame that cannot have missed the pass; a view not
+    /// drawn yet, or not reported yet, waits; a pipeline that can never be made gives that model up (its index).
     #[test]
-    fn an_undrawn_model_is_tried_again_only_while_pipelines_are_being_made() {
-        assert!(retry_pass(true, true), "pipelines were being made during the pass");
-        assert!(retry_pass(false, false), "pipelines are being made now");
-        assert!(!retry_pass(false, true), "every pipeline is Ok or Err and the model is still not drawn: given up, however many passes went");
+    fn a_copy_waits_for_every_view_drawn_whole() {
+        use super::super::gpu_uploads::ViewDraw;
+        assert_eq!(pass_draw(&[Some(ViewDraw::Whole), Some(ViewDraw::Whole)]), PassDraw::Whole);
+        assert_eq!(pass_draw(&[Some(ViewDraw::Whole), Some(ViewDraw::Short)]), PassDraw::NotYet, "a pipeline still being made");
+        assert_eq!(pass_draw(&[Some(ViewDraw::Whole), None]), PassDraw::NotYet, "no report of that frame yet");
+        assert_eq!(pass_draw(&[Some(ViewDraw::Short), Some(ViewDraw::Failed)]), PassDraw::Failed(1));
+        assert_eq!(pass_draw(&[]), PassDraw::NotYet, "the pass is not set yet");
     }
 
     #[test]
