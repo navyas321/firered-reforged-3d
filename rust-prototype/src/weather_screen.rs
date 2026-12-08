@@ -112,6 +112,25 @@ pub(super) struct Weather {
     picture: Option<Handle<Image>>,
 }
 
+impl Weather {
+    /// The weather of `map` is up on the screen: the weather has taken the map in (its shade is there at once, FadeInScreenWithWeather), and a
+    /// fog has its node over the scene and its picture loaded. A fog picture that failed to load is a named error.
+    pub(super) fn shown_on(&self, map: &str, server: &AssetServer) -> Result<bool, String> {
+        if self.map != map {
+            return Ok(false);
+        }
+        if !self.fog.shown() {
+            return Ok(true);
+        }
+        let Some(picture) = &self.picture else { return Ok(false) };
+        match server.get_load_state(picture) {
+            Some(bevy::asset::LoadState::Loaded) => Ok(self.node.is_some()),
+            Some(bevy::asset::LoadState::Failed(e)) => Err(format!("the fog's {FILE} failed to load: {e}")),
+            _ => Ok(false),
+        }
+    }
+}
+
 /// The weather's frames, run on the field's own: once after the field's update, the weather runs every game frame the field ran.
 /// - A map's arrival (SetSavedWeatherFromCurrMapHeader, then ResumeMap's StartWeather and the weather's init): the map's header is the
 ///   weather again, unless a script's weather was put in force on this very map (a save loaded there: ResumePausedWeather, the script's
