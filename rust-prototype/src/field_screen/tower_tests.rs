@@ -16,6 +16,16 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 /// The game on `map` with a level 60 CHARMANDER in the team, the SILPH SCOPE in the bag when `scope`, every trainer of the map
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
 pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
+    let (mut app, dir) = rig_unentered(map, at, scope, leave);
+    // The map's entry is over before anything else.
+    for _ in 0..200 {
+        frame(&mut app, false);
+    }
+    (app, dir)
+}
+
+/// `rig` before any frame has run: the map's entry has not begun (a caller waits for it by the game's own signals).
+pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
     let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
     let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
     let mut game = Game::new(&world, map);
@@ -84,10 +94,6 @@ pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std
     .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
     .add_systems(Update, (update, super::super::music::update).chain());
     app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
-    // The map's entry is over before anything else.
-    for _ in 0..200 {
-        frame(&mut app, false);
-    }
     (app, dir)
 }
 
