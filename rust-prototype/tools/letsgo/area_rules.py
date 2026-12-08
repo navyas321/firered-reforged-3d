@@ -9,7 +9,6 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
-import heapq
 import math
 import re
 
@@ -536,24 +535,10 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
     return out
 
 
-def ground_slope(grid):
-    """R2: the steepest step between two neighbouring samples of the ground as the map has it (cells of height per sample): the steepest the
-    map's own ground is, which the ground set down beside a building is never steeper than."""
-    best = 0.0
-    for j, row in enumerate(grid):
-        for i, y in enumerate(row):
-            if i + 1 < len(row):
-                best = max(best, abs(y - row[i + 1]))
-            if j + 1 < len(grid):
-                best = max(best, abs(y - grid[j + 1][i]))
-    return best
-
-
-def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, slope, kx=1.0, kz=1.0):
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
-    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); beyond that it is set down only as far
-    as it must be to rise from there no steeper than `slope`, the steepest step the map's own ground has (`ground_slope`): lowering only. Mutates
+    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else: lowering only. Mutates
     `grid` (rows of samples) and returns the set of samples it changed."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
@@ -568,25 +553,11 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
                 q = (i + di, j + dj)
                 if 0 <= q[0] < width * res and 0 <= q[1] < height * res and y < target.get(q, 1e9):
                     target[q] = y
-    changed, heap = set(), []
+    changed = set()
     for (i, j), y in target.items():
         if grid[j][i] > y + 1e-6:
             grid[j][i] = y
             changed.add((i, j))
-        heapq.heappush(heap, (min(y, grid[j][i]), i, j))
-    while heap:
-        y, i, j = heapq.heappop(heap)
-        if grid[j][i] < y - 1e-9:
-            continue
-        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            q = (i + di, j + dj)
-            if not (0 <= q[0] < width * res and 0 <= q[1] < height * res):
-                continue
-            limit = y + slope
-            if grid[q[1]][q[0]] > limit + 1e-6:
-                grid[q[1]][q[0]] = limit
-                changed.add(q)
-                heapq.heappush(heap, (limit, q[0], q[1]))
     return changed
 
 
