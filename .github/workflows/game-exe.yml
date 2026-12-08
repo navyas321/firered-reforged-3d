@@ -1,0 +1,117 @@
+name: Game exe for a pull request
+
+# A pull request's release game exe, built only while the pull request carries the label game-exe (owner 12-08: an
+# everyday pull request's check skips the release build; build.yml tests it in the quick profile). orch-tools\fetch-ci-exe.ps1
+# adds the label when a builder needs the exe for pictures, smokes or a play test; adding it starts this workflow (the
+# "labeled" event), and every later push to the pull request builds again while the label stays.
+# It uploads the game-exe artifact (kept 7 days) the same way build.yml does for a push, a tag or a run by hand:
+# .github/scripts/gather_game_exe.ps1. The exe is the pull request's merge with its base, as build.yml's check builds it.
+# No ROM, BIOS or Let's Go files are used or published.
+# Its job is named "game-exe", never "windows" (the check main requires), and without the label it is skipped: a skipped
+# job here says nothing about the tests.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  game-exe:
+    # Only with the label; and a "labeled" event for another label builds nothing (the exe of this head is already built or
+    # being built by the run its push started).
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'game-exe') && (github.event.action != 'labeled' || github.event.label.name == 'game-exe') }}
+    # Set on the job, not the workflow: a run whose job is skipped (no label, another label) never enters the group, so it
+    # cannot cancel a build in progress. A newer push replaces the older build of the same pull request.
+    concurrency:
+      group: game-exe-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    # The same machine and folders as build.yml's windows job: a cache entry is found only with the same way of packing it.
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Version
+        id: version
+        run: |
+          $version = (Get-Content ../VERSION).Trim()
+          "version=$version-dev.$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_OUTPUT
+
+      - name: Python packages for the importers
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+          # The runtime DLLs that go beside the exe must be the recorded versions (see the file).
+          $want = Get-Content ../installer/mingw-runtime.txt | Where-Object { $_ -and -not $_.StartsWith('#') }
+          $have = C:\msys64\usr\bin\pacman.exe -Q mingw-w64-x86_64-libgcc mingw-w64-x86_64-libstdc++ mingw-w64-x86_64-libwinpthread
+          if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
+
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      # The release build's entry (saved by the working line's push and main's), read only: a pull request never saves.
+      - name: Read the release build's cache
+        id: cache
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Say whether the build cache was read
+        run: |
+          $matched = '${{ steps.cache.outputs.cache-matched-key }}'
+          if ($matched) { $line = "Build cache: read ($matched)." }
+          else {
+            $line = 'Build cache: NO ENTRY WAS READ; the game exe compiles every crate from scratch in release (about 20 minutes more).'
+            "::warning::$line"
+          }
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
+
+      - name: Build the game exe (release)
+        run: |
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'the game exe did not build in release' }
+
+      - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
+        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha }}'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: game-exe
+          path: ci-exe/
+          retention-days: 7
+          if-no-files-found: error
