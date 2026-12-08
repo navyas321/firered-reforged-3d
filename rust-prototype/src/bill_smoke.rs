@@ -89,6 +89,8 @@ pub(super) struct BillSmoke {
     unsaved: Vec<String>,
     /// The spot the player walks to and the way he then faces, before the stage goes on (the take walks where the smoke sets him down).
     approach: Option<(Cell, Cell)>,
+    /// The arrow the take held last frame: held on, it is not pressed anew (a new press is a tap, and a tap only turns the player).
+    held: Option<KeyCode>,
 }
 
 /// `--promo <folder>`: the folder the take's frames go to, made here. The take is the bill smoke's and needs its scripts (`--actor-scenes`)
@@ -110,8 +112,19 @@ pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
 pub(super) const PROMO_SIZE: (u32, u32) = (1920, 1080);
 /// The take starts this many steps of the game's own way-finding from the cell below the door (about four seconds of walking).
 const PROMO_STEPS: usize = 12;
-/// The arrow keys, released every frame of the take before the one the walk wants is pressed.
+/// The arrow keys, released every frame of the take before the one the walk wants is held.
 const ARROWS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight];
+
+/// The take holds `k` this frame. Held last frame too, it stays held with no new press: the release at the top of the frame and this
+/// press leave no edge (a new press is a tap, which only turns the player: the first PC run of the take turned him on his start cell).
+fn hold(keys: &mut ButtonInput<KeyCode>, was: Option<KeyCode>, held: &mut Option<KeyCode>, k: KeyCode) {
+    keys.press(k);
+    if was == Some(k) {
+        keys.clear_just_pressed(k);
+        keys.clear_just_released(k);
+    }
+    *held = Some(k);
+}
 
 const SHOTS: [&str; 7] = ["bill-1-pokemon", "bill-2-machine", "bill-3-cable", "bill-4-housing", "bill-5-man", "bill-6-ticket", "bill-7-route5"];
 /// FLAG_HIDE_NUGGET_BRIDGE_ROCKET (include/constants/flags.h: 0x031), which the ticket's script sets.
@@ -208,6 +221,7 @@ pub(super) fn drive(
     let person = |id: u16| field.actors.actors.iter().find(|a| a.object.local_id == id);
     // The take (`--promo`): every frame from the first step on Route 25 is saved (none the door's fade covers wholly); where the smoke sets
     // the player down, the take walks him there by the game's own way-finding and turns him, and only then does the stage go on.
+    let was = sm.held.take();
     if let Some(dir) = sm.promo.clone() {
         for k in ARROWS {
             keys.release(k);
@@ -220,7 +234,7 @@ pub(super) fn drive(
         if let Some((spot, face)) = sm.approach {
             if s.game.position != spot {
                 match walk(&s, &prefs, MAP, Some(spot)) {
-                    Ok(k) => keys.press(k),
+                    Ok(k) => hold(&mut keys, was, &mut sm.held, k),
                     Err(e) => {
                         sm.check("the take walks to each spot", false, e);
                         finish(sm, &path, &session, &mut exit);
@@ -233,7 +247,7 @@ pub(super) fn drive(
             }
             if s.game.facing != face {
                 match arrow(face, &prefs) {
-                    Ok(k) => keys.press(k),
+                    Ok(k) => hold(&mut keys, was, &mut sm.held, k),
                     Err(e) => {
                         sm.check("the take turns him at each spot", false, e);
                         finish(sm, &path, &session, &mut exit);
@@ -309,7 +323,7 @@ pub(super) fn drive(
                 }
                 if s.game.map != MAP {
                     match walk(&s, &prefs, MAP, None) {
-                        Ok(k) => keys.press(k),
+                        Ok(k) => hold(&mut keys, was, &mut sm.held, k),
                         Err(e) => {
                             sm.check("the take walks to the cottage's door", false, e);
                             finish(sm, &path, &session, &mut exit);
