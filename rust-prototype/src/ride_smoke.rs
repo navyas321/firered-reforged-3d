@@ -653,7 +653,7 @@ pub(super) fn growth_log(
     // What the meshes weigh (vertex and index bytes, `mesh_mb`; `mesh_main_mb` of it kept in the main world by the asset's usage) and what the
     // images weigh on the GPU with their mip chains (`gpu_image_mb`: size x block bytes x levels), so a process peak can be split.
     let (mesh_all, mesh_main) = meshes.iter().fold((0usize, 0usize), |(a, m), (_, mesh)| {
-        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap_or(0);
+        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
         (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
     });
     let gpu_images: usize = images.iter().map(|(_, i)| {
