@@ -1394,8 +1394,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seams = area_rules.band_seams([r['band'] for r in rows], w, h)
     # R17: no model draws across the end of a lane map (Route 16's road ran 22 rows over Route 17's): its things and ground stop at the edge.
+    # And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's rows, and past them the neighbours' models draw.
     for c in fm['connections']:
-        if MAPS.get(c['map'], {}).get('lane') and not MAPS.get(mid, {}).get('lane'):
+        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
             edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
             for sm in seams:
                 sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
@@ -1410,7 +1411,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
         rails = lane_fit.rail_cells(fm, area_rules.walkable, keep_out=lambda x, z: area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
         fm = dict(fm, rails=rails)
-        log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, row shift {lane['dz']:.2f}, {len(rails)} rail cells")
+        log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, the road's ground {lane['ends'][0]} to {lane['ends'][1]} laid on rows -0.5 to "
+            f"{len(fm['tiles']) - 0.5}, {lane['outside']} thing(s) past the map's ends, {len(rails)} rail cells")
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
     # one and the carried one are 1.5 cells apart): the second model's bridge pieces take the first model's root, so the halves are one bridge.
     frame_of = MAPS.get(mid, {}).get('bridge_frame')

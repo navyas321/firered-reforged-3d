@@ -1,40 +1,33 @@
 """R17 (LOOK-route17-sparse): a corridor's model fitted to FireRed's corridor.
 
-A `lane` map (MAPS[...]["lane"]) is a road whose Let's Go model is of another width and about a score of rows longer:
-the model's two fence lines are put on FireRed's two rails, its ground is stretched between them, and its length lies on the map's
-own rows. Pure functions: the numbers are read from the model and from FireRed's cells, none is written in a table.
+A `lane` map (MAPS[...]["lane"]) is a road whose Let's Go model is of another width: the model's two fence lines are put on FireRed's two rails,
+its ground is stretched between them, and its road is laid end to end on the map's rows (its north end at the map's north edge, its south end
+at the south edge: where FireRed's road meets the maps that hold its gate houses). Pure functions: the numbers are read from the model and from
+FireRed's cells, none is written in a table.
 """
+import math
+
 import world_fit
 
-QUARTER = 1.0 / world_fit.SUB    # the importer's own sub-cell: the bins the model's fence parts are counted in
 STRETCH = ('ground', 'rock', 'water')    # parts that move vertex by vertex; every other part moves whole
 
 
 def model_lines(fences, ground):
-    """The two x (a < b, bin centres) where the model's fence parts stand. A part counts in every bin its own x extent overlaps. The first line
-    is the busiest bin; the second is the busiest bin of the parts whose extent does not overlap any part of the first line's. A ValueError says
-    the flag is wrong when the model has no fence parts, no ground, or one line only."""
+    """The two x (a < b) the model's fence lines stand on: the two centres (the middle of a part's own x extent) that the most fence parts
+    share, exactly (Route 17's: 696 parts each at 7.5 and 21.0, the next 156). A ValueError says the flag is wrong when the model has no
+    fence parts or no ground, and says the lines cannot be told when the second and third centres are shared by as many parts."""
     if not fences or not ground:
         raise ValueError('a lane map needs fence parts and ground parts in its model')
-
-    def bins(p):
-        return range(int(p['bbox'][0] // QUARTER), int(p['bbox'][1] // QUARTER) + 1)
-
-    def busiest(parts):
-        count = {}
-        for p in parts:
-            for k in bins(p):
-                count[k] = count.get(k, 0) + 1
-        k = max(count, key=lambda k: (count[k], -k))
-        return k, [p for p in parts if k in bins(p)]
-
-    k1, line1 = busiest(fences)
-    lo, hi = min(p['bbox'][0] for p in line1), max(p['bbox'][1] for p in line1)
-    rest = [p for p in fences if p['bbox'][1] < lo or p['bbox'][0] > hi]
-    if not rest:
+    count = {}
+    for p in fences:
+        c = (p['bbox'][0] + p['bbox'][1]) / 2
+        count[c] = count.get(c, 0) + 1
+    top = sorted(count, key=lambda c: -count[c])
+    if len(top) < 2:
         raise ValueError('a lane map needs two fence lines in its model, it has one')
-    k2, _ = busiest(rest)
-    return tuple(sorted(((k1 + 0.5) * QUARTER, (k2 + 0.5) * QUARTER)))
+    if len(top) > 2 and count[top[2]] == count[top[1]]:
+        raise ValueError('the fence lines cannot be told: x %r, %r and %r are each the centre of %d parts' % (top[0], top[1], top[2], count[top[1]]))
+    return tuple(sorted(top[:2]))
 
 
 def _runs(fm, walkable, z):
@@ -51,31 +44,33 @@ def _runs(fm, walkable, z):
     return runs
 
 
-def _longest(runs):
-    """The longest of `runs`, None when there is none or two are equally long."""
-    runs = sorted(runs, reverse=True)
-    return None if not runs or (len(runs) > 1 and runs[1][0] == runs[0][0]) else runs[0]
-
-
 def rail_table(fm, walkable):
-    """[(A, B)] per row: the cell just west of the lane's run in that row and the cell just east of it. The lane is the corridor of walkable
-    runs that join row to row: it starts at the row whose one longest run is the longest of the map and goes up and down from there, in each
-    row taking the longest run that touches the run of the row before; where a row has no such run, or two equally long, the lane goes on
-    through that row as it was in the row before it (the lane is one corridor: a cross path or a blocked row does not end or move it)."""
-    h = len(fm['tiles'])
+    """[(A, B)] per row: FireRed's two rails, the blocked cells just west and just east of the lane in that row. The lane is the corridor of
+    walkable runs that join row to row: it starts at the first row whose run is the longest of the map and goes up and down from there; in
+    each row the lane is every run that touches the lane of the row before, from the first of them to the last (a cell blocked between them,
+    a sign or a post on the road, stands in the lane). A row with no run touching the lane before it, or whose lane reaches the map's side
+    (no rail there), stops the fit with a ValueError that names the row."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
     runs = [_runs(fm, walkable, z) for z in range(h)]
-    own = [_longest(r) for r in runs]
-    if not any(own):
-        raise ValueError('a lane map needs a row with one longest run of walkable cells')
-    anchor = max((z for z in range(h) if own[z]), key=lambda z: (own[z][0], -z))
+    if not any(runs):
+        raise ValueError('a lane map needs a row with walkable cells')
+    longest = max(r[0] for rs in runs for r in rs)
+    anchor = next(z for z in range(h) if any(r[0] == longest for r in runs[z]))
     rows = [None] * h
-    rows[anchor] = own[anchor]
+    rows[anchor] = next((r[1], r[2]) for r in runs[anchor] if r[0] == longest)
     for order in (range(anchor + 1, h), range(anchor - 1, -1, -1)):
-        prev = own[anchor]
+        prev = rows[anchor]
         for z in order:
-            prev = _longest([r for r in runs[z] if r[1] <= prev[2] and r[2] >= prev[1]]) or prev
+            touch = [r for r in runs[z] if r[1] <= prev[1] and r[2] >= prev[0]]
+            if not touch:
+                raise ValueError('row %d: no walkable run touches the lane of the row before (%d..%d)' % (z, prev[0], prev[1]))
+            prev = (min(r[1] for r in touch), max(r[2] for r in touch))
             rows[z] = prev
-    return [(r[1] - 1, r[2] + 1) for r in rows]
+    out = [(r[0] - 1, r[1] + 1) for r in rows]
+    for z, (A, B) in enumerate(out):
+        if A < 0 or B >= w:
+            raise ValueError('row %d: the lane %d..%d reaches the side of the map, where FireRed has no rail' % (z, A + 1, B - 1))
+    return out
 
 
 def rail_cells(fm, walkable, keep_out=lambda x, z: False):
@@ -91,17 +86,34 @@ def rail_cells(fm, walkable, keep_out=lambda x, z: False):
     return out
 
 
-def row_shift(ground, h):
-    """The model's ground z-extent centred on the map's rows."""
-    z0, z1 = min(p['bbox'][2] for p in ground), max(p['bbox'][3] for p in ground)
-    return (h - 1) / 2 - (z0 + z1) / 2
+def length_fit(ground):
+    """(g0, g1): the model's road, its ground's north and south ends. It is laid end to end on the map's rows: g0 at the map's north edge
+    (-0.5, the top of row 0), g1 at the south edge (h - 0.5), and a z between them in proportion (`laid`)."""
+    return min(p['bbox'][2] for p in ground), max(p['bbox'][3] for p in ground)
 
 
-def move(x, z, a, b, table, dz):
-    """Where a point (tile coordinates, the model's own place) goes: its row on the map's own rows, and across the lane between
-    the two rails of that row. Outside the model's lines the point keeps its distance to the line."""
-    z2 = z + dz
-    r = min(max(int(round(z2)), 0), len(table) - 1)
+def laid(z, length, h):
+    """A z of the model on the map's rows (`length_fit`): -0.5 + h (z - g0) / (g1 - g0), so g0 and g1 land on the edges exactly."""
+    g0, g1 = length
+    return -0.5 + h * ((z - g0) / (g1 - g0))     # (g1 - g0) / (g1 - g0) is 1 exactly: g1 lands on h - 0.5
+
+
+def row_of(z, h):
+    """The row a fitted z stands in: row r spans r - 0.5 up to r + 0.5, the map's south edge (h - 0.5) is the last row's; None outside the map."""
+    if z < -0.5 or z > h - 0.5:
+        return None
+    return min(math.floor(z + 0.5), h - 1)
+
+
+def move(x, z, a, b, table, length):
+    """Where a point (tile coordinates, the model's own place) goes: its z laid on the map's rows (`length_fit`), and across the lane
+    between the two rails of that row. Outside the model's lines the point keeps its distance to the line. A point beyond the map's ends
+    (none of the ground: a tree or a cliff past the road's end) has no FireRed row: only its z moves, and the seam at the map's edge leaves
+    it out."""
+    z2 = laid(z, length, len(table))
+    r = row_of(z2, len(table))
+    if r is None:
+        return x, z2
     A, B = table[r]
     if x < a:
         x2 = x + (A - a)
@@ -121,8 +133,10 @@ def fit(m, root, decode, fm, aparts, walkable, log=print):
     ground = [p for p in aparts if p['kind'] == 'ground']
     a, b = model_lines(fences, ground)
     table = rail_table(fm, walkable)
-    dz = row_shift(ground, len(fm['tiles']))
+    h = len(fm['tiles'])
+    length = length_fit(ground)
     positions = {}
+    outside = 0
     for gi, grp in enumerate(m['groups']):
         mi = grp['mesh']
         mesh = m['meshes'][mi]
@@ -134,17 +148,22 @@ def fit(m, root, decode, fm, aparts, walkable, log=print):
             if part is not None and part['kind'] in STRETCH:
                 for v in comp:
                     x, z = tile(v)
-                    x2, z2 = move(x, z, a, b, table, dz)
+                    x2, z2 = move(x, z, a, b, table, length)
                     out[v] = ((x2 - tx) / s, out[v][1], (z2 - tz) / s)
             else:
                 cx = sum(tile(v)[0] for v in comp) / len(comp)
                 cz = sum(tile(v)[1] for v in comp) / len(comp)
-                cz2 = move(cx, cz, a, b, table, dz)[1]
-                rA, rB = table[min(max(int(round(cz + dz)), 0), len(table) - 1)]
-                # a whole thing keeps its distance to the model line nearest it (it is not stretched with the ground between the lines)
-                cx2 = cx + (rA - a) if abs(cx - a) <= abs(cx - b) else cx + (rB - b)
+                cz2 = move(cx, cz, a, b, table, length)[1]
+                r = row_of(cz2, h)
+                if r is None:
+                    outside += 1
+                    cx2 = cx
+                else:
+                    rA, rB = table[r]
+                    # a whole thing keeps its distance to the model line nearest it (it is not stretched with the ground between the lines)
+                    cx2 = cx + (rA - a) if abs(cx - a) <= abs(cx - b) else cx + (rB - b)
                 for v in comp:
                     x, z = tile(v)
                     out[v] = ((x + cx2 - cx - tx) / s, out[v][1], (z + cz2 - cz - tz) / s)
         positions[mi] = out
-    return positions, dict(a=a, b=b, dz=dz, table=table)
+    return positions, dict(a=a, b=b, ends=length, table=table, outside=outside)
