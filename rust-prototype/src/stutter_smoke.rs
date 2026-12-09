@@ -494,7 +494,7 @@ pub(super) fn drive(
         }
         Step::Setup => {
             session.state.play = Some(Play::Story);
-            // A player who walks to Viridian City and Route 2 has a partner (Oak stops one who has none at Route 1). With no
+            // A player who walks to Viridian City and Route 2 has a partner (Oak stops one who has none at Pallet Town's north edge). With no
             // party the quick start's own prompt ("Choose your partner", slice_start::needs_starter) stayed in the box of every
             // picture of the walk (C13, 12-06). The partner is given as the quick start gives it: EventScript_ChoseStarter.
             // A partner that cannot be given ends the run here, by name: the walk is not taken without one.
