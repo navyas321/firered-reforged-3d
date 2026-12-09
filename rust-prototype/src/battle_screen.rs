@@ -2228,13 +2228,14 @@ pub(super) fn fit_command_bar(
     if !screen.active {
         return;
     }
-    let mut cells = command_cells(command_moves(&screen), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some(), screen.battle.safari.is_some());
-    // The scripted lesson's menu has no moves and no ball button (`lesson_button_exists`, the rule `draw` hides them by).
-    if screen.demo.is_some() {
-        for row in &mut cells {
-            row.retain(|c| matches!(c, Cell::Button(a) if lesson_button_exists(*a, false)));
-        }
-    }
+    // The scripted lesson's menu is FireRed's FIGHT, BAG, POKeMON and RUN (`lesson_button_exists`, the rule `draw` hides by), taken from
+    // the whole bar: FIGHT is a button no other battle has, so `command_cells` (which keeps what `button_exists` allows) never holds it.
+    let cells: [Vec<Cell>; 2] = if screen.demo.is_some() {
+        let lesson = |row: &[Cell]| row.iter().filter(|c| matches!(c, Cell::Button(a) if lesson_button_exists(*a, false))).copied().collect::<Vec<_>>();
+        [lesson(BAR_CELLS[0]), lesson(BAR_CELLS[1])]
+    } else {
+        command_cells(command_moves(&screen), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some(), screen.battle.safari.is_some())
+    };
     let columns = grid_columns(&cells);
     let mut width = 0.;
     for (row, mut node, computed) in &mut rows {
