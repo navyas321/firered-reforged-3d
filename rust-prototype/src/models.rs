@@ -2876,7 +2876,7 @@ pub(super) fn mount_render_report(
     *next = now + 2.;
     let mut children = main.query::<&Children>();
     let mut meshes = main.query::<&Mesh3d>();
-    let world: &World = &main;
+    let world: &bevy::ecs::world::World = &main;
     let parts: Vec<(Entity, AssetId<Mesh>)> = {
         let (children, meshes) = (children.query(world), meshes.query(world));
         children.iter_descendants(root).filter_map(|e| meshes.get(e).ok().map(|m| (e, m.0.id()))).collect()
