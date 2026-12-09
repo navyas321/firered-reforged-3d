@@ -1883,7 +1883,9 @@ function Invoke-Publish {
         $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
         $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
         $commit = "$($r.commit)"
-        if ($state -eq 'not-run') {
+        # A check that runs no game (the whole test set, `no-exe`) names no build: its row says what it owes or the bug it found, and there is no run to name a commit for.
+        $noBuild = ((@('owes', 'bug') -contains $state) -and $commit -eq 'no-exe')
+        if ($state -eq 'not-run' -or $noBuild) {
             # A row with no result carries no run facts.
             $o['commit'] = $null
             $o['date'] = $null
