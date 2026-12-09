@@ -1360,7 +1360,7 @@ pub(crate) mod tests {
             assert_eq!(got, chips, "{rules:?}");
         }
         // Design section 6: on every move: under FireRed original none has one, under Modern each of FireRed's moves has one of the three words.
-        for (name, id) in data.ids.iter().filter(|(k, v)| k.starts_with("MOVE_") && **v != 0 && data.moves.contains_key(*k)) {
+        for (name, id) in data.ids.iter().filter(|(k, v)| k.starts_with("MOVE_") && **v != 0 && data.moves.contains_key(*v)) {
             assert_eq!(category_chip(&data, *id, false), None, "{name} under FireRed original");
             let word = category_chip(&data, *id, true).map(|(word, _)| word);
             assert!(matches!(word, Some("PHYSICAL" | "SPECIAL" | "STATUS")), "{name} under Modern: {word:?}");
