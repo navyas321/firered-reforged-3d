@@ -30,6 +30,21 @@ pub(super) fn stale_scenery(assets: &Path) -> Option<String> {
     (!super::models::scenery_left_out(assets).is_empty()).then(|| "Part of this install's Let's Go scenery is missing, so some places show plain blocks: open FireRed Reforged 3D Setup from the Start menu to finish it.".to_string())
 }
 
+/// The line when the install lacks a file the item pictures need (item_balls::missing_files: a listed picture or ball model that is gone,
+/// or a listing that is gone or cannot be read): those pictures in the BAG and the shops are blank until Setup makes the files again,
+/// and the player is told which (the first three; the log names all). Shown at every start while it is true.
+pub(super) fn stale_items(assets: &Path) -> Option<String> {
+    let files = super::item_balls::missing_files(assets, &firered_native_prototype::item_picture::Listings::read(assets));
+    (!files.is_empty()).then(|| {
+        let more = match files.len() {
+            n if n > 3 => format!(" and {} more", n - 3),
+            _ => String::new(),
+        };
+        let named: Vec<&str> = files.iter().take(3).map(String::as_str).collect();
+        format!("This install is missing or cannot read {}{more}, so some item pictures in your bag are blank: open FireRed Reforged 3D Setup from the Start menu to make them again.", named.join(", "))
+    })
+}
+
 /// The line, or None when every import Setup's notes describe is current (or nothing was ever added).
 pub(super) fn still_missing(assets: &Path) -> Option<String> {
     still_missing_of(RECIPES, assets)

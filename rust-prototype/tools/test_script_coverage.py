@@ -92,10 +92,6 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 # only while some script of some map reaches it. Commands and specials by their FireRed names; a movement action as `movement:` and its name
 # in asm/macros/movement.inc. Nothing else is allowed to be missing: this is not a list of things to build, it is the decisions.
 CLOSED_FOR_NOW_GROUPS = {
-    'the Easy Chat screen (piece easy-chat-screen, PR #668: the screen and the message are built together; that PR takes these two off both lists)': {
-        'ShowEasyChatScreen': "Common_ShowEasyChatScreen (event_scripts.s 1071-1073), called by the Mystery Event Club woman (mystery_event_club.inc 103) and the questionnaire (questionnaire.inc 7): FireRed's word-picking screen is not drawn yet",
-        'ShowEasyChatMessage': "MysteryEventClub_EventScript_Woman (mystery_event_club.inc 47, 94): the profile the player made on the Easy Chat screen, which is not built yet",
-    },
     'the braille signs (piece braille-signs: the braille window, its measured width and the text cursor at its end are built together)': {
         'BrailleCursorToggle': "EventScript_BrailleCursorWaitButton (a braille sign's cursor): FireRed's cursor stands at the end of the measured braille text in the sign's window, neither of which is drawn yet (STUBS: braillemessage, getbraillestringwidth)",
     },

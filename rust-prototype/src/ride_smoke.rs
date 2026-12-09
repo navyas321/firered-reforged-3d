@@ -19,6 +19,23 @@ use std::path::PathBuf;
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
 use super::flat_check::flat_pictures;
 
+/// What the Easy Chat screen shows at a picture of the `easychat` ride smoke (easy_chat_flow.rs).
+#[derive(Clone, Copy, Debug)]
+enum EasyChatIs {
+    /// The four places, the cursor on the first, the words it opened with.
+    Places,
+    /// The group grid.
+    Groups,
+    /// The ABC grid (SELECT), its cursor on A.
+    Abc,
+    /// The words of letter A, from the first.
+    LetterA,
+    /// The second page of them (SELECT: four rows on).
+    SecondPage,
+    /// The OK question (START) with its YES/NO, YES chosen, and no other panel over the screen.
+    OkQuestion,
+}
+
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
 #[derive(Clone, Debug)]
 enum Step {
@@ -113,6 +130,15 @@ enum Step {
     SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
+    /// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the profile's Easy Chat screen opens with no script behind it, and keys are pressed on it.
+    EasyChatOpen,
+    /// A key on the Easy Chat screen, pressed once the screen reads keys again (Task_RunEasyChat state 1, the last key's command over:
+    /// a key pressed while a command runs is not read, as in FireRed).
+    EasyChatKey(KeyCode),
+    /// Once the Easy Chat screen reads keys again: what it shows is checked, then the picture is taken.
+    EasyChatShot(&'static str, EasyChatIs),
+    /// Until the screen is left and the script shows the profile (ShowEasyChatMessage): the words made are saved and are what it says.
+    EasyChatSaid,
     /// A key at the sign: the player faces it and presses A.
     SignA,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
@@ -238,6 +264,8 @@ pub(super) struct RideSmoke {
     tour_failed: Vec<(String, String)>,
     /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
     tour_warp_gaps: Vec<(String, i32, i32, String)>,
+    /// The `easychat` run: the profile its keys make (the word under the cursor on the second page in the first place).
+    easy_chat_words: Vec<u16>,
 }
 
 impl RideSmoke {
@@ -295,6 +323,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("easychat") {
+            return Self { result: enabled.then_some(result), script: easychat_script(), min_checks: 7, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("scent") {
             return Self { result: enabled.then_some(result), script: scent_script(), min_checks: 1, ..default() };
@@ -427,6 +458,37 @@ fn daycare_script() -> Vec<Step> {
     // The Move Deleter of Fuchsia.
     v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
     v
+}
+
+/// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen through FireRed's own script (EventScript_GiveProfile) and the player's keys:
+/// the places and the footer, the group grid, the ABC grid, a letter's words and their second page (SELECT), the word put in its place,
+/// the OK question in the instruction window with its YES/NO menu, and what the script says after the screen. Pictures ride-easychat-*.png.
+fn easychat_script() -> Vec<Step> {
+    use EasyChatIs::*;
+    let key = Step::EasyChatKey;
+    // No clock: Setup waits for the field to have taken in the map it starts on, and the screen opens once Pallet Town (where Setup puts the
+    // player) is taken in and its scenery loaded (Step::Scenery, the game's own scenery_loaded signal).
+    vec![
+        Step::Scenery,
+        Step::SetupFame,
+        Step::Scenery,
+        Step::EasyChatOpen,
+        Step::EasyChatShot("ride-easychat-1-places", Places),
+        key(KeyCode::Space),
+        Step::EasyChatShot("ride-easychat-2-groups", Groups),
+        key(KeyCode::KeyO),
+        Step::EasyChatShot("ride-easychat-3-abc", Abc),
+        key(KeyCode::Space),
+        Step::EasyChatShot("ride-easychat-4-letter-a", LetterA),
+        key(KeyCode::KeyO),
+        Step::EasyChatShot("ride-easychat-5-letter-a-page-2", SecondPage),
+        key(KeyCode::Space),
+        key(KeyCode::Tab),
+        Step::EasyChatShot("ride-easychat-6-ok-question", OkQuestion),
+        key(KeyCode::Space),
+        Step::EasyChatSaid,
+        Step::Shot("ride-easychat-7-after"),
+    ]
 }
 
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
@@ -801,7 +863,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
-    (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
+    (marks, camera, scenery, catalog): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>, Res<super::models::Catalog>),
     (fame, weather, server, mut view): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>, ResMut<super::world_shots::ViewOverride>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
@@ -818,13 +880,19 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyO, KeyCode::Tab] {
         keys.release(k);
     }
     // The people, the follower and the ridden Pokemon in view whose models are still loading (world_shots::people_loading): a picture of a place waits for them.
     let people = super::world_shots::people_loading(drawn.0.iter().map(|(_, ch, _, t)| (ch, t.translation())), &s);
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
+        // An older picture of the same name would pass for this one (the end waits for the file): it goes first, or the run fails naming it.
         let file = path.with_file_name(format!("{name}.png"));
+        if file.exists()
+            && let Err(e) = std::fs::remove_file(&file)
+        {
+            sm.check(&format!("{name}: the old picture is removed"), false, format!("{}: {e}", file.display()));
+        }
         super::flat_check::shoot(c, file.clone());
         sm.unsaved.push(file);
         sm.shots.push(format!("{name}.png"));
@@ -848,6 +916,17 @@ pub(super) fn drive(
         return;
     }
     let Some(step) = sm.script.get(sm.at).cloned() else {
+        // The run ends as the story bot's `capture` does (#777): no picture pending (the drive returns above while one is) and every
+        // picture it asked for on disk (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came
+        // back). A capture the engine handed back with no file saved is a named error; a capture still on its way is waited for.
+        let missing: Vec<String> = sm.shots.iter().filter(|f| !path.with_file_name(f.as_str()).exists()).cloned().collect();
+        if !missing.is_empty() {
+            let lost: Vec<String> = missing.into_iter().filter(|f| super::flat_check::capture_recorded(&path.with_file_name(f.as_str()))).collect();
+            if lost.is_empty() {
+                return;
+            }
+            sm.check("every picture asked for is saved", false, format!("captured and not on disk: {lost:?}"));
+        }
         finish(sm, &mut exit, &session);
         return;
     };
@@ -1049,6 +1128,59 @@ pub(super) fn drive(
                 sm.next();
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
+            }
+        }
+        Step::EasyChatOpen => {
+            if let Err(e) = field.easy_chat_script_for_still() {
+                sm.check("EventScript_GiveProfile starts", false, e);
+            }
+            s.game.script_locked = true;
+            sm.next();
+        }
+        Step::EasyChatKey(k) => {
+            if field.easy_chat_settled().is_some() {
+                keys.press(k);
+                sm.next();
+            }
+        }
+        Step::EasyChatShot(name, is) => {
+            if let Some(f) = field.easy_chat_settled() {
+                use firered_native_prototype::easy_chat_flow::Phase;
+                let table = &f.table;
+                let (ok, detail) = match is {
+                    EasyChatIs::Places => (f.phase == Phase::Field && (f.row, f.col) == (0, 0) && f.words == f.opened_with, format!("{:?} at {},{} words {:?} opened with {:?}", f.phase, f.row, f.col, f.words, f.opened_with)),
+                    EasyChatIs::Groups => (f.phase == Phase::Group && !f.alpha, format!("{:?} alpha {}", f.phase, f.alpha)),
+                    EasyChatIs::Abc => (f.phase == Phase::Group && f.alpha && (f.gx, f.gy) == (0, 0), format!("{:?} alpha {} at {},{}", f.phase, f.alpha, f.gx, f.gy)),
+                    EasyChatIs::LetterA => {
+                        let texts: Vec<String> = f.list.iter().map(|w| table.text_of(*w)).collect();
+                        (f.phase == Phase::Word && f.alpha && f.w_above == 0 && !texts.is_empty() && texts.iter().all(|t| t.starts_with('A')), format!("{:?} rows above {} words {texts:?}", f.phase, f.w_above))
+                    }
+                    EasyChatIs::SecondPage => {
+                        // PlaceSelectedWord's word: the one under the cursor, which the next A puts in the first place.
+                        let at = 2 * (f.wy + f.w_above) + f.wx;
+                        let word = usize::try_from(at).ok().and_then(|i| f.list.get(i)).copied();
+                        if let Some(word) = word {
+                            sm.easy_chat_words = f.words.clone();
+                            sm.easy_chat_words[0] = word;
+                        }
+                        (f.phase == Phase::Word && f.w_above == 4 && (f.wx, f.wy) == (0, 0) && word.is_some(), format!("{:?} rows above {} cursor {},{} word {word:?} (at {at})", f.phase, f.w_above, f.wx, f.wy))
+                    }
+                    EasyChatIs::OkQuestion => (f.phase == Phase::Confirm && f.yes_no == 0 && !p.menu, format!("{:?} cursor {} panel over it {}", f.phase, f.yes_no, p.menu)),
+                };
+                sm.check(&format!("{name}: {is:?}"), ok, detail);
+                shot(sm, &mut c, name);
+                sm.next();
+            }
+        }
+        Step::EasyChatSaid => {
+            let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned());
+            if !field.easy_chat_open() && let Some(said) = said {
+                let table = firered_native_prototype::easy_chat::EasyChat::source();
+                let wanted = table.phrase(&sm.easy_chat_words, 2, 2);
+                let profile = session.state.easy_chat_profile.clone();
+                let ok = sm.easy_chat_words.len() == 4 && profile == sm.easy_chat_words && said == wanted && !p.menu;
+                sm.check("ShowEasyChatMessage: the profile made", ok, format!("saved {profile:?} made {:?} said {said:?} wanted {wanted:?} panel over it {}", sm.easy_chat_words, p.menu));
+                sm.next();
             }
         }
         Step::SetupFame => {
@@ -1666,10 +1798,38 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
-                } else if sm.t % 600 == 0 {
-                    // No cap: a map fails only when a file of it failed to load (above). One that never settles ends the batch at the runner's
-                    // own time limit, the batch has no result, and a restart makes it again (as the Tour step).
-                    eprintln!("[ride-smoke] still waiting for the scenery of {map}: {:?}", loaded.waiting);
+                    // stills-13 (Routes 19 to 21: RED upright on the sea, far people as stand-in boxes): what the pictures of this map are
+                    // taken with, named, so the release candidate's tour says the cause if it shows again.
+                    let failed: Vec<String> = drawn.0.iter().filter(|(_, ch, _, _)| ch.failed).map(|(_, ch, _, _)| ch.key.clone()).collect();
+                    let stand_ins: Vec<String> = field
+                        .actors
+                        .actors
+                        .iter()
+                        .filter(|a| a.present && a.visible)
+                        .filter_map(|a| {
+                            firered_native_prototype::people_models::stand_in_reason(&a.object.graphics, |k| catalog.has(k), |k| failed.iter().any(|f| f == k))
+                                .map(|r| format!("{} at {:?}: {r}", a.object.graphics, a.at))
+                        })
+                        .collect();
+                    // The boxes the field shows now, its own count (presentation.rs block_shown), this map's people and the drawn neighbours' (id 0).
+                    let mut shown: Vec<u16> = marks.iter().filter(|(part, _, vis)| part.stand_in() && **vis == Visibility::Inherited).map(|(part, _, _)| part.id).collect();
+                    shown.sort_unstable();
+                    shown.dedup();
+                    println!(
+                        "[tour-map] {map}: preset {:?}, surf {:?}, carrier model {:?}, people models {} pokemon models {}, stand-ins of this map {}: {stand_ins:?}, block parts shown for ids {shown:?}",
+                        session.state.rules().preset(),
+                        s.game.surf.map(|x| (x.species, x.slot)),
+                        catalog.carrier(&s.game).map(|(_, m)| m.key),
+                        if p.trainer_models { "on" } else { "off" },
+                        if p.pokemon_models { "on" } else { "off" },
+                        stand_ins.len()
+                    );
+                } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
+                    // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
+                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
+                    sm.tour_i += 1;
+                    sm.t = 0;
                 }
             } else if sm.sub >= 1 {
                 // sub 1..=5: the view being taken.

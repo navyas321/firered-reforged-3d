@@ -29,6 +29,43 @@ const STUCK_FRAMES: u32 = 4000;
 /// A frame longer than this while a look plays fails the run (nothing is built or compiled for the first time during a look).
 const SLOW_FRAME_MS: f32 = 50.;
 
+/// What a frame cost the machine, read from Windows each frame (the check's own evidence for a slow frame, 0.18.2: a 50 ms frame that built nothing is
+/// named by these numbers, not guessed): this process's CPU time (user + kernel, every thread) and the whole PC's busy share, both since the last frame.
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    /// Hundreds of nanoseconds of this process's CPU, and of the PC's busy and total CPU (all cores), at the reading.
+    process: u64,
+    busy: u64,
+    total: u64,
+}
+/// None when Windows could not give the numbers (the check then fails, named: a frame's cost is never made up).
+#[cfg(windows)]
+fn read_cost() -> Option<Cost> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+        fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let (mut c, mut e, mut pk, mut pu, mut idle, mut sk, mut su) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    // SAFETY: both calls fill caller-owned FILETIMEs (8 bytes each, read here as u64) and read nothing else.
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut pk, &mut pu) != 0 && GetSystemTimes(&mut idle, &mut sk, &mut su) != 0 };
+    // GetSystemTimes' kernel time includes the idle time.
+    ok.then(|| Cost { process: pk + pu, busy: (sk + su).saturating_sub(idle), total: sk + su })
+}
+#[cfg(not(windows))]
+fn read_cost() -> Option<Cost> {
+    None
+}
+/// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy). Both move in Windows' clock
+/// ticks (about 15.6 ms): a frame's CPU is a whole number of ticks, 0 when the process ran less than one, and the busy share of one short frame can
+/// pass 100 (a tick counted in it that began before it). The share is None when Windows' system clock did not move between the readings.
+fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
+    let total = now.total - before.total;
+    let busy = (total > 0).then(|| (now.busy - before.busy) as f32 / total as f32 * 100.);
+    ((now.process - before.process) as f32 / 10_000., busy)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Phase {
     #[default]
@@ -98,7 +135,16 @@ pub(super) struct LooksSmoke {
     slow: Vec<String>,
     /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
     outside: Vec<String>,
+    /// Each line of `slow` (true) or `outside` (false), by its index, with its frame's start and end: at the run's end the line is told what the
+    /// machine and the render world did beside it (stutter_smoke::machine_beside; the render world's frame is stamped only once it has ended).
+    beside: Vec<(bool, usize, std::time::Instant, std::time::Instant)>,
     look_frame: u32,
+    /// The instant this check last ran (once a frame, the start of the game's own frame) and the reading of the cost then; the cost of every frame
+    /// while a look played, by whether it was the look's first: (wall ms, process CPU ms, PC busy %).
+    last_drive: Option<std::time::Instant>,
+    last_cost: Option<Cost>,
+    first_frames: Vec<(f32, f32, Option<f32>)>,
+    other_frames: Vec<(f32, f32, Option<f32>)>,
     made_start: u32,
     made_seen: u32,
     made_now: u32,
@@ -182,6 +228,9 @@ impl LooksSmoke {
                 (id, class, at_self)
             })
             .collect();
+        if enabled {
+            super::stutter_smoke::start_stall_probe();
+        }
         Self {
             result: enabled.then_some(result),
             moves,
@@ -270,6 +319,22 @@ fn looks_ids() -> Vec<String> {
     v
 }
 
+/// A group of frames' (wall ms, process CPU ms, PC busy %) as the result file says them: the count, then the median and the worst of each over
+/// the frames that have it (null when none has: an empty group is said as empty, never as 0).
+fn cost_stats(frames: &[(f32, f32, Option<f32>)]) -> serde_json::Value {
+    let of = |v: Vec<f32>| {
+        let mut v = v;
+        v.sort_by(f32::total_cmp);
+        serde_json::json!({"frames": v.len(), "median": v.get(v.len() / 2), "worst": v.last()})
+    };
+    serde_json::json!({
+        "frames": frames.len(),
+        "wall_ms": of(frames.iter().map(|f| f.0).collect()),
+        "process_cpu_ms": of(frames.iter().map(|f| f.1).collect()),
+        "pc_busy_percent": of(frames.iter().filter_map(|f| f.2).collect()),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut c: Commands,
@@ -281,7 +346,6 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
-    real: Res<Time<Real>>,
     sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
@@ -296,6 +360,20 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    // The frame just ended, timed from this check's own run to its run a frame later: its wall time, and its CPU and the PC's from Windows.
+    // (Time<Real>'s delta is the gap between the render world's present instants, bevy_render 0.17.3 renderer/mod.rs 108-110, read by bevy_time
+    // 0.17.3 lib.rs 154-171.) With pipelined rendering this main-world time still holds the wait at extract for the render world's frame before
+    // (pipelined_rendering.rs 183-197): a slow present shows here too, and the frame's line says what the render world and the PC did beside it.
+    let now = std::time::Instant::now();
+    let frame_ms = sm.last_drive.map(|t| (now - t).as_secs_f32() * 1000.);
+    let frame_from = sm.last_drive;
+    sm.last_drive = Some(now);
+    let cost_now = read_cost();
+    if cfg!(windows) && cost_now.is_none() && !sm.failures.iter().any(|f| f.starts_with("Windows gave no CPU times")) {
+        sm.failures.push("Windows gave no CPU times (GetProcessTimes or GetSystemTimes failed): a slow frame cannot be named".into());
+    }
+    let cost = sm.last_cost.zip(cost_now).map(|(before, now)| cost_between(before, now));
+    sm.last_cost = cost_now;
     sm.tasks_played = director.player.tasks_played.clone();
     sm.tasks_inexact = director.player.tasks_inexact;
     sm.tasks_not_ours = director.player.tasks_not_ours;
@@ -305,6 +383,10 @@ pub(super) fn drive(
     keys.release(KeyCode::Digit1);
     keys.release(KeyCode::Space);
     let finish = |sm: &mut LooksSmoke, session: &persistence::Session, exit: &mut MessageWriter<AppExit>| {
+        for (slow, i, from, to) in std::mem::take(&mut sm.beside) {
+            let line = if slow { &mut sm.slow[i] } else { &mut sm.outside[i] };
+            line.push_str(&format!("; {}", super::stutter_smoke::machine_beside(from, to)));
+        }
         let mut failures = sm.failures.clone();
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
@@ -354,6 +436,8 @@ pub(super) fn drive(
             "materials_made_during_looks": sm.made_now.saturating_sub(sm.made_start),
             "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
             "frame_times_while_a_look_played_ms": frame_stats,
+            "first_frames_of_looks": cost_stats(&sm.first_frames),
+            "other_frames_of_looks": cost_stats(&sm.other_frames),
             "dense_emitters_asked": move_look::DENSE_ASKED.load(std::sync::atomic::Ordering::Relaxed),
             "dense_emitters_made": move_look::DENSE_MADE.load(std::sync::atomic::Ordering::Relaxed),
             "double_battle": sm.double,
@@ -692,7 +776,7 @@ pub(super) fn drive(
                             sm.stills = 1;
                         }
                     }
-                    sm.frame_ms.push(real.delta_secs() * 1000.);
+                    sm.frame_ms.extend(frame_ms);
                 } else if sm.move_frames > 12 && director.player.choosing() {
                     if sm.stills == 0 {
                         sm.failures.push(format!("{id}: no status look was played"));
@@ -804,21 +888,38 @@ pub(super) fn drive(
             sm.since += time.delta_secs();
             let mut force_main = false;
             if director.player.look.is_some() {
-                let ms = real.delta_secs() * 1000.;
+                // The game's first frame never has a look: the run starts with the battle.
+                let ms = frame_ms.expect("a frame before the look's");
                 sm.frame_ms.push(ms);
                 sm.move_worst = sm.move_worst.max(ms);
                 sm.look_frame += 1;
                 let made = mats.made - sm.made_seen;
                 sm.made_seen = mats.made;
+                if let Some((cpu_ms, pc_busy)) = cost {
+                    (if sm.look_frame == 1 { &mut sm.first_frames } else { &mut sm.other_frames }).push((ms, cpu_ms, pc_busy));
+                }
                 if ms > SLOW_FRAME_MS && !sm.pictures {
                     // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
                     // built: the stall is outside the kit, reported and not failed.
                     let built = made > 0 || sm.look_frame == 1;
+                    // `cost` is None only on the run's first frame (no reading before it), which never has a look, or after the named failure above.
+                    let spent = match cost {
+                        Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy (both in Windows' clock ticks, about 15.6 ms)"),
+                        Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it (in Windows' clock ticks, about 15.6 ms)"),
+                        None => String::new(),
+                    };
                     let line = format!(
-                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {})",
+                        "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {}{spent})",
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
                     );
-                    if built { sm.slow.push(line) } else { sm.outside.push(line) }
+                    let from = frame_from.expect("a frame before the look's");
+                    if built {
+                        sm.beside.push((true, sm.slow.len(), from, now));
+                        sm.slow.push(line);
+                    } else {
+                        sm.beside.push((false, sm.outside.len(), from, now));
+                        sm.outside.push(line);
+                    }
                 }
             }
             if let Some(l) = &director.player.look {
