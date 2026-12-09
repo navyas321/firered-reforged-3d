@@ -3059,7 +3059,7 @@ mod tests {
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
     /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
-    /// wall, or no row in the Trainer Tower's tileset) are these 103, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// wall, or another kind in the Trainer Tower's lobby) are these 103, exactly; and the Saffron gates have no corrections row naming a kind.
     #[test]
     fn mb_counter_names_a_counter() {
         let expected: &[(&str, &[(i32, i32)])] = &[
