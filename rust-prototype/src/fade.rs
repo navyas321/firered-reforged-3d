@@ -14,7 +14,7 @@ pub const LIFT: f32 = 0.25;
 /// one never traps the player: the lift starts, and the person appears when ready (no block stands in for it).
 pub const MODELS_HOLD_MAX: f32 = 2.0;
 /// Outdoors, the people this near the player (cells) are in the picture and held for; indoors every person is.
-const VIEW_CELLS: f32 = 14.;
+pub(super) const VIEW_CELLS: f32 = 14.;
 /// A frame slower than this is still the new place being built.
 const SLOW_FRAME: f32 = 0.025;
 /// Frames drawn at a normal pace before the lift starts.
