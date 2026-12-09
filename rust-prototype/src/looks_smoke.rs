@@ -8,7 +8,7 @@
 //!
 //! `--battle-looks-pictures MOVE_A,MOVE_B` instead takes six stills of each move's look (400 px a tile once strung) at set
 //! moments of it, with the game's time slowed: `--battle-looks-foe ONIX` (the foe's kind, default CATERPIE) and
-//! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
+//! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-level N` (the lead's and the foe's level), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -89,6 +89,8 @@ pub(super) struct LooksSmoke {
     foe: String,
     /// The player's lead kind for a picture run (`--battle-looks-lead`): the pair of kinds is the lead and the foe.
     lead: Option<String>,
+    /// `--battle-looks-level N`: the level of a picture run's lead and of the foe (else the lead 5 and the foe 3: the run is about the looks).
+    level: Option<u8>,
     user: Option<usize>,
     /// The worst frame (milliseconds of the real clock) while each move's look played, and the worst of the run.
     worst_ms: BTreeMap<String, f32>,
@@ -188,6 +190,10 @@ impl LooksSmoke {
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
             modern: args.iter().any(|a| a == "--battle-looks-modern").then(|| only.clone().unwrap_or_default().split(',').next().unwrap_or_default().trim().to_string()).filter(|m| !m.is_empty()),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
+            level: after("--battle-looks-level").map(|s| match s.parse::<u8>() {
+                Ok(l) if (1..=100).contains(&l) => l,
+                _ => panic!("--battle-looks-level {s}: a level is a number from 1 to 100"),
+            }),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
@@ -459,7 +465,7 @@ pub(super) fn drive(
             // A picture run's pair of kinds: the lead is the kind asked for (a new one of level 5 in the first place).
             if let Some(lead) = sm.lead.clone() {
                 let persistence::Session { data, state, .. } = &mut *session;
-                match firered_native_prototype::encounter::create_land_mon(data, state, &lead, 5) {
+                match firered_native_prototype::encounter::create_land_mon(data, state, &lead, sm.level.unwrap_or(5)) {
                     Ok(m) => state.party[0] = m,
                     Err(e) => {
                         sm.failures.push(format!("no lead {lead}: {e}"));
@@ -547,7 +553,7 @@ pub(super) fn drive(
                 None
             };
             let foe = if sm.shiny || sm.size_proof { "PIDGEY".to_string() } else { foe };
-            if let Err(e) = field_screen::begin_wild_battle_as(&foe, 3, 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
+            if let Err(e) = field_screen::begin_wild_battle_as(&foe, sm.level.unwrap_or(3), 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
                 return;
