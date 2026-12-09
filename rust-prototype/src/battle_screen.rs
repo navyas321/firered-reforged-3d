@@ -1167,6 +1167,10 @@ impl Screen {
     }
 }
 
+/// A kind's front picture in its shiny colours (import_battle_art.py writes <key>_front_shiny.png for every kind, SQUIRTLE included).
+pub(super) fn shiny_front_path(name: &str) -> String {
+    format!("battle/{}_front_shiny.png", name.to_lowercase())
+}
 pub(super) fn sprite_path(name: &str, is_foe: bool) -> String {
     let lower = name.to_lowercase();
     if is_foe {
