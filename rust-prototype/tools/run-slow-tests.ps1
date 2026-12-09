@@ -3,8 +3,9 @@
 # Every test is run even after a failure, so one red run shows all of them.
 # cargo writes its progress to stderr: that is not an error; the exit code and the result line decide.
 # A passing test shows its last 25 lines. A failing one shows its WHOLE cargo output, so every rustc error block (error[E0597] with its
-# --> place and notes) is in the CI log (#705: three E0597 were cut off by the last 25 lines). When a later test fails with the very same
-# error lines (one compile failure fails every listed test), it names the test above that printed them in full instead of printing them again.
+# --> place and notes) is in the CI log (#705: three E0597 were cut off by the last 25 lines). When a later test fails to COMPILE with the
+# very same error blocks (one compile failure fails every listed test), it names the test above that printed them in full instead of printing
+# them again. A test that compiled and failed is always printed whole (its panic is its own, whatever cargo's last error line says).
 # -List and -Cargo are for tools/test-run-slow-tests.ps1 (a list of its own and a stand-in cargo); CI passes neither.
 param([string]$List = '', [string]$Cargo = 'cargo')
 $ErrorActionPreference = 'Continue'
@@ -33,13 +34,22 @@ try {
         $code = $LASTEXITCODE
         if ($code -ne 0 -or -not ($out -match '1 passed; 0 failed')) {
             $failed += $line
-            $errors = @($out | Where-Object { $_ -match '^error(\[E\d+\])?: ' })
-            $key = $errors -join "`n"
-            if ($errors.Count -and $printed.ContainsKey($key)) {
-                "(the same $($errors.Count) error lines as '$($printed[$key])' above, whose whole cargo output is printed there; its last 25 lines:)"
+            # A compile failure (cargo's "could not compile") is keyed on its whole error blocks: each line starting "error" and the lines
+            # under it up to the next blank line (place, code, notes). A failure that is not a compile failure is always printed whole.
+            $key = ''
+            if ($out -match '^error: could not compile ') {
+                $blocks = New-Object System.Collections.Generic.List[string]; $in = $false
+                foreach ($o in $out) {
+                    if ($o -match '^error') { $in = $true } elseif (-not $o.Trim()) { $in = $false }
+                    if ($in) { $blocks.Add($o) }
+                }
+                $key = $blocks -join "`n"
+            }
+            if ($key -and $printed.ContainsKey($key)) {
+                "(the same compile errors as '$($printed[$key])' above, whose whole cargo output is printed there; its last 25 lines:)"
                 $out | Select-Object -Last 25
             } else {
-                if ($errors.Count) { $printed[$key] = $line }
+                if ($key) { $printed[$key] = $line }
                 "--- the whole cargo output of $line ($($out.Count) lines, exit $code):"
                 $out
             }
