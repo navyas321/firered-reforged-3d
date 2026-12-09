@@ -11,12 +11,14 @@ What is here:
 - the .glb writer, in the same shape as the Let's Go importer's files (nodes, one skin per renderer, one primitive per
   submesh, one sampler per picture, one animation per clip), and parse_glb for checking what was written.
 """
+import hashlib
 import json
 import math
 import re
 import struct
 
 import bdsp_clips as bc
+import bdsp_shading as bs
 
 SKELETON_ROOT = 'Origin'     # every prefab root has a child of this name; the skeleton hangs under it (493 of 493)
 # BD-1: the kinds this importer is for (Chikorita to Deoxys). The reader itself works for any of the 493.
@@ -175,7 +177,7 @@ class Glb:
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
 
-    def texture(self, key, png, name, wrap=(GL_REPEAT, GL_REPEAT)):
+    def texture(self, key, png, name, wrap):
         """A glTF texture index for the picture `key` (png: bytes) sampled with `wrap`; one image per key, one sampler per wrap."""
         k = (key, wrap)
         if k in self._tex:
@@ -228,7 +230,9 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
     """The whole .glb for one kind, as bytes.
 
     skeleton: a Skeleton. clips: {role: (code, bdsp_clips.Clip)}.
-    materials: [dict(name, png (bytes or None), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'MASK' | 'BLEND'))].
+    materials: [dict(name, png (bytes), wrap (gl, gl), double (bool), alpha ('OPAQUE' | 'BLEND'), blend (None or one of bdsp_eyes.BLENDS: extras.lg.blend),
+      alpha_factor (baseColorFactor's alpha), shader (its shader's name), colours ({property: (r, g, b, a)}, the shader's defaults filled in),
+      shade_pngs ({property: (png, wrap)}))]. A picture is one image per distinct PNG, whatever material names it.
     meshes: [dict(name, pos [(x, y, z)] and nrm [(x, y, z)] already through convert_vertex, uv [(u, v)] in glTF's top-down V, joints [(4 ints)],
       weights [(4 floats)], skin_nodes [node index of every bone of this renderer], ibm [4x4 row-major in Unity space],
       prims [(triangles [(a, b, c)] already through convert_triangles, material index[, uv list for this primitive])], hidden bool)].
@@ -241,13 +245,21 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
     mat_ids = []
     for m in materials:
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
-        if m.get('png'):
-            pbr['baseColorTexture'] = dict(index=g.texture(m['name'], m['png'], m['name'], m.get('wrap', (GL_REPEAT, GL_REPEAT))))
-        mat = dict(name=m['name'], pbrMetallicRoughness=pbr, doubleSided=bool(m.get('double')))
-        if m.get('alpha') == 'MASK':
-            mat['alphaMode'], mat['alphaCutoff'] = 'MASK', 0.5
-        elif m.get('alpha') == 'BLEND':
+        tex_index = {'_Col0Tex': g.texture(hashlib.sha256(m['png']).hexdigest(), m['png'], m['name'], m['wrap'])}
+        pbr['baseColorTexture'] = dict(index=tex_index['_Col0Tex'])
+        for prop, (png, wrap) in m['shade_pngs'].items():       # BD-25: the shading pictures, only when bdsp_shading asked for them
+            tex_index[prop] = g.texture(hashlib.sha256(png).hexdigest(), png, m['name'] + prop, wrap)
+        mat = dict(name=m['name'], pbrMetallicRoughness=pbr, doubleSided=bool(m['double']))
+        if m['alpha'] == 'BLEND':
             mat['alphaMode'] = 'BLEND'
+        elif m['alpha'] != 'OPAQUE':
+            raise ValueError('%s: alpha mode %r is not one the battle materials are written with' % (m['name'], m['alpha']))
+        if m['alpha_factor'] != 1.0:         # the shader's own _ConstantAlpha (bdsp_eyes.material_alpha_mode)
+            pbr['baseColorFactor'] = [1.0, 1.0, 1.0, float(m['alpha_factor'])]
+        lg = bs.char_lg(m['shader'], tex_index, m['colours'])
+        if m['blend']:
+            lg['blend'] = m['blend']             # the blend glTF cannot say: src/letsgo_material.rs builds the material with it
+        mat['extras'] = dict(lg=lg)
         g.j['materials'].append(mat)
         mat_ids.append(len(g.j['materials']) - 1)
     mesh_nodes = []
