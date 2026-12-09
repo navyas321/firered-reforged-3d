@@ -38,7 +38,9 @@ def generate(maps, hand_rows, rules):
         if not m.get('indoor') or src in hand_rows:
             continue
         tilesets = m.get('tilesets') or []
-        if any(t in rules['no_row_tilesets'] for t in tilesets):
+        # SR-3 (design SEVII-look-by-rule.md section 6): a map on a no-row tileset (primary/general: the S.S. ANNE's rooms, the Sevii harbours)
+        # gets no generated row, unless its secondary tileset has a room of its own in the `tilesets` table (the harbours' island_harbor).
+        if any(t in rules['no_row_tilesets'] for t in tilesets) and not any(t in rules['tilesets'] for t in tilesets[1:]):
             continue
         made = None
         for rule in rules['rules']:

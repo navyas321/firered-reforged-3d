@@ -25,11 +25,12 @@ def test_the_rules_by_name_and_by_tileset():
         m('SixIsland_House', ['secondary/generic_building_2']),
         m('TrainerTower_1F', ['secondary/trainer_tower']),
         dict(source='OneIsland_Harbor', indoor=True, tilesets=['primary/general', 'secondary/island_harbor']),
+        dict(source='SSAnne_1F_Room1', indoor=True, tilesets=['primary/general', 'secondary/ss_anne']),
         m('Route1', [], indoor=False),
     ]
     rows = {r['map']: r for r in M.generate(maps, {}, RULES)}
     assert set(rows) == {'CeladonCity_Gym', 'ViridianCity_PokemonCenter_1F', 'ThreeIsland_PokemonCenter_1F', 'SilphCo_Elevator', 'PowerPlant', 'SixIsland_House',
-                         'TrainerTower_1F'}
+                         'TrainerTower_1F', 'OneIsland_Harbor'}
     assert rows['CeladonCity_Gym']['letsgo'] == 't007gym/t007gym01_00' and rows['CeladonCity_Gym']['rule'] == 'gym'
     assert rows['ViridianCity_PokemonCenter_1F']['letsgo'] == 't002pc01/t002pc01_00'
     assert rows['ThreeIsland_PokemonCenter_1F']['letsgo'] == 't009pc01/t009pc01_00' and rows['ThreeIsland_PokemonCenter_1F']['rule'].startswith('tileset')
@@ -40,6 +41,10 @@ def test_the_rules_by_name_and_by_tileset():
     # tileset's wait: built, their stairs stood over the cells one arrives on (find rooms-sevii-trainer-tower).
     assert rows['TrainerTower_1F']['letsgo'] == 't011r04/t011r0401_00' and rows['TrainerTower_1F']['rule'] == 'tileset:secondary/trainer_tower'
     assert 'not built yet' in rows['TrainerTower_1F']['status']
+    # rooms-sevii-harbours-rc (SR-3): a harbour (primary/general + secondary/island_harbor) takes the Saffron gate, Let's Go's hall with a
+    # counter, by its secondary tileset; primary/general keeps every other map without a generated row (the S.S. ANNE's are by hand).
+    h = rows['OneIsland_Harbor']
+    assert (h['letsgo'], h['building'], h['rule']) == ('t011g01/t011g0101_00', 'gate', 'tileset:secondary/island_harbor') and 'status' not in h
 
 
 def test_a_center_up_takes_its_ground_floors_room_and_a_hand_row_is_never_touched():
