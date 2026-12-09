@@ -1,7 +1,7 @@
 [package]
 name = "firered-native-prototype"
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.17.0"
+version = "0.18.6"
 edition = "2024"
 
 [features]
@@ -20,7 +20,7 @@ path = "src/core_check.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bevy = { version = "=0.17.2", optional = true, default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_color", "bevy_core_pipeline", "bevy_pbr", "bevy_render", "bevy_image", "bevy_mesh", "bevy_camera", "bevy_light", "bevy_shader", "bevy_text", "bevy_ui", "bevy_ui_render", "bevy_window", "bevy_winit", "bevy_log", "default_font", "png", "bevy_gilrs", "bevy_gltf", "animation", "bevy_post_process", "bevy_anti_alias"] }
+bevy = { version = "=0.17.2", optional = true, default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_color", "bevy_core_pipeline", "bevy_pbr", "bevy_render", "bevy_image", "bevy_mesh", "bevy_camera", "bevy_light", "bevy_shader", "bevy_text", "bevy_ui", "bevy_ui_render", "bevy_window", "bevy_winit", "bevy_log", "default_font", "png", "ktx2", "zlib", "bevy_gilrs", "bevy_gltf", "animation", "bevy_post_process", "bevy_anti_alias"] }
 # The dense particles (fire, smoke, spray, sparks: dense.rs, ML-9, the owner's yes D-458): the one version built for Bevy 0.17,
 # only its 3D side (no serde, no 2D, no GPU test cases).
 bevy_hanabi = { version = "=0.17.0", optional = true, default-features = false, features = ["3d"] }

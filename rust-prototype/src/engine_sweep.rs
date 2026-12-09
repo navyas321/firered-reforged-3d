@@ -144,7 +144,9 @@ fn soak(every_move: bool, modern: bool) {
                 }
                 break;
             }
-            let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0).collect();
+            // The player's menu offers what the game lets him choose: a move with PP that nothing rules out (is_limited: DISABLE, TORMENT, TAUNT, ENCORE,
+            // GRAVITY, IMPRISON, a CHOICE item, a move the rules do not claim). With none, slot 0 and the engine's STRUGGLE.
+            let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0 && !b.is_limited(0, *s)).collect();
             if usable.is_empty() || b.mons[1].pp.iter().all(|p| *p == 0) {
                 no_pp += 1;
             }
@@ -156,8 +158,6 @@ fn soak(every_move: bool, modern: bool) {
                     ended = true;
                     break;
                 }
-                // DISABLE, TORMENT or TAUNT can shut off the slot drawn: the player chooses again, as in the game.
-                Ok(Err(e)) if e.ends_with("is disabled!") || e.ends_with("the TORMENT!") || e.ends_with("after the TAUNT!") => {}
                 Ok(Err(e)) => {
                     faults.push(format!("{setup}: {e}"));
                     ended = true;

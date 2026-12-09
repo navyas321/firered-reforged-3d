@@ -368,6 +368,39 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+    # -Rerun -Leg sets a reached leg back to not-run, keeps its start, clears its beats, and says so in the note and the log.
+    # The row carries what a played leg leaves (a resume point, a bug, an outside count); -Rerun must clear each of them.
+    $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k2set = @($tt.rows) | Where-Object { $_.id -eq 'K02' }
+    foreach ($kv in @(@('resume_state', 'states/K02.resume.json'), @('resume_after', 'beat-3'), @('bug', 'BUG-test0001'), @('outside_count', 2), @('owner_pid', 4242), @('commit', '0123456789abcdef'), @('runs', 3))) {
+        if ($k2set.PSObject.Properties[$kv[0]]) { $k2set.($kv[0]) = $kv[1] } else { $k2set | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
+    }
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $k2before = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    $rr = Run-Playtest @('-Rerun', '-Leg', 'K02', '-Reason', 'a newer build')
+    $k2after = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2before.state -eq 'reached' -and $k2after.state -eq 'not-run') "-Rerun -Leg sets a reached leg back to not-run ($($k2before.state) -> $($k2after.state))"
+    Check (@($k2after.reached_beats).Count -eq 0 -and "$($k2after.start_state)" -eq "$($k2before.start_state)" -and "$($k2after.note)" -match 'was reached' -and "$($k2after.note)" -match 'a newer build') '-Rerun clears the beats, keeps the start, and says why in the note'
+    Check ((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'playtest.log')) -match 'K02 set back to not-run \(was reached') '-Rerun writes playtest.log'
+    Check ($null -eq $k2after.resume_state -and $null -eq $k2after.resume_after -and $null -eq $k2after.bug -and [int]$k2after.outside_count -eq 0 -and [int]$k2after.owner_pid -eq 0) "-Rerun clears the resume point, the bug, the owner and the outside count ($($k2after.resume_state) $($k2after.bug) $($k2after.outside_count) $($k2after.owner_pid))"
+    Check ("$($k2after.note)" -match 'was reached on 01234567, runs 3') "-Rerun's note names the state, the build and the runs it had ($($k2after.note))"
+    # A row that is running now (its owner is a live process: this test) is refused, and left as it was.
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3set = @($tt.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3was = "$($k3set.state)"
+    $k3set.state = 'running'
+    if ($k3set.PSObject.Properties['owner_pid']) { $k3set.owner_pid = $PID } else { $k3set | Add-Member -NotePropertyName owner_pid -NotePropertyValue $PID }
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $rrun = Run-Playtest @('-Rerun', '-Leg', 'K03')
+    $k3now = @((Get-Content -Raw $tp | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($rrun -match 'K03 is running now' -and $k3now.state -eq 'running') "-Rerun of a running row is refused and leaves it running ($($k3now.state))"
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3set = @($tt.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3set.state = $k3was; $k3set.owner_pid = 0
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $rx = Run-Playtest @('-Rerun', '-Leg', 'K99')
+    Check ($rx -match 'no row K99') '-Rerun of an unknown leg is refused by name'
 
     # A leg whose start leg has no beats yet (K18 starts from S03) starts from the nearest written leg's end state and beat (K05 from K03's).
     $r3 = Run-Playtest @('-Round', '-Only', 'K03')
@@ -530,6 +563,41 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($lostOpen.Count -and $lostSeenAfter -eq $lostSeenBefore -and ($openAfterRefused -join ',') -eq ($openBeforeRefused -join ',') -and $c6 -match 'C01: NOT A RESULT, a fault outside the game: .*another run held the exe copy' -and $c6 -notmatch 'graphics device was lost' -and $asideLogs.Count -eq 1) "a check refused before its game starts does not file the earlier run's loss again: its log went aside ($($asideLogs.Count) set aside; seen rows $lostSeenBefore -> $lostSeenAfter; $((("$c6" -split [char]10) | Where-Object { $_ -match 'C01:' }) -join ' / '))"
     $notes = Run-Playtest @('-Notes')
     Check ($notes -match '5 legs and 2 checks' -and $notes -match $k2.bug -and $notes -match 'fixed') 'the notes carry the bug list and the table'
+    # -Publish: the table and its records become rust-prototype\playtest-results.json (the fact the README test and the 1.0.0 bar read):
+    # every row with its state in four words, the build and the day; a bug's cause in one line, with nothing of this PC in it.
+    # A leg's proofs are published as run: the route at the row's commit (so the route is committed, and the rows name that commit).
+    & git -C $wt add rust-prototype/playtest-route.json
+    & git @git commit -q -m 'the route'
+    $shaR = (& git -C $wt rev-parse HEAD).Trim()
+    $pubDir = Join-Path $top 'pub-playtest'
+    New-Item -ItemType Directory -Force (Join-Path $pubDir 'queue\open'), (Join-Path $pubDir 'queue\closed') | Out-Null
+    $pubRows = @(
+        [ordered]@{ id = 'K01'; kind = 'leg'; state = 'reached'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-05T18:14:29Z'; bug = $null; note = '' },
+        [ordered]@{ id = 'K02'; kind = 'leg'; state = 'bug'; start_made = $true; end_made = $false; commit = $shaR; at = '2026-12-06T23:59:00Z'; bug = 'BUG-0pub0001'; note = '' },
+        [ordered]@{ id = 'K03'; kind = 'leg'; state = 'held'; start_made = $false; end_made = $true; commit = $shaR; at = '2026-12-07T01:00:00Z'; bug = 'BUG-0pub0002'; note = 'held: the same fault outside the game twice' },
+        [ordered]@{ id = 'K04'; kind = 'leg'; state = 'partial'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T02:00:00Z'; bug = $null; note = '' },
+        [ordered]@{ id = 'C01'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T03:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest of it' },
+        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' }
+    )
+    [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
+    $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc)"
+    [IO.File]::WriteAllText((Join-Path $pubDir 'queue\open\BUG-0pub0001.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0001'; kind = 'check-failed'; leg = 'K02'; text = $pubText }) -Depth 5))
+    [IO.File]::WriteAllText((Join-Path $pubDir 'queue\closed\BUG-0pub0002.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0002'; kind = 'panic'; leg = 'K03'; text = 'device lost' }) -Depth 5))
+    $keepPub = $env:FR3D_PLAYTEST_DIR
+    $env:FR3D_PLAYTEST_DIR = $pubDir
+    $pubOut = Run-Playtest @('-Publish')
+    $env:FR3D_PLAYTEST_DIR = $keepPub
+    $pubFile = Join-Path $wt 'rust-prototype\playtest-results.json'
+    $pubRaw = if (Test-Path -LiteralPath $pubFile) { [IO.File]::ReadAllText($pubFile) } else { '' }
+    $pub = if ($pubRaw) { $pubRaw | ConvertFrom-Json } else { $null }
+    $pr = @{}; if ($pub) { foreach ($x in @($pub.rows)) { $pr["$($x.id)"] = $x } }
+    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
+    Check ($pr['K01'].commit -eq $shaR -and $pr['K01'].date -eq '2026-12-05' -and $pr['K01'].made_start -eq $false -and $pr['K02'].made_start -eq $true) 'a result row carries the commit of its exe, the day of its run, and whether its leg started from a made state'
+    Check ((@($pr['K01'].proofs) -join ',') -eq 'FLAG_ONE' -and (@($pr['K02'].proofs) -join ',') -eq 'FLAG_TWO' -and -not $pr['C01'].PSObject.Properties['proofs']) "a leg with a result carries its proofs as the route at its commit has them; a check has none ($(@($pr['K01'].proofs) -join ','))"
+    Check ($null -eq $pr['C02'].commit -and $null -eq $pr['C02'].date -and $null -eq $pr['K03'].commit -and -not $pr['K03'].PSObject.Properties['bug'] -and -not $pr['K03'].PSObject.Properties['made_start'] -and -not $pr['K03'].PSObject.Properties['proofs']) 'a row with no result carries no build, no day, no bug, no made start and no proofs'
+    Check ($pr['K02'].bug -eq 'BUG-0pub0001' -and $pr['K02'].cause -eq 'C09 failed: the result says it did not pass at x.rs:12 and y.png') "a bug carries its record and its cause in one line, its paths cut to the file name and run-smoke's notes on the PC left out ($($pr['K02'].cause))"
+    Check ($pr['C01'].owes -eq 'ran what exists; still owes: the rest of it') 'a check that owes says what it owes'
+    Check ($pubRaw -and $pubRaw -notmatch '(?i)[a-z]:\\|/c/|someone|Users') 'the published file holds no path of the PC that ran it'
     # -Preflight: a fault outside the game stops the round with its cause, exit 3, and writes nothing (no table, no record, no log).
     # The exe's build is a commit of a worktree; the recipes it carries are that commit's (the worktree's file moved on after it: not read).
     $pfDir = Join-Path $top 'pf-playtest'
