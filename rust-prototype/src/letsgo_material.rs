@@ -175,9 +175,14 @@ pub(super) struct FadeParams {
     /// SWEET SCENT's red, 0 to 1: x the world's (the background palettes), y the people's and Pokemon's (the object palettes, a frame later);
     /// written by `field_screen::sweet_tint`, kept by `fade`.
     pub(super) e: Vec4,
+    /// The field's weather shade (field_weather.c ApplyGammaShift 442-475), written by `weather_screen::step`, not by `fade`: x how much the
+    /// normal gamma table takes off a colour (the world's palettes: ground, buildings, trees), y how much the alt table does (the object events'
+    /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
+    /// zeroed buffer is no shade.
+    pub(super) shade: Vec4,
 }
 
-/// The buffer's bytes (a fixed 80: five vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 96: six vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -198,7 +203,7 @@ impl FromWorld for FadeBuffer {
     }
 }
 
-/// The fade's line as the main world last wrote it (`fade` is the only writer): `clear_near_eye` reads it for the pieces drawn with a
+/// The fade's line as the main world last wrote it (`fade` writes a to d, `weather_screen::step` the shade): `clear_near_eye` reads it for the pieces drawn with a
 /// standard material, and a copy is extracted to the render world, where `upload_fade` writes it into the shared GPU buffer in place.
 #[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
 pub(super) struct FadeLine(pub FadeParams);
@@ -714,6 +719,20 @@ pub(super) fn swap(
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
+        match lg_blend(lg) {
+            Ok(None) => {}
+            Ok(Some((mode, colour_added_whole))) => {
+                std.alpha_mode = mode;
+                if colour_added_whole {
+                    std.base_color.set_alpha(0.);
+                }
+            }
+            Err(e) => {
+                error!("{path}: {e}: the mesh is not drawn");
+                c.entity(entity).insert((LgSeen, Visibility::Hidden));
+                continue;
+            }
+        }
         // Use the importer's cutout threshold as the material's own Mask cutoff, so
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
@@ -770,6 +789,22 @@ fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
         c.entity(entity).insert(Visibility::Hidden);
+    }
+}
+
+/// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
+/// the material's own blend state (tools/letsgo/bdsp_eyes.py BLEND_STATES). `add` is Unity's (SrcAlpha, One): AlphaMode::Add, colour times
+/// alpha added. `add_one` is (One, One), the colour added whole: AlphaMode::Premultiplied with the material's alpha 0 (the `true`), so the
+/// colour is added and nothing behind is dimmed. No key: the glTF alpha mode as written. Any other value is an error, named.
+fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String> {
+    match &lg["blend"] {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(s) => match s.as_str() {
+            "add" => Ok(Some((AlphaMode::Add, false))),
+            "add_one" => Ok(Some((AlphaMode::Premultiplied, true))),
+            other => Err(format!("extras.lg.blend {other:?} is not a blend the importer writes")),
+        },
+        other => Err(format!("extras.lg.blend {other} is not a blend name")),
     }
 }
 
@@ -830,7 +865,8 @@ pub(super) fn fade(
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e };
+    // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
@@ -840,7 +876,8 @@ pub(super) fn fade(
 }
 
 /// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
-/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`).
+/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`; the weather's shade, `FadeParams::shade`:
+/// `weather_screen::shade_plain`).
 pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) -> FieldMaterial {
     let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
@@ -1268,7 +1305,7 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = (map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND") && !rooms.scenes.contains_key(&map.source);
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
@@ -1301,6 +1338,23 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
+    /// name it does not write is an error, never a silent plain blend.
+    #[test]
+    fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
+        use bevy::prelude::AlphaMode;
+        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
+        let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(names, ["add", "add_one"]);
+        let built: Vec<_> = names.iter().map(|n| super::lg_blend(&serde_json::json!({ "blend": n })).unwrap().unwrap()).collect();
+        assert_eq!(built, [(AlphaMode::Add, false), (AlphaMode::Premultiplied, true)]);
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "premultiplied" })).is_err(), "no battle material is premultiplied");
+        assert_eq!(super::lg_blend(&serde_json::json!({ "kind": 8 })), Ok(None));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "multiply" })).unwrap_err().contains("\"multiply\""));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": 2 })).is_err());
+    }
 
     /// S-12: the fade runs every frame the camera or RED moves; it must never write a field material (a changed material
     /// asset is prepared again by the renderer, 10 ms a frame on Route 4: measured 15.33 ms against 5.12 ms). Its one write
@@ -1427,6 +1481,8 @@ mod tests {
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
             app.update();
         };
+        // The weather's shade (written by weather_screen::step) is not the fade's to change: it survives the fade's frame.
+        app.world_mut().resource_mut::<super::FadeLine>().0.shade = Vec4::new(0.1875, 0., 0., 0.);
         frame(&mut app);
         // What the shader reads: the bytes `upload_fade` writes (a = eye and strength, b = head and radius), a fixed length.
         let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
@@ -1435,6 +1491,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 96), "the shade the weather wrote stays, in the sixth vector of 96 bytes");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
             let line = head - eye;
