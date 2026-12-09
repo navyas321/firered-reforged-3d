@@ -130,7 +130,7 @@ const HEAD_TOP: f32 = 0.14;
 /// A trainer whose model has not shown its head yet stands this tall for the shots (a grown person's).
 const FALLBACK_HEIGHT: f32 = 1.6;
 /// How far a person's body reaches from their feet, sideways.
-const PERSON_RADIUS: f32 = 0.35;
+pub(super) const PERSON_RADIUS: f32 = 0.35;
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
 fn trainer_height(head: Option<f32>) -> f32 {
@@ -1453,7 +1453,7 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     // clock is the shortest (`half_secs`) and, far back for a big Pokemon, its eye would move faster: then there is no arc, the eye stands at
     // the arc's start and the distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
     if near > 0. && table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
-        let first = table.dist.first().copied().unwrap_or(1.);
+        let first = table.dist[0];
         return ArcTable { near, far: 0., range, dist: vec![first] };
     }
     table
@@ -2651,8 +2651,9 @@ mod tests {
     /// only as far as he needs. A small pair (BULBASAUR 0.7 m against CATERPIE 0.36 m) and a big one (CHARIZARD 1.98 m against ONIX 2.2 m),
     /// the heights the import wrote (v0.18.6's slice-models.json), wild and against a trainer; every size set of C1's doubles, with one foe
     /// person and with a pair. At every place of the arc every battler is whole and RED is clear. The big pair turns: its start is past home,
-    /// where he is clear at the battlers' own least distance. The small pair, clear nowhere at that distance, keeps home and is backed away
-    /// only as far as he needs (one percent nearer he is not clear). A double needs no back-off (RED stands beside the pair). A 4.5 m player
+    /// where he is clear at the battlers' own least distance; so does the wild small pair (turned until he is out of the picture). Against a
+    /// trainer the small pair can not turn (the foe's head under a card), keeps home and is backed away only as far as RED needs (one percent
+    /// nearer he is not clear). A double needs no back-off (RED stands beside the pair). A 4.5 m player
     /// Pokemon has no arc (BC-2's eye speed): the eye stands at the first place he is clear, and RED is clear there.
     #[test]
     fn red_never_stands_over_a_battler_nor_under_the_cards_on_the_arc() {
@@ -2661,7 +2662,7 @@ mod tests {
         let single = Layout::SINGLE.local();
         let mut cases: Vec<(&str, Layout, Vec<f32>, usize)> = Vec::new();
         for people_n in [1, 2] {
-            cases.push(("BULBASAUR/CATERPIE", single, vec![0.7, 0.36], people_n));
+            cases.push((if people_n == 1 { "BULBASAUR/CATERPIE wild" } else { "BULBASAUR/CATERPIE trainer" }, single, vec![0.7, 0.36], people_n));
             cases.push(("CHARIZARD/ONIX", single, vec![1.98, 2.2], people_n));
             cases.push(("4.5 m player Pokemon", single, vec![4.5, 0.25], people_n));
         }
@@ -2696,7 +2697,9 @@ mod tests {
             let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
             assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
             match name {
-                "CHARIZARD/ONIX" => assert!(table.near > 0. && red_clear(es, ls, red, &subjects, None), "{what}: the arc does not start where RED is clear at the battlers' distance"),
+                // Turned, not backed: the arc starts where he is clear at the battlers' own least distance (the wild small pair: turned until he
+                // is out of the picture on the left).
+                "CHARIZARD/ONIX" | "BULBASAUR/CATERPIE wild" => assert!(table.near > 0. && red_clear(es, ls, red, &subjects, None), "{what}: the arc does not start where RED is clear at the battlers' distance"),
                 "4.5 m player Pokemon" => assert!(table.near > 0. && table.far == 0. && table.dist.len() == 1 && red_clear(es, ls, red, &subjects, None), "{what}: not standing still at the first clear place"),
                 _ => {
                     assert_eq!(table.near, 0., "{what}: clear nowhere at the battlers' distance, the start stays home");
@@ -2756,8 +2759,9 @@ mod tests {
                 }
             }
             // Wild single battles with the usual sizes get most of the arc (the full 36 with no trainer's head to keep clear of).
+            // (BC-30: an arc turned for RED starts past home; its reach is counted from home.)
             if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
-                assert!(table.far >= 24., "{what}");
+                assert!(table.near + table.far >= 24., "{what}");
             }
             // Sixty seconds at sixty frames a second.
             let aim = layout.aim();
