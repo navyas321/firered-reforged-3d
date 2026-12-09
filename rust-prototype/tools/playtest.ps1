@@ -297,7 +297,13 @@ function Invoke-Init {
             $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
             if ($now.Count -ne 1) { continue }
             try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
-            catch { Say "init: leg $($r.id) was reached at $($r.commit), whose route cannot be read here ($($_.Exception.Message)): its proofs are not compared"; continue }
+            catch {
+                # Its proofs cannot be compared, so it is not known to be reached against the route as it is now: played again, the reason its note.
+                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared; played again"
+                Say "init: leg $($r.id): $why"
+                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'note' $why
+                continue
+            }
             $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }
             $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
             if ($was -ne $is) {
@@ -1835,7 +1841,8 @@ function Invoke-Seed {
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
-# Makes the route file's seeds (K13, S01, P01, P09: the legs a made state starts) over a new game and puts each in its leg's start.
+# Makes the route file's seeds (one for every leg from K03 on) over a new game and puts each in its leg's start. A leg that is reached, or
+# whose start is a real one (the end state of the leg before it, start_made false), keeps it: a made start never replaces a real one.
 function Invoke-SeedsCommand {
     $route = Get-Route
     Invoke-Init
@@ -1852,6 +1859,11 @@ function Invoke-SeedsCommand {
         foreach ($sid in $ids) {
             $rr = $route | Where-Object { $_.id -eq $sid } | Select-Object -First 1
             if (-not $rr) { Say "seed ${sid}: no leg of that id in the route; not made"; continue }
+            $row = @((Read-Table).rows | Where-Object { $_.id -eq $sid })
+            if ($row.Count -and ($row[0].state -eq 'reached' -or ($row[0].start_state -and -not $row[0].start_made))) {
+                Say "seed ${sid}: not made, the leg keeps its $(if ($row[0].state -eq 'reached') { 'reached state' } else { 'real start ' + $row[0].start_state })"
+                continue
+            }
             $out = Join-Path $StatesDir "seed-$sid.json"
             $why = Invoke-StateMaker '' $sid $out "seed-$sid" $build
             if ($why) { Say "seed ${sid}: $why"; continue }

@@ -261,7 +261,17 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
-    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    # -Seeds never replaces a real start: K05 starts from K03's end (above), so its seed is not made and the row keeps that start.
+    $k5real = "$($k5r.start_state)"
+    $sk5 = Run-Playtest @('-Seeds')
+    $tSk = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5k = @($tSk.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5real -and "$($k5k.start_state)" -eq $k5real -and $k5k.start_made -ne $true -and $sk5 -match ('seed K05: not made, the leg keeps its real start ' + [regex]::Escape($k5real))) "-Seeds leaves a leg's real start alone ($($k5k.start_state), made $($k5k.start_made))"
+    # With no start, -Seeds makes the route's seed over a new game and puts it in the leg's start.
+    $tNo = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5n = @($tNo.rows) | Where-Object { $_.id -eq 'K05' }
+    $k5n.start_state = $null; $k5n.start_after = $null; $k5n.start_made = $false
+    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json')
     $sd = Run-Playtest @('-Seeds')
     $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }

@@ -433,7 +433,7 @@ mod tests {
             }
         }
         // The seeds: one for every leg from K03 on, in the route's order (playtest-seeds-and-k02: every leg can start without the legs
-        // before it; K01 and K02 start from a new game), each the legs before its leg, in order, NEW GAME's first Pokemon.
+        // before it; K01 starts from a new game and K02 from K01's end), each the legs before its leg, in order, NEW GAME's first Pokemon.
         assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ids[2..]);
         for s in &route.seeds {
             assert_eq!(s.for_leg, s.id, "seed {} is for its own leg", s.id);
