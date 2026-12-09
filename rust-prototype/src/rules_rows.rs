@@ -91,6 +91,7 @@ pub fn rows() -> Vec<Row> {
         follows("shoes_from_start", |r| r.shoes_from_start().to_string(), Bin),
         follows("shiny_odds", |r| r.shiny_odds().to_string(), Lib),
         follows("modern_extras", |r| r.modern_extras().to_string(), Lib),
+        follows("braille_reading", |r| r.braille_reading().to_string(), Bin),
         follows("following_pokemon", |r| r.following_pokemon().to_string(), Lib),
         follows("beyond_kanto", |r| r.beyond_kanto().to_string(), Lib),
         follows("extra_legends", |r| r.extra_legends().to_string(), Lib),
