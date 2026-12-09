@@ -749,8 +749,7 @@ def main(argv=None):
             tris_of[i] = [(p, t) for p, _, t in mats]
             boxes_of[i] = world_fit.building_boxes(mats)
             del per_scene, mats
-        for cell, direction in sorted(asked.get(i, ())):
-            gaps[(i, cell, direction)] = own_ground_gap(m, cell, direction, tris_of, scenery, heights_of.get(i))
+        gaps.update(edge_gaps(m, asked.get(i, ()), tris_of, scenery, heights_of.get(i)))
         trees = heights_of[i].trees if i in lg else ()
         # SF-6: an import that fills the bare blocking cells with the area's own things (the map's fills scene) leaves the
         # kit nothing to stand there: no kit tree, stone or filler (presentation.rs).
@@ -958,6 +957,12 @@ def seam_queries(plan, maps):
             out.setdefault(i, set()).add((cell, d))
             out.setdefault(j, set()).add((bcell, opposite))
     return out
+
+
+def edge_gaps(m, asked, tris_of, scenery, heights):
+    """{(map, edge cell, direction): own_ground_gap} for the edge cells the seams ask of map m (`asked`, from seam_queries), measured
+    while m's own triangles are read (tris_of holds m's only)."""
+    return {(m['id'], cell, d): own_ground_gap(m, cell, d, tris_of, scenery, heights) for cell, d in sorted(asked)}
 
 
 def seam(a, b, c, heights_of, gap, scenery):
