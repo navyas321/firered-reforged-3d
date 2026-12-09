@@ -1700,11 +1700,12 @@ fn main() {
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
-        // #746 (Opus read): before the rebuild, so on a crossing's frame (the simulation dirty) both return and the frame does only the
-        // crossing; the ahead work for the new map starts on the next frame.
-        .add_systems(Update, presentation::build_ahead_scenery.before(stutter_smoke::mark_rebuild_start))
-        .add_systems(Update, presentation::build_ahead_border.before(stutter_smoke::mark_rebuild_start))
+        // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
+        // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
+        // all three see it dirty and return: that frame does only the crossing, and the ahead work for the new map starts on the next one.
+        .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
