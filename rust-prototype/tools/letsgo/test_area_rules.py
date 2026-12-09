@@ -66,6 +66,12 @@ def test_a_tree_of_a_batched_mesh_goes_whole_with_its_own_crown_not_the_nearest(
     near = dict(part('tree', (1.3, 0.1), ('area02_tree1_tree_miki',)), tree=(0, 99))
     groups = sorted(sorted(p['key'] for p in t['parts']) for t in area_rules.things([b_trunk, near, b_crown]))
     assert groups == sorted([sorted([b_trunk['key'], b_crown['key']]), [near['key']]])
+    # Nor through a trunk between them that no batched mesh names (a trunk-only mesh): it joins one of them, never both.
+    a2 = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    between = part('tree', (0.54, 0), ('area02_tree1_tree_miki',))
+    b2 = dict(part('tree', (1.08, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    for t in area_rules.things([a2, between, b2]):
+        assert len({p['tree'] for p in t['parts'] if p.get('tree')}) <= 1, [p['key'] for p in t['parts']]
 
 
 def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():

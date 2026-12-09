@@ -400,13 +400,12 @@ def _same(mesh, tris_a, verts_a, tris_b, verts_b):
 
 
 def _key_tris(mesh, tris):
-    """The triangles of `tris` as the keys of their corners, each turned to start at its least key (winding kept), counted: one crown's shape
+    """The triangles of `tris` as the keys of their corners, each in the least of its three turns (winding kept), counted: one crown's shape
     as its cards and their picture corners, whatever vertices the copy repeats."""
     out = {}
     for t in tris:
         ks = [mesh.key[v] for v in t]
-        i = ks.index(min(ks))
-        k = tuple(ks[i:] + ks[:i])
+        k = min(tuple(ks[i:] + ks[:i]) for i in range(3))      # one form for each turn of the triangle, two equal keys or not
         out[k] = out.get(k, 0) + 1
     return out
 

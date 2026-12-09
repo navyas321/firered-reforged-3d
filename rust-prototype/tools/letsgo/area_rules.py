@@ -159,7 +159,7 @@ def notice_boards(parts):
 
 
 def model_parts(m, root, cave, decode, tree_of=None):
-    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. With `tree_of(m, mesh)`
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. With `tree_of(m, mesh, mesh index)`
     ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries `tree` = (group, its tree): `things` takes a tree whole.
     A part that holds two trees' vertices stops with TreeCrownError."""
     tx, tz, s = root
@@ -175,7 +175,7 @@ def model_parts(m, root, cave, decode, tree_of=None):
             for v in c:
                 owner[v] = k
         per = [dict(group=gi, first=min(c), path=path, tris=[]) for c in comps]
-        tm = tree_of(m, mesh) if tree_of is not None else {}
+        tm = tree_of(m, mesh, grp['mesh']) if tree_of is not None else {}
         if tm:
             for c, p in zip(comps, per):
                 ids = {tm[v] for v in c if v in tm}
@@ -329,19 +329,25 @@ def things(parts, by_cell=False):
             i = parent[i]
         return i
 
+    tag = {i: p.get('tree') for i, p in enumerate(trees)}     # each group's tree, where a part of it knows its tree (model_parts)
+
     def join(i, j):
         ri, rj = find(i), find(j)
-        if ri != rj:
-            parent[rj] = ri
+        if ri == rj:
+            return
+        if tag[ri] is not None and tag[rj] is not None and tag[ri] != tag[rj]:
+            return           # two trees a batched mesh names are never one thing, joined directly or through a part between them
+        parent[rj] = ri
+        if tag[ri] is None:
+            tag[ri] = tag[rj]
     first_of = {}
     for i, p in enumerate(trees):
         if p.get('tree') is not None:
             join(first_of.setdefault(p['tree'], i), i)
-    two = lambda a, b: trees[a].get('tree') is not None and trees[b].get('tree') is not None and trees[a]['tree'] != trees[b]['tree']
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
     for a in trunk:
         for b in trunk:
-            if a < b and not two(a, b) and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
+            if a < b and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
                 join(a, b)
     grid = {}
     for i in trunk:

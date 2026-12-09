@@ -1020,7 +1020,7 @@ class Models:
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
             rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices,
-                                                   tree_of=lambda m_, mesh, n=rec.get('name', ''): gf2glb.tree_ids(m_, mesh, n))
+                                                   tree_of=lambda m_, mesh, mi, n=rec.get('name', ''): gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))
         return rec['aparts']
 
 
@@ -1707,7 +1707,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for md in md_list:
         # C39: a batched tree mesh's parts know their tree (gf2glb.tree_ids), so SF-5 and the fills take a tree whole.
         md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
-                                              tree_of=lambda m_, mesh, n=md['row']['model']: gf2glb.tree_ids(m_, mesh, n))
+                                              tree_of=lambda m_, mesh, mi, n=md['row']['model']: gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))
         for p in md['aparts']:
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):

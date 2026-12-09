@@ -234,6 +234,51 @@ def test_standing_pieces_stop_when_a_crown_has_no_owner():
         scenery_kinds.standing_pieces(tris, lambda v: pos[v], part)
 
 
+def batched_model(tris, cols):
+    """One batched tree mesh as area_rules.model_parts reads a model: its groups, meshes (polys by material), materials and bones."""
+    mats = sorted({mt for mt, _, _ in tris})
+    polys = [dict(material=i, faces=[v for mt, _, t in tris if mt == name for v in t]) for i, name in enumerate(mats)]
+    return dict(groups=[dict(mesh=0, bone=0)], meshes=[dict(polys=polys)], materials=[dict(name=n) for n in mats],
+                bones=[dict(name='trees', parent=-1)])
+
+
+def test_model_parts_gives_each_part_its_tree_and_things_takes_each_tree_with_its_own_crown():
+    # Through tree_crowns.trees and area_rules.model_parts (as the importer reads a model, with gf2glb.tree_ids over a real file): two
+    # trees turned so each crown reaches over the other's trunk (and a third, so no placement is symmetric); every trunk and crown part carries its own tree, and area_rules.things
+    # makes each tree one thing with its own crown, never the nearest trunk's.
+    import area_rules
+    trees = [place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0)), place_tree(tree_shape(), math.pi, (30.0, 0.0, 0.0)),
+             place_tree(tree_shape(), 1.0, (500.0, 0.0, 500.0))]
+    tris, cols, truth = batch(trees)
+    m = batched_model(tris, cols)
+    tree_of = lambda m_, mesh, mi: tree_crowns.trees(tris, cols, tree_crowns.owners(tris, cols))
+    parts = area_rules.model_parts(m, (0.0, 0.0, 0.01), False, lambda mesh: (len(cols[0]), cols), tree_of=tree_of)
+    trunk_of = {v: t for v, t in truth.items()}
+    for p in parts:
+        if p['kind'] != 'tree':
+            continue
+        assert p.get('tree') is not None, p['key']
+    crowns = [p for p in parts if not any('miki' in n for n, _ in p['tris'])]
+    assert crowns and all(p['tree'] == (0, trunk_of[p['first']]) for p in crowns), 'each crown part carries its own trunk'
+    things = area_rules.things([p for p in parts if p['kind'] == 'tree'])
+    assert len(things) == 3
+    for t in things:
+        assert len({p['tree'] for p in t['parts']}) == 1, 'one tree a thing'
+        assert any('miki' in n for p in t['parts'] for n, _ in p['tris']), 'with its trunk'
+
+
+def test_a_part_that_holds_two_trees_stops_with_its_name():
+    import area_rules
+    trees = [place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0)), place_tree(tree_shape(), 1.0, (300.0, 0.0, 0.0))]
+    tris, cols, truth = batch(trees)
+    m = batched_model(tris, cols)
+    ids = tree_crowns.trees(tris, cols, tree_crowns.owners(tris, cols))
+    one_crown = min(v for v, t in truth.items() if t == 0)
+    ids[one_crown] = min(t for t in truth.values() if t != 0)          # one vertex of tree 0's crown said to be the other tree's
+    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownPartOfTwo'):
+        area_rules.model_parts(m, (0.0, 0.0, 0.01), False, lambda mesh: (len(cols[0]), cols), tree_of=lambda m_, mesh, mi: ids)
+
+
 # --- On the real models (your own Let's Go files) ---
 
 def real_mesh(area, name, mi):
@@ -269,6 +314,25 @@ def test_every_crown_part_of_the_real_meshes_has_one_owner(area, name, mi, trees
         assert trees_in_order == sorted(trees_in_order), 'each tree owns its own run of the crown vertices, in trunk order'
     if (name, mi) == ('town007_00', 67):
         assert sum(1 for v in owner.values() if v == 6344) == 807, 'tree 6344 owns its 807 crown vertices'
+
+
+@needs_romfs
+def test_the_importer_s_parts_of_a_real_mesh_carry_their_trees_and_each_tree_is_one_thing():
+    # area_rules.model_parts with gf2glb.tree_ids, as import_letsgo_field reads road015_1 (Route 15's model): every part of its batched
+    # tree mesh 22 carries the tree tree_crowns.owners names for its crown vertices, and things makes 20 trees, each with its own crown.
+    import area_rules
+    m, mesh = real_mesh('area08', 'road015_1_00', 22)
+    gi = next(i for i, g in enumerate(m['groups']) if g['mesh'] == 22)
+    owner = gf2glb.crown_owners(m, mesh, 'road015_1_00 mesh 22')
+    parts = [p for p in area_rules.model_parts(m, (0.0, 0.0, 0.01), False, gf2glb.decode_vertices,
+                                               tree_of=lambda m_, ms, mi: gf2glb.tree_ids(m_, ms, f'road015_1_00 mesh {mi}'))
+             if p['group'] == gi and p['kind'] == 'tree']
+    assert parts and all(p.get('tree') is not None for p in parts)
+    for p in parts:
+        if p['first'] in owner:
+            assert p['tree'] == (gi, owner[p['first']])
+    things = [t for t in area_rules.things(parts)]
+    assert len(things) == 20 and all(len({p['tree'] for p in t['parts']}) == 1 for t in things)
 
 
 @needs_romfs
