@@ -12,7 +12,7 @@
  {
   "slot": 1,
   "title": "A town",
-  "caption": "Pallet Town in Let's Go's scenery",
+  "caption": "Viridian City in Let's Go's scenery",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-viridian-city.jpg",
   "image": "docs/screenshots/readme-1.jpg",
@@ -52,22 +52,22 @@
  {
   "slot": 5,
   "title": "Riding a Pokemon",
-  "caption": "A LAPRAS at Pallet Town's pond, ready to carry you across the water",
-  "how": "ride-smoke",
+  "caption": "A LAPRAS carries you across the open sea",
+  "how": "shots",
   "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
   "image": "docs/screenshots/readme-5.jpg",
-  "reused_from": "docs/screenshots/readme-5.jpg",
-  "reused_origin": "proof-0170/416/ride-surf-02-pokemon-out.png"
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 6,
   "title": "A follower",
   "caption": "A flying Pokemon follows you through Route 1's grass",
-  "how": "story",
+  "how": "shots",
   "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
   "image": "docs/screenshots/readme-6.jpg",
-  "reused_from": "docs/screenshots/readme-6.jpg",
-  "reused_origin": "playtest/runs/21133b32ca22/check-C01/ride-follower-02-border.png"
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 7,
