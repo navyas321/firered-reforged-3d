@@ -201,6 +201,10 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
             }
         }
     };
+    // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
+    if bdsp.is_some() && letsgo.is_none() && !dir.join("assets/models/slice-models.json").is_file() {
+        return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first)".into())]);
+    }
     let shortcuts = !flag("--no-shortcuts");
     let plan = install::Plan {
         dir: dir.clone(),

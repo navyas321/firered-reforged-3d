@@ -449,7 +449,7 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
 /// Large temporary files go where there is room: the temp folder, else next to the install.
 fn work_dir(plan: &Plan) -> PathBuf {
     let temp = std::env::temp_dir().join(format!("{APP_NAME} setup"));
-    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space);
+    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space).max(plan.bdsp.as_ref().map_or(0, bdsp_space));
     if system::free_space(&temp).is_some_and(|free| free >= need) {
         temp
     } else {

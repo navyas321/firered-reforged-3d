@@ -390,7 +390,17 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
         }),
         "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
             let pokemon = r.group == "letsgo_pokemon";
-            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+            m.as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| e.get("dex").is_some() == pokemon && e["source"] != "bdsp")
+                .any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        }),
+        // Brilliant Diamond's models sit in the same folder and manifest, which Let's Go's Pokémon replace when they are made again: none of
+        // its entries left, or a file of one gone, is a group to make again.
+        "bdsp_pokemon" => manifest("models/slice-models.json").is_none_or(|m| {
+            let bd: Vec<&serde_json::Value> = m.as_array().into_iter().flatten().filter(|e| e["source"] == "bdsp").collect();
+            bd.is_empty() || bd.iter().any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
         }),
         _ => false,
     }

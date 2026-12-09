@@ -228,6 +228,11 @@ impl App {
             Some(_) => Some(self.bd_update.ok().ok_or("The Brilliant Diamond update file can't be used. Choose another or clear it.")?),
         };
         let keys = self.keys.ok().ok_or("To add Brilliant Diamond, choose your keys file (prod.keys) in the Let's Go row too: it opens both games.")?;
+        // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
+        let lg_there = self.installed.as_ref().is_some_and(|(d, _)| d.join("assets/models/slice-models.json").is_file());
+        if !lg_there && self.game.path.is_none() {
+            return Err("Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first).".into());
+        }
         crate::install::Bdsp::checked(game, update, keys).map(Some)
     }
 
@@ -1070,6 +1075,7 @@ impl App {
         ui.add_space(12.0);
 
         let lg_added = added("letsgo");
+        let bd_added = added("bdsp");
         let lg_chosen = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
         let lg_problem = self.game.error().is_some() || self.update.error().is_some() || self.keys.error().is_some() || self.letsgo().is_err();
         let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
@@ -1134,7 +1140,6 @@ impl App {
         // Go; the row says what it takes, what it adds and what you see without it (recipes.json, the README the same words).
         if let Some(row) = crate::notes::optional_row("bdsp_pokemon") {
             ui.add_space(12.0);
-            let bd_added = added("bdsp");
             let bd_chosen = self.bd_game.path.is_some() || self.bd_update.path.is_some();
             let bd_problem = self.bd_game.error().is_some() || self.bd_update.error().is_some() || self.bdsp().is_err();
             let bd_chip = file_chip(installed, bd_added, false, bd_chosen, bd_problem);
