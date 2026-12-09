@@ -602,10 +602,13 @@ pub(super) fn drive(
             shot(&mut c, sm, "trainer-prize-waits".into());
         }
     }
+    // TEXT SPEED: a picture of the box is taken only once its line is printed (the battle printer's own done state, talk::battle_printing); the 30-frame
+    // counts below (older than TEXT SPEED) start only then.
+    let printed = !firered_native_prototype::talk::battle_printing();
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
-        if oak && !pictured {
+        if oak && !pictured && printed {
             sm.oak_wait += 1;
             if sm.oak_wait == 30 {
                 shot(&mut c, sm, format!("oak-wait-{tag}"));
@@ -613,7 +616,7 @@ pub(super) fn drive(
         }
         // BL-3234: the benched Pokemon's level-up line waits for the button like the battler's own (the same string id).
         let team_level = case == Case::TeamShare && director.player.shown.last().is_some_and(|l| l.replace('\n', " ").starts_with("PIDGEY grew to"));
-        if team_level {
+        if team_level && printed {
             sm.team_wait += 1;
             if sm.team_wait == 30 {
                 shot(&mut c, sm, "teamlevel-wait".into());
@@ -621,7 +624,7 @@ pub(super) fn drive(
         }
         // A plain waiting line is held up once for a picture of the box with the button's cue in its corner.
         let line_pictured = sm.shots.iter().any(|n| n.starts_with("line-wait"));
-        if !oak && !line_pictured && !team_level {
+        if !oak && !line_pictured && !team_level && printed {
             sm.line_wait += 1;
             if sm.line_wait == 30 {
                 shot(&mut c, sm, format!("line-wait-{tag}"));
@@ -664,7 +667,7 @@ pub(super) fn drive(
     if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
         let last = director.player.shown.last().cloned().unwrap_or_default();
         for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
-            if now && director.player.shown.len() > 1 {
+            if now && director.player.shown.len() > 1 && printed {
                 sm.line_pic[i] += 1;
                 if sm.line_pic[i] == 30 {
                     shot(&mut c, sm, format!("{tag}-{name}"));
