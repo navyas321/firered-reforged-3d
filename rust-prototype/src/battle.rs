@@ -2799,6 +2799,10 @@ pub struct Battle {
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
     pub side_conditions: Side<Vec<String>>,
+    /// Each side's hazards ("spikes", "stealthrock", "stickyweb", "toxicspikes") in the order they were laid: the simulator's side conditions run
+    /// their onSwitchIn in that order (effectOrder). A hazard laid again after it went moves to the end; one gone stays here and is skipped.
+    #[serde(default)]
+    pub hazard_order: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -3349,6 +3353,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3551,6 +3556,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3740,6 +3746,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,

@@ -7833,6 +7833,7 @@ mod trainer_battle_tests {
         let mut screen = super::super::battle_screen::Screen::new(false);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         screen.battle.spikes[1] = 3;
+        screen.battle.hazard_order[1].push("spikes".into());
         field.trainer_bench[0].hp = 1;
         let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
