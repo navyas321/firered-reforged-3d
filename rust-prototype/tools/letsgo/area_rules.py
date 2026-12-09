@@ -357,10 +357,13 @@ def things(parts, by_cell=False):
         if p.get('tree') is not None:
             join(first_of.setdefault(p['tree'], i), i)
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
-    for a in trunk:
-        for b in trunk:
-            if a < b and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
-                join(a, b)
+    # Trunks within TREE_REACH of each other are one tree, the nearest pair first (terrain.tree_filter's rule), so an unnamed trunk between
+    # two named trees joins the nearer one whatever order the parts came in.
+    close = sorted((math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]), a, b)
+                   for a in trunk for b in trunk if a < b)
+    for d, a, b in close:
+        if d < TREE_REACH:
+            join(a, b)
     grid = {}
     for i in trunk:
         grid.setdefault((int(trees[i]['centre'][0] // TRUNK_REACH), int(trees[i]['centre'][1] // TRUNK_REACH)), []).append(i)

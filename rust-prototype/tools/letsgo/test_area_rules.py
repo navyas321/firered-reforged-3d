@@ -203,3 +203,16 @@ def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     for m in (fm, dict(fm, id='vermilion')):
         assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
+
+
+def test_a_trunk_no_mesh_names_joins_the_nearer_named_tree_whatever_the_order():
+    # (terrain.tree_filter's rule: the nearest trunk first.) The unnamed trunk is 0.5 from A's trunk and 0.58 from B's, both within TREE_REACH:
+    # it is A's, in every order the parts come in.
+    a = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    between = part('tree', (0.5, 0), ('area02_tree1_tree_miki',))
+    b = dict(part('tree', (1.08, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    want = sorted([sorted([a['key'], between['key']]), [b['key']]])
+    import itertools
+    for order in itertools.permutations([a, between, b]):
+        got = sorted(sorted(p['key'] for p in t['parts']) for t in area_rules.things(list(order)))
+        assert got == want, ([p['key'] for p in order], got)
