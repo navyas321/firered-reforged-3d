@@ -60,7 +60,8 @@ def ball_path(romfs, ball):
 
 def read_sequence(romfs, name):
     """[(frame, command, {value name: [values]})] of the active ball commands of one sequence, by frame."""
-    import UnityPy
+    import bdsp_unity
+    UnityPy, _ = bdsp_unity._unitypy()      # (its stand-in for the sound module UnityPy imports, which Setup does not ship)
     path = os.path.join(assistant(romfs), 'Battle', 'btlv', 'waza', 'sequence', name)
     if not os.path.exists(path):
         raise BallError('sequence %s: %s is not in the RomFS' % (name, path))
@@ -244,7 +245,8 @@ def write_balls(romfs, models):
 
 def ball_facts(romfs, ball):
     """{bones, meshes, clips: [(name, seconds)]} of one ball's bundle; a missing bundle or player stops, named."""
-    import UnityPy
+    import bdsp_unity
+    UnityPy, _ = bdsp_unity._unitypy()      # (its stand-in for the sound module UnityPy imports, which Setup does not ship)
     path = ball_path(romfs, ball)
     if not os.path.exists(path):
         raise BallError('ball %d: %s is not in the RomFS' % (ball, path))

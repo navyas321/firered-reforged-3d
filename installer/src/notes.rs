@@ -110,7 +110,8 @@ pub struct OptionalRow {
 
 pub fn optional_row(group: &str) -> Option<OptionalRow> {
     let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).ok()?;
-    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["enabled"] == false)?;
+    // A group that says what it takes, adds and is without (the optional extra games: Brilliant Diamond, on since 0.20.0).
+    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["takes"].is_string())?;
     Some(OptionalRow { takes: r["takes"].as_str()?.into(), adds: r["adds"].as_str()?.into(), without: r["without"].as_str()?.into() })
 }
 
@@ -672,14 +673,17 @@ mod tests {
         assert!(effects[0].needs.is_empty());
     }
 
-    /// 0.18.0: the Brilliant Diamond importer is in the recipe table but switched off. Setup describes it and never makes it, and
-    /// the README says the same words (road item 9).
+    /// 0.20.0: the Brilliant Diamond importer is switched on: made from its own files ("Brilliant Diamond", stage bdsp_import.py), and its row
+    /// still says what it takes, adds and is without, the README the same words (road item 9). A switched-off group is never made.
     #[test]
-    fn a_recipe_that_is_off_is_described_and_never_made() {
-        assert!(recipes().iter().all(|r| r.group != "bdsp_pokemon" && r.from != "Brilliant Diamond"));
+    fn the_brilliant_diamond_recipe_is_on_and_described() {
+        let bd: Vec<_> = recipes().into_iter().filter(|r| r.group == "bdsp_pokemon").collect();
+        assert_eq!(bd.len(), 1);
+        assert_eq!((bd[0].from.as_str(), bd[0].stages.clone()), ("Brilliant Diamond", vec!["bdsp_import.py".to_string()]));
+        assert!(recipes_of(r#"{"recipes": [{"group": "x", "enabled": false, "rows": []}]}"#).is_empty(), "a group that is off is never made");
         let row = optional_row("bdsp_pokemon").expect("the Brilliant Diamond row");
         assert!(row.takes.contains(".nsp") && !row.adds.is_empty() && !row.without.is_empty());
-        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that is on has no optional row");
+        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that says nothing of what it takes has no such row");
         assert_eq!(optional_row("nothing"), None);
         let readme = include_str!("../../README.md");
         for text in [&row.takes, &row.adds, &row.without] {

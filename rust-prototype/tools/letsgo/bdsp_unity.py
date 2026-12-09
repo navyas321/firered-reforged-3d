@@ -7,8 +7,11 @@ ran on the owner's files; THIS file has never run in the repository: every line 
 check list (section 4). It reads the skeleton, every renderer's mesh and skin, each material's colour picture, its eye layer and
 resting material animation (bdsp_eyes.py), its shading pictures (bdsp_shading.py) and the nine clips.
 """
+import importlib.util
 import io
 import os
+import sys
+import types
 
 import bdsp_clips as bc
 import bdsp_reader as br
@@ -19,7 +22,18 @@ POKEMON_DIR = ('Data', 'StreamingAssets', 'AssetAssistant', 'Pokemon Database', 
 MASTERDATAS = ('Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'masterdatas')
 
 
+class _NoSound(types.ModuleType):
+    """What `import fmod_toolkit` gives when it is not installed: UnityPy.export imports its audio converter (AudioClipConverter.py:5) with
+    the picture converter, and fmod_toolkit carries FMOD's own libraries, which Setup does not ship (installer/requirements.txt). The
+    importer reads no sound; any use of this module raises, named."""
+
+    def __getattr__(self, name):
+        raise ImportError('fmod_toolkit.%s: the Brilliant Diamond importer reads no sound, and FMOD is not installed' % name)
+
+
 def _unitypy():
+    if importlib.util.find_spec('fmod_toolkit') is None:
+        sys.modules.setdefault('fmod_toolkit', _NoSound('fmod_toolkit'))
     try:
         import UnityPy
         from UnityPy.helpers.MeshHelper import MeshHandler

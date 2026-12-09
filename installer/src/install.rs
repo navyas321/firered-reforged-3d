@@ -26,6 +26,35 @@ pub struct LetsGo {
     pub keys: Keys,
 }
 
+/// Pokémon Brilliant Diamond (0.20.0, the importer switched on): the game, its update and the same keys file as Let's Go. Its import
+/// (tools/letsgo/bdsp_import.py, which opens the files with the hactool Setup ships, bdsp_romfs.py) adds the models of the Pokémon beyond
+/// the first 151 into the game's models folder beside Let's Go's.
+#[derive(Clone, Debug)]
+pub struct Bdsp {
+    pub game: Nsp,
+    pub update: Option<Nsp>,
+    pub keys: Keys,
+}
+
+impl Bdsp {
+    /// The three files as one import: the game is Brilliant Diamond's own game file, the update (when given) its update.
+    pub fn checked(game: Nsp, update: Option<Nsp>, keys: Keys) -> Result<Self, String> {
+        use crate::files::Game;
+        if game.game != Game::BrilliantDiamond {
+            return Err(format!("That file is {}, not Pokémon Brilliant Diamond.", game.game.name()));
+        }
+        if game.update {
+            return Err("The Brilliant Diamond file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
+        }
+        if let Some(u) = &update {
+            if u.game != Game::BrilliantDiamond || !u.update {
+                return Err("The Brilliant Diamond update file you chose is not Brilliant Diamond's update.".into());
+            }
+        }
+        Ok(Self { game, update, keys })
+    }
+}
+
 /// The sources whose whole import the player asked for once more: a file chosen in the window ("Choose a file only
 /// to add it again"), or `--again` in a window-less run. A source not named here makes only the groups that are not
 /// current for its files (notes::to_make, D-424): handing Setup the same files again makes nothing.
@@ -33,6 +62,7 @@ pub struct LetsGo {
 pub struct Again {
     pub firered: bool,
     pub letsgo: bool,
+    pub bdsp: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +72,7 @@ pub struct Plan {
     pub desktop: bool,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
+    pub bdsp: Option<Bdsp>,
     pub again: Again,
     pub fullscreen: Option<bool>,
     pub source: Source,
@@ -96,6 +127,9 @@ impl Plan {
         }
         if let Some(lg) = &self.letsgo {
             parts.push(format!("Models and scenery from {}", lg.game.game.name()));
+        }
+        if self.bdsp.is_some() {
+            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond".into());
         }
         parts.push("Shortcuts".into());
         parts
@@ -309,8 +343,17 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .filter_map(|p| crate::notes::fingerprint(p).ok())
         .collect();
     let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, so they are made again whenever those are.
+    let bd_sources: Vec<_> = plan
+        .bdsp
+        .iter()
+        .flat_map(|bd| std::iter::once(&bd.game.path).chain(bd.update.as_ref().map(|u| &u.path)))
+        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .collect();
+    let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
+    let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp || lg_pokemon)).unwrap_or_default();
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
-    let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty();
+    let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
     let tools = if needs_tools { prepare_tools(plan, &work, &mut cx) } else { Ok(()) };
 
     if let Some(rom) = &plan.rom {
@@ -356,6 +399,21 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
+        index += 1;
+    }
+    if let Some(bd) = &plan.bdsp {
+        cx.part(index, State::Running, "");
+        let nothing = bd_groups.is_empty();
+        cx.mark(&if nothing { "Brilliant Diamond: already made from these files by this version; nothing to make".to_string() } else { format!("Brilliant Diamond: making {}", names(&bd_groups)) });
+        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx)) };
+        if result.is_ok() {
+            let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
+            if let Err(e) = crate::notes::write(&plan.dir, &made) {
+                cx.log(&format!("import note not written: {e}"));
+            }
+        }
+        cx.mark("Brilliant Diamond: ended");
+        finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
     }
     if needs_tools {
@@ -427,6 +485,53 @@ impl Drop for WorkGuard {
 /// Where a work folder placed next to the install is noted while it exists.
 fn work_note() -> PathBuf {
     std::env::temp_dir().join("fr3d-setup-work.txt")
+}
+
+/// Room the unpacked Brilliant Diamond game needs: the two program files as hactool writes their RomFS, and the models (about 0.4 GB).
+pub fn bdsp_space(bd: &Bdsp) -> u64 {
+    bd.game.program.size + bd.update.as_ref().map_or(0, |u| u.program.size) + (1 << 30)
+}
+
+/// Brilliant Diamond's import: bdsp_import.py opens the player's files with Setup's hactool into the work folder (bdsp_romfs.py, which
+/// takes the title keys from the files' own tickets) and writes the models of kinds 152 to 386 into the game's models folder, its
+/// manifest merged with Let's Go's (bdsp_stages.merge_manifest). A kind that cannot be read is listed and fails the step, named.
+fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+    let need = bdsp_space(bd);
+    if system::free_space(work).is_some_and(|free| free < need) {
+        return Err(format!(
+            "There isn't enough free disk space. Unpacking Brilliant Diamond needs about {} GB while it unpacks; free up some space and try again.",
+            need.div_ceil(1 << 30)
+        ));
+    }
+    let bdwork = work.join("bdsp");
+    std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
+    cx.activity("Unpacking Brilliant Diamond and building its Pokémon (a quarter of an hour or more)", Some(0.0));
+    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    let mut arg = |name: &str, path: &Path| {
+        let mut a = std::ffi::OsString::from(format!("--{name}="));
+        a.push(path);
+        cmd.arg(a);
+    };
+    arg("nsp", &bd.game.path);
+    if let Some(u) = &bd.update {
+        arg("update-nsp", &u.path);
+    }
+    arg("keys", &bd.keys.path);
+    arg("work", &bdwork);
+    arg("hactool", &work.join("importer/hactool/hactool.exe"));
+    cmd.arg(dir.join("assets"));
+    // "bdsp: <n> of <m> models written ..." ends the run; each kind's look prints nothing on its own, so the bar follows the lines printed.
+    let result = run_tool_with(&mut cmd, cx, true, |cx, seen: &str| {
+        if seen.contains("bdsp: PokemonInfo row fields") {
+            cx.fraction(0.5);
+        }
+    });
+    let _ = std::fs::remove_dir_all(&bdwork);
+    match result {
+        Err(e) if e == CANCELLED => Err(CANCELLED.into()),
+        Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
+        Ok(_) => Ok(()),
+    }
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
@@ -1361,7 +1466,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {

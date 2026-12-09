@@ -37,11 +37,14 @@ pub fn identify_rom(path: &Path) -> Result<Rom, String> {
 /// The two Let's Go titles (base game title IDs; updates add 0x800).
 const PIKACHU: u64 = 0x0100_03F0_03A3_4000;
 const EEVEE: u64 = 0x0100_1870_03A3_6000;
+/// Brilliant Diamond's title (0.20.0, the importer switched on; tools/letsgo/bdsp_romfs.py BRILLIANT_DIAMOND); its update adds 0x800.
+const BRILLIANT_DIAMOND: u64 = 0x0100_0000_11D9_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Game {
     Pikachu,
     Eevee,
+    BrilliantDiamond,
 }
 
 impl Game {
@@ -49,6 +52,7 @@ impl Game {
         match self {
             Game::Pikachu => "Pokémon: Let's Go, Pikachu!",
             Game::Eevee => "Pokémon: Let's Go, Eevee!",
+            Game::BrilliantDiamond => "Pokémon Brilliant Diamond",
         }
     }
 }
@@ -192,7 +196,9 @@ pub fn identify_nsp(path: &Path) -> Result<Nsp, String> {
         EEVEE => (Game::Eevee, false),
         t if t == PIKACHU | 0x800 => (Game::Pikachu, true),
         t if t == EEVEE | 0x800 => (Game::Eevee, true),
-        _ => return Err("This is a Switch game, but not Pokémon: Let's Go, Pikachu! or Eevee!".into()),
+        BRILLIANT_DIAMOND => (Game::BrilliantDiamond, false),
+        t if t == BRILLIANT_DIAMOND | 0x800 => (Game::BrilliantDiamond, true),
+        _ => return Err("This is a Switch game, but not Pokémon: Let's Go, Pikachu!, Let's Go, Eevee! or Brilliant Diamond".into()),
     };
     let program = entries
         .iter()
@@ -283,6 +289,15 @@ mod tests {
             out.extend(data);
         }
         out
+    }
+
+    #[test]
+    fn recognises_brilliant_diamond_and_its_update() {
+        let d = crate::testdir::TestDir::new("files-bd");
+        let base = identify_nsp(&temp(&d, "bd.nsp", &nsp(BRILLIANT_DIAMOND, 0))).unwrap();
+        assert_eq!((base.game, base.update, base.game.name()), (Game::BrilliantDiamond, false, "Pokémon Brilliant Diamond"));
+        let update = identify_nsp(&temp(&d, "bd-upd.nsp", &nsp(BRILLIANT_DIAMOND | 0x800, 0))).unwrap();
+        assert_eq!((update.game, update.update), (Game::BrilliantDiamond, true));
     }
 
     #[test]
