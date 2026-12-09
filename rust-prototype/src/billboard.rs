@@ -77,7 +77,16 @@ pub(super) fn field_file(has_model: bool, has: impl FnMut(&str) -> bool, key: &s
     if has_model {
         return None;
     }
-    picture_if_there(has, key, Side::Front, false)
+    // A shiny wild with no model wears its kind's shiny key (`models::worn_key`): its board is the kind's front in the shiny colours.
+    let (kind, shiny) = kind_and_shiny(key);
+    picture_if_there(has, kind, Side::Front, shiny)
+}
+/// A worn key's kind and whether it is the shiny one (`models::worn_key` keeps `_shiny` for a kind with no model).
+pub(super) fn kind_and_shiny(key: &str) -> (&str, bool) {
+    match key.strip_suffix(super::models::SHINY) {
+        Some(kind) => (kind, true),
+        None => (key, false),
+    }
 }
 
 /// The picture the player's following Pokemon is drawn as when its look has no model (design 2.4, "Following Pokemon"): the front one, in its
@@ -154,6 +163,7 @@ pub(super) fn field_frame_m(height_dm: Option<u16>) -> f32 {
 
 /// A kind's height in decimetres from the data, by its model key (the one key rule, battle::kind_key_of).
 pub(super) fn height_dm(data: &firered_native_prototype::core::Data, key: &str) -> Option<u16> {
+    let key = kind_and_shiny(key).0;
     let id = data.ids.iter().find(|(k, _)| k.strip_prefix("SPECIES_").is_some_and(|n| firered_native_prototype::battle::kind_key_of(n) == key))?.1;
     data.species.get(id).map(|s| s.height_dm).filter(|h| *h > 0)
 }
@@ -241,6 +251,19 @@ mod tests {
         assert_eq!(field_file(false, &files, "chikorita").as_deref(), Some("battle/chikorita_front.png"));
         assert_eq!(field_file(true, &files, "chikorita"), None, "a kind with its model is drawn as the model");
         assert_eq!(field_file(false, &files, "lugia"), None, "no picture: the grass tuft, as before");
+    }
+
+    /// A shiny wild with no model (its worn key keeps `_shiny`, models::worn_key) stands as its kind's shiny front, and as the plain
+    /// front when an install has no shiny one; its height class is its kind's (the 0.19.x regression the read of #814 found: the
+    /// shiny key named no file and no kind, so it stood as a grass tuft).
+    #[test]
+    fn a_shiny_wild_with_no_model_stands_as_its_shiny_front() {
+        let both = there(&["battle/raikou_front.png", "battle/raikou_front_shiny.png"]);
+        assert_eq!(field_file(false, &both, "raikou_shiny").as_deref(), Some("battle/raikou_front_shiny.png"));
+        let plain = there(&["battle/raikou_front.png"]);
+        assert_eq!(field_file(false, &plain, "raikou_shiny").as_deref(), Some("battle/raikou_front.png"));
+        assert_eq!(kind_and_shiny("raikou_shiny"), ("raikou", true));
+        assert_eq!(kind_and_shiny("raikou"), ("raikou", false));
     }
 
     #[test]
