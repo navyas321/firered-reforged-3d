@@ -150,8 +150,21 @@ pub(super) fn selected_ball(session: &super::persistence::Session) -> Option<(u1
 /// What the ball button shows (CH-4): the ball's number, its count (0 when none is carried: the button greyed) and
 /// whether more than one kind is carried (the arrows).
 pub(super) fn ball_button(session: &super::persistence::Session) -> (u16, u16, bool) {
-    match selected_ball(session) {
-        Some((ball, count)) => (ball, count, battle_items(session, BALL_POCKET).len() > 1),
+    ball_button_in(session, None)
+}
+
+/// `ball_button` in a scripted battle (the old man's lesson): the button shows the balls of the scene's own bag, as its BAG does (InitOldManBag backs the
+/// player's bag up and gives him a POTION and one POKe BALL, item_menu.c 2106-2136), never the player's.
+pub(super) fn ball_button_in(session: &super::persistence::Session, demo: Option<&super::scripted_battle::Scene>) -> (u16, u16, bool) {
+    let Some(scene) = demo else {
+        return match selected_ball(session) {
+            Some((ball, count)) => (ball, count, battle_items(session, BALL_POCKET).len() > 1),
+            None => (session.state.selected_ball, 0, false),
+        };
+    };
+    let balls = scene.items(&session.data, BALL_POCKET);
+    match balls.first() {
+        Some(&(ball, count)) => (ball, count, balls.len() > 1),
         None => (session.state.selected_ball, 0, false),
     }
 }
@@ -2466,7 +2479,7 @@ pub(super) fn draw(
     });
     let bag_start = bagging.as_ref().map_or(0, |b| b.cursor().min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
     // The ball button (CH-4, CH-5): the selected ball, its count, and whether more than one kind is carried.
-    let (ball, ball_count, several) = ball_button(&session);
+    let (ball, ball_count, several) = ball_button_in(&session, screen.demo.as_ref());
     let ball_name = super::bag_screen::item_name(&session.data, ball);
     for (mut node, slots, learn_row, bag_row, next_row) in &mut rows {
         let row = if asking.is_some() || confirming.is_some() {
@@ -4415,6 +4428,19 @@ mod tests {
             screen.act(Action::Move(3), &mut s);
             assert_eq!((screen.battle.winner, screen.battle.fled, screen.battle.log.len()), (Some(2), true, lines), "RUN says nothing and the foe does not take its turn");
         }
+    }
+
+    /// The old man's lesson: the battle menu's ball button shows the ball count of the lesson's own bag (one POKe BALL, InitOldManBag, item_menu.c 2106-2136), not the
+    /// five the player carries; the same screen outside the lesson shows his five.
+    #[test]
+    fn the_lessons_ball_button_shows_the_lessons_own_bag() {
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5)]);
+        let mut screen = wild_screen(&s, false);
+        let poke = s.data.ids["ITEM_POKE_BALL"];
+        assert_eq!(super::ball_button_in(&s, screen.demo.as_ref()), (poke, 5, false), "outside the lesson: the player's five");
+        super::super::scripted_battle::start(&mut screen, &s, &super::super::scripted_battle::OLD_MAN).unwrap();
+        assert_eq!(super::ball_button_in(&s, screen.demo.as_ref()), (poke, 1, false), "in the lesson: the lesson's one");
     }
 
     /// CH-4, CH-5, CH-6: the ball button throws the selected ball at one press, with one kind or several; left and right
