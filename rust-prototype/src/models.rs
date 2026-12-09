@@ -2557,6 +2557,8 @@ pub(super) fn update(
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
+                        // A hop in place (MOVEMENT_ACTION_JUMP_IN_PLACE_*): FireRed's high jump table (actors::hop_lift).
+                        transform.translation.y += field.actors.hop_of(id);
                         transform.rotation *= Quat::from_rotation_z(wave.roll);
                     } else {
                         *visibility = Visibility::Hidden;
