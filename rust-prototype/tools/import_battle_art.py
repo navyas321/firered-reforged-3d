@@ -126,8 +126,9 @@ def species_art_pooled(rom_path,rom,symbols,out,kinds):
     """species_art made by every core but one (FR3D_IMPORT_WORKERS=1: by this one): the kinds in shares, each kind's files its own, the records
     joined in the kinds' own order, so the files and the records are those of one core."""
     # par lives in tools/letsgo, and its folder stays on sys.path while the pool runs: a worker process starts with this process's sys.path
-    # and imports par by name to unpickle its work. The folder taken off before the pool started left every worker dead at start ("No
-    # module named 'par'") and this import waiting at no CPU (12-09, #775's rule-19 run; Setup's battle-art stage runs the same code).
+    # and imports par by name to unpickle its work. Run by a system Python (12-09, #775's rule-19 run on 3.10), the folder taken off before
+    # the pool started left every worker dead at start ("No module named 'par'") and this import waiting at no CPU. (Setup's embedded
+    # Python lists the folder in its ._pth, make_payload.py, so Setup's stage was not hit by this.)
     letsgo=str(Path(__file__).resolve().parent/'letsgo')
     sys.path.insert(0,letsgo)
     try:
