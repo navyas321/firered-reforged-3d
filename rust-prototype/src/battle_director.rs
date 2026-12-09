@@ -1031,17 +1031,17 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::DataHpUpdate { side, to, max, .. } => beats.push(Beat::Hp { side: usize::from(*side), to: *to, max: *max }),
             // waitmessage after a line keeps it up at least that long; one with no line before it waits on its own.
             ShowEvent::WaitMessage { frames } => {
-                let secs = f32::from(*frames);
+                let waits = f32::from(*frames);
                 match beats.pop() {
-                    Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
-                    Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
+                    Some(Beat::Line(l)) => beats.push(Beat::Message(l, waits)),
+                    Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(waits))),
                     // After a page that waited for its button the wait is over: no pause is added.
                     Some(page @ (Beat::Page(..) | Beat::Prize { waits: true, .. })) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
-                        beats.push(Beat::Wait(secs));
+                        beats.push(Beat::Wait(waits));
                     }
-                    None => beats.push(Beat::Wait(secs)),
+                    None => beats.push(Beat::Wait(waits)),
                 }
             }
             ShowEvent::Pause { frames } => beats.push(Beat::Wait(f32::from(*frames) / 60.)),
@@ -1334,7 +1334,7 @@ pub(super) struct Player {
     /// B_BUTTON)); only A passes a line here.
     pub b_new: bool,
     pub b_held: bool,
-    /// When the current beat's line was printed (seconds into the beat).
+    /// The GBA cycles run since the step the current beat's line was printed in (None until it is printed): a waitmessage counts frames in them.
     printed_at: Option<u64>,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
