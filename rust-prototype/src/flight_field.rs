@@ -132,26 +132,13 @@ pub(super) fn press(sim: &mut Simulation, session: &persistence::Session, field:
     false
 }
 
-/// FL-18: while he is high up the world is drawn one connection further out (the camera sees more land from there), the scenes of the
-/// maps held and the maps drawn rebuilt when that changes. `FR3D_FLIGHT_WIDE=0` keeps the ground's view in the sky, for the frame-time
-/// comparison of design test 14 (the default is set from those numbers).
-pub(super) fn widen(mut s: ResMut<Simulation>) {
-    use std::sync::atomic::Ordering;
-    let wide = std::env::var("FR3D_FLIGHT_WIDE").map_or(true, |v| v != "0");
-    let want = usize::from(wide && s.game.sky.as_ref().is_some_and(|k| k.rising || k.t > flight::RISE_TICKS / 2));
-    if super::presentation::SKY_EXTRA.swap(want, Ordering::Relaxed) != want {
-        s.dirty = true;
-    }
-}
-
-/// Design test 14: frame times by mode (on the ground, flying low, in the sky with the ground's view, in the sky with the wider view),
+/// Design test 14: frame times by mode (on the ground, flying low, in the sky; the sky draws the ground's maps since held-map-set, FireRed's set),
 /// written to the log every 300 frames of a mode and when the mode ends: `[flight-frames] mode ... frames N avg_ms A max_ms M maps K`.
 /// The PC run reads them over the widest view (Celadon to Saffron to Vermilion).
 pub(super) fn frame_log(s: Res<Simulation>, time: Res<Time<Real>>, mut tally: Local<(String, u32, f32, f32)>) {
     let sky = s.game.sky.is_some();
-    let wide = super::presentation::SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed) > 0;
     let low = !sky && s.game.mount.is_some_and(|m| flight::is_flyer(m.species));
-    let mode = if sky { if wide { "high-wide" } else { "high-narrow" } } else if low { "low" } else { "ground" };
+    let mode = if sky { "high" } else if low { "low" } else { "ground" };
     let ms = time.delta_secs() * 1000.;
     let (name, frames, sum, max) = &mut *tally;
     if name.as_str() != mode || *frames >= 300 {
