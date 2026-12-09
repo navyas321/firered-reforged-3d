@@ -57,6 +57,12 @@ def with_closed_ledges_as_wall(fm):
 
 
 LADDER_REACH = 1.0   # MC-3: a ladder whose foot is within a cell of a FireRed warp is that warp's ladder
+MB_LADDER = 0x61     # pokefirered include/constants/metatile_behaviors.h:73
+
+
+def is_ladder_cell(fm, x, z):
+    """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
+    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
 
 
 def cave_holes(holes, res, standable):
@@ -132,7 +138,7 @@ def part_kind(p, cave):
         return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
     for name, _ in p['tris']:
-        k = scenery_kinds.kind(name)
+        k = scenery_kinds.kind(name, cave)
         if k == 'rock' and cave:
             k = 'wall'
         count[k] = count.get(k, 0) + 1

@@ -102,17 +102,19 @@ MAPS = {
     # Maps batch 1b and 1c (scenery-kanto-rest): the rest of the Kanto maps Let's Go has a model of. The sea routes and Cinnabar take V-1's rules
     # (`north`, as Routes 19 and 20); Route 21's one model (road021_00) draws both its maps, as town004_00 draws Cerulean and Route 24. The Seafoam
     # floors (Let's Go's "before" floors, `_1`, where the currents run as in FireRed) and Cerulean Cave's three are caves like Rock Tunnel's (SF-10).
+    # kanto-rest-cave-floors-and-ladders: each of these floors has several levels, so each is terraced as Mt. Moon B2F is (MC-10): Let's Go's floor
+    # keeps its levels and is bent to the walk, never taken away for the game's fill (the rule-19 run counted 2,358 walkable cells on it).
     'route21_north': dict(north=True),
     'route21_south': dict(north=True),
     'cinnabar_island': dict(north=True),
-    'seafoam_islands_1f': dict(),
-    'seafoam_islands_b1f': dict(),
-    'seafoam_islands_b2f': dict(),
-    'seafoam_islands_b3f': dict(),
-    'seafoam_islands_b4f': dict(),
-    'cerulean_cave_1f': dict(),
-    'cerulean_cave_2f': dict(),
-    'cerulean_cave_b1f': dict(),
+    'seafoam_islands_1f': dict(terraced=True),
+    'seafoam_islands_b1f': dict(terraced=True),
+    'seafoam_islands_b2f': dict(terraced=True),
+    'seafoam_islands_b3f': dict(terraced=True),
+    'seafoam_islands_b4f': dict(terraced=True),
+    'cerulean_cave_1f': dict(terraced=True),
+    'cerulean_cave_2f': dict(terraced=True),
+    'cerulean_cave_b1f': dict(terraced=True),
     # S8 (0.17.1, the look of stretch 8): Route 23 and the Indigo Plateau's outside take V-1's rules (`north`); Victory Road's three floors are
     # caves like Rock Tunnel's (walls, no ground, no sky; SF-10). Their rows were placed by register_areas.py beside the shipped ones.
     'route23': dict(north=True),
@@ -1429,8 +1431,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         # MC-2: a cave's closed ledge cells (wall-top decoration FireRed never lets one walk) are wall.
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
-    cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
+    # MC-3 (kanto-rest-cave-floors-and-ladders): a ladder's place is a warp FireRed puts on a ladder cell (MB_LADDER), wherever it leads. A warp to
+    # another floor on a hole (MB_FALL_WARP), on the cell a fall lands on or in a current is no ladder (Seafoam's floors: 16 of their 54).
+    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and wp['map'] != mid and area_rules.is_ladder_cell(fm, *wp['at'])]
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)
@@ -1810,9 +1813,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
-            if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
+            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, x, z)):
                 return True
-            kind = scenery_kinds.kind(name)
+            kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band

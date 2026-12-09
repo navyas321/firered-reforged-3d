@@ -135,7 +135,7 @@ def raster(m, cave):
     # fences and props do not vote: each building is moved onto its own entry anyway (WR-10).
     ground = np.full((H, W), -1e9)
     for name, _, tp in tris:
-        if scenery_kinds.kind(name) in ('ground', 'paving'):
+        if scenery_kinds.kind(name, cave) in ('ground', 'paving'):
             c = cells(tp)
             if c is not None:
                 np.maximum.at(ground, (c[0], c[1]), c[2])
@@ -143,7 +143,7 @@ def raster(m, cave):
     g = _fill(ground, valid)
     layers = {k: np.zeros((H, W), dtype=bool) for k in ('block', 'water', 'walk')}
     for name, _, tp in tris:
-        k = scenery_kinds.kind(name)
+        k = scenery_kinds.kind(name, cave)
         if k == 'water' or k == 'walk':
             c = cells(tp)
             if c is not None:
