@@ -305,7 +305,8 @@ def fit(e, quarter, want):
 # rooms-drawn-piece-first-changes-six-shipped-picks).
 DRAWN_FIRST = ("PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance")
 # RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
-# it the room draws it, even when it covers under half its cells (that is logged, not left out). One name for the bound the pick already used.
+# it the room draws it, even when it covers under half its cells (that is logged, not left out); a way up below it is drawn too when scaled whole to
+# STAIRS_BOUND (see `draws`). One name for the bound the pick already used.
 LEFT_OUT_BELOW = 0.5
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
@@ -2282,6 +2283,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
                 nearest, nearest_drawn = None, False
+
+                def whole_of(item):
+                    """The piece of `item` scaled as a whole to its cells: (sx, sz, the smallest squeeze over the kind's runs)."""
+                    _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
+                    sx_, sz_, _ = squeeze(e_, q_, want)
+                    return sx_, sz_, min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
+
+                def draws(item):
+                    """Whether the room draws the item's piece or leaves it out (below LEFT_OUT_BELOW it is left out, but for a way up scaled
+                    whole to at least STAIRS_BOUND, which is fitted along its run and drawn): the decision the fallback below makes."""
+                    return item[6] >= LEFT_OUT_BELOW or bool(stairs and whole_of(item)[2] >= STAIRS_BOUND)
                 names = table["kinds"][kind].get("parts", {}).get(room["building"], [])
                 # RC-11k: a group of one kind that is not a rectangle is first offered ONE piece over its bounding box,
                 # accepted when its own footprint leaves every walkable cell in and around the box at most a tenth
@@ -2414,9 +2426,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
-                            # draws (scaled to at least LEFT_OUT_BELOW: the bound the pick below already leaves a piece out by) before one it leaves
-                            # out. Every other room keeps the plain nearest as shipped.
-                            drawn = scale >= LEFT_OUT_BELOW
+                            # draws (`draws`: not left out by the fallback below) before one it leaves out. Every other room keeps the plain nearest as shipped.
+                            drawn = name in DRAWN_FIRST and draws(item)
                             if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if name in DRAWN_FIRST else (cost < nearest[0][0]))):
                                 nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
@@ -2441,9 +2452,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if not found and nearest:
                     item, place = nearest
                     if item[6] < LEFT_OUT_BELOW:
-                        _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
-                        sx_, sz_, _ = squeeze(e_, q_, want)
-                        whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
+                        sx_, sz_, whole_s = whole_of(item)
                         found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept: the game leaves it out, its cells show blocks, the rest of the room is built (RC-19; a released room keeps it)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
                         if stairs and whole_s >= STAIRS_BOUND:
