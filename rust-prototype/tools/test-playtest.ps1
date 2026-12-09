@@ -481,7 +481,7 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\tools\run-smoke.ps1')
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prBaseWt 'rust-prototype\tools\run-smoke.ps1')
-    '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
+    '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true }, { "id": "C04", "title": "on an install copy", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": {}, "needs_assets": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
     'not really an exe' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'firered-native-prototype.exe')
     foreach ($dd in @((Join-Path $prBaseCi 'data'), $prData)) { '{ "maps": [] }' | Set-Content -Encoding ascii (Join-Path $dd 'world.json') }
     '{ "slowest": [60.0, 90.0], "avg": 8.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'data\stutter-test.json')
@@ -505,6 +505,13 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     $c03b = & $prRow
     $rec3 = if ($c03b.bug) { Read-Rec 'open' $c03b.bug } else { $null }
     Check ($c03b.state -eq 'bug' -and $rec3.signature -eq 'check|C03|slowest crossing' -and $rec3.text -match 'render frames over 200 ms') "a build above the base is a bug record named by the first rule it broke, all of them in its text ($($rec3.signature))"
+    # -Prove of that record on a build that breaks another rule: not fixed (the check failed), the record stays open.
+    '{ "slowest": [55.0, 90.0], "avg": 9.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
+    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
+    Check ($po4 -match 'NOT FIXED, the check failed with another fault' -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$($c03b.bug).json"))) "-Prove of a check record is not fixed when the check fails with another fault ($(($po4 -split "`n" | Where-Object { $_ -match 'PROVE' }) -join ' '))"
+    # A check about an install's own files is no result without -Assets (never the builders' import).
+    $po5 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C04 -Wt $prWt 2>&1 | Out-String
+    Check ($po5 -match 'C04: NOT A RESULT, this check runs only on an install copy: give -Assets') "a needs_assets check without -Assets is no result and says so"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null

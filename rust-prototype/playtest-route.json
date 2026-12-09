@@ -1463,6 +1463,7 @@
     {
       "id": "C18",
       "title": "The BICYCLE is visible, run on a full install copy's assets",
+      "needs_assets": true,
       "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
       "written": true,
       "mode": "ride-smoke",
