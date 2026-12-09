@@ -83,9 +83,12 @@ function Remove-Work([string]$dir) {
     if (-not (Test-Path -LiteralPath $dir)) { return }
     foreach ($r in 'pokefirered', 'pokemon-showdown') {
         $link = Join-Path $dir "rust-prototype\reference\$r"
-        # No silenced read: a path that is not there is skipped by Exists (an older work folder without that checkout); any other failure
-        # to read the link throws here, before the recursive removal below could walk through it.
-        if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
+        # GetAttributes reads the link itself, never its target (a broken junction is still found). Only "not there" is let through (an older
+        # work folder without that checkout); any other failure throws here, before the recursive removal below could walk through the link.
+        # (Not [IO.Directory]::Exists: it returns false on any error, an access denied included.)
+        $a = $null
+        try { $a = [IO.File]::GetAttributes($link) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { }
+        if ($null -ne $a -and ($a -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
     }
     Remove-Item -LiteralPath $dir -Recurse -Force
 }
