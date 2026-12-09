@@ -72,6 +72,10 @@ pub(super) fn shut_for_battle(
         bag.open = false;
         bag.just_closed = true;
     }
+    // A pick for the boxes' GIVE ends with the BAG: the boxes would otherwise keep the field waiting for a BAG that never answers.
+    bag.pc_give = None;
+    boxes.bag_pick = false;
+    boxes.want_bag = None;
     if card.open {
         card.open = false;
         card.just_closed = true;
