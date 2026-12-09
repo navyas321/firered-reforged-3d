@@ -140,6 +140,111 @@ jobs:
           fi
           say true 'code changed'
 
+  # The compile check (owner 12-09, "build and use the best checker"): `cargo check` of every target of the game, with and without the
+  # renderer, and of Setup, beside "windows" and not before it. It reads its own build cache (check output only, in target/check), so a
+  # compile error in a new test is reported in minutes instead of after the windows job's whole round (about 20 minutes). When the code
+  # does not compile it cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
+  # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
+  compile-check:
+    needs: decide
+    # The same rule as "windows": whenever "windows" builds.
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # to cancel this run when the code does not compile
+      actions: write
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+      # Its own folder: check output is not build output, and the build caches stay as they are.
+      CARGO_TARGET_DIR: ${{ github.workspace }}\rust-prototype\target\check
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Python packages for the importers
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64; build scripts and macros are linked)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      # As the build caches: a push (the working line's, main's) reads and saves, a pull request only reads.
+      - name: Cache the compile check's output (a push reads and saves)
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/check
+          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Read the compile check's cache (a pull request and a run by hand read, never save)
+        id: check-cache
+        if: ${{ github.event_name != 'push' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/check
+          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # The game compiles the made data in (build.rs reads FR3D_GAME_DATA, which this sets).
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
+
+      - name: cargo check, every target of the game (with and without the renderer) and of Setup
+        id: check
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          $failed = @()
+          # Every check runs even after one fails, so one red run shows every error.
+          cargo check --all-targets --locked
+          if ($LASTEXITCODE) { $failed += 'the game, every target, with the renderer (the game and its tests)' }
+          cargo check --all-targets --no-default-features --locked
+          if ($LASTEXITCODE) { $failed += 'the game without the renderer (the core library and its tests, firered-core-check, tests/)' }
+          Push-Location ../installer
+          cargo check --all-targets --locked
+          if ($LASTEXITCODE) { $failed += 'Setup, every target' }
+          Pop-Location
+          $matched = '${{ steps.check-cache.outputs.cache-matched-key }}'
+          $line = "Compile check: $(if ($failed) { 'FAILED: ' + ($failed -join '; ') } else { 'every target compiles' }); cache $(if ('${{ github.event_name }}' -eq 'push') { 'read and saved by this push' } elseif ($matched) { "read ($matched)" } else { 'NOT read (everything checked from scratch)' })."
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
+          if ($failed) { throw "does not compile: $($failed -join '; ')" }
+
+      - name: The code does not compile, so this run stops (windows is cancelled)
+        if: ${{ failure() && steps.check.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
   windows:
     needs: decide
     # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
