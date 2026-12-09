@@ -1635,6 +1635,16 @@ const PAGE_MARK: char = '#';
 /// The id of a PERSON's own words said in a battle from the field's script (a trainer's defeat text, the rival's victory
 /// text): not a string of the battle table, and every page of it waits for the button, as a person's line always does.
 pub const SPEECH_ID: &str = "FIELD_SPEECH#";
+/// The last page of a PERSON's words: it waits for the button as every page of them does, and it ends their text, so the next line is a new
+/// string (a new printer).
+pub const SPEECH_LAST_ID: &str = "FIELD_SPEECH_LAST#";
+
+/// Whether the line with this id is a page that its own string goes on after (it is followed by a page break, `page_id`; a person's page
+/// that is not their last): the next line is the same string's next page, printed by the same text printer (text.c RENDER_STATE_CLEAR keeps
+/// the delay counter and hasPrintBeenSpedUp). Any other line ends its string, and the next is printed by a new printer (AddTextPrinter).
+pub fn continues_string(id: &str) -> bool {
+    id.ends_with(PAGE_MARK) && id != SPEECH_LAST_ID
+}
 
 /// Whether the line with this id waits for a button, from FireRed's text: a page marked as followed by "\\p" does; a string's
 /// last page does when the string ends in "\\p" (text.c TextPrinterWaitWithDownArrow: A or B newly pressed). Everything

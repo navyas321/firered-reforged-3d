@@ -1,16 +1,19 @@
-name: Slow tests, nightly
+name: Nightly
 
 # The tests whose reason says "slow:" (#[ignore = "slow: ..."] in rust-prototype/src, listed in rust-prototype/slow-tests.txt) are too long
-# for a pull request's check. They run here: every night, and by hand (Actions, "Slow tests, nightly", Run workflow; pick the branch to test).
+# for a pull request's check. They run here: every night, and by hand (Actions, "Nightly", Run workflow; pick the branch to test).
 # - It is a run of its own: it is never a pull request's check and never blocks one; a failing test turns THIS run red.
 # - A scheduled run tests two things as two legs: the default branch (what is released) and the next/* branch with the newest commit (the working line, where
 #   breakage lands, so a red line shows the next morning). A run by hand, or by a change to this file, tests the branch it runs on.
-# - No pull_request trigger and no push but a change to this file: a data-only commit or any other push never starts it, and the main build's time is unchanged.
+# - No pull_request trigger and no push but a change to this file on main or a next/* branch: a data-only commit or any other push never starts it, and the main build's time is unchanged.
 # - tests/ignored_tests.rs (run by the main build) keeps the list and the ignored tests the same set.
 on:
-  # A change to this file runs it once (a data-only or any other push does not): a new or edited workflow proves itself before it
-  # reaches the default branch, where "Run workflow" and the schedule begin.
+  # A change to this file runs it once on main or the line (a data-only or any other push does not): a new or edited workflow proves
+  # itself on the line before it reaches the default branch, where "Run workflow" and the schedule begin. Not on work/* branches (lead,
+  # owner 12-09): a pull request branch that merges the line takes in the line's last change to this file, and each such merge ran the
+  # slowest job again (9 or more a day).
   push:
+    branches: [main, 'next/**']
     paths: ['.github/workflows/slow-tests.yml']
   schedule:
     - cron: '43 6 * * *'

@@ -89,7 +89,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry home to Vermilion City",
         reached: |w| w.s.game.map == "vermilion",
-        acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion City")],
+        acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
     },
 ];
 
