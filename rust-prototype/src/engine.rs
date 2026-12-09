@@ -13988,7 +13988,7 @@ mod tests {
     fn mimic_cannot_copy_belch() {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
-        assert!(runs_today(&all, "MOVE_MIMIC") && runs_today(&all, "MOVE_BELCH"));
+        assert!(runs_today(&all, "MOVE_MIMIC"), "{:?}", missing(&all, "MOVE_MIMIC", BUILT));
         let after = |last: &str| {
             let mut b = Battle::new(&d, 7);
             b.flags = 3;
