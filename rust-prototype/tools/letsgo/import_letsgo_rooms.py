@@ -300,10 +300,11 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
-# 0.20.0 rooms-kanto-rest (D-903): the rooms this row builds. Only they take the rule "a piece the room draws before one it leaves out"; every room that
-# shipped before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
+# 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `areas`, kept equal to this list by a test; the tools carry no
+# recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
+# before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
 # rooms-drawn-piece-first-changes-six-shipped-picks).
-DRAWN_FIRST = ("PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance")
+DRAWN_FIRST = tuple(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))["drawn_first"])
 # RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
 # it the room draws it, even when it covers under half its cells (that is logged, not left out); a way up below it is drawn too when scaled whole to
 # STAIRS_BOUND (see `draws`). One name for the bound the pick already used.

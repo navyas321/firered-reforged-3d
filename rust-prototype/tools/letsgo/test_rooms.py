@@ -807,6 +807,12 @@ class DrawnFirst(unittest.TestCase):
         except ImportError as e:
             self.skipTest(str(e))
         self.assertEqual(len(R.DRAWN_FIRST), 6)
+        # the recipe row rooms-kanto-rest names the same rooms in its `areas` (as the map ids of the world)
+        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
+        if os.path.exists(recipes):
+            import re
+            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["areas"]))
         for name in R.DRAWN_FIRST:
             self.assertIn(name, rooms, name)
             self.assertNotIn(name, pinned, name)
