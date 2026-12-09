@@ -698,29 +698,32 @@ fn step(
         Some(since) => portraits.cameras.iter().map(|cam| drawn.since(*cam, since)).collect(),
         None => Vec::new(),
     };
+    // A model whose scene file, or any file it needs (a mesh, a texture), failed to load is given up whether or not it is ready (its card keeps
+    // the fallback picture) and the others are drawn again: a ready model with a texture that failed has a material that is never prepared, so
+    // its view would never be drawn whole and the set would wait for ever (Opus read 12-09). Read in every phase before the final copy.
+    if portraits.phase != Phase::Copying {
+        let broken = |d: usize| {
+            scenes.get(portraits.models[d]).is_ok_and(|s| {
+                matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_))
+                    || matches!(server.recursive_dependency_load_state(s.0.id()), bevy::asset::RecursiveDependencyLoadState::Failed(_))
+            })
+        };
+        let given_up: Vec<usize> = (0..portraits.models.len()).filter(|&d| broken(d)).collect();
+        if !given_up.is_empty() {
+            for d in given_up {
+                let key = portraits.keys[portraits.slots[d]].clone();
+                portraits.framing.push(format!("{key}: a file of its model failed to load; the card shows its other picture"));
+                portraits.failed.insert(key);
+            }
+            portraits.redraw = true;
+            return;
+        }
+    }
     match portraits.phase {
         Phase::Waiting => {
             let ready: Vec<bool> =
                 portraits.models.iter().map(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get()) && swapped(*e, children, unswapped)).collect();
             if ready.contains(&false) {
-                // A model whose file is missing or broken never appears: give it up (its card keeps the
-                // fallback picture) and draw the others again.
-                // The scene's file, or any file it needs (a mesh, a texture), failed to load.
-                let broken = |d: usize| {
-                    scenes.get(portraits.models[d]).is_ok_and(|s| {
-                        matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_))
-                            || matches!(server.recursive_dependency_load_state(s.0.id()), bevy::asset::RecursiveDependencyLoadState::Failed(_))
-                    })
-                };
-                let given_up: Vec<usize> = (0..ready.len()).filter(|&d| !ready[d] && broken(d)).collect();
-                if !given_up.is_empty() {
-                    for d in given_up {
-                        let key = portraits.keys[portraits.slots[d]].clone();
-                        portraits.framing.push(format!("{key}: its model did not appear; the card shows its other picture"));
-                        portraits.failed.insert(key);
-                    }
-                    portraits.redraw = true;
-                }
                 return;
             }
             if portraits.since.is_none() {

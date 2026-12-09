@@ -52,6 +52,9 @@ pub struct GpuUploads {
     pub loading: usize,
     /// What is shown and can never be drawn (a smoke run only; `NeverDrawn` names each): a step waiting for it would wait for ever.
     pub failed: usize,
+    /// Meshes of the maps' scene files the main world has not handed to the render world yet (`models::MeshHandover`: Bevy writes every
+    /// mesh it takes in during one frame, so they are given a budget a frame).
+    pub held_back: usize,
 }
 
 /// The things a smoke run shows that can never be drawn, by name (see `never_drawn`): a smoke stops on the first report that has any.
@@ -68,9 +71,10 @@ pub const STILL_LOADING_NAMED: usize = 8;
 impl GpuUploads {
     /// Everything the main world held when its extract number was `since` is on the GPU: two extracts later the report that follows
     /// the prepare of that extract has come, and it says the budget was not used up, no material waits for a picture and (a smoke run)
-    /// every mesh shown was drawn with its pipeline.
+    /// every mesh shown was drawn with its pipeline, and no mesh is still held
+    /// back by the main world.
     pub fn done_since(&self, since: u64) -> bool {
-        !self.render_side || (self.extracts >= since + 2 && !self.busy && self.unprepared == 0 && self.unmade == 0)
+        !self.render_side || (self.extracts >= since + 2 && !self.busy && self.unprepared == 0 && self.unmade == 0 && self.held_back == 0)
     }
 
     /// `done_since`, and nothing shown is still loading: what a smoke's step waits for after a key (the key is read by the frame it was
@@ -372,6 +376,7 @@ mod tests {
         assert!(GpuUploads::default().done_since(1_000), "no render side: nothing to upload");
         // A material waiting for a picture (RetryNextUpdate) uses no budget, so "not busy" is not "prepared".
         assert!(!GpuUploads { render_side: true, extracts: 12, unprepared: 3, ..default() }.done_since(10), "materials not prepared yet");
+        assert!(!GpuUploads { render_side: true, extracts: 12, held_back: 5, ..default() }.done_since(10), "meshes still held back");
         // A shown mesh whose pipeline is not made was not drawn: the frame is not the picture.
         assert!(!GpuUploads { render_side: true, extracts: 12, unmade: 1, ..default() }.done_since(10), "a pipeline not made yet");
         // A step after a key also waits for what is still loading; a still does not (its own wait is the uploads').
@@ -421,6 +426,7 @@ mod tests {
         assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 0, "a picture the render world took: {waiting:?}");
         // A picture the asset server is reading is still loading, named by its path.
         let asked: Handle<Image> = app.world().resource::<AssetServer>().load("never/here.png");
+        assert!(matches!(app.world().resource::<AssetServer>().get_load_state(asked.id()), Some(bevy::asset::LoadState::Loading)), "asked for and not yet read");
         app.world_mut().spawn((ImageNode::new(asked), InheritedVisibility::VISIBLE));
         assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 1);
         assert_eq!(waiting, vec!["UI picture never/here.png".to_string()]);
