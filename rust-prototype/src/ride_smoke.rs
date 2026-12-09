@@ -119,6 +119,9 @@ enum Step {
     BikeAsk,
     /// The card's RIDE for the Pokemon in this party slot (D-565: the bicycle is only ever the item's, so a Pokemon is asked for by its slot).
     RideSlot(usize),
+    /// Until the field has answered the ride: he is on the mount and its scene is ready (or failed, said by name), or a line is up
+    /// (the refusal, said by name: C02's runs 224847 and 163417 never took off and only their pictures showed why).
+    Mounted,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
     SetupSurf,
     /// Hold a direction until one cell is gone on the water, counting the game's ticks.
@@ -694,7 +697,7 @@ fn fieldmoves_script() -> Vec<Step> {
 
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
-    v.extend([Step::RideSlot(0), Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
+    v.extend([Step::RideSlot(0), Step::Mounted, Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::SkyAtRest, Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
@@ -949,6 +952,24 @@ pub(super) fn drive(
         Step::RideSlot(slot) => {
             ride.0 = Some(ride_field::Ask::Slot(slot));
             sm.next();
+        }
+        Step::Mounted => {
+            let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
+            if let Some(line) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+                // NO_MOUNT: no party Pokemon may carry him here by the made files (an import without the kind's ride rows: the builders'
+                // smoke assets have no rideable CHARIZARD); any other line is the field's own refusal.
+                sm.check("the ride is answered with a mount", false, format!("the game said {line:?} at {:?} on {} (mount {:?})", s.game.position, s.game.map, s.game.mount));
+                sm.next();
+            } else if s.game.mount.is_some() {
+                match state {
+                    Some(d) if d.failed => {
+                        sm.check("the ride is answered with a mount", false, format!("the mount's scene failed to load: {d:?}"));
+                        sm.next();
+                    }
+                    Some(d) if d.ready => sm.next(),
+                    _ => {}
+                }
+            }
         }
         Step::SetupSurf => {
             session.state.play = Some(Play::Story);
@@ -2030,7 +2051,7 @@ pub(super) fn drive(
                 "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && flight::lift_m(&s.game) == flight::HIGH_M, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
                 "over the pond, nothing in the way" => (s.game.sky.is_some() && s.game.position.1 >= 17 && s.game.map == "pallet" && !battle.active, format!("at {:?} on {}", s.game.position, s.game.map)),
                 "no landing on the water" => (s.game.sky.as_ref().is_some_and(|k| k.rising) && said == flight::CANT_LAND, format!("said {said:?}")),
-                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.position.1 <= 16 && s.game.position.1 >= 14 && flight::lift_m(&s.game) == flight::LOW_M, format!("at {:?} sky {:?}", s.game.position, s.game.sky)),
+                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.map == "pallet" && at(8, 16) && flight::lift_m(&s.game) == flight::LOW_M, format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
                 "held X: back on the tile he rose from" => (s.game.sky.is_none() && s.game.map == "pallet" && at(8, 16) && s.game.mount.is_some(), format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 other => (false, format!("no such check {other}")),
