@@ -11,7 +11,7 @@
 //! A picture is flat when the world's band of it (not the HUD strips: the top 12 % and the bottom 8 %) holds fewer than `FLAT_BELOW` distinct colours
 //! (sampled every 5th pixel, 6 bits a channel): one colour, a sky and nothing else, black, or a plain fill.
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -31,6 +31,9 @@ pub enum Kind {
 /// A whole frame with fewer colours than this is blank (a screen has text, borders and fills: tens of colours).
 pub const SCREEN_FLAT_BELOW: usize = 3;
 
+/// Tests that fill the process's picture stores (this one and `sky_band`'s) hold this, so one never reads the other's pictures.
+#[cfg(test)]
+pub static STORE_LOCK: Mutex<()> = Mutex::new(());
 /// Every picture saved so far: its file (with its folder), its distinct colours and the least that makes it not flat.
 static PICTURES: Mutex<Vec<(PathBuf, usize, usize)>> = Mutex::new(Vec::new());
 /// The last result file written, so a picture that lands after it can still fail it.
@@ -71,15 +74,20 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
         Kind::World => (data.map_or(0, |d| distinct_colours(d, width, height)), FLAT_BELOW),
         Kind::Screen => (data.map_or(0, |d| screen_colours(d, width, height)), SCREEN_FLAT_BELOW),
     };
-    if let Ok(mut v) = PICTURES.lock() {
-        v.push((file.to_path_buf(), n, below));
-    }
+    pictures(&format!("the picture {}", file.display())).push((file.to_path_buf(), n, below));
     n < below
 }
 
-/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which runs in the same
-/// trigger as `save_to_disk`, is one row): a capture asked for after this count is in once the count has grown, and then a missing file is
-/// a failed save, not one still to come. A second picture of the same name is told from the first by the count.
+/// Whether the picture `file` is captured and saved: `on_captured_as` writes the file itself and notes it only once the write succeeded (a
+/// failed write ends the run).
+/// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
+pub fn captured(file: &std::path::Path) -> bool {
+    pictures(&format!("a smoke waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
+}
+
+/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which writes the file itself
+/// and notes it only once the write succeeded, is one row): a capture asked for after this count is in once the count has grown, its file
+/// written (a failed write ends the run there). A second picture of the same name is told from the first by the count.
 pub fn captures(file: &std::path::Path) -> Result<usize, String> {
     PICTURES.lock().map(|v| captures_in(&v, file)).map_err(|e| format!("the pictures list is poisoned: {e}"))
 }
@@ -93,36 +101,50 @@ fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
+/// The pictures list, read for a verdict. A poisoned list (a capture observer panicked while holding it) can never say which pictures were flat:
+/// the run stops here, naming what asked, so a broken list never reads as "no flat pictures".
+fn pictures(asked: &str) -> std::sync::MutexGuard<'static, Vec<(PathBuf, usize, usize)>> {
+    PICTURES.lock().unwrap_or_else(|e| panic!("flat check: {asked} reads the pictures list, but it is poisoned: {e}"))
+}
+
 /// Whether the capture of `file` has come back from the render side (`on_captured` recorded it).
 pub fn capture_recorded(file: &std::path::Path) -> bool {
-    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file))
+    pictures("capture_recorded").iter().any(|p| p.0 == file)
 }
 
 /// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
+    pictures("the flat pictures of the run").iter().filter(|p| p.1 < p.2).map(named).collect()
 }
 
 /// The flat pictures saved in the folder of a result file (or below it): the pictures of the run that wrote it. Another run's pictures, in
 /// another folder, never judge it.
 pub fn flat_pictures_of(report: &std::path::Path) -> Vec<String> {
     let Some(dir) = report.parent() else { return Vec::new() };
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()).unwrap_or_default()
+    pictures(&format!("the verdict of {}", report.display())).iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()
 }
 
 /// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
 pub fn exit_code() -> AppExit {
     let flat = flat_pictures();
-    if flat.is_empty() {
+    let sky = super::sky_band::all_faults();
+    if !sky.is_empty() {
+        eprintln!("[sky-band] FAIL: ground in the sky: {}", sky.join("; "));
+    }
+    if flat.is_empty() && sky.is_empty() {
         AppExit::Success
     } else {
-        eprintln!("[flat-check] FAIL: flat picture(s): {}", flat.join(", "));
+        if !flat.is_empty() {
+            eprintln!("[flat-check] FAIL: flat picture(s): {}", flat.join(", "));
+        }
         AppExit::from_code(4)
     }
 }
 
 /// A smoke's result (a JSON object) as it is judged: with a flat picture among the saved ones, `passed` is false and `flat_pictures` names them.
 pub fn judge(m: &mut serde_json::Map<String, serde_json::Value>, report: &std::path::Path) {
+    // C17: ground drawn in the sky in one of its field pictures fails it too (sky_band).
+    super::sky_band::judge(m, report);
     let flat = flat_pictures_of(report);
     if flat.is_empty() {
         return;
@@ -138,8 +160,8 @@ pub fn wrote(path: &std::path::Path) {
     }
 }
 
-/// A picture landed flat after the result was written: the file is judged again.
-fn late() {
+/// A picture landed flat (or showed ground in the sky, `sky_band`) after the result was written: the file is judged again.
+pub(super) fn late() {
     let Some(path) = REPORT.lock().ok().and_then(|r| r.clone()) else { return };
     let Ok(Ok(serde_json::Value::Object(mut m))) = std::fs::read(&path).map(|b| serde_json::from_slice(&b)) else { return };
     judge(&mut m, &path);
@@ -150,9 +172,21 @@ pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured
     on_captured_as(file, Kind::World)
 }
 
+/// Writes a captured picture to `file` as Bevy's `save_to_disk` does (the alpha channel dropped: under HDR it holds brightness), and says
+/// why it could not. Bevy's own observer only logs a failed write, so a run would go on and pass with the picture missing (#750 third read).
+fn save(file: &std::path::Path, image: &Image) -> Result<(), String> {
+    let picture = image.clone().try_into_dynamic().map_err(|e| e.to_string())?;
+    picture.to_rgb8().save(file).map_err(|e| e.to_string())
+}
+
+/// The capture observer of every still: writes the picture to `file`, then notes it (`record`). A picture that cannot be written fails the run
+/// here, naming the file: a still that is not on disk can never be judged, so the run never reads as passed without it.
 pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<ScreenshotCaptured>) {
     let file = file.into();
     move |cap: On<ScreenshotCaptured>| {
+        if let Err(e) = save(&file, &cap.image) {
+            panic!("flat check: the picture {} could not be saved: {e}", file.display());
+        }
         if record(&file, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize, kind) {
             late();
         }
@@ -208,11 +242,14 @@ pub fn release_shots(
     }
 }
 
-/// Saves the window's picture to `file` and counts its colours.
+/// Saves the window's picture to `file` and counts its colours. A field picture: the frame it is taken, it is checked for ground in the
+/// sky from the game's camera and meshes (C17, `sky_band::check`; test runs only).
 pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        let sky = file.clone();
+        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file));
     });
 }
 
@@ -220,7 +257,7 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
+        c.spawn(Screenshot::primary_window()).observe(on_captured_as(file, Kind::Screen));
     });
 }
 
@@ -228,13 +265,54 @@ pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        c.spawn(Screenshot::image(image)).observe(on_captured(file));
     });
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn a_picture() -> Image {
+        // Many colours (each sampled pixel its own), so the picture is never flat and never fails another test's verdict.
+        let (w, h) = (64u32, 64u32);
+        Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, (((i % w) ^ (i / w)) * 4) as u8, 0xFF]).collect(),
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+    }
+
+    /// #750 third read: through the real capture path (an observed entity, `ScreenshotCaptured` triggered on it), the observer writes the file and
+    /// the picture is captured only then; a picture that cannot be written (its folder does not exist) fails the run, naming the file.
+    #[test]
+    fn a_still_is_captured_only_once_its_file_is_written() {
+        let dir = std::env::temp_dir().join("fr3d-flat-check-save-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("saved-still.png");
+        // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
+        if let Err(e) = std::fs::remove_file(&file) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{}: {e}", file.display());
+        }
+        assert!(!file.exists());
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file.clone())).id();
+        assert!(!captured(&file));
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+        assert!(file.exists(), "the observer wrote the picture");
+        assert!(captured(&file), "and noted it once written");
+    }
+
+    #[test]
+    #[should_panic(expected = "could not be saved")]
+    fn a_still_that_cannot_be_saved_fails_the_run() {
+        let file = std::env::temp_dir().join("fr3d-flat-check-no-such-folder").join("deeper").join("lost-still.png");
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file)).id();
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+    }
 
     /// A still asked for in the frame that assets were added is not taken on the report of a prepare that never saw them: it waits for the
     /// report two extracts after the one it was asked at, with the budget not used up and no material unprepared, and a mip chain waits too.
@@ -280,6 +358,7 @@ mod tests {
     /// then flat blue) turns it into a FAIL that names the picture, in a smoke that said it passed; and a capture run's exit code is a failure.
     #[test]
     fn a_flat_picture_fails_the_verdict_and_a_real_still_does_not() {
+        let _store = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (w, h) = (320usize, 180usize);
         let dir = std::env::temp_dir().join("fr3d-flat-check-test");
         std::fs::create_dir_all(&dir).unwrap();

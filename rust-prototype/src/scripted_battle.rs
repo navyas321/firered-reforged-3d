@@ -353,6 +353,7 @@ mod tests {
         .init_resource::<super::super::battle_stage::Stages>()
         .init_resource::<super::super::follow_field::Follow>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, drive, super::super::battle_director::run).chain());
         let mut played = Played { saw_battle: false, lines: Vec::new(), bags: (false, false), ended: false, diffs: Vec::new() };

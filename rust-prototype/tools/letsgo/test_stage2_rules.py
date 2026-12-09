@@ -330,4 +330,4 @@ def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
         sys.path.pop(0)
     assert imp.ledge_stepped is ledge_rule.ledge_stepped and imp.model_steps is ledge_rule.model_steps
     assert imp.town is ledge_rule.town and imp.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
-    assert world_gaps_report.ledge_rule is ledge_rule
+    assert world_gaps_report.ledge_rule is ledge_rule and world_gaps_report.LEDGE_DROPS is ledge_rule.LEDGE_DROPS

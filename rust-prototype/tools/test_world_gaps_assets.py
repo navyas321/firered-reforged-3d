@@ -36,7 +36,8 @@ def report(assets):
 
 def counts(m):
     # D-260: an invisible wall is a blocked cell with a side one meets it from that nothing drawn covers (wall_faces.py): none on any map.
-    return dict(invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
+    # No invisible walls: a blocked cell nothing drawn covers (report section (a)) is a gap on every map; the known list is empty.
+    return dict(blocked_not_drawn=len(m['blocked_not_drawn']), invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
                 doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
                 ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
                 ledges_without_drop=sum(1 for x in m['ledges'] if not x['stepped']),
@@ -76,7 +77,7 @@ def check(rep, known, scenery, assets):
     for i, m in rep['maps'].items():
         for f in m['filled']:
             x, z = f.get('at', f['tile'])
-            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0   # a round_bush stands on its own cell, full size: M1 gives way to it (lead, 12-08)
             for b in m['buildings']:
                 if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
                     bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")

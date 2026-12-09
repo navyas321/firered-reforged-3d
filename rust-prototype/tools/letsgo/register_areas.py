@@ -68,9 +68,11 @@ def materials(m):
     return sorted({m['materials'][p['material']]['name'] or '' for g in m['groups'] for p in m['meshes'][g['mesh']]['polys']})
 
 
-def is_cave(fm, m):
-    """SF-10: a cave is a map nothing joins to by a FireRed connection whose model has no tree."""
-    return not fm['connections'] and not any(scenery_kinds.kind(n) == 'tree' for n in materials(m))
+def is_cave(fm):
+    """SF-10: a cave is a map FireRed's own header calls underground (MAP_TYPE_UNDERGROUND, pokefirered include/constants/map_types.h:8; for
+    example data/maps/SeafoamIslands_1F/map.json:9 `"map_type": "MAP_TYPE_UNDERGROUND"`). Seafoam's floors showed why it is not read
+    from the model: their shadow tables (`shadowtable02_t`) are of the tree kind's names, so a "no tree" test called them open ground."""
+    return fm['map_type'] == 'MAP_TYPE_UNDERGROUND'
 
 
 def triangles(m):
@@ -361,7 +363,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
     for row in rows:
         fm = maps[row['map']]
         m = load_model(romfs, row['area'], row['model'])
-        cave = is_cave(fm, m)
+        cave = is_cave(fm)
         r = raster(m, cave)
         s, tx, tz = search(r, fm, cave)
         sharp = sharpness(r, fm, (tx, tz), cave)

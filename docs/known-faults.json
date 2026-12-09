@@ -20,7 +20,6 @@
     {"id": "route-seams-height-steps", "area": "Maps", "sees": "26 of 56 borders between outdoor maps have a step in the ground height.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "dark-or-block-looks", "area": "Maps", "sees": "Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery.", "since": "0.17.0", "kind": "fault", "in_readme": false},
     {"id": "league-rooms-lose-look", "area": "Maps", "sees": "The Elite Four's rooms lose their look when the door shuts behind you, and the Indigo Plateau Center's ground floor is not built.", "since": "0.18.0", "kind": "fault", "in_readme": false},
-    {"id": "braille-signs", "area": "Story", "sees": "The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "text-speed-option", "area": "Options", "sees": "There is no TEXT SPEED option.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "pokedex-area-page", "area": "Pokédex", "sees": "The Pokédex has no AREA page.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "field-weather", "area": "Field", "sees": "There is no weather in the field.", "since": "0.17.0", "kind": "not-built", "in_readme": false},

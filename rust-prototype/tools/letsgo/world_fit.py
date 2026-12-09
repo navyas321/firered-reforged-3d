@@ -822,6 +822,13 @@ def building_boxes(mat_tris):
     return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
 
 
+def body_boxes(mats_by_scene):
+    """CM-1: the ground footprints of the buildings' bodies: `building_boxes` of every scene but a cave mouth's (`mouth` in its
+    manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
+    material, triangle)])]."""
+    return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
+
+
 def building_cells(fm, boxes):
     """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
     a box reaches into (the building stands on its own cells, WR-3)."""

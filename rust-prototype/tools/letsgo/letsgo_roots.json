@@ -1762,6 +1762,271 @@
     0.0,
     0.0
    ]
+  },
+  {
+   "map": "route21_north",
+   "area": "area02",
+   "model": "road021_00",
+   "root": [
+    -11.86,
+    -22.91
+   ],
+   "how": "chain from pallet, settled",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": 0.07,
+   "registration": [
+    13.0,
+    -28.0
+   ],
+   "sharpness": 0.041,
+   "chain_start": [
+    -8.86,
+    -19.91
+   ]
+  },
+  {
+   "map": "route21_south",
+   "area": "area02",
+   "model": "road021_00",
+   "root": [
+    -11.86,
+    -72.91
+   ],
+   "how": "chain from route21_north, same model carried",
+   "band": [
+    0,
+    24,
+    0,
+    50
+   ],
+   "cave": false,
+   "score": -0.008,
+   "registration": [
+    19.25,
+    -32.5
+   ],
+   "sharpness": 0.017,
+   "chain_start": [
+    -11.86,
+    -72.91
+   ]
+  },
+  {
+   "map": "cinnabar_island",
+   "area": "area02",
+   "model": "town009_00",
+   "root": [
+    -6.0,
+    -120.5
+   ],
+   "how": "chain from route20, settled",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.286,
+   "registration": [
+    4.5,
+    -130.0
+   ],
+   "sharpness": 0.053,
+   "chain_start": [
+    -7.25,
+    -123.5
+   ]
+  },
+  {
+   "map": "cerulean_cave_1f",
+   "area": "t004d01",
+   "model": "t004d0101_00",
+   "root": [
+    -2.0,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 1.47,
+   "registration": [
+    -2.0,
+    -0.75
+   ],
+   "sharpness": 0.395
+  },
+  {
+   "map": "cerulean_cave_2f",
+   "area": "t004d01",
+   "model": "t004d0102_00",
+   "root": [
+    -102.0,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 0.322,
+   "registration": [
+    -102.0,
+    -0.75
+   ],
+   "sharpness": 0.102
+  },
+  {
+   "map": "cerulean_cave_b1f",
+   "area": "t004d01",
+   "model": "t004d0103_00",
+   "root": [
+    -202.25,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    40,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 1.212,
+   "registration": [
+    -202.25,
+    -0.75
+   ],
+   "sharpness": 0.449
+  },
+  {
+   "map": "seafoam_islands_1f",
+   "area": "r020d01",
+   "model": "r020d0101_00",
+   "root": [
+    10.25,
+    -1.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.286,
+   "registration": [
+    10.25,
+    -1.25
+   ],
+   "sharpness": 0.06
+  },
+  {
+   "map": "seafoam_islands_b1f",
+   "area": "r020d01",
+   "model": "r020d0102_00",
+   "root": [
+    -88.0,
+    5.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    23
+   ],
+   "cave": true,
+   "score": 0.321,
+   "registration": [
+    -88.0,
+    5.25
+   ],
+   "sharpness": 0.05
+  },
+  {
+   "map": "seafoam_islands_b2f",
+   "area": "r020d01",
+   "model": "r020d0103_00",
+   "root": [
+    -195.0,
+    4.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.322,
+   "registration": [
+    -195.0,
+    4.75
+   ],
+   "sharpness": 0.104
+  },
+  {
+   "map": "seafoam_islands_b3f",
+   "area": "r020d01",
+   "model": "r020d0104_1_00",
+   "root": [
+    4.5,
+    -79.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.956,
+   "registration": [
+    4.5,
+    -79.25
+   ],
+   "sharpness": 0.336
+  },
+  {
+   "map": "seafoam_islands_b4f",
+   "area": "r020d01",
+   "model": "r020d0105_1_00",
+   "root": [
+    -102.25,
+    -91.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    38,
+    0,
+    24
+   ],
+   "cave": true,
+   "score": 0.603,
+   "registration": [
+    -102.25,
+    -91.75
+   ],
+   "sharpness": 0.102
   }
  ],
  "pending": [],
