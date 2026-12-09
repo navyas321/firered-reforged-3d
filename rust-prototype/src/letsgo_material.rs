@@ -49,6 +49,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 /// A person's or Pokemon's piece worn in a plain material while SWEET SCENT is on: the shader reddens it with the object palettes' value
 /// (`FadeParams::e.y`), as it does every KIND_CHAR material.
 const F_SCENT_OBJECT: u32 = 4194304;
+/// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
+const F_LEAVES: u32 = 8388608;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -697,6 +699,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
+        if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say

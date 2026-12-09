@@ -18,6 +18,7 @@
  "sign_nodes": ["signboard"],
  "building_signs": ["^signboard01_03_area04$"],
  "fountains": ["^fountain"],
+ "foliage_props": ["^plant", "^bm_plant"],
  "bridge_deck": ["^bridge02", "^bridge01_.*_02$"],
  "encounter_grass": ["^grass_s"],
  "door_nodes": ["inndoor", "doorway", "door_frame", "_entrance", "cave_gate"],

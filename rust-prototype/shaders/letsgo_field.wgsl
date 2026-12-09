@@ -158,6 +158,8 @@ const F_BUILDING: u32 = 1048576u;
 const F_SCENT_KEEP: u32 = 2097152u;
 // A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
 const F_SCENT_OBJECT: u32 = 4194304u;
+// Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
+const F_LEAVES: u32 = 8388608u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -464,7 +466,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var amount = fade_data.a.w * above * near * between * most;
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
-        if (in.world_position.y > eye.y - 0.5 && !building) {
+        // D-862 (#828): leaves (F_LEAVES) are cleared so at any height: a hedge row or plant below the eye still fills the lens as the camera nears it.
+        let leaves = (lg.flags & F_LEAVES) != 0u;
+        if ((in.world_position.y > eye.y - 0.5 || leaves) && !building) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }
