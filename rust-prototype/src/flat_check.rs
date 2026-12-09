@@ -82,6 +82,18 @@ pub fn captured(file: &std::path::Path) -> bool {
     pictures(&format!("a smoke waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
 }
 
+/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which writes the file itself
+/// and notes it only once the write succeeded, is one row): a capture asked for after this count is in once the count has grown, its file
+/// written (a failed write ends the run there). A second picture of the same name is told from the first by the count.
+pub fn captures(file: &std::path::Path) -> Result<usize, String> {
+    PICTURES.lock().map(|v| captures_in(&v, file)).map_err(|e| format!("the pictures list is poisoned: {e}"))
+}
+
+/// The rows of `file` in a pictures list (`captures` reads the game's own list through it).
+pub fn captures_in(list: &[(PathBuf, usize, usize)], file: &std::path::Path) -> usize {
+    list.iter().filter(|(f, _, _)| f == file).count()
+}
+
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
