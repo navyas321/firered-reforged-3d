@@ -294,12 +294,19 @@ pub(super) fn run(
                         bot.note(format!("capture {arg}: {path} written, {} bytes", m.len()));
                         done(&mut bot);
                     }
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        let msg = format!("capture {arg}: {path} cannot be read: {e}");
+                        bot.note(msg.clone());
+                        bot.errors.push(msg);
+                        done(&mut bot);
+                    }
                     Err(_) if crate::flat_check::captured(std::path::Path::new(&path)) => {
                         let msg = format!("capture {arg}: the picture was captured but {path} was not written");
                         bot.note(msg.clone());
                         bot.errors.push(msg);
                         done(&mut bot);
                     }
+                    // Not on disk and not captured yet: its ScreenshotCaptured has not come back.
                     Err(_) => {}
                 }
             }
