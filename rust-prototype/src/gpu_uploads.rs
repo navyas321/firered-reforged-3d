@@ -58,6 +58,13 @@ pub struct GpuUploads {
 #[derive(Resource, Debug, Clone, Default)]
 pub struct NeverDrawn(pub Vec<String>);
 
+/// What a smoke run shows that is still loading, by name (the first `STILL_LOADING_NAMED` of `GpuUploads.loading`): the hang guards print it.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct StillLoading(pub Vec<String>);
+
+/// How many of the things still loading `StillLoading` names.
+pub const STILL_LOADING_NAMED: usize = 8;
+
 impl GpuUploads {
     /// Everything the main world held when its extract number was `since` is on the GPU: two extracts later the report that follows
     /// the prepare of that extract has come, and it says the budget was not used up, no material waits for a picture and (a smoke run)
@@ -132,7 +139,7 @@ pub struct GpuUploadsPlugin(pub bool);
 
 impl Plugin for GpuUploadsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GpuUploads>().init_resource::<ViewsDrawn>().init_resource::<NeverDrawn>();
+        app.init_resource::<GpuUploads>().init_resource::<ViewsDrawn>().init_resource::<NeverDrawn>().init_resource::<StillLoading>();
     }
     fn finish(&self, app: &mut App) {
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
@@ -204,7 +211,8 @@ fn pipeline_draw(state: &CachedPipelineState) -> ViewDraw {
 fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDraw>, watch: Res<WatchMaterials>, prepared: Res<ErasedRenderAssets<PreparedMaterial>>) {
     let mut never = Vec::new();
     let unprepared = if watch.0 { unprepared_materials(&mut main, &prepared, &mut never) } else { 0 };
-    let loading = if watch.0 { loading(&mut main, &mut never) } else { 0 };
+    let mut waiting = Vec::new();
+    let loading = if watch.0 { loading(&mut main, &mut never, &mut waiting) } else { 0 };
     if watch.0 {
         let mut failed_views: Vec<Entity> = drawn.views.iter().filter(|(_, v)| **v == ViewDraw::Failed).map(|(e, _)| *e).collect();
         failed_views.sort();
@@ -223,6 +231,9 @@ fn report(mut main: ResMut<MainWorld>, last: Res<LastPrepare>, drawn: Res<LastDr
     }
     if let Some(mut n) = main.get_resource_mut::<NeverDrawn>() {
         n.0 = never;
+    }
+    if let Some(mut w) = main.get_resource_mut::<StillLoading>() {
+        w.0 = waiting;
     }
     if let Some(mut views) = main.get_resource_mut::<ViewsDrawn>() {
         views.extracts = extracts;
@@ -283,7 +294,7 @@ fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<Prepared
 /// A UI picture, font or scene whose load failed is not counted: it never comes, and what shows it is the step's own check. What can never
 /// be drawn goes to `never`, by name: a shown mesh whose mesh failed to load, and a Let's Go mesh `swap` can never take (no scene file above
 /// it: `LgUnswappable`).
-fn loading(main: &mut World, never: &mut Vec<String>) -> usize {
+fn loading(main: &mut World, never: &mut Vec<String>, waiting: &mut Vec<String>) -> usize {
     use bevy::asset::LoadState;
     use bevy::gltf::GltfMaterialExtras;
     use bevy::scene::{SceneInstance, SceneSpawner};
@@ -300,23 +311,41 @@ fn loading(main: &mut World, never: &mut Vec<String>) -> usize {
         return 0;
     };
     let failed = |id: bevy::asset::UntypedAssetId| matches!(server.get_load_state(id), Some(LoadState::Failed(_)));
+    let path = |id: bevy::asset::UntypedAssetId| server.get_path(id).map_or_else(|| format!("{id:?}"), |p| p.to_string());
+    let mut name = |what: String| {
+        if waiting.len() < STILL_LOADING_NAMED {
+            waiting.push(what);
+        }
+    };
     let image_waits = |h: &Handle<Image>| !images.contains(h.id()) && !failed(h.id().untyped());
-    let mut n = ui.iter(world).filter(|(i, v)| v.get() && image_waits(&i.image)).count();
-    n += texts.iter(world).filter(|(t, v)| v.get() && !fonts.contains(t.font.id()) && !failed(t.font.id().untyped())).count();
-    n += scenes
+    let mut n = 0;
+    for (i, _) in ui.iter(world).filter(|(i, v)| v.get() && image_waits(&i.image)) {
+        n += 1;
+        name(format!("UI picture {}", path(i.image.id().untyped())));
+    }
+    for (t, _) in texts.iter(world).filter(|(t, v)| v.get() && !fonts.contains(t.font.id()) && !failed(t.font.id().untyped())) {
+        n += 1;
+        name(format!("font {}", path(t.font.id().untyped())));
+    }
+    for (root, instance) in scenes
         .iter(world)
         .filter(|(root, instance)| !failed(root.0.id().untyped()) && !(scene_assets.contains(root.0.id()) && instance.is_some_and(|i| spawner.instance_is_ready(**i))))
-        .count();
+    {
+        n += 1;
+        let state = if !scene_assets.contains(root.0.id()) { format!("not loaded ({:?})", server.get_load_state(root.0.id())) } else if instance.is_none() { "no instance".into() } else { "instance not ready".into() };
+        name(format!("scene {}: {state}", path(root.0.id().untyped())));
+    }
     for (e, v, unswappable) in unswapped.iter(world) {
         if unswappable {
             never.push(format!("Let's Go mesh {e}: no scene file above it, so its material can never be swapped"));
         } else if v.get() {
             n += 1;
+            name(format!("Let's Go mesh {e}: material not swapped yet"));
         }
     }
     for (e, mesh, v) in meshes.iter(world) {
         if v.get() && failed(mesh.0.id().untyped()) {
-            never.push(format!("mesh of {e}: {} failed to load", server.get_path(mesh.0.id()).map_or_else(|| format!("{:?}", mesh.0.id()), |p| p.to_string())));
+            never.push(format!("mesh of {e}: {} failed to load", path(mesh.0.id().untyped())));
         }
     }
     n

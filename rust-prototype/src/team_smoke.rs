@@ -223,13 +223,14 @@ pub(super) fn drive(
     (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
     (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
-    (residency, server, uploads, stills, never, repeat): (
+    (residency, server, uploads, stills, never, repeat, waiting): (
         Res<models::SceneResidency>,
         Res<AssetServer>,
         Res<super::gpu_uploads::GpuUploads>,
         Query<(), With<crate::flat_check::PendingShot>>,
         Res<super::gpu_uploads::NeverDrawn>,
         Res<super::menu_repeat::MenuRepeat>,
+        Res<super::gpu_uploads::StillLoading>,
     ),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -257,16 +258,22 @@ pub(super) fn drive(
         sm.since = None;
         sm.then_press = None;
     }
-    if let Some(since) = sm.since {
-        if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() {
+    // The run-wide hang guard is read before the wait: a wait that never ends is what it stops (12-08: a run sat 68 minutes at step 1's
+    // wait, whose early return came before the guard, so the guard never ran).
+    let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
+    let hung = sm.frames > limit;
+    if !hung {
+        if let Some(since) = sm.since {
+            if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() {
+                return;
+            }
+            sm.since = None;
+        }
+        if let Some(k) = sm.then_press.take() {
+            keys.press(k);
+            sm.since = Some(uploads.extracts);
             return;
         }
-        sm.since = None;
-    }
-    if let Some(k) = sm.then_press.take() {
-        keys.press(k);
-        sm.since = Some(uploads.extracts);
-        return;
     }
     let pressed_at = uploads.extracts;
     // The text box as drawn (the field prompt), and what the POKéMON screen shows.
@@ -302,8 +309,7 @@ pub(super) fn drive(
         (tops.iter().all(|top| *top >= bottom), format!("chart bottom {bottom:.0}, text boxes' tops {tops:?}"))
     };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
-    let limit = if sm.strip || sm.lesson { 60_000 } else { 20_000 };
-    let finish = sm.frames > limit || sm.step == 99;
+    let finish = hung || sm.step == 99;
     if finish && sm.step == 99 {
         sm.check("no model of the team's or the boxes' pictures drew nothing in a frame drawn whole, over the whole run", pictures.errors.is_empty() && kept.errors().is_empty(), format!("{:?} {:?}", pictures.errors, kept.errors()));
     }
@@ -314,9 +320,10 @@ pub(super) fn drive(
                 "finishes in time",
                 false,
                 format!(
-                    "hang guard ({limit} frames: a wait on something still in progress that never ended; what can never be drawn stops the run earlier, by name): stuck at step {step} for {in_step} frames: settling since extract {:?} ({:?}), stills waiting {}, script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
+                    "hang guard ({limit} frames: a wait on something still in progress that never ended; what can never be drawn stops the run earlier, by name): stuck at step {step} for {in_step} frames: settling since extract {:?} ({:?}; still loading: {:?}), stills waiting {}, script {:?}, waiting on {}, line {:?}, locked {}, pending {:?}, team open {} {:?}, trade scene {}, error {:?}, field scripts {}, stills {}",
                     sm.since,
                     *uploads,
+                    waiting.0,
                     stills.iter().count(),
                     field.script_label,
                     field.waiting_on(),
