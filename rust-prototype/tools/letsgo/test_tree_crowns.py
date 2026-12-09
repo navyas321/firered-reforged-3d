@@ -3,6 +3,7 @@ copies of one tree, each turned and moved, every coordinate rounded once to 32 b
 meshes 16 and 21, a convert with a seam, a fill's seat read back) need your own Let's Go files (FIRERED_LETSGO_ROMFS) and are skipped without them.
 """
 import math
+from collections import Counter
 import os
 import sys
 import tempfile
@@ -25,10 +26,11 @@ def f32(v):
     return float(np.float32(v))
 
 
-def tree_shape(weld=False):
+def tree_shape(weld=False, joined=False):
     """One tree in its own frame: (trunk places, trunk keys, trunk triangles, crown places, crown keys, crown triangles). The trunk is a
     six-sided prism (every corner its own picture place); the crown is cards whose corners repeat picture places, two of them touching at a
-    place with one key (as Let's Go's cards do). `weld`: the prism's top front corner is kept once where the others keep it twice."""
+    place with one key (as Let's Go's cards do). `weld`: the prism's top front corner is kept once where the others keep it twice. `joined`: the hanging card takes the first card's own
+    vertex at the place they share, so the two cards are one part (a copy that joins its cards otherwise, road002_2 mesh 44)."""
     tp, tk, tt = [], [], []
     for i in range(6):
         a = 2 * math.pi * i / 6
@@ -54,9 +56,16 @@ def tree_shape(weld=False):
         ct += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
     # A card hanging under the first, sharing one of its places and that place's key (a different vertex).
     base = len(cp)
-    cp += [cp[0], (cp[0][0] + 5, cp[0][1] - 9, cp[0][2]), (cp[0][0] - 5, cp[0][1] - 9, cp[0][2])]
-    ck += [ck[0], ((0.5, 0.5), (0.1, 0.1), (90, 140, 70, 255)), ((0.5, 0.0), (0.1, 0.0), (90, 140, 70, 255))]
-    ct += [(base, base + 1, base + 2)]
+    hang = [(cp[0][0] + 5, cp[0][1] - 9, cp[0][2]), (cp[0][0] - 5, cp[0][1] - 9, cp[0][2])]
+    hang_k = [((0.5, 0.5), (0.1, 0.1), (90, 140, 70, 255)), ((0.5, 0.0), (0.1, 0.0), (90, 140, 70, 255))]
+    if joined:
+        cp += hang
+        ck += hang_k
+        ct += [(0, base, base + 1)]
+    else:
+        cp += [cp[0]] + hang
+        ck += [ck[0]] + hang_k
+        ct += [(base, base + 1, base + 2)]
     return tp, tk, tt, cp, ck, ct
 
 
@@ -105,6 +114,17 @@ def test_each_crown_hangs_from_its_own_trunk_in_a_batched_mesh():
     assert tree_crowns.owners(tris, cols, 'forest', rep) == truth
     assert (rep.trees, rep.classes, rep.alone, rep.parts, rep.owned) == (4, 1, 0, 24, 24)
     assert rep.worst_pass['crown'][1] <= rep.worst_pass['crown'][2] and rep.best_fail['crown'][0] > 1.0
+
+
+@pytest.mark.parametrize('at', [0, 3])
+def test_a_copy_that_joins_two_cards_into_one_part_is_still_owned(at):
+    # road002_2 mesh 44: one tree's copy keeps two of its cards as one part (they share a vertex), the others as two; the corners and
+    # their keys are the same. As the class template (first) and as a member (last), every part has its own tree.
+    trees = [place_tree(tree_shape(joined=(n == at)), yaw, pos) for n, (yaw, pos) in enumerate(FOREST)]
+    tris, cols, truth = batch(trees)
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'joined', rep) == truth
+    assert (rep.trees, rep.classes, rep.alone, rep.parts, rep.owned) == (4, 1, 0, 23, 23)
 
 
 def test_a_crown_far_from_its_trunk_and_near_another_is_still_its_own():
@@ -228,18 +248,27 @@ needs_romfs = pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS or ''), re
 
 
 @needs_romfs
-@pytest.mark.parametrize('name,mi,trees,alone', [('road015_1_00', 22, 20, 0), ('road015_1_00', 23, 13, 1), ('road013_00', 16, 8, 0),
-                                                  ('road013_00', 21, 12, 0)])
-def test_every_crown_part_of_the_real_meshes_has_one_owner(name, mi, trees, alone):
-    m, mesh = real_mesh('area08', name, mi)
+@pytest.mark.parametrize('area,name,mi,trees,alone', [('area08', 'road015_1_00', 22, 20, 0), ('area08', 'road015_1_00', 23, 13, 1),
+                                                       ('area08', 'road013_00', 16, 8, 0), ('area08', 'road013_00', 21, 12, 0),
+                                                       ('area03', 'road002_2_00', 44, 7, 0), ('area06', 'town007_00', 67, 38, 1)])
+def test_every_crown_part_of_the_real_meshes_has_one_owner(area, name, mi, trees, alone):
+    # road002_2 mesh 44: tree 6784's copy joins six cards into two parts (the 38 parts the part-for-part rule left unowned).
+    # town007 mesh 67: tree 6344, a reshaped trunk alone in its class, owns a crown that is its class 732's by key, not by index.
+    m, mesh = real_mesh(area, name, mi)
     tris = [x[:3] for x in gf2glb.standing_tris(m, mesh, lambda pi, t: True)]
     rep = tree_crowns.Report()
     owner = tree_crowns.owners(tris, gf2glb.decode_vertices(mesh)[1], f'{name} mesh {mi}', rep)
     assert (rep.trees, rep.alone, rep.owned) == (trees, alone, rep.parts)
     crown_v = {v for mt, sh, t in tris if not scenery_kinds.is_foot_part('tree', mt, sh) for v in t}
     assert set(owner) == crown_v and len(set(owner.values())) == trees
-    if (name, mi) == ('road015_1_00', 23):
-        assert [ok for _, _, ok in rep.reshaped] == [True], 'tree 4 (a reshaped trunk) owns its template\'s crown, triangle for triangle'
+    if (name, mi) in (('road015_1_00', 23), ('town007_00', 67)):
+        assert [ok for _, _, ok in rep.reshaped] == [True], 'the reshaped trunk owns a template\'s crown, triangle for triangle by key'
+    if (name, mi) == ('road002_2_00', 44):
+        assert sorted(Counter(owner.values()).values()) == [700] * 6 + [731], 'each tree owns its whole crown (tree 6784 keeps 31 more vertices for the same corners)'
+        trees_in_order = [owner[v] for v in sorted(owner)]
+        assert trees_in_order == sorted(trees_in_order), 'each tree owns its own run of the crown vertices, in trunk order'
+    if (name, mi) == ('town007_00', 67):
+        assert sum(1 for v in owner.values() if v == 6344) == 807, 'tree 6344 owns its 807 crown vertices'
 
 
 @needs_romfs

@@ -50,6 +50,24 @@ def part(kind, centre, mats=('x',), size=0.4, low=0.0):
                 tris=[(m, tri) for m in mats], low=low, path='')
 
 
+def test_a_tree_of_a_batched_mesh_goes_whole_with_its_own_crown_not_the_nearest():
+    # C39 (tree-crown-seat-by-trunk-class): model_parts gives each part of a batched tree mesh its tree (`tree`, from tree_crowns.owners).
+    # Tree A stands on a cell one walks on, tree B on a blocking cell; A's crown card hangs nearer B's trunk than A's. SF-5 takes A
+    # with its own crown and keeps B whole: the crown never stays drawn over a trunk taken away.
+    fm = made_map(['.X.', '...'])
+    a_trunk = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    b_trunk = dict(part('tree', (1, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    a_crown = dict(part('tree', (0.8, 0.1)), tree=(0, 0))
+    b_crown = dict(part('tree', (1.1, 0.2)), tree=(0, 50))
+    gone, kept, n = area_rules.cull([a_trunk, b_trunk, a_crown, b_crown], fm, lambda x, z: 0.0)
+    assert gone == {a_trunk['key'], a_crown['key']}
+    assert [{p['key'] for p in t['parts']} for t in kept] == [{b_trunk['key'], b_crown['key']}]
+    # Two trees of one mesh are never one thing by nearness, even with their trunks closer than TREE_REACH.
+    near = dict(part('tree', (1.3, 0.1), ('area02_tree1_tree_miki',)), tree=(0, 99))
+    groups = sorted(sorted(p['key'] for p in t['parts']) for t in area_rules.things([b_trunk, near, b_crown]))
+    assert groups == sorted([sorted([b_trunk['key'], b_crown['key']]), [near['key']]])
+
+
 def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():
     fm = made_map(['X..', '...'])
     parts = [part('tree', (0, 0), ('area02_tree1_tree_miki',)), part('tree', (0.3, 0.2)),

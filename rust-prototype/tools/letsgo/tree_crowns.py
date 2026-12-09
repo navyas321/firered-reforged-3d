@@ -15,15 +15,22 @@ It is decided once, from the file's raw places (cols[0], before any cut or move)
    starts from the corners whose key is unique in both trunks. The template is the trunk with the most distinct places, then the most
    corners (trunks are tried largest first).
 3. A class's template crown (two or more trees): the crown parts P such that, for every other member j, the template-to-j map carries P's
-   corners onto the corners of one crown part Q (as many, no two on one) and the joint refit (template trunk + P against trunk j + Q) is within
-   `bound`. Where two parts hold the same corners, either is Q: the refit is the same.
-4. Every crown part P is tried on every member k, the template included: the map from k to the template carries P onto one template crown
-   part, and the joint refit (trunk k + P against template trunk + that part) is within `bound`. Exactly one tree may pass (two:
-   TreeCrownAmbiguous).
+   corners onto corners of j's crown (each image the nearest same-key corner of one part of j with as many corners, or of all the parts the
+   image touches together; all found, no two on one) and the joint refit (template trunk + P against trunk j + those corners) is within
+   `bound`. A copy may join its cards into other parts than the template does (road002_2 mesh 44: six cards of one tree are two parts of
+   another), so a part is matched to corners, not to one part. Where two parts hold the same corners, either is the image: the refit is
+   the same.
+4. Every crown part P is tried on every member k, the template included: the map from k to the template carries P onto template crown
+   corners (as in 3) and the joint refit (trunk k + P against template trunk + those corners) is within `bound`. Exactly one tree may pass
+   (two: TreeCrownAmbiguous).
 5. A tree alone in its class (class of one) owns, by elimination, the parts no class took, when it is the only one in its mesh. When its trunk
-   is a reshaped copy of another class's template trunk (same triangles less the first index, bit-equal keys vertex for vertex), those parts
-   must also equal that template's crown in the same exact way (road015_1 mesh 23 tree 4). Two classes of one with parts left over, or parts
-   left over with none: TreeCrownUnmatched. A mesh of crown cards with no trunk owns nothing: its cards stand on their own feet.
+   is a reshaped copy of other classes' template trunks (same triangles less the first index, bit-equal keys vertex for vertex), those parts
+   must be the crown of one of those classes triangle for triangle by key (each triangle as its corners' keys, winding kept, counted): a
+   reshaped copy may repeat its vertices otherwise (town007 mesh 67: tree 6344's crown has 807 vertices, its class's 800, the same 747
+   corners). Two classes of one with parts left over, or parts left over with none: TreeCrownUnmatched. A mesh of crown cards with no
+   trunk owns nothing: its cards stand on their own feet.
+6. `trees` gives every trunk and crown vertex of a batched tree mesh its tree, so what takes a tree away (area_rules.things: SF-5, the
+   fills) takes its trunk and its own crown together.
 
 bound(s, c) = (1 + s) * (sqrt(3) / 2) * ulp(c): each stored coordinate is one float32 rounding (at most ulp/2), the template's carried through
 the map scaled by s plus the copy's own; c is the largest |coordinate| of the two point sets. The bound is never widened: a true copy that
@@ -196,6 +203,15 @@ def _onto(mesh, src, pts_of, pool, parts_at, pc, part_pool):
             if (im < 0).any() or len(set(im.tolist())) != len(cs):
                 continue
             got.append((q, im))
+        # One tree's copy may join its cards otherwise than another's (road002_2 mesh 44: six cards of one tree are two parts of
+        # another, the same triangles by key): the corners of every part the image touches, together, are proposed too.
+        whole = tuple(qs)
+        if whole and not (len(qs) == 1 and len(pc[qs[0]]) == len(cs)):
+            if whole not in part_pool:
+                part_pool[whole] = mesh.pool(sorted({c for q in qs for c in pc[q]}))
+            im = mesh.nearest(pts, cs, part_pool[whole])
+            if not (im < 0).any() and len(set(im.tolist())) == len(cs):
+                got.append((whole, im))
         out.append(got)
     return out
 
@@ -205,30 +221,26 @@ def _index_pattern(tris_of, verts):
     return [tuple(x - lo for x in t) for t in tris_of]
 
 
-def owners(tris, cols, where='', report=None, is_trunk=None):
-    """{crown vertex: the least vertex of the trunk it hangs from} for one mesh. `tris`: [(Let's Go material, shader, (a, b, c))] the mesh's
-    standing triangles (gf2glb.standing_tris, raw, nothing cut); `cols` the mesh's decoded attributes (gf2glb.decode_vertices); `is_trunk`
-    (material, shader) says a tree triangle is its trunk's (scenery_kinds.is_foot_part); a triangle of another kind is not read."""
+def _split(tris, is_trunk=None):
+    """The tree triangles of `tris` as (trunk triangles, crown triangles); a triangle of another kind is not read."""
     import scenery_kinds
-    report = report if report is not None else Report()
     trunk_of = is_trunk or (lambda m_, s_: scenery_kinds.is_foot_part('tree', m_, s_))
     trunk_t, crown_t = [], []
     for material, shader, t in tris:
         if scenery_kinds.standing_piece(material) != 'tree':
             continue
         (trunk_t if trunk_of(material, shader) else crown_t).append(t)
-    if crown_t and not trunk_t:
-        report.trunkless += 1
-    if not crown_t or not trunk_t:
-        # A mesh of crown cards alone (road013 meshes 22 and 23: tree06_01, FieldTreeShader01) is small trees drawn by their crown shader
-        # only: no crown hangs from anything, each stands on its own lowest vertex (scenery_kinds.standing_pieces).
-        return {}
-    mesh = _Mesh(cols, where)
+    return trunk_t, crown_t
+
+
+def _trunks(trunk_t, place):
+    """The trunks (module doc, 1): the trunk triangles joined by a shared vertex or a shared place (`place[v]`), as ([each trunk's sorted
+    vertices], [each trunk's triangles]), in the order of their least vertex."""
     j = _Join()
     first_at = {}
     for t in trunk_t:
         for v in t:
-            j.join(v, first_at.setdefault(mesh.place[v], v))
+            j.join(v, first_at.setdefault(place[v], v))
         j.join(t[1], t[0])
         j.join(t[2], t[0])
     g, trunk_tris = {}, {}
@@ -237,8 +249,37 @@ def owners(tris, cols, where='', report=None, is_trunk=None):
         g.setdefault(r, set()).update(t)
         trunk_tris.setdefault(r, []).append(t)
     troots = sorted(g, key=lambda r: min(g[r]))
-    trunks = [sorted(g[r]) for r in troots]
-    ttris = [trunk_tris[r] for r in troots]
+    return [sorted(g[r]) for r in troots], [trunk_tris[r] for r in troots]
+
+
+def trees(tris, cols, owner):
+    """{vertex: the least vertex of its tree's trunk} for every trunk and crown vertex of a mesh, given its crown owners (`owners`, which name
+    each crown vertex's trunk by that least vertex): the tree a part of the mesh belongs to, so that what takes a tree away takes it whole
+    (area_rules.things: SF-5, the fills). {} when `owner` is empty (a mesh of trunks alone or of crown cards alone: each piece is its own)."""
+    if not owner:
+        return {}
+    trunk_t, _ = _split(tris)
+    out = dict(owner)
+    for t in _trunks(trunk_t, [tuple(c[:3]) for c in cols[0]])[0]:
+        for v in t:
+            out[v] = t[0]
+    return out
+
+
+def owners(tris, cols, where='', report=None, is_trunk=None):
+    """{crown vertex: the least vertex of the trunk it hangs from} for one mesh. `tris`: [(Let's Go material, shader, (a, b, c))] the mesh's
+    standing triangles (gf2glb.standing_tris, raw, nothing cut); `cols` the mesh's decoded attributes (gf2glb.decode_vertices); `is_trunk`
+    (material, shader) says a tree triangle is its trunk's (scenery_kinds.is_foot_part); a triangle of another kind is not read."""
+    report = report if report is not None else Report()
+    trunk_t, crown_t = _split(tris, is_trunk)
+    if crown_t and not trunk_t:
+        report.trunkless += 1
+    if not crown_t or not trunk_t:
+        # A mesh of crown cards alone (road013 meshes 22 and 23: tree06_01, FieldTreeShader01) is small trees drawn by their crown shader
+        # only: no crown hangs from anything, each stands on its own lowest vertex (scenery_kinds.standing_pieces).
+        return {}
+    mesh = _Mesh(cols, where)
+    trunks, ttris = _trunks(trunk_t, mesh.place)
     tc = [mesh.corners(t) for t in trunks]
     jc = _Join()
     for t in crown_t:
@@ -331,19 +372,18 @@ def owners(tris, cols, where='', report=None, is_trunk=None):
         if len(alone) != 1:
             raise _unmatched(where, parts, left, alone, trunks)
         o = alone[0][0]
-        # A reshaped copy of another class's template trunk: its crown must be that template's crown, exactly.
-        for T, members in classes:
-            if len(members) < 2 or T == o:
-                continue
-            if _same(mesh, ttris[T], trunks[T], ttris[o], trunks[o]):
-                tmpl = [p for p in all_parts if owner[p] == T]
-                tv = sorted(v for p in tmpl for v in parts[p])
-                lv = sorted(v for p in left for v in parts[p])
-                ok = _same(mesh, [t for p in tmpl for t in part_tris[p]], tv, [t for p in left for t in part_tris[p]], lv)
-                report.reshaped.append((where, trunks[o][0], ok))
-                if not ok:
-                    raise TreeCrownError(f'TreeCrownUnmatched({where}, tree {trunks[o][0]}): its trunk is a reshaped copy of tree {trunks[T][0]}\'s, '
-                                         f'and the {len(left)} parts left to it are not that tree\'s crown, triangle for triangle')
+        # A reshaped copy of other classes' template trunks: the parts left to it must be the crown of one of those classes, triangle for
+        # triangle by key (uv0, uv1, colour; winding kept). A copy may weld or split its vertices otherwise (town007 mesh 67: tree 6344's
+        # crown is 807 vertices, the crowns of its class 800, all 747 corners alike), so it is compared by its corners' keys, not by index.
+        copied = [T for T, members in classes if len(members) >= 2 and T != o and _same(mesh, ttris[T], trunks[T], ttris[o], trunks[o])]
+        if copied:
+            mine = _key_tris(mesh, [t for p in left for t in part_tris[p]])
+            ok = [T for T in copied if _key_tris(mesh, [t for p in all_parts if owner[p] == T for t in part_tris[p]]) == mine]
+            report.reshaped.append((where, trunks[o][0], bool(ok)))
+            if not ok:
+                raise TreeCrownError(f'TreeCrownUnmatched({where}, tree {trunks[o][0]}): its trunk is a reshaped copy of the trunks of trees '
+                                     f'{[trunks[T][0] for T in copied]}, and the {len(left)} parts left to it are none of their crowns, '
+                                     f'triangle for triangle by key')
         for p in left:
             owner[p] = o
     report.owned += len(parts)
@@ -357,6 +397,18 @@ def _same(mesh, tris_a, verts_a, tris_b, verts_b):
         return False
     la, lb = min(verts_a), min(verts_b)
     return all(mesh.key[v] == mesh.key[v - la + lb] for v in verts_a)
+
+
+def _key_tris(mesh, tris):
+    """The triangles of `tris` as the keys of their corners, each turned to start at its least key (winding kept), counted: one crown's shape
+    as its cards and their picture corners, whatever vertices the copy repeats."""
+    out = {}
+    for t in tris:
+        ks = [mesh.key[v] for v in t]
+        i = ks.index(min(ks))
+        k = tuple(ks[i:] + ks[:i])
+        out[k] = out.get(k, 0) + 1
+    return out
 
 
 def _unmatched(where, parts, left, alone, trunks):

@@ -158,8 +158,10 @@ def notice_boards(parts):
     return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
-def model_parts(m, root, cave, decode):
-    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles."""
+def model_parts(m, root, cave, decode, tree_of=None):
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. With `tree_of(m, mesh)`
+    ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries `tree` = (group, its tree): `things` takes a tree whole.
+    A part that holds two trees' vertices stops with TreeCrownError."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
@@ -173,6 +175,16 @@ def model_parts(m, root, cave, decode):
             for v in c:
                 owner[v] = k
         per = [dict(group=gi, first=min(c), path=path, tris=[]) for c in comps]
+        tm = tree_of(m, mesh) if tree_of is not None else {}
+        if tm:
+            for c, p in zip(comps, per):
+                ids = {tm[v] for v in c if v in tm}
+                if len(ids) > 1:
+                    import tree_crowns
+                    raise tree_crowns.TreeCrownError(f'TreeCrownPartOfTwo(group {gi}, part {min(c)}): one part holds the vertices of the trees '
+                                                     f'at trunk vertices {sorted(ids)}')
+                if ids:
+                    p['tree'] = (gi, ids.pop())
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
             f = poly['faces']
@@ -302,7 +314,10 @@ def things(parts, by_cell=False):
     first (terrain.tree_filter's rule); a tree part with no trunk near is a tree with the parts whose middles lie in
     each other's boxes (crossed cards). A prop, a fence or a sign is each part. `by_cell` (R24, Routes 24 and 25): the loose
     cards whose middles lie in one cell are ONE thing, so a hedge of hundreds of cards is kept or taken away a cell at a
-    time, whole, and not card by card (which left a hedge torn along the edge of a cell FireRed walks on)."""
+    time, whole, and not card by card (which left a hedge torn along the edge of a cell FireRed walks on).
+    A part of a batched tree mesh that knows its tree (`tree`, model_parts: its trunk and its crown, tree_crowns.owners) is one
+    thing with the other parts of that tree, and is never joined to another tree by nearness (C39: SF-5 took a trunk and left its
+    crown drawn when the nearest trunk was not the crown's own)."""
     # A tree's shadow on the ground (walk-through, SF-7) belongs to its tree: it goes when the tree goes.
     shadow = lambda p: p['kind'] == 'walk' and all('shadow' in (n or '').lower() for n, _ in p['tris'])
     trees = [p for p in parts if p['kind'] == 'tree' or shadow(p)]
@@ -318,10 +333,15 @@ def things(parts, by_cell=False):
         ri, rj = find(i), find(j)
         if ri != rj:
             parent[rj] = ri
+    first_of = {}
+    for i, p in enumerate(trees):
+        if p.get('tree') is not None:
+            join(first_of.setdefault(p['tree'], i), i)
+    two = lambda a, b: trees[a].get('tree') is not None and trees[b].get('tree') is not None and trees[a]['tree'] != trees[b]['tree']
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
     for a in trunk:
         for b in trunk:
-            if a < b and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
+            if a < b and not two(a, b) and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
                 join(a, b)
     grid = {}
     for i in trunk:
@@ -329,7 +349,7 @@ def things(parts, by_cell=False):
     tset = set(trunk)
     loose = []
     for i, p in enumerate(trees):
-        if i in tset:
+        if i in tset or p.get('tree') is not None:
             continue
         cx, cz = p['centre']
         gx, gz = int(cx // TRUNK_REACH), int(cz // TRUNK_REACH)

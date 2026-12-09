@@ -59,6 +59,13 @@ def crown_owners(m, mesh, where=''):
     return _OWNERS[id(mesh)][1]
 
 
+def tree_ids(m, mesh, where=''):
+    """tree_crowns.trees of a mesh: {vertex: the least vertex of its tree's trunk} for the trunk and crown vertices of a batched tree mesh,
+    from the file's own triangles and places (crown_owners); {} for any other mesh."""
+    tris = [x[:3] for x in standing_tris(m, mesh, lambda pi, t: True)]
+    return tree_crowns.trees(tris, decoded(mesh)[1], crown_owners(m, mesh, where)) if tris else {}
+
+
 def owner_runs(owner):
     """A mesh's crown owners as the GLB keeps them (mesh extras `lg_crowns`): [[first vertex, count, trunk vertex]], runs of consecutive
     crown vertices with one owner trunk."""
