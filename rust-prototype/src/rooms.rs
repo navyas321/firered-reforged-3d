@@ -3042,33 +3042,23 @@ mod tests {
         assert_eq!((down.rect.lo[0], down.rect.hi[0]), (29.0, 29.5), "the down flight is the right half, over its warp at (30, 2)");
     }
 
-    /// The warps on a stairs' own cells decide over one beside it going the other way (an up and a down flight side by side).
+    /// The warps on a stairs' own cells decide over the ones beside it (no room of FireRed's has a warp on a stairs' own cell, so the rule is
+    /// shown on Silph Co 2F with a warp made on its stairs cell (29, 1): one piece, going the way that warp does, not one for each flight beside it).
     #[test]
-    fn a_warp_on_the_stairs_own_cells_decides_over_one_beside_it() {
+    fn a_warp_on_the_stairs_own_cell_decides_over_the_ones_beside_it() {
         let w = world();
-        let mut decided = 0;
-        for m in w.maps.iter().filter(|m| m.indoor) {
-            let p = plan(m);
-            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
-                let own = q.cells.iter().any(|c| m.warps.iter().any(|x| x.source_index != LANE && x.at == *c && matches!(m.behavior(x.at), 0x6A..=0x6F)));
-                let beside: Vec<Cell> = q.cells.iter().flat_map(|c| [(0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)].map(|d| c.offset(Cell(d.0, d.1)))).collect();
-                let Some(at) = beside.into_iter().find(|c| m.in_bounds(*c) && !q.cells.contains(c) && !m.warps.iter().any(|x| x.at == *c)) else { continue };
-                if !own {
-                    continue;
-                }
-                let mut other = m.clone();
-                let n = other.width() * at.1 as usize + at.0 as usize;
-                other.behaviors[n] = if q.stairs.is_some_and(|(up, _)| up) { 0x6E } else { 0x6C };
-                let mut warp = other.warps[0].clone();
-                warp.at = at;
-                warp.source_index = 9999;
-                other.warps.push(warp);
-                let again = plan(&other);
-                assert_eq!(again.pieces.iter().find(|r| r.cells == q.cells).and_then(|r| r.stairs), q.stairs, "{}", m.source);
-                decided += 1;
-            }
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_2F").expect("SilphCo_2F");
+        for (behaviour, up) in [(0x6C, true), (0x6E, false)] {
+            let mut other = m.clone();
+            let n = other.width() * 1 + 29;
+            other.behaviors[n] = behaviour;
+            let mut warp = other.warps[0].clone();
+            warp.at = Cell(29, 1);
+            warp.source_index = 9999;
+            other.warps.push(warp);
+            let flights: Vec<Option<(bool, Side)>> = plan(&other).pieces.iter().filter(|q| q.cells == vec![Cell(29, 1)]).map(|q| q.stairs).collect();
+            assert_eq!(flights.iter().map(|f| f.map(|(up, _)| up)).collect::<Vec<_>>(), vec![Some(up)], "behaviour {behaviour:#04X}");
         }
-        assert!(decided > 0, "no room has a stairs with a warp on its own cells");
     }
 
     #[test]
