@@ -3037,9 +3037,22 @@ mod tests {
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
         // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
         // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
+        // - SilphCo_1F..11F, the one cell of metatile 0x271 (behaviour 0x00, blocked) beside its stair warps: every Silph stair warp is 0x6C-0x6F and leads
+        //   onto the flight beside it, never onto this cell; it is the stairwell's back, not a way between floors.
         // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
         let expected: Vec<&str> = vec![
             "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
+            "SilphCo_1F stairs at [Cell(30, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_2F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_3F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_4F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_5F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_6F stairs at [Cell(25, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_7F stairs at [Cell(20, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_8F stairs at [Cell(27, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_9F stairs at [Cell(17, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_10F stairs at [Cell(7, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_11F stairs at [Cell(8, 1)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",
