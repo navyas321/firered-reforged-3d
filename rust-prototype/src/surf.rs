@@ -23,6 +23,8 @@ use crate::core::{Data, Pokemon, State};
 use crate::field_move::{self, Doer, LENT_SLOT, SURF};
 use crate::{collision, surfable_behavior, Cell, Collision, Game, Motion, World};
 
+/// FLAG_SYS_CRUISE_MODE (flags.h: SYS_FLAGS + 0x2): on the cruise a player who comes in is on foot (GetAdjustedInitialTransitionFlags).
+pub const FLAG_SYS_CRUISE_MODE: u16 = 0x802;
 /// PlayerWalkFast (MOVE_SPEED_FAST_1), the run's own speed: eight ticks a tile.
 pub const TICKS_PER_TILE: u8 = 8;
 /// The jump onto the water and onto the land (MovementAction_JumpSpecial*: JUMP_DISTANCE_NORMAL, 16 frames, event_object_movement.c 9091).
@@ -200,16 +202,23 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     // Modern: the technique is on. FireRed original: boulders move once FireRed's own script has set FLAG_SYS_USE_STRENGTH (TryPushBoulder
     // reads only that flag; the map's entry clears it, core.rs clear_temp).
     game.strength = field_move::is_on(data, state, field_move::STRENGTH) || (!state.rules().no_hms() && state.events.flag_get(field_move::FLAG_SYS_USE_STRENGTH));
-    // FH-14: under FireRed original nothing of this is on: the HMs keep the field, and the avatar is as it always was.
-    if !state.rules().no_hms() || game.motion.is_some() {
+    // GetAdjustedInitialTransitionFlags (overworld.c) is FireRed's own rule, under both presets: a player who comes into a map standing on
+    // surfable water is surfing (a way in that ends on the water, a save made on it, the map tour's spawn on Routes 19 and 21). Under FireRed
+    // original FireRed draws the surf blob; here the party's knower of SURF carries him, else the technique's lent Pokemon (field_move::pick).
+    if game.motion.is_some() {
         return;
     }
     let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
+    // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) on a map whose type is not MAP_TYPE_INDOOR (overworld.c 880: the map's type, not the drawn-indoor flag the scenery option flips) he is on foot;
+    // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
+    // foot, and only a fall onto it puts him on the water (FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): field_screen.rs).
+    let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && world.map(&game.map).map_type != "MAP_TYPE_INDOOR")
+        || matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f");
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
         // FL-4: a low flyer skimming the water is still the flyer, never the swimmer.
-        (None, true) if game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
+        (None, true) if !on_foot_there && game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
             game.surf = carrier();
             game.mount = None;
         }
@@ -235,13 +244,16 @@ mod tests {
         state.bag.add(data, &mut state.events, data.ids["ITEM_HM03"], 1);
         state
     }
+    /// One press of `d`: held until his step begins (a turn in place first, for a new direction), let go, and over when the step ends
+    /// (Game::step_ended_at); a step refused ends nothing and the press runs out.
     fn press(g: &mut Game, w: &World, d: Cell) {
-        g.tick(w, Input { direction: Some(d), run: false, interact: false });
+        let ended = g.step_ended_at;
         for _ in 0..60 {
-            if !g.busy() {
+            let held = g.motion.is_none();
+            g.tick(w, Input { direction: held.then_some(d), run: false, interact: false });
+            if g.step_ended_at != ended {
                 break;
             }
-            g.tick(w, Input::default());
         }
     }
 
@@ -295,17 +307,83 @@ mod tests {
         assert_eq!(g.surf, None);
     }
 
-    /// FH-14: under FireRed original nothing changes: no surfing avatar on the water, no STRENGTH, whatever is held.
+    /// FH-14: under FireRed original the techniques stay the HMs' (no STRENGTH, SURF not on); but FireRed's own arrival rule
+    /// (GetAdjustedInitialTransitionFlags) holds there too: on the water he is surfing, on land he is not (stills-13: the tour's spawn on
+    /// Route 19's sea, MB_OCEAN_WATER at elevation 1, stood him upright on the water).
     #[test]
-    fn under_firered_original_nothing_changes() {
+    fn under_firered_original_the_techniques_stay_off_and_he_surfs_where_he_arrives_on_water() {
         let (w, d) = (world(), Data::source());
         let state = holding(&d, Rules::firered());
         let mut g = Game::new(&w, "pallet");
         g.position = Cell(8, 18);
         g.elevation = w.map("pallet").elevation(Cell(8, 18));
         keep(&mut g, &w, &d, &state, &|_| true);
-        assert!(g.surf.is_none() && !g.strength);
+        assert!(g.surf.is_some_and(|s| s.is_lent() && s.species == d.ids["SPECIES_LAPRAS"]) && !g.strength, "{:?}", g.surf);
         assert!(!field_move::is_on(&d, &state, SURF) && !field_move::is_on(&d, &state, field_move::STRENGTH));
+        g.position = Cell(8, 16);
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert_eq!(g.surf, None, "on land he is not");
+        // Route 19's spawn, as the tour places him (Game::new on the map stands him at its spawn, with its elevation).
+        let mut g = Game::new(&w, "route19");
+        assert!(crate::surfable_behavior(w.map("route19").behavior(g.position)), "Route 19's spawn is sea");
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert!(g.surf.is_some_and(|s| s.is_lent() && s.species == d.ids["SPECIES_LAPRAS"]), "he arrives on Route 19's sea surfing: {:?}", g.surf);
+    }
+
+    /// GetAdjustedInitialTransitionFlags' exceptions: on the Seafoam Islands' B3F and B4F surfable water he comes in on foot (overworld.c
+    /// 884-885, 898-908), and in cruise mode (FLAG_SYS_CRUISE_MODE) outside a room on foot too; a surfer already on that water stays on it.
+    #[test]
+    fn on_seafoam_b3f_and_b4f_water_and_in_cruise_mode_he_comes_in_on_foot() {
+        let (w, d) = (world(), Data::source());
+        for rules in [Rules::firered(), Rules::modern()] {
+            let state = holding(&d, rules);
+            for map in ["seafoam_islands_b3f", "seafoam_islands_b4f"] {
+                let m = w.map(map);
+                let water = (0..m.tiles.len() as i32)
+                    .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+                    .find(|c| crate::surfable_behavior(m.behavior(*c)))
+                    .expect("the floor has water");
+                let mut g = Game::new(&w, map);
+                g.position = water;
+                g.elevation = m.elevation(water);
+                keep(&mut g, &w, &d, &state, &|_| true);
+                assert_eq!(g.surf, None, "{map} {water:?}: he comes in on foot");
+                g.surf = Surfer::of(field_move::Doer::Lent(d.ids["SPECIES_LAPRAS"]), &state.party);
+                keep(&mut g, &w, &d, &state, &|_| true);
+                assert!(g.surf.is_some(), "{map}: a surfer on it stays on it");
+            }
+            let mut cruise = holding(&d, rules);
+            cruise.events.flag_set(FLAG_SYS_CRUISE_MODE);
+            let mut g = Game::new(&w, "route19");
+            keep(&mut g, &w, &d, &cruise, &|_| true);
+            assert_eq!(g.surf, None, "in cruise mode he comes in on foot");
+        }
+    }
+
+    /// GetAdjustedInitialTransitionFlags (overworld.c 880): cruise mode puts him on foot when the map's TYPE is not MAP_TYPE_INDOOR. The
+    /// map's `indoor` flag is only how it is drawn (the scenery option flips it), so it does not decide.
+    #[test]
+    fn cruise_mode_reads_the_map_type_and_not_the_drawn_indoor_flag() {
+        let (mut w, d) = (world(), Data::source());
+        let mut cruise = holding(&d, Rules::modern());
+        cruise.events.flag_set(FLAG_SYS_CRUISE_MODE);
+        let at = w.maps.iter().position(|m| m.id == "route19").unwrap();
+        let water = {
+            let m = &w.maps[at];
+            (0..m.tiles.len() as i32)
+                .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+                .find(|c| crate::surfable_behavior(m.behavior(*c)))
+                .expect("Route 19 has water")
+        };
+        for (map_type, indoor, on_foot) in [("MAP_TYPE_OCEAN_ROUTE", true, true), ("MAP_TYPE_INDOOR", false, false)] {
+            w.maps[at].map_type = map_type.into();
+            w.maps[at].indoor = indoor;
+            let mut g = Game::new(&w, "route19");
+            g.position = water;
+            g.elevation = w.map("route19").elevation(water);
+            keep(&mut g, &w, &d, &cruise, &|_| true);
+            assert_eq!(g.surf.is_none(), on_foot, "{map_type} drawn indoor {indoor}: on foot {on_foot}");
+        }
     }
 
     /// ForcedMovement_PushedEastByCurrent: a surfer who comes onto an eastward current is carried on at four frames a tile with no key

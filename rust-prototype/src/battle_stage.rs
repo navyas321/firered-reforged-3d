@@ -278,8 +278,22 @@ pub(super) struct DrawnBall(pub usize);
 /// POKE, PREMIER). The seven FireRed balls with no pack take the model nearest their own colours (include/constants/items.h
 /// numbers; the colours are the balls' icons): LUXURY (black and gold) and SAFARI (dark) the ULTRA BALL's, DIVE and NET (blue) the
 /// GREAT BALL's, TIMER and NEST (pale) the PREMIER BALL's, REPEAT (red) the POKE BALL's. One table: the battle, the heal machine
-/// and the evolution scene all read it. Brilliant Diamond's own models for them wait for its importer (0.20.0).
-pub(super) fn ball_key(ball: u16) -> &'static str {
+/// and the evolution scene all read it. Brilliant Diamond's own models of those seven (tools/letsgo/bdsp_balls.py, ob0205-ob0211, the
+/// optional Brilliant Diamond row of Setup) draw them where they are in the game (`has`, the model catalog's test).
+pub(super) fn ball_key(ball: u16, has: impl Fn(&str) -> bool) -> &'static str {
+    let own = match ball {
+        5 => Some("ball_safari"),
+        6 => Some("ball_net"),
+        7 => Some("ball_dive"),
+        8 => Some("ball_nest"),
+        9 => Some("ball_repeat"),
+        10 => Some("ball_timer"),
+        11 => Some("ball_luxury"),
+        _ => None,
+    };
+    if let Some(key) = own.filter(|k| has(k)) {
+        return key;
+    }
     match ball {
         1 => "ball_master",
         2 => "ball_ultra",
@@ -416,6 +430,8 @@ pub(super) struct BallClips {
     key: &'static str,
     slot: usize,
     nodes: [AnimationNodeIndex; 9],
+    /// Each clip's own length, seconds (`AnimationClip::duration`): the director's beat is stretched over it (`clip_moment`).
+    lengths: [f32; 9],
     current: Option<usize>,
     /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
     /// it left it, so each clip starts from this.
@@ -439,6 +455,7 @@ pub(super) fn ball_model(
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
     mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
+    clip_assets: Res<Assets<AnimationClip>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         for (name, t, target, parent) in &bones {
@@ -451,7 +468,7 @@ pub(super) fn ball_model(
     for slot in 0..2usize {
     let view = director.player.ball_view(slot);
     let on = view.ball.is_some() && state.spawned;
-    let key = ball_key(view.item);
+    let key = ball_key(view.item, |k| catalog.has(k));
     let has = catalog.has(key);
     if slot == 0 && on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -494,13 +511,19 @@ pub(super) fn ball_model(
                 ball_log(&format!("clips found {} of {}: {:?}", names.len(), BALL_CLIP_NAMES.len(), gltf.named_animations.keys().collect::<Vec<_>>()));
                 continue;
             }
+            // Each clip's own length, once the clips are in the assets (they come with the file).
+            let Some(lengths) = names.iter().map(|h| clip_assets.get(h).map(|a| a.duration())).collect::<Option<Vec<f32>>>() else {
+                ball_log("clips not loaded");
+                continue;
+            };
+            let lengths: [f32; 9] = std::array::from_fn(|i| lengths[i]);
             let (graph, indices) = AnimationGraph::from_clips(names);
             let graph = graphs.add(graph);
             let bind: Vec<(Entity, Transform)> = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|(_, t, _, _)| (e, *t))).collect();
             model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), lengths, current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -571,7 +594,7 @@ pub(super) fn ball_model(
                     clips.current = Some(i);
                 }
                 if let Some(active) = player.animation_mut(clips.nodes[i]) {
-                    active.seek_to(t);
+                    active.seek_to(clip_moment(i, t, clips.lengths[i]));
                     active.pause();
                 }
             }
@@ -583,6 +606,23 @@ pub(super) fn ball_model(
         }
     }
     }
+}
+
+/// Where in clip `i` (BALL_CLIP_NAMES' order) the ball is `t` seconds into the director's beat for it: the beat lasts the
+/// director's own time (battle_director's ABSORB_SECS and the rest, Let's Go's clip lengths, FireRed's pace), and a model's
+/// clip of another length (Brilliant Diamond's balls play theirs at 30 frames a second, longer) is stretched over it, so it
+/// begins and ends with the beat. A Let's Go clip is its beat's length, and plays as it is.
+fn clip_moment(i: usize, t: f32, length: f32) -> f32 {
+    use super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+    let beat = match i {
+        0 => ABSORB_SECS,
+        1 => OPEN_SECS,
+        2 => FALL_SECS,
+        3..=5 => ROCK_SECS[i - 3],
+        7 => CLICK_SECS,
+        _ => panic!("the director asks for no {} clip", BALL_CLIP_NAMES[i]),
+    };
+    t / beat * length
 }
 
 /// Places the balls the director describes: in an arc from the player's side to the Pokemon, then on the
@@ -2420,6 +2460,19 @@ pub(super) fn hud_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over
+    /// the 20/60 s absorb, and a Let's Go clip of the beat's own length, each at its first and last moment.
+    #[test]
+    fn a_ball_clip_is_stretched_over_its_beat() {
+        use super::super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+        let beats = [(0, ABSORB_SECS), (1, OPEN_SECS), (2, FALL_SECS), (3, ROCK_SECS[0]), (4, ROCK_SECS[1]), (5, ROCK_SECS[2]), (7, CLICK_SECS)];
+        for (i, beat) in beats {
+            for length in [0.6667_f32, beat] {
+                assert_eq!((clip_moment(i, 0., length), clip_moment(i, beat, length)), (0., length), "{} over {length}", BALL_CLIP_NAMES[i]);
+            }
+        }
+    }
 
     /// The safe zone's bottom is the text box's top from the layout's numbers: at 720 high it lies above the box's top edge (the
     /// bar's 132 px, the gaps and the two-line box under it), and a taller window gives a larger fraction.

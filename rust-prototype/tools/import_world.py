@@ -537,6 +537,57 @@ def tree_metatiles(primary,secondary):
         _trees[key]=out
     return _trees[key]
 
+# What FireRed draws on the blocked cells nothing of the area shows (D-716, no size cut), by kind: 'stone' is FireRed's own block (a wall,
+# window or roof panel, a pillar, a rock or cliff face, a fountain's rim: the kit's stone), 'fence' a post or a railing (the place's fence),
+# 'bush' a round bush or a hedge (the kit's bush on its own cell, full size: world_fill.rs Filler::RoundBush). Worked out as the trees are:
+# a metatile is of a kind when its drawn layer is, tile for tile and flip for flip (any palette), one of the kind's anchors. The anchors are the metatile numbers the census (tools/world_gaps_report.py
+# `unclassified`, D-703 and D-716) found those cells to be, per tileset, each looked at in FireRed's own tiles (a secondary tileset's numbers
+# start at 640; here they are given from 0). A blocked cell of no kind draws nothing and the census lists it (world_fill.rs fillers).
+KIND_ANCHORS={
+    'stone':{'primary/general':[6,7,52,54,55,60,63,66,67,68,69,70,76,77,78,86,92,100,101,102,104,105,106,107,108,109,111,112,113,114,115,117,
+                                120,121,122,123,124,125,128,129,130,136,138,141,142,144,146,152,153,154,158,159,160,161,162,168,170,178,179,183,
+                                186,187,271,279,287,315,368,369,387,388,389,392,393,394,400,402,437,439,497,498,499,500,527,535,542,543],
+             'secondary/celadon_city':[8,9,10,13,14,15,16,17,18,21,22,23,25,26,27,28,29,30,31,80,81,82,83,84,85,96,97,98,99,100,104,105,106,107,
+                                       108,111,112,113,114,115,116,119,120,121,122,123,124,128,129,130,131,136,137,138,139,144],
+             'secondary/cerulean_city':[17,18,19,20,40,41,42,48,49,50,54,55,56,62,69,77,87,95,110,111,120,133],
+             'secondary/indigo_plateau':[12,13,14,20,21,23,24,25,28,29,31,32,33,45,53,56,71,73,74,111],
+             'secondary/lavender_town':[40,48,49,50,53,54,55,56,57,62,63,64,65,70,71,72,73,74,77,78,79,81,82,83,86,89,135,157,180,205,216,217],
+             'secondary/vermilion_city':[17,18,19,36,40,41,42,63,84,86,92,94,124],
+             'secondary/fuchsia_city':[5,6,32,33],
+             'secondary/viridian_city':[53,54,55],
+             'secondary/pewter_city':[9,14],
+             'secondary/saffron_city':[8,9,14,16,20,24,28,29,36,162,165],
+             'secondary/pallet_town':[51,52,59,60,68,69,76,77]},
+    'fence':{'primary/general':[223,230,233,234,238,239,240,241,242,243,244,245,246,247,252,253,309,310],
+             'secondary/cerulean_city':[5,6,85,103],
+             'secondary/lavender_town':[88,182,183,190,191,204],
+             'secondary/celadon_city':[165,166,183,211,212],
+             'secondary/vermilion_city':[8]},
+    # The general tileset's metatile 5 is the green round bush a city's hedge beds are made of.
+    'bush':{'primary/general':[5,317,318,319,326,333,343],
+            'secondary/pewter_city':[6],
+            'secondary/fuchsia_city':[116,117,126],
+            'secondary/indigo_plateau':[65]},
+}
+_kinds={}
+# A primary anchor's layer draws primary tiles only (numbers under 640), so the same numbers are the same picture in every secondary tileset
+# of a map with that primary tileset (and in no other primary: building's tile 130 is not general's); a secondary anchor's layer uses the
+# secondary's own tiles, so it is matched in its own tileset alone.
+assert all(t&0x3ff<640 for kind in KIND_ANCHORS.values() for name,anchors in kind.items() if name.startswith('primary/')
+           for i in anchors for t in tree_layer(metatile_layers(name)[i]))
+def kind_metatiles(kind,primary,secondary):
+    """Every metatile number of a map with these two tilesets that draws `kind` (a KIND_ANCHORS key; secondary numbers from 640)."""
+    key=(kind,primary,secondary)
+    if key not in _kinds:
+        anchors=KIND_ANCHORS[kind]
+        shared={tree_layer(metatile_layers(n)[i]) for n in anchors if n==primary for i in anchors[n]}
+        out=[]
+        for base,name in ((0,primary),(640,secondary)):
+            own={tree_layer(metatile_layers(name)[i]) for i in anchors.get(name,[])}
+            out+=[base+i for i,refs in enumerate(metatile_layers(name)) if tree_layer(refs) in (shared|own)]
+        _kinds[key]=out
+    return _kinds[key]
+
 def decode_layout(layout):
     """One layout's cells and what is read from them: behaviours, terrains, encounter types and the tile letters."""
     width=layout['width'];height=layout['height']
@@ -1326,7 +1377,7 @@ for name,id in NAMES.items():
         'birth_island_harbor': "Birth Island Harbor",
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
@@ -1336,7 +1387,11 @@ for name,id in NAMES.items():
                      # The metatiles that draw FireRed's tree (tree_metatiles above): the game puts a tree or
                      # undergrowth on a blocked cell of these, never on an open one
                      tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
-                     if original['map_type']!='MAP_TYPE_INDOOR' else []))
+                     if original['map_type']!='MAP_TYPE_INDOOR' else [],
+                     # The metatiles of each kind of blocked cell (kind_metatiles above): a round bush or hedge, a post or railing,
+                     # a wall or rock face
+                     **{kind+'_metatiles':kind_metatiles(kind,TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
+                        if original['map_type']!='MAP_TYPE_INDOOR' else [] for kind in ('bush','fence','stone')}))
 # The maps a warp may lead to that the game does not hold, on purpose: the Union Room and the Trade Center are link-play rooms (a second
 # player by cable or wireless), and this game has no link play (owner 12-07, D-678). Their warps are deleted by name and listed in
 # world-report.json as `deleted_link_warps`; any OTHER warp to a missing map is `dropped_warps`, which test_dropped_warps.py requires empty.
