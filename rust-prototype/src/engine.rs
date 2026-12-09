@@ -12670,17 +12670,29 @@ mod tests {
         // A one-hit KO move skips ModifyAccuracy (sim/battle-actions.ts 762-777: 30 plus the level gap); in FireRed its accuracycheck is
         // NO_ACC_CALC_CHECK_LOCK_ON (data/battle_scripts_1.s 765) and Cmd_tryKO draws against accuracy + the level gap alone. So GRAVITY
         // changes nothing: HORN DRILL on the same seed KOs or misses alike with and without it, on every seed, and both outcomes occur.
-        let horn_drill = |seed: u32, gravity: u8| {
+        let horn_drill = |seed: u32, gravity: u8, setup: &dyn Fn(&mut Battle)| {
             let (mut b, all) = own_battle(&["MOVE_HORN_DRILL"], "Rattata");
             b.rng = battle::Rng { state: seed, calls: 0 };
             b.gravity_turns = gravity;
+            setup(&mut b);
             run_move(&mut b, &all, 0, 0).unwrap();
             (b.mons[1].hp, b.log.last().cloned())
         };
         let mut kos = 0;
         for seed in 1..300 {
-            let without = horn_drill(seed, 0);
-            assert_eq!(horn_drill(seed, 5), without, "seed {seed}");
+            let without = horn_drill(seed, 0, &|_| {});
+            assert_eq!(horn_drill(seed, 5, &|_| {}), without, "seed {seed}");
+            // Nothing that raises or lowers the accuracy (COMPOUND EYES, the accuracy stage, the target's evasion stage, BRIGHTPOWDER) changes the
+            // draw either: the whole ModifyAccuracy chain is skipped (battle-actions.ts 762-777; FireRed's NO_ACC_CALC_CHECK_LOCK_ON).
+            let setups: [(&str, &dyn Fn(&mut Battle)); 4] = [
+                ("COMPOUND EYES", &|b| b.mons[0].ability = 14),
+                ("accuracy +6", &|b| b.mons[0].stages[5] = 12),
+                ("evasion +6", &|b| b.mons[1].stages[6] = 12),
+                ("BRIGHTPOWDER", &|b| b.mons[1].held_item = Some("ITEM_BRIGHT_POWDER".into())),
+            ];
+            for (what, setup) in setups {
+                assert_eq!(horn_drill(seed, 0, setup), without, "{what}, seed {seed}");
+            }
             kos += usize::from(without.0 == 0);
         }
         assert!(kos > 0 && kos < 299, "{kos}");
