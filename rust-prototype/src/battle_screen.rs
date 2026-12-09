@@ -2170,6 +2170,11 @@ fn cell_label(action: Action) -> &'static str {
         _ => "Esc RETURN",
     }
 }
+/// The old man's menu (the scripted lesson): FIGHT, BAG, POKeMON and RUN as FireRed draws them, so here the BAG, POKeMON and RUN buttons (his moves are not the
+/// player's and his ball is thrown by the script), and while his BAG is open its items and its back button. `draw` and `fit_command_bar` both read this.
+pub(super) fn lesson_button_exists(action: Action, bagging: bool) -> bool {
+    matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging && matches!(action, Action::BagItem(_) | Action::BagBack))
+}
 /// A cell exists only when something in it does (the same `button_exists` that shows and hides every button).
 pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool, safari: bool) -> [Vec<Cell>; 2] {
     let has = |c: &&Cell| match c {
@@ -2214,7 +2219,13 @@ pub(super) fn fit_command_bar(
     if !screen.active {
         return;
     }
-    let cells = command_cells(command_moves(&screen), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some(), screen.battle.safari.is_some());
+    let mut cells = command_cells(command_moves(&screen), screen.battle.is_wild, screen.integrated, 0, screen.battle.mega_offer().is_some(), screen.battle.safari.is_some());
+    // The scripted lesson's menu has no moves and no ball button (`lesson_button_exists`, the rule `draw` hides them by).
+    if screen.demo.is_some() {
+        for row in &mut cells {
+            row.retain(|c| matches!(c, Cell::Button(a) if lesson_button_exists(*a, false)));
+        }
+    }
     let columns = grid_columns(&cells);
     let mut width = 0.;
     for (row, mut node, computed) in &mut rows {
@@ -2533,7 +2544,7 @@ pub(super) fn draw(
             let arrows = !matches!(action, Action::BallPrev | Action::BallNext) || several;
             // The old man's menu: FIGHT, BAG, POKeMON and RUN as FireRed draws them; his moves are not the player's.
             let exists = match &screen.demo {
-                Some(_) => matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging.is_some() && matches!(action, Action::BagItem(_) | Action::BagBack)),
+                Some(_) => lesson_button_exists(*action, bagging.is_some()),
                 None => button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len(), screen.battle.mega_offer().is_some(), screen.battle.safari.is_some()),
             };
             let want = if arrows && exists { Display::Flex } else { Display::None };
@@ -4415,6 +4426,64 @@ mod tests {
             screen.act(Action::Move(3), &mut s);
             assert_eq!((screen.battle.winner, screen.battle.fled, screen.battle.log.len()), (Some(2), true, lines), "RUN says nothing and the foe does not take its turn");
         }
+    }
+
+    /// The old man's lesson menu, through the real `setup` and `fit_command_bar` (as the command bar's grid test above): with the lesson running the bar shows only BAG,
+    /// POKeMON and RUN as FireRed's old man menu has them: no move buttons (the player's TACKLE and the rest) and no ball button, though the player's Pokemon knows four moves
+    /// and carries balls in a wild battle; the same screen outside the lesson shows its four moves and the ball's cell.
+    #[test]
+    fn the_lessons_command_bar_has_no_moves_and_no_ball() {
+        use super::{BallCell, BarRow, Screen};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        app.add_systems(Update, super::fit_command_bar);
+        let mut s = session(Some(0));
+        carry(&mut s, &[("ITEM_POKE_BALL", 5)]);
+        app.insert_resource(Screen::new(true));
+        {
+            let mut screen = app.world_mut().resource_mut::<Screen>();
+            screen.integrated = true;
+            screen.battle.is_wild = true;
+            screen.battle.mons[0].moves = vec!["MOVE_TACKLE".to_string(); 4];
+        }
+        app.update();
+        let shown = |app: &mut App| {
+            let world = app.world_mut();
+            let mut shown: [Vec<Cell>; 2] = [vec![], vec![]];
+            let mut rows = world.query::<(&BarRow, &Children)>();
+            let rows: Vec<(usize, Vec<Entity>)> = rows.iter(world).map(|(r, c)| (r.0, c.iter().collect())).collect();
+            for (n, children) in rows {
+                for child in children {
+                    if world.get::<Node>(child).unwrap().display == Display::None {
+                        continue;
+                    }
+                    shown[n].push(match world.get::<Action>(child) {
+                        Some(a) => Cell::Button(*a),
+                        None => {
+                            assert!(world.get::<BallCell>(child).is_some(), "a cell is a button or the ball's cell");
+                            Cell::Ball
+                        }
+                    });
+                }
+            }
+            shown
+        };
+        let m = |a: Action| Cell::Button(a);
+        let outside = shown(&mut app);
+        assert_eq!(outside[0], (0..4).map(|i| m(Action::Move(i))).collect::<Vec<_>>(), "outside the lesson: four moves");
+        assert!(outside[1].contains(&Cell::Ball), "outside the lesson: the ball's cell");
+        super::super::scripted_battle::start(&mut app.world_mut().resource_mut::<Screen>(), &s, &super::super::scripted_battle::OLD_MAN).unwrap();
+        {
+            let mut screen = app.world_mut().resource_mut::<Screen>();
+            screen.battle.mons[0].moves = vec!["MOVE_TACKLE".to_string(); 4];
+        }
+        app.update();
+        let lesson = shown(&mut app);
+        assert!(lesson[0].is_empty(), "the lesson: no move buttons: {lesson:?}");
+        assert_eq!(lesson[1], vec![m(Action::Run), m(Action::Bag), m(Action::Team)], "the lesson: RUN, BAG and POKeMON, no ball: {lesson:?}");
     }
 
     /// CH-4, CH-5, CH-6: the ball button throws the selected ball at one press, with one kind or several; left and right
