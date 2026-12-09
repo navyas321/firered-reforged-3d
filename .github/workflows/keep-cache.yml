@@ -13,6 +13,7 @@ name: Cache Warmer
 
 on:
   workflow_run:
+    # The build is named "Build" (build.yml); GitHub reads this list from main's copy only.
     workflows: ["Build"]
     types: [completed]
     branches: [main, 'next/**']
