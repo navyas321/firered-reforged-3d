@@ -444,6 +444,24 @@ def visibility_nodes(trs, idle0):
     return vis
 
 
+def one_bone_skin(rname, indices, nbones):
+    """The skin of a mesh that holds one bone index per vertex and no bone weights (HERACROSS, pm0214: its four wing pieces, their four
+    (Depth) copies and BodyBSkin). The mesh names each vertex's bone and nothing else: every wing vertex the piece's one feeler-C bone;
+    BodyBSkin's 203 vertices of the left half its bone 0, LFeelerB, and its 203 of the right half and the middle line its bone 1, RFeelerB. The
+    vertices are in the model's space at the rest pose, starting at those bones' rest positions (their inverse bind poses). So each vertex
+    is held whole (weight 1) by the bone its index names, through that bone's bind pose. A vertex with more than one index (its weights
+    unknown), or an index past the renderer's bones, stops the kind, named. Returns ([joints], [weights]) per vertex in the mesh's own form."""
+    joints = []
+    for v, ix in enumerate(indices):
+        ix = tuple(ix)
+        if len(ix) != 1:
+            raise ValueError('%s: vertex %d names %d bones and the mesh holds no bone weights' % (rname, v, len(ix)))
+        if not 0 <= ix[0] < nbones:
+            raise ValueError('%s: vertex %d names bone %d of %d' % (rname, v, ix[0], nbones))
+        joints.append((ix[0], 0, 0, 0))
+    return joints, [(1.0, 0.0, 0.0, 0.0)] * len(joints)
+
+
 def read_kind(romfs, row):
     """Reads one kind (a catalog row) into (skeleton, meshes, materials, clips, report). See bdsp_reader.write_model."""
     _, MeshHandler = _unitypy()
@@ -528,15 +546,21 @@ def read_kind(romfs, row):
         if any(b not in sk.node_of for b in bones):
             raise ValueError('%s: a bone outside the Origin tree' % rname)
         n = h.m_VertexCount
-        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0), ('bone weights', h.m_BoneWeights), ('bone indices', h.m_BoneIndices)) if n and not have]
+        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0)) if n and not have]
         if lacking:
             raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
+        if n and not h.m_BoneIndices:
+            raise ValueError('%s: the mesh holds no bone indices' % rname)
+        if n and not h.m_BoneWeights:
+            bi, bw = one_bone_skin(rname, h.m_BoneIndices, len(bones))
+        else:
+            bi, bw = h.m_BoneIndices, h.m_BoneWeights
         pos = [br.convert_vertex(v) for v in h.m_Vertices]
         nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
         raw_uv = list(h.m_UV0)
         raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
         uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(h.m_BoneIndices, h.m_BoneWeights)]) if n else ((), ())
+        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
         ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
         step = 2 if h.m_Use16BitIndices else 4
         prims = []
