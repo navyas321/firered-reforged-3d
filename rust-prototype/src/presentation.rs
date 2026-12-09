@@ -3478,7 +3478,7 @@ pub(super) fn keep_scenes(
         return;
     }
     *last = Some(key);
-    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
+    let load = |p: &str| models::load_scenery_glb(&server, p);
     let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
     held.keep(&now, &scenery.scenes, &load);
     held.for_map = s.game.map.clone();

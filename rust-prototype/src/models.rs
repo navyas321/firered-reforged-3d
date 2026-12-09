@@ -1379,6 +1379,103 @@ impl SceneResidency {
         self.now.iter().filter(|id| self.handles.get(*id).is_some_and(|hs| !hs.iter().all(|h| loaded(h)))).count()
     }
 }
+/// The meshes of the maps' Let's Go scene files, loaded but not yet given to the render world (held-map-set; the 12-09 stutter run).
+/// Bevy 0.17 writes EVERY mesh the render world takes in during one frame (`allocate_and_free_meshes`, bevy_render mesh/allocator.rs:
+/// 362-381, before `prepare_assets::<RenderMesh>`); unlike the pictures it does not keep to `RenderAssetBytesPerFrame`. A map's files
+/// (its `_fills` file alone 93 to 262 MB) landing together made one frame of 260 to 395 ms at a crossing. So the scene files load their
+/// meshes for the main world only (`load_scenery_glb`), and `hand_over_meshes` gives them to the render world within the same budget a
+/// frame as the pictures: the player's own map at once, then the other maps drawn in the order `SceneResidency::now` holds them (the
+/// map's connections first, the maps further out last).
+#[derive(Resource, Default)]
+pub(super) struct MeshHandover {
+    /// (mesh, the map whose file holds it, its bytes), in the order they landed.
+    pub waiting: Vec<(AssetId<Mesh>, String, usize)>,
+}
+
+/// A Let's Go scene file of a map, its meshes loaded for the main world only (`MeshHandover`).
+#[track_caller]
+pub(super) fn load_scenery_glb(server: &AssetServer, file: &str) -> Handle<Scene> {
+    use bevy::asset::{LoadState, RenderAssetUsages};
+    let path = bevy::gltf::GltfAssetLabel::Scene(0).from_asset(file.to_owned());
+    if server.get_path_id(path.clone()).is_none_or(|id| matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_)))) {
+        super::title_gate::asked(file);
+        eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
+    }
+    server.load_with_settings(path, |s: &mut bevy::gltf::GltfLoaderSettings| s.load_meshes = RenderAssetUsages::MAIN_WORLD)
+}
+
+/// Which of `waiting` (map, bytes) go to the render world this frame, by index: every one of `own` (the player's map), then the others
+/// in the order of `order` (a map not in it is let go: none of its meshes), as long as `budget` bytes are not used up, and at least one a
+/// frame; `None`: no budget (the cover is up or a way through's darkness hides the place), every one.
+pub(super) fn handover_pick(waiting: &[(&str, usize)], own: &str, order: &[String], budget: Option<usize>) -> Vec<usize> {
+    let rank = |m: &str| order.iter().position(|o| o == m);
+    let mut out: Vec<usize> = (0..waiting.len()).filter(|&i| waiting[i].0 == own || (budget.is_none() && rank(waiting[i].0).is_some())).collect();
+    let Some(budget) = budget else { return out };
+    let mut rest: Vec<usize> = (0..waiting.len()).filter(|&i| waiting[i].0 != own && rank(waiting[i].0).is_some()).collect();
+    rest.sort_by_key(|&i| (rank(waiting[i].0), i));
+    let mut used: usize = out.iter().map(|&i| waiting[i].1).sum();
+    for i in rest {
+        if used >= budget && !out.is_empty() {
+            break;
+        }
+        used += waiting[i].1;
+        out.push(i);
+    }
+    out
+}
+
+/// Gives the scene files' meshes to the render world a budget a frame (`MeshHandover`), and says how many still wait (`GpuUploads`).
+pub(super) fn hand_over_meshes(
+    mut events: MessageReader<AssetEvent<Mesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    server: Res<AssetServer>,
+    scenery: Res<Scenery>,
+    held: Res<SceneResidency>,
+    limit: Res<bevy::render::render_asset::RenderAssetBytesPerFrame>,
+    fade: Option<Res<super::fade::Fade>>,
+    s: Res<Simulation>,
+    mut hand: ResMut<MeshHandover>,
+    mut uploads: ResMut<super::gpu_uploads::GpuUploads>,
+    mut owner: Local<HashMap<String, String>>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    for e in events.read() {
+        let AssetEvent::Added { id } = e else { continue };
+        let Some(mesh) = meshes.get(*id) else { continue };
+        if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD {
+            continue;
+        }
+        let Some(file) = server.get_path(*id).map(|p| p.path().to_string_lossy().replace('\\', "/")) else { continue };
+        if owner.is_empty() {
+            // Each scene file's map (the files do not change while the game runs).
+            *owner = scenery.scenes.iter().flat_map(|(m, files)| files.iter().map(move |f| (f.replace('\\', "/"), m.clone()))).collect();
+        }
+        let Some(map) = owner.get(&file).cloned() else { continue };
+        let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+        hand.waiting.push((*id, map, bytes));
+    }
+    // A mesh whose file was let go (its map left the set) is gone or soon will be: it is not handed over.
+    hand.waiting.retain(|(id, map, _)| meshes.contains(*id) && held.now.contains(map));
+    if !hand.waiting.is_empty() {
+        let dark = fade.as_ref().is_some_and(|f| f.alpha() >= 1.);
+        let budget = if dark { None } else { limit.max_bytes };
+        let list: Vec<(&str, usize)> = hand.waiting.iter().map(|(_, m, b)| (m.as_str(), *b)).collect();
+        let picked: HashSet<usize> = handover_pick(&list, &s.game.map, &held.now, budget).into_iter().collect();
+        let mut n = 0;
+        hand.waiting.retain(|(id, _, _)| {
+            let go = picked.contains(&n);
+            n += 1;
+            if go {
+                if let Some(mesh) = meshes.get_mut(*id) {
+                    mesh.asset_usage = RenderAssetUsages::default();
+                }
+            }
+            !go
+        });
+    }
+    uploads.held_back = hand.waiting.len();
+}
+
 fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
@@ -3317,6 +3414,23 @@ mod tests {
         done.set(true);
         assert_eq!(held.pending("a", &loaded), 0);
     }
+    /// held-map-set (12-09 stutter run): the scene files' meshes go to the render world a budget a frame, the player's own map whole and
+    /// first, then the drawn maps in the order held (nearest first), at least one a frame; a map let go gets none; no budget, all of them.
+    #[test]
+    fn the_meshes_go_to_the_render_world_nearest_first_within_the_budget() {
+        let order: Vec<String> = ["route3", "route4", "pewter", "cerulean", "route2"].map(String::from).to_vec();
+        let waiting = [("cerulean", 3), ("route3", 5), ("pewter", 2), ("route4", 2), ("viridian", 1), ("route3", 4), ("route4", 2)];
+        // The player's map whole (9 bytes past a budget of 4), nothing else that frame.
+        assert_eq!(handover_pick(&waiting, "route3", &order, Some(4)), vec![1, 5]);
+        // Standing on Route 2: Route 3's meshes first, then Route 4's, until the budget is used up.
+        assert_eq!(handover_pick(&waiting, "route2", &order, Some(10)), vec![1, 5, 3]);
+        // One a frame even when that one is past the budget; a map not drawn (Viridian) never.
+        assert_eq!(handover_pick(&waiting[..1], "route2", &order, Some(1)), vec![0]);
+        assert_eq!(handover_pick(&waiting[4..5], "route2", &order, Some(100)), Vec::<usize>::new());
+        // No budget (the cover is up, or a door's darkness): every drawn map's.
+        assert_eq!(handover_pick(&waiting, "route2", &order, None), vec![0, 1, 2, 3, 5, 6]);
+    }
+
     /// held-map-set: a map that leaves the held set is freed in the frame after: its scenes leave `Assets<Scene>` (the count falls) once
     /// `keep` drops their handles, and the scenes of the maps that stay are untouched.
     #[test]

@@ -1689,6 +1689,8 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .init_resource::<models::MeshHandover>()
+        .add_systems(Update, models::hand_over_meshes.after(presentation::keep_scenes))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
