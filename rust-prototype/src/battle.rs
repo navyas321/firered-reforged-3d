@@ -74,6 +74,11 @@ const CATEGORIES: [(&str, Category); 53] = {
 
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
+/// The moves Showdown aims at the user or its partner (`target: "adjacentAllyOrSelf"`, sim/dex-moves.ts 8): ACUPRESSURE alone (moves.ts 163).
+/// Their row's target is FireRed's MOVE_TARGET_USER (tools/modern_class_a.py): at the user in a single battle; in a double battle the player
+/// picks the user or the partner (validTargetLoc, sim/battle.ts 2439-2440), a partner that has fainted turns it back on the user (2487-2490),
+/// and a call with no target (METRONOME, the AI) is at the user (getRandomTarget, 2518).
+pub const ALLY_OR_SELF: &[&str] = &["MOVE_ACUPRESSURE"];
 
 /// Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data, D-231/D-233), compiled in:
 /// each FireRed move's power, accuracy (null: it never misses), PP, type (FireRed's numbers), category and
@@ -1665,7 +1670,22 @@ fn accuracy_roll_with(
             if hustle {
                 chained(3277);
             }
-            accuracy = modern_modify(move_accuracy, chain, 4096) * numerator / denominator;
+            // The target's BRIGHT POWDER or LAX INCENSE (HOLD_EFFECT_EVASION_UP) is the same chain's last handler (data/items.ts 677 and 3315,
+            // onModifyAccuracy at priority -2, chainModify([3686, 4096])): one modify with the rest, then the stages. WIDE LENS and ZOOM LENS
+            // (onSourceModifyAccuracy, 7743 and 7855) are not items of this game.
+            if target_item.is_some_and(|h| h.effect == "HOLD_EFFECT_EVASION_UP") {
+                chained(3686);
+            }
+            // The stages come after the chain, by the simulator's own formula (sim/battle-actions.ts 779-793, hitStepAccuracy): the attacker's accuracy stage less the
+            // target's evasion stage, from -6 to 6; above 0 the accuracy is trunc(accuracy * (3 + boost) / 3), below 0 trunc(accuracy * 3 / (3 - boost)). FireRed's table
+            // (RATIOS: 133/100 at +1, 166/100, 233/100 ...) is the other form's.
+            let boost = combined as i32 - 6;
+            let modified = modern_modify(move_accuracy, chain, 4096);
+            accuracy = match boost {
+                1.. => modified * (3 + boost as u32) / 3,
+                0 => modified,
+                _ => modified * 3 / (3 + boost.unsigned_abs()),
+            };
         } else {
             // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
             // FireRed's abilities: the field's one handler, so its chain is 6840 alone; FireRed's own ability lines follow the stages.
@@ -1687,7 +1707,10 @@ fn accuracy_roll_with(
                 accuracy = modern_modify(accuracy, 3277, 4096);
             }
         }
-        accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        // FireRed's own order (Cmd_accuracycheck 1089-1090): the item after the stages and the abilities, each rounded down. Today's rules took it above.
+        if !(today && engine) {
+            accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        }
         if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
@@ -2794,6 +2817,10 @@ pub struct Battle {
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
     pub side_conditions: Side<Vec<String>>,
+    /// Each side's hazards ("spikes", "stealthrock", "stickyweb", "toxicspikes") in the order they were laid: the simulator's side conditions run
+    /// their onSwitchIn in that order (effectOrder). A hazard laid again after it went moves to the end; one gone stays here and is skipped.
+    #[serde(default)]
+    pub hazard_order: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -3126,6 +3153,12 @@ pub struct Battle {
     /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
     #[serde(default)]
     pub rage_powder: Side<bool>,
+    /// MAGNET RISE's turns left on a battler (it floats: no GROUND move reaches it, and it is not grounded).
+    #[serde(default)]
+    pub magnet_rise: Each<u8>,
+    /// HEALING WISH waiting for the battler's place: whoever is sent in next is healed in full.
+    #[serde(default)]
+    pub healing_wish: Each<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3338,6 +3371,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3446,6 +3480,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3538,6 +3574,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3645,6 +3682,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3725,6 +3764,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3832,6 +3872,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -4486,13 +4528,13 @@ impl Battle {
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
-        // AQUA RING and LASER FOCUS (its turns left with it) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts 1267-1276) copies
-        // every volatile whose condition has no noCopy, and neither has one (moves.ts aquaring, laserfocus).
-        let (aqua_ring, laser_focus) = (self.aqua_ring[side], self.laser_focus[side]);
+        // AQUA RING, LASER FOCUS and MAGNET RISE (their turns left with them) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts
+        // 1267-1276) copies every volatile whose condition has no noCopy, and none has one (moves.ts aquaring, laserfocus, magnetrise 10860-10896).
+        let (aqua_ring, laser_focus, magnet_rise) = (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
-        (self.aqua_ring[side], self.laser_focus[side]) = (aqua_ring, laser_focus);
+        (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]) = (aqua_ring, laser_focus, magnet_rise);
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
@@ -4591,6 +4633,7 @@ impl Battle {
         self.locked_move[side] = None;
         self.protected[side] = false;
         (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
+        self.magnet_rise[side] = 0;
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
@@ -5101,7 +5144,7 @@ impl Battle {
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
-    fn resolve_faint(&mut self, data: &Data, winner: usize) {
+    pub(crate) fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
@@ -5496,6 +5539,11 @@ impl Battle {
         } else {
             crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
         };
+        // ALLY_OR_SELF: the user or the partner, the cursor starting on the user; with the partner's place absent, the user alone.
+        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp[slot] != 0 && !self.absent[b ^ 2] {
+            let list: Vec<usize> = [0usize, 2, 3, 1].into_iter().filter(|&i| i < self.mons.len() && (i == b || i == b ^ 2)).collect();
+            return Aim::Choose { cursor: b, list };
+        }
         let user = kind == "MOVE_TARGET_USER";
         let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
         let facing_left = side_of(b) ^ 1;
@@ -5571,6 +5619,14 @@ impl Battle {
     /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
         let count = self.mons.len();
+        if ALLY_OR_SELF.contains(&id) {
+            return match chosen {
+                None => Ok(actor),
+                Some(t) if t == actor => Ok(actor),
+                Some(t) if t == actor ^ 2 && t < count => Ok(if self.mons[t].hp == 0 || self.absent[t] { actor } else { t }),
+                Some(t) => Err(format!("{id}: battler {t} is neither battler {actor} nor its partner")),
+            };
+        }
         let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;
@@ -5629,6 +5685,10 @@ impl Battle {
                 aimed
             } else if side_of(aimed) != side_of(actor) {
                 aimed ^ 2
+            } else if crate::added_moves::is_added(id) {
+                // A Showdown move keeps a fainted partner as its target (getTarget, sim/battle.ts 2487-2492): it has no target then, and
+                // fails (run_move_at's BattleScript_ModernNoTarget). FireRed's own moves go to the foe as HandleAction_UseMove sends them.
+                aimed
             } else {
                 foe_or_flank(self, opposite(actor))
             }),
@@ -6150,7 +6210,7 @@ impl Battle {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
@@ -7141,7 +7201,7 @@ mod tests {
     /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
     /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
     #[test]
-    fn the_split_asks_the_move_and_firered_original_is_unchanged() {
+    pub(crate) fn the_split_asks_the_move_and_firered_original_is_unchanged() {
         let data = Data::source();
         let missing: Vec<&String> = data.moves.iter().filter(|(_, m)| m.category.is_none()).map(|(id, _)| id).collect();
         assert!(missing.is_empty(), "battle moves with no category: {missing:?}");
@@ -7189,7 +7249,7 @@ mod tests {
     /// (ABSORB, EMBER, THUNDER SHOCK, VINE WHIP, WATER GUN, each same-type and super effective), which FireRed's
     /// order (random last, the bonus and the type rounded down) gets 1 or 2 HP wrong.
     #[test]
-    fn the_modern_formula_gives_the_simulator_s_damage() {
+    pub(crate) fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
@@ -7227,7 +7287,7 @@ mod tests {
     /// games: the six first-run critical cases' damage in the simulator's generation 9 (highest roll), which FireRed's
     /// two times overshoots in every one.
     #[test]
-    fn a_modern_critical_hit_is_one_and_a_half_times() {
+    pub(crate) fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
@@ -7250,7 +7310,7 @@ mod tests {
     /// physical hit is halved as a modifier after the type (rounded half down: 41 -> 20) with them, inside the
     /// formula without them.
     #[test]
-    fn modern_paralysis_and_burn() {
+    pub(crate) fn modern_paralysis_and_burn() {
         let data = Data::source();
         let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
@@ -7303,7 +7363,7 @@ mod tests {
     /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
     /// except on the one draw in four it errs.
     #[test]
-    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+    pub(crate) fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
         let data = Data::source();
         let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
         let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
