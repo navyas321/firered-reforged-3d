@@ -7,9 +7,16 @@ loop that was there before). Every user of the pool gives back the same files as
 in the order the units were given, never the order they finished, so what is written afterwards is the same.
 """
 import concurrent.futures
+import concurrent.futures.process
 import multiprocessing
+import multiprocessing.connection
 import os
 import sys
+import threading
+
+
+class WorkerDied(RuntimeError):
+    """A process of the pool ended while units were left: it could not start (its error is above it in the log) or it crashed."""
 
 
 def workers(units=None, memory_each=0):
@@ -79,7 +86,8 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
     `initializer(*initargs)`, so a worker's own setup is the same either way).
     `started(i, unit)` is called, in this process, as unit i is handed to a worker (in the units' order); `finished(i, unit,
-    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here."""
+    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here; a worker
+    process that ends while units are left stops it with `WorkerDied`, naming the process and its exit code."""
     units = list(units)
     n = workers(len(units)) if n is None else min(n, max(1, len(units)))
     results = [None] * len(units)
@@ -93,20 +101,69 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if finished:
                 finished(i, unit, results[i])
         return results
-    with pool(n, initializer, initargs) as ex:
-        futures = {}
+    # A worker is started with this process's sys.path (multiprocessing spawn's preparation data) and imports this module by name to
+    # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09:
+    # import_battle_art took the folder off before its pool ran, and every worker died at start with "No module named 'par'").
+    here = os.path.dirname(os.path.abspath(__file__))
+    added = here not in sys.path
+    if added:
+        sys.path.insert(0, here)
+    ex = pool(n, initializer, initargs)
+    futures = {}
+    stop_r, stop_w = multiprocessing.Pipe(duplex=False)
+    dead = concurrent.futures.Future()
+    whole = False
+    try:
         for i, unit in enumerate(units):
             if started:
                 started(i, unit)
             futures[ex.submit(func, unit)] = i
-        try:
-            for fut in concurrent.futures.as_completed(futures):
+        # Every process of the pool has been started by now: the executor starts them as units are submitted (CPython
+        # concurrent/futures/process.py `_adjust_process_count`, called by `submit`), never later. The executor alone does not
+        # always see one end: with a large unit waiting in its call queue's pipe, a worker that died at start left the run waiting
+        # for ever at no CPU (12-09, the battle pictures' import). So the processes themselves are watched.
+        threading.Thread(target=_watch, args=(list(ex._processes.values()), stop_r, dead), daemon=True).start()
+        left = set(futures)
+        while left:
+            done, _ = concurrent.futures.wait(left | {dead}, return_when=concurrent.futures.FIRST_COMPLETED)
+            if dead.done():
+                raise WorkerDied(dead.result())
+            for fut in done:
+                left.discard(fut)
+                if isinstance(fut.exception(), concurrent.futures.process.BrokenProcessPool):
+                    # The executor saw a process end first: the watcher sees it too, and names it.
+                    raise WorkerDied(dead.result())
                 i = futures[fut]
                 results[i] = fut.result()
                 if finished:
                     finished(i, units[i], results[i])
-        except BaseException:
-            for fut in futures:
-                fut.cancel()
-            raise
+        whole = True
+    finally:
+        stop_w.send(None)
+        if added:
+            sys.path.remove(here)
+        if whole:
+            ex.shutdown(wait=True)
+        else:
+            # The run stops: its processes go. The call queue's feeder thread may be blocked writing a unit into its pipe, which no
+            # process reads any more, and the executor's own thread waits for it (process.py terminate_broken -> join_thread): once the
+            # processes have ended, this process lets go of the pipe's reading end, so the write fails and the feeder ends.
+            processes = list(ex._processes.values())
+            for p in processes:
+                p.terminate()
+            for p in processes:
+                p.join()
+            ex._call_queue.cancel_join_thread()
+            ex._call_queue._reader.close()
+            ex.shutdown(wait=False, cancel_futures=True)
     return results
+
+
+def _watch(processes, stop, dead):
+    """Waits for the pool's processes to end or for `stop`; a process that ended first sets `dead` to what is known of it."""
+    ready = multiprocessing.connection.wait([p.sentinel for p in processes] + [stop])
+    if stop in ready:
+        return
+    gone = [p for p in processes if p.sentinel in ready]
+    dead.set_result('a worker process of the pool ended with units left (%s): it could not start or it crashed; its own error is in the '
+                    'log above' % ', '.join('pid %d, exit code %s' % (p.pid, p.exitcode) for p in gone))
