@@ -4068,12 +4068,6 @@ pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near
         m.in_bounds(cell).then_some((m, cell, *o))
     })
 }
-/// FL-18: how many connections further out the world is drawn while the player is high in the sky (the camera sees more land from
-/// there). 0 on the ground; set by flight_field::widen.
-pub(super) static SKY_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-fn sky_extra() -> usize {
-    SKY_EXTRA.load(std::sync::atomic::Ordering::Relaxed)
-}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -4103,208 +4097,54 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
     }
     out
 }
-/// The maps drawn around `start`, and the maps whose border pattern the fill may show (S1, SW-2; D-347), each with
-/// its offset in start's frame. Drawn: every map up to two connections away, and any connected map that comes within
-/// the border fill's reach (`FILL`) of `start` or of a map beside it, however many connections away, so the cells near
-/// either side of a border are drawn from the same maps whichever side the player stands on. `around`: the drawn maps
-/// and every connected map within twice that reach of one (the only maps that can be nearest to a fill cell).
+/// The maps drawn around `start`, and the maps whose border pattern the fill may show (S1, SW-2; D-347), each with its offset in
+/// start's frame. Drawn: the map, the maps of its connections (FireRed's own set, fieldmap.c:103-171, `InitMapLayoutData` ->
+/// `InitBackupMapLayoutConnections`), and the maps that come within the fill's reach (`FILL`) of one of those, which takes in the
+/// second ring. The second ring is the least D-347 allows: what a cell shows never depends on the current map, and a cell within
+/// `FILL` of a connection is seen from both sides of that border, so a map there is drawn from both sides and not as border fill
+/// from one (world_fill's `every_border_shows_the_same_from_either_side`). Nothing further (held-map-set: the flight's wider view,
+/// a third ring and the warps' maps held the Let's Go scenes of 16 to 24 maps, and the game ran out of memory,
+/// tmp\mem-breakdown-vermilion.md). Inside, the room alone. `around`: the drawn maps and every connected map within twice the
+/// fill's reach of one (the only maps that can be nearest to a fill cell); only their map data is read, never a scene.
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
     let all = neighbourhood(world, start, usize::MAX);
-    let two: Vec<String> = neighbourhood(world, start, 2 + sky_extra()).into_iter().map(|(id, _)| id).collect();
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
     };
-    let near: Vec<(i32, i32, i32, i32)> = neighbourhood(world, start, 1).iter().map(rect).collect();
     // Tiles between two maps' rectangles (0 when they touch or overlap).
     let gap = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| (a.0 - (b.0 + b.2)).max(b.0 - (a.0 + a.2)).max(a.1 - (b.1 + b.3)).max(b.1 - (a.1 + a.3)).max(0);
-    let drawn: Vec<(String, Vec3)> = all.iter().filter(|m| two.contains(&m.0) || near.iter().any(|n| gap(*n, rect(m)) <= FILL)).cloned().collect();
+    let near: Vec<(i32, i32, i32, i32)> = neighbourhood(world, start, 1).iter().map(rect).collect();
+    let drawn: Vec<(String, Vec3)> = all.iter().filter(|m| near.iter().any(|n| gap(*n, rect(m)) <= FILL)).cloned().collect();
     let shown: Vec<(i32, i32, i32, i32)> = drawn.iter().map(rect).collect();
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
-/// How many connections out from the player's map a map's Let's Go scenes are held (BL-3287). `in_view` draws two out,
-/// so this ring is the one the player has not reached yet: it is loaded before its edge, never at it.
-const RESIDENT_RING: usize = 3;
-/// The outdoor maps a warp of `map` leads to, directly or through one indoor map (a gate, a cave mouth's hall), direct ones
-/// first. A way through is not a connection, so these maps are not in the connection ring.
-pub(super) fn warp_exits(world: &firered_native_prototype::World, map: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut add = |id: &str, out: &mut Vec<String>| {
-        if id != map && !out.iter().any(|o| o == id) && !world.map(id).indoor {
-            out.push(id.to_string());
-        }
-    };
-    let m = world.map(map);
-    for w in &m.warps {
-        add(&w.map, &mut out);
-    }
-    for w in &m.warps {
-        let through = world.map(&w.map);
-        if through.indoor {
-            for w2 in &through.warps {
-                add(&w2.map, &mut out);
-            }
-        }
-    }
-    out
-}
-/// The maps whose Let's Go scenes are held while the player is on `start`: every map drawn, and (second) the ring beyond:
-/// the connection ring, then the maps a warp of a drawn map leads to.
-pub(super) fn resident_maps(world: &firered_native_prototype::World, start: &str) -> (Vec<String>, Vec<String>) {
-    let now: Vec<String> = in_view(world, start).0.into_iter().map(|(id, _)| id).collect();
-    let mut ring: Vec<String> = neighbourhood(world, start, RESIDENT_RING + sky_extra()).into_iter().map(|(id, _)| id).filter(|id| !now.contains(id)).collect();
-    for id in &now {
-        for exit in warp_exits(world, id) {
-            if !now.contains(&exit) && !ring.contains(&exit) {
-                ring.push(exit);
-            }
-        }
-    }
-    (now, ring)
-}
-/// Tiles from the edge of a map of size `size` (width, height) that a connection in `direction` leaves by, for a player at `at`.
-fn border_gap(direction: &str, at: (i32, i32), size: (i32, i32)) -> i32 {
-    match direction {
-        "up" => at.1,
-        "down" => size.1 - 1 - at.1,
-        "left" => at.0,
-        _ => size.0 - 1 - at.0,
-    }
-}
-/// The maps across the borders `at` is near, nearest border first: the connections of `map` that are within `PRELOAD_TILES` of the
-/// player, or within `PRELOAD_DROP_TILES` when `active` already holds them (the connections that were near a moment ago, so a
-/// player standing at the limit does not make the loads come and go). One rule for every edge. Indoors nothing is near.
-pub(super) fn preload_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), active: &[String]) -> Vec<String> {
-    let here = world.map(map);
-    if here.indoor {
-        return Vec::new();
-    }
-    let size = (here.width() as i32, here.height() as i32);
-    let mut near: Vec<(i32, String)> = here.connections.iter()
-        .map(|c| (border_gap(c.direction.as_str(), at, size), c))
-        .filter(|(gap, c)| {
-            let limit = if active.contains(&c.map) { models::PRELOAD_DROP_TILES } else { models::PRELOAD_TILES };
-            *gap <= limit && !world.map(&c.map).indoor
-        })
-        .map(|(gap, c)| (gap, c.map.clone()))
-        .collect();
-    near.sort_by_key(|(gap, _)| *gap);
-    near.dedup_by(|a, b| a.1 == b.1);
-    near.into_iter().map(|(_, m)| m).collect()
-}
-/// The maps whose Let's Go scenes the crossing of each map in `near` will newly ask for: the maps drawn and held after standing on it
-/// (`resident_maps`) that the maps held now do not hold, nearest crossing first. These are loaded ahead (`SceneResidency::preload`).
-pub(super) fn preload_maps(world: &firered_native_prototype::World, map: &str, near: &[String]) -> Vec<String> {
-    if near.is_empty() {
-        return Vec::new();
-    }
-    let (now, ring) = resident_maps(world, map);
-    let mut wanted: Vec<String> = Vec::new();
-    for across in near {
-        let (a_now, a_ring) = resident_maps(world, across);
-        for id in a_now.into_iter().chain(a_ring) {
-            if !now.contains(&id) && !ring.contains(&id) && !wanted.contains(&id) {
-                wanted.push(id);
-            }
-        }
-    }
-    wanted
-}
-/// Holds the Let's Go scenes of the maps near the player and lets go of the rest (BL-3287). Runs before `rebuild`, so
-/// every map it draws is held; the ring beyond loads nearest first, a few maps at a time (`models::RING_LOADS_IN_FLIGHT`). Inside a building the outdoor maps stay held: the
-/// door out opens onto them, and the maps its ways out lead to are queued.
+/// Holds the Let's Go scenes of the maps drawn (`in_view`: the player's map, its connections, and the maps within the fill's reach
+/// of those, D-347) and lets go of the rest the frame the map changes (BL-3287, held-map-set). Runs before `rebuild`, so every map
+/// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
+/// map away, past the connection the player walks into;
+/// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
+/// Nothing is read ahead of a border, and inside a building no outdoor map is held.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
     mut held: ResMut<models::SceneResidency>,
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
-    mut last: Local<Option<(String, bool, usize)>>,
-    // The map, the connections near the player (`preload_near`) and the maps their crossing will newly ask for (`preload_maps`).
-    mut plan: Local<(String, Vec<String>, Vec<String>)>,
-    time: Res<Time<Real>>,
+    mut last: Local<Option<(String, bool)>>,
 ) {
     let _slow = Slow::new("keep_scenes");
-    let load = |p: &str| models::load_glb(&server, bevy::gltf::GltfAssetLabel::Scene(0).from_asset(p.to_owned()));
-    let indoor = s.world.map(&s.game.map).indoor;
-    // Ahead of a border: the files of the maps its crossing will newly ask for are loaded while the player walks to it, not in the
-    // frames after it (their meshes and textures go to the GPU 4 MiB a frame, `RENDER_ASSET_BYTES_PER_FRAME`). Nothing is spawned.
-    // Planned before `keep`, so a crossing keeps what the new map's borders want. Indoors nothing is planned or let go: the outdoor
-    // maps stay as they were, for the way out.
-    if !indoor {
-        let near = if preferences.letsgo_scenery {
-            let active: &[String] = if plan.0 == s.game.map { &plan.1 } else { &[] };
-            preload_near(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), active)
-        } else {
-            Vec::new()
-        };
-        if plan.0 != s.game.map || plan.1 != near {
-            plan.2 = preload_maps(&s.world, &s.game.map, &near);
-            plan.0 = s.game.map.clone();
-            plan.1 = near;
-        }
-    }
-    let key = (s.game.map.clone(), preferences.letsgo_scenery, sky_extra());
-    if last.as_ref() != Some(&key) {
-        *last = Some(key);
-        if !preferences.letsgo_scenery {
-            held.keep(&[], &[], &[], &scenery.scenes, &load);
-        } else if !indoor {
-            let (now, ring) = resident_maps(&s.world, &s.game.map);
-            held.keep(&now, &ring, &plan.2, &scenery.scenes, &load);
-        } else {
-            // Indoors the outdoor maps stay held; the maps this building's own ways out lead to are queued too.
-            held.also(&warp_exits(&s.world, &s.game.map), &scenery.scenes);
-        }
-        held.for_map = s.game.map.clone();
-    }
-    let over = |h: &Handle<Scene>| models::load_over(&server, h);
-    held.step(models::RING_LOADS_IN_FLIGHT, &scenery.scenes, &load, &over);
-    if !indoor {
-        held.preload(&plan.2, &scenery.scenes, &load, &over, time.elapsed_secs_f64());
-    }
-}
-/// The maps of the ring around the player that are not in view, nearest first, with their offsets in the player's map's frame
-/// (set by `rebuild` at every border): the maps whose Let's Go scenes `keep_instances` makes ready before they are needed.
-#[derive(Resource, Default)]
-pub(super) struct RingScenes {
-    pub list: Vec<(String, Vec3)>,
-}
-/// SW-3: makes the Let's Go scenes of the ring's maps ready, hidden, one map a frame, once their files have loaded (a scene's
-/// entities are made in the frame it is spawned: all the ring's at the border was the hitch). Runs after `rebuild`, which
-/// shows them (and moves them with the origin) when a border brings them into view.
-pub(super) fn keep_instances(
-    mut c: Commands,
-    ring: Res<RingScenes>,
-    residency: Res<models::SceneResidency>,
-    scenery: Res<models::Scenery>,
-    preferences: Res<Preferences>,
-    server: Res<AssetServer>,
-    existing: Query<&LetsGoScene>,
-    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
-    waiting: Query<(), (With<Deferred>, Without<AheadPiece>)>,
-) {
-    let _slow = Slow::new("keep_instances");
-    // None while the crossing's own pieces are still being given their scenes (`release_pieces`): a whole map's files made in those
-    // frames, on top of them, was a hitch of its own.
-    if !preferences.letsgo_scenery || !waiting.is_empty() {
+    let key = (s.game.map.clone(), preferences.letsgo_scenery);
+    if last.as_ref() == Some(&key) {
         return;
     }
-    for (id, o) in &ring.list {
-        let Some(handles) = residency.handles.get(id.as_str()) else { continue };
-        let missing: Vec<usize> = (0..handles.len())
-            .filter(|i| !scene_gone(&scenery, &field, &session, &preferences, id, *i) && !existing.iter().any(|e| e.0 == *id && e.1 == *i))
-            .collect();
-        if missing.is_empty() || !missing.iter().all(|i| server.is_loaded_with_dependencies(&handles[*i])) {
-            continue;
-        }
-        // One file a frame (a scene's entities are all made in the frame its root is added).
-        let i = missing[0];
-        c.spawn((SceneRoot(handles[i].clone()), scenery.scene_transform(id, *o), Visibility::Hidden, LetsGoScene(id.clone(), i))).observe(settle_scene);
-        return;
-    }
+    *last = Some(key);
+    let load = |p: &str| models::load_scenery_glb(&server, p);
+    let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
+    held.keep(&now, &scenery.scenes, &load);
+    held.for_map = s.game.map.clone();
 }
 pub(super) fn rebuild(
     mut c: Commands,
@@ -4321,7 +4161,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency, mut ring): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, ResMut<RingScenes>),
+    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
     (mut trees, fade, mut ahead, mut scene_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -4409,23 +4249,16 @@ pub(super) fn rebuild(
     }
     ahead.clear();
     scene_ahead.clear();
-    // SW-3: a map's Let's Go scenes are made once and kept while the map is in the ring around the player (RESIDENT_RING
-    // connections out), not thrown away when it leaves the view and made again at the next border: making a scene (the whole
-    // model's entities) and throwing one away each cost frames. The ring's maps beyond the view are made a map a frame
-    // (`keep_instances`), hidden, and shown by the crossing that brings them into view.
-    ring.list = if inside || !preferences.letsgo_scenery {
-        Vec::new()
-    } else {
-        neighbourhood(&s.world, &m.id, RESIDENT_RING).into_iter().filter(|(id, _)| !maps.iter().any(|(k, _)| k == id)).collect()
-    };
+    // A map's Let's Go scenes are kept while the map is drawn (moved with the origin at a crossing), and despawned the frame it is not
+    // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
     let mut kept = Vec::new();
     for (e, scene, mut transform, mut visibility) in &mut scenes {
-        let place = maps.iter().map(|x| (x, true)).chain(ring.list.iter().map(|x| (x, false))).find(|((id, _), _)| *id == scene.0);
+        let place = maps.iter().find(|(id, _)| *id == scene.0);
         match place {
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
-            Some(((_, o), in_view)) if preferences.letsgo_scenery => {
+            Some((_, o)) if preferences.letsgo_scenery => {
                 *transform = scenery.scene_transform(&scene.0, *o);
-                *visibility = if in_view { Visibility::Inherited } else { Visibility::Hidden };
+                *visibility = Visibility::Inherited;
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
@@ -4946,39 +4779,46 @@ mod tests {
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
     }
 
-    /// BL-3287: the scenes held are the maps drawn plus one ring, never the whole world: a map two connections past
-    /// the drawn ones is not held, and every map the next step would draw already is.
+    /// held-map-set: the maps drawn (and so held, `keep_scenes`): for every map of the world, FireRed's own set (fieldmap.c:103-171,
+    /// the map and the maps of its connections) and past it only the maps D-347 needs (within the fill's reach of a connection);
+    /// inside, the room alone. Route 3 draws five maps, not the twenty the 12-08 tour held when it ran out of memory.
     #[test]
-    fn the_resident_maps_are_the_drawn_maps_and_one_ring_not_the_world() {
+    fn the_maps_drawn_are_the_connections_and_the_maps_in_their_fill_for_every_map() {
+        use crate::world_fill::FILL;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let all = neighbourhood(&world, "route1", usize::MAX);
-        let (now, ring) = resident_maps(&world, "route1");
-        let held: Vec<String> = now.iter().chain(&ring).cloned().collect();
-        for (id, _) in in_view(&world, "route1").0 {
-            assert!(now.contains(&id), "{id} is drawn, so it is held at once");
-        }
-        for (step, _) in neighbourhood(&world, "route1", 1) {
-            for (id, _) in neighbourhood(&world, &step, 2) {
-                assert!(held.contains(&id), "{id} is two connections from {step}, one step from Route 1, so it is held already");
+        for m in &world.maps {
+            let (drawn, _) = in_view(&world, &m.id);
+            let ring1 = neighbourhood(&world, &m.id, 1);
+            let in_ring1 = |id: &str| ring1.iter().any(|(r, _)| r == id);
+            // FireRed's own set, as before: the drawn maps of ring 1 are exactly the map and its connections (fieldmap.c:103-171).
+            let mut own: Vec<String> = drawn.iter().map(|(id, _)| id.clone()).filter(|id| in_ring1(id)).collect();
+            let mut want: Vec<String> = std::iter::once(m.id.clone()).chain(m.connections.iter().filter(|_| !m.indoor).map(|c| c.map.clone())).collect();
+            own.sort();
+            want.sort();
+            want.dedup();
+            assert_eq!(own, want, "{}: the map and its connections", m.id);
+            // Each map drawn past them is one the camera can see from a connection: within the fill's reach (`FILL`) of a ring-1 map (D-347).
+            let rect = |id: &str, o: Vec3| {
+                let d = world.map(id);
+                (o.x.round() as i32, o.z.round() as i32, d.width() as i32, d.height() as i32)
+            };
+            for (id, o) in drawn.iter().filter(|(id, _)| !in_ring1(id)) {
+                let (x, z, w, h) = rect(id, *o);
+                let close = ring1.iter().any(|(n, no)| {
+                    let (nx, nz, nw, nh) = rect(n, *no);
+                    (nx - (x + w)).max(x - (nx + nw)).max(nz - (z + h)).max(z - (nz + nh)).max(0) <= FILL
+                });
+                assert!(close, "{}: {id} is drawn but is past the fill's reach of every connection", m.id);
+            }
+            if m.indoor {
+                assert_eq!(drawn.len(), 1, "{}: inside, the room alone", m.id);
             }
         }
-        assert!(held.len() < all.len(), "{} held of {} connected: not the whole world", held.len(), all.len());
-        let mut once = held.clone();
-        once.sort();
-        once.dedup();
-        assert_eq!(once.len(), held.len(), "a map is held once");
-    }
-
-    /// BL-3287: a warp is not a connection. Route 2 holds Viridian Forest (its gate leads there), and the forest's gate
-    /// interior, entered from Route 2, queues the forest.
-    #[test]
-    fn the_maps_a_warp_leads_to_are_held_too() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let (now, ring) = resident_maps(&world, "route2");
-        assert!(now.iter().chain(&ring).any(|m| m == "viridian_forest"), "Route 2's gate leads to the forest: {now:?} {ring:?}");
-        assert!(!neighbourhood(&world, "route2", usize::MAX).iter().any(|(m, _)| m == "viridian_forest"), "and it is no connection of Route 2's");
-        assert!(warp_exits(&world, "route2_gate_north").contains(&"viridian_forest".to_string()), "inside the gate the forest is queued");
-        assert!(warp_exits(&world, "route2").iter().all(|m| !world.map(m).indoor), "only outdoor maps");
+        // The case that ran out of memory (tmp\mem-breakdown-vermilion.md: 20 maps held on Route 3): the map, its two connections and
+        // the two maps past them.
+        let mut route3: Vec<String> = in_view(&world, "route3").0.into_iter().map(|(id, _)| id).collect();
+        route3.sort();
+        assert_eq!(route3, ["cerulean", "pewter", "route2", "route3", "route4"], "{route3:?}");
     }
 
     /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
@@ -5212,58 +5052,6 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 10, "{checked} maps checked");
-    }
-
-    /// Loads ahead of a border, on the real world: at any border, with the player standing at it, the maps a crossing brings into the
-    /// held ring are all either held from the map he stands on or asked for ahead (so the crossing asks for none: this is FireRed's
-    /// world as the game holds it, not the rule's own output), the nearer border's maps come first, nothing is asked for far from every
-    /// border, and a border at the limit does not flicker.
-    #[test]
-    fn the_maps_a_crossing_brings_into_the_ring_are_all_asked_for_before_it() {
-        use models::{PRELOAD_DROP_TILES, PRELOAD_TILES};
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let (mut checked, mut nonempty) = (0, 0);
-        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
-            let size = (m.width() as i32, m.height() as i32);
-            for conn in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
-                let at = match conn.direction.as_str() {
-                    "up" => (size.0 / 2, 0),
-                    "down" => (size.0 / 2, size.1 - 1),
-                    "left" => (0, size.1 / 2),
-                    _ => (size.0 - 1, size.1 / 2),
-                };
-                let near = preload_near(&world, &m.id, at, &[]);
-                assert!(near.contains(&conn.map), "{}: standing at the border to {} it is not near", m.id, conn.map);
-                let wanted = preload_maps(&world, &m.id, &near);
-                let (now, ring) = resident_maps(&world, &m.id);
-                let (a_now, a_ring) = resident_maps(&world, &conn.map);
-                for id in a_now.iter().chain(&a_ring) {
-                    assert!(now.contains(id) || ring.contains(id) || wanted.contains(id), "{} -> {}: {id} is first asked for at the crossing", m.id, conn.map);
-                }
-                assert!(wanted.iter().all(|id| !now.contains(id) && !ring.contains(id)), "{}: a map already held is asked for ahead", m.id);
-                nonempty += usize::from(!wanted.is_empty());
-                checked += 1;
-            }
-            // far from every border nothing is near, and one near border holds from its start to its drop distance
-            let far = (size.0 / 2, size.1 / 2);
-            let gaps: Vec<i32> = m.connections.iter().map(|c| border_gap(c.direction.as_str(), far, size)).collect();
-            if gaps.iter().all(|g| *g > PRELOAD_DROP_TILES) {
-                assert!(preload_near(&world, &m.id, far, &[]).is_empty() && preload_near(&world, &m.id, far, &m.connections.iter().map(|c| c.map.clone()).collect::<Vec<_>>()).is_empty(), "{}: near a border from its middle", m.id);
-            }
-        }
-        assert!(checked > 10 && nonempty > 5, "{checked} borders checked, {nonempty} with maps to ask for");
-        // Pallet Town to Route 1, the owner's crossing: Route 1 is across the top edge; at 20 tiles it is near, at 21 not, unless it was near a moment ago
-        let pallet = world.map("pallet");
-        let (w, h) = (pallet.width() as i32, pallet.height() as i32);
-        let up = pallet.connections.iter().find(|c| c.direction == "up").expect("Pallet Town has a way north").map.clone();
-        assert_eq!(up, "route1");
-        let route1_near = |gap: i32, active: &[String]| preload_near(&world, "pallet", (w / 2, gap), active).contains(&"route1".to_string());
-        assert!(route1_near(2, &[]));
-        assert!(!preload_maps(&world, "pallet", &["route1".to_string()]).is_empty(), "walking north the crossing has something new to ask for");
-        if PRELOAD_TILES + 1 < h {
-            assert!(!route1_near(PRELOAD_TILES + 1, &[]));
-            assert!(route1_near(PRELOAD_TILES + 1, &["route1".to_string()]), "once near, it holds to the drop distance");
-        }
     }
 
     /// The scenery ahead (`SceneAhead`) on the real world's borders: walking from far to a border and back, `build_ahead_scenery`'s

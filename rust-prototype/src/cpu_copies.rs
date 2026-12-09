@@ -22,7 +22,7 @@ pub(super) struct MeshBounds {
     /// loaded this very frame is extracted at the frame's end, and a copy let go before that would never reach the GPU).
     due: Vec<AssetId<Mesh>>,
     /// Meshes whose entity has its box but that are not yet for the render world (`asset_usage` without `RENDER_WORLD`: a scene file's meshes
-    /// wait to be handed over a budget a frame, held-map-set's `models::hand_over_meshes`): their bytes are the only copy, so they stay until
+    /// wait to be handed over a budget a frame, held-map-set's `models::give_meshes`): their bytes are the only copy, so they stay until
     /// the mesh is for the render world, and go the frame after that.
     waiting: HashMap<AssetId<Mesh>, Aabb>,
     /// The meshes whose bytes this let go (`remove_untracked` returned them).
@@ -230,7 +230,7 @@ mod tests {
         extract(&mut app);
         assert!(app.world().resource::<Assets<Mesh>>().get(&held).is_some(), "the only copy of the bytes stays while the mesh waits");
         assert!(!app.world().resource::<MeshBounds>().released(held.id()) && app.world().resource::<MeshBounds>().released == 0);
-        // Handed over (as models::hand_over_meshes does, in Update): for both worlds. The extract that ends this frame takes it whole.
+        // Handed over (as models::give_meshes does, in Update): for both worlds. The extract that ends this frame takes it whole.
         app.world_mut().resource_mut::<Assets<Mesh>>().get_mut(&held).unwrap().asset_usage = RenderAssetUsages::default();
         app.update();
         extract(&mut app);
