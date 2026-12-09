@@ -252,6 +252,20 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     return out
 
 
+def sea_beds(mid, fm, ground, sea_levels):
+    """SV-8 with the harbour's rule R1b: a Sevii island on its donor's sea has that sea as the one water over FireRed's water cells, so
+    no pond is written and each group of water cells (area_rules.ponds) is a bed at most a rim (0.12) under the sea's level
+    (harbour_rules.one_water); the importer lowers the ground half a unit under each bed's level. `ground(x, z)`: FireRed's ground;
+    `sea_levels`: the flat planes of the sea file laid on the map. A sea with no flat plane stops the import, naming the map."""
+    import area_rules
+    import harbour_rules
+    if not sea_levels:
+        raise SeviiError(f'{mid}: its sea has no flat plane to lay its water cells under (SV-8)')
+    ponds, beds = harbour_rules.one_water(True, area_rules.ponds(fm, ground), sea_levels)
+    assert not ponds, ponds        # one_water with a sea writes no pond
+    return beds
+
+
 def sea_offset(wet, covered):
     """SV-8: where the map lies on its donor's sea: the offset (dx, dz), in whole tiles, that puts every water cell of the map
     (`wet`, (x, z) cells) on a tile the sea's own water faces cover (`covered`, the tiles of the donor's sea file at root 0 whose

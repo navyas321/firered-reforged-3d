@@ -1935,13 +1935,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # the sea's level. (With the ground left at FireRed's level the game's floor, drawn under the height map, lay over the sea: Treasure
     # Beach's sea showed the floor's cliff picture.)
     sevii_sea = bool(stand) and bool(stand[0]['seas'])
-    if sevii_sea:
-        if not sea_levels:
-            raise stand_in.SeviiError(f"{mid}: the sea {'/'.join(stand[0]['seas'][0])} has no flat plane to lay its water cells under (SV-8)")
-        ponds = area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z))
-    has_sea = sevii_sea or ((not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list))      # D-629: the harbour maps' rule (and SV-8's)
+    has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
     pond_count = len(ponds)
-    ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
+    if sevii_sea:
+        ponds, beds = [], stand_in.sea_beds(mid, fm, lambda x, z: terrain.sample(res, grid, x, z), sea_levels)
+        log(f'{mid}: {len(beds)} group(s) of water cells lie on a bed under the sea at {min(sea_levels)} (SV-8)')
+    else:
+        ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
     if has_sea and pond_count:
         log(f'{mid}: the area has a water file: {pond_count} pond(s) not written, their cells are a bed under the one sea (R1b)')
     for pond in beds:

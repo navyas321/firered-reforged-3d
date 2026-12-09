@@ -1,4 +1,4 @@
-"""SV-1, SV-2, SV-6, SV-7 (design/SEVII-look-by-rule.md): which Sevii maps the rules make, their donor, their sky, and how each
+"""SV-1, SV-2, SV-6, SV-7, SV-8 (design/SEVII-look-by-rule.md): which Sevii maps the rules make, their donor, their sky, and how each
 warp is drawn. Hand-made maps, pure Python: no game file is read.
 usage: python test_stand_in.py   (or pytest)
 """
@@ -203,3 +203,17 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             f()
     print('ok')
+
+
+def test_the_water_cells_lie_on_a_bed_under_the_sea_and_a_sea_with_no_plane_stops_the_import():
+    # Treasure Beach's case: FireRed's ground 0 over a sea at -0.5. Each group of water cells is one bed, a rim under the sea, and
+    # the ground goes half a unit under it (the importer), so the floor the game draws 0.35 under the ground lies under the sea.
+    fm = made(['..WW', '..WW', '....', 'W...'], 'secondary/sevii_islands_45', kind='MAP_TYPE_ROUTE')
+    beds = stand_in.sea_beds('m', fm, lambda x, z: 0.0, [-0.5])
+    assert sorted((sorted(b['set']), b['level']) for b in beds) == [([(0, 3)], -0.62), ([(2, 0), (2, 1), (3, 0), (3, 1)], -0.62)]
+    assert all(b['level'] - 0.5 - 0.35 < -0.5 for b in beds)
+    try:
+        stand_in.sea_beds('treasure_beach', fm, lambda x, z: 0.0, [])
+        assert False, 'a sea with no flat plane was taken'
+    except stand_in.SeviiError as e:
+        assert 'treasure_beach' in str(e) and 'SV-8' in str(e)
