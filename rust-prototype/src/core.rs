@@ -2075,6 +2075,11 @@ impl Rules {
     pub fn modern_extras(self) -> bool {
         self.preset() != Preset::FireRed
     }
+    /// BRAILLE READING (row braille-signs): under Modern (and Custom, as NO HMs) a braille sign shows, under its dots, the words it was written
+    /// with, in small letters; under FireRed original only the dots, as FireRed. It has no row of its own: it follows the preset.
+    pub fn braille_reading(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// FOLLOWING POKEMON (design FP, POKEMON-follower-summary-and-moves.md section 4): under Modern (and Custom, as NO HMs) the Pokemon the
     /// player chose walks behind him; under FireRed original nobody follows, as in FireRed. It has no row of its own: it follows the preset.
     pub fn following_pokemon(self) -> bool {
