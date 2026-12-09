@@ -38,6 +38,7 @@
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
    "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)",
+   "CinnabarIsland_Gym": "the quiz gates (kind gate: blocked as shipped, opened by the quiz scripts' setmetatile) need a piece that opens with its quiz, as the Vermilion Gym's beams switch off (find cinnabar-gym-quiz-gates-open-with-the-quiz); the stand-in stays",
    "OneIsland_PokemonCenter_1F": "8 cells the kind table calls unclear (batch 3: names.txt)",
    "FiveIsland_ResortGorgeous_House": "2 cells the kind table calls unclear (batch 3: names.txt)"
   }

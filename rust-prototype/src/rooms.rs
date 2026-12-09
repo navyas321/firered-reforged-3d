@@ -653,7 +653,11 @@ pub fn plan(map: &Map) -> Plan {
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
     let base_band = |c: Cell| {
         !map.in_bounds(c)
-            || matches!(name(c), Some("void" | "wall" | "exit opening"))
+            || name(c) == Some("exit opening")
+            // FireRed's collision decides wall or floor, not the metatile's picture: one metatile of the Power Plant (its cave-floor
+            // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
+            // table calls wall or void is wall mass only where FireRed blocks it; one it calls floor is wall mass where FireRed blocks it.
+            || (matches!(name(c), Some("void" | "wall" | "floor")) && blocked(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -1518,6 +1522,7 @@ mod tests {
                 "CeladonCity_House1",
                 "CeladonCity_PokemonCenter_1F",
                 "CeladonCity_PokemonCenter_2F",
+                "CeladonCity_Restaurant",
                 "CeruleanCity_BikeShop",
                 "CeruleanCity_Gym",
                 "CeruleanCity_House1",
@@ -1545,6 +1550,7 @@ mod tests {
                 "FourIsland_PokemonCenter_1F",
                 "FourIsland_PokemonCenter_2F",
                 "FourIsland_PokemonDayCare",
+                "FuchsiaCity_Gym",
                 "FuchsiaCity_House1",
                 "FuchsiaCity_House2",
                 "FuchsiaCity_House3",
@@ -1594,6 +1600,7 @@ mod tests {
                 "PokemonTower_5F",
                 "PokemonTower_6F",
                 "PokemonTower_7F",
+                "PowerPlant",
                 "RocketHideout_B1F",
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",
@@ -1622,6 +1629,8 @@ mod tests {
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "Route5_PokemonDayCare",
+                "Route5_SouthEntrance",
+                "Route6_NorthEntrance",
                 "Route7_EastEntrance",
                 "Route8_WestEntrance",
                 "SSAnne_1F_Corridor",
@@ -1656,6 +1665,7 @@ mod tests {
                 "SaffronCity_CopycatsHouse_1F",
                 "SaffronCity_CopycatsHouse_2F",
                 "SaffronCity_Dojo",
+                "SaffronCity_Gym",
                 "SaffronCity_House",
                 "SaffronCity_Mart",
                 "SaffronCity_MrPsychicsHouse",
