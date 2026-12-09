@@ -127,14 +127,16 @@ def room_kinds(world_map, table, corrections):
     for k, cells in kinds.items():
         for c in cells:
             at[c] = k
+    blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
     def base_band(c):
         if not (0 <= c[0] < w and 0 <= c[1] < h):
             return True
         k = at.get(c)
-        return k in ("void", "wall", "exit opening") or table["kinds"].get(k, {}).get("class") == "wall"
+        # FireRed's collision decides wall or floor (rooms.rs `plan`, base_band): a cell called wall or void is wall mass only where
+        # FireRed blocks it, and one called floor is wall mass where FireRed blocks it (the Power Plant's cave floor).
+        return k == "exit opening" or (k in ("void", "wall", "floor") and c in blocked) or table["kinds"].get(k, {}).get("class") == "wall"
     def base_foot(c):
         return base_band(c) and 0 <= c[1] - 1 and base_band((c[0], c[1] - 1)) and not base_band((c[0], c[1] + 1))
-    blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
     # Tall: FireRed draws it over two rows or more (finding 1), its top included.
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
     whole_cells = {k: set(v) for k, v in kinds.items()}  # with the tops, for RC-11k's box
