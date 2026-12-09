@@ -43812,22 +43812,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
@@ -45514,22 +45499,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            29,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
@@ -46173,22 +46143,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            29,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
@@ -46849,22 +46804,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            29,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
@@ -47706,22 +47646,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            29,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
@@ -50351,22 +50276,7 @@
         "kind": "stairs",
         "side": "south",
         "size": [
-          0.5,
-          1.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            17,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "stairs",
-        "side": "south",
-        "size": [
-          0.5,
+          1.0,
           1.0
         ]
       },
