@@ -978,6 +978,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if ch != 'X' or cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
+            if (x, z) in ways:
+                # stills10-diglett-entrances-sealed: a blocked cell that is a way in is the cell an arrow warp leads into (FireRed's way out, drawn
+                # open in its wall); no fill stands on it, whatever the models cover (Victory Road's two ways out had a rock on them).
+                out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
+                continue
             if kind not in pools:
                 pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
             near = ranked(pools[kind], x, z)

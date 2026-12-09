@@ -117,6 +117,18 @@ def test_nothing_covers_a_way_in():
     assert out[0].get('source') is None or not area_rules.reaches(fm, crown, 0, 0, out[0]['scale'], ground, None, area_rules.ways_in(fm)), out
 
 
+def test_no_fill_stands_on_the_cell_an_arrow_warp_leads_into():
+    """stills10-diglett-entrances-sealed: a blocked cell with nothing covering it, that an arrow warp leads into, gets no fill (Victory Road's ways out)."""
+    fm = made_map(['.X'], tree_metatiles=[5])
+    fm['cells'] = [0, 5]
+    w = len(fm['tiles'][0])
+    fm['behaviors'] = [0x62, 0]                     # MB_EAST_ARROW_WARP on cell (0, 0): one walks east into (1, 0)
+    fm['warps'] = [dict(at=[0, 0], map='outside')]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=0.4)], centre=(5, 5))
+    out = area_rules.fill(fm, [[1.0, 0.0]], [('own', [wide])], [], lambda x, z: 0.0)
+    assert out == [dict(cell=[1, 0], kind='tree', source=None, dropped=True)], out
+
+
 def test_a_crown_above_head_height_stands_on_nothing():
     # SF-5a: a flat crown 2 cells up over a path cell stands on nothing; the same at 1 cell up stands there.
     high = ((-0.5, 2.0, -0.5), (0.5, 2.0, -0.5), (0.0, 2.0, 0.5))
