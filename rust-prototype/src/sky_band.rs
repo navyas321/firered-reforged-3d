@@ -306,8 +306,12 @@ pub(super) fn note(
                 None => break None,
             }
         };
+        // A part under no Let's Go scene is not the field import's ground (a person's, an item's or a battle's glTF): not this check's.
         let Some(scene) = scene else { continue };
-        let file = scenery.scenes.get(&scene.0).and_then(|v| v.get(scene.1)).cloned().unwrap_or_default();
+        let Some(file) = scenery.scenes.get(&scene.0).and_then(|v| v.get(scene.1)).cloned() else {
+            sky.unread.push(format!("{} scene {}: not among its map's scene files, so its part is not known", scene.0, scene.1));
+            continue;
+        };
         if file.ends_with("_fills.glb") {
             continue;
         }
@@ -407,26 +411,35 @@ pub(super) fn check(world: &mut bevy::ecs::world::World, file: &Path) {
         .find(|(c, _, _)| c.is_active)
         .map(|(_, p, g)| (p.get_clip_from_view() * Mat4::from(g.affine().inverse()), p.far(), g.translation().y));
     let Some(sky) = world.get_resource::<SkyBand>().filter(|s| s.on) else { return };
-    let Some(s) = world.get_resource::<Simulation>() else { return };
+    let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
+    let Some(s) = world.get_resource::<Simulation>() else {
+        eprintln!("[sky-band] {name}: not checked: no game is running (no Simulation), so no map to judge");
+        return;
+    };
     if s.world.map(&s.game.map).indoor {
         return;
     }
-    let Some((clip_from_world, far, eye)) = camera else { return };
+    let Some((clip_from_world, far, eye)) = camera else {
+        eprintln!("[sky-band] {name}: not checked: the scene camera is off (a menu or battle picture), so no field view");
+        return;
+    };
     let mut drawn = Vec::new();
+    let mut faults = Vec::new();
     for (e, n) in &sky.parts {
         let Ok(r) = world.get_entity(*e) else { continue };
         if r.get::<InheritedVisibility>().is_some_and(|v| !v.get()) {
             continue;
         }
-        if let Some(g) = r.get::<GlobalTransform>() {
-            drawn.push((n, g));
+        match r.get::<GlobalTransform>() {
+            Some(g) => drawn.push((n, g)),
+            None => faults.push(format!("{} {}: drawn with no place in the world (no GlobalTransform), so not checked", n.map, n.part)),
         }
     }
-    let mut faults = in_the_sky(drawn.into_iter(), clip_from_world, far, eye);
+    let count = drawn.len();
+    faults.extend(in_the_sky(drawn.into_iter(), clip_from_world, far, eye));
     faults.extend(sky.unread.iter().map(|u| format!("not read, so not checked: {u}")));
-    let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
     if faults.is_empty() {
-        eprintln!("[sky-band] {name}: no ground in the sky ({} ground part(s) drawn)", sky.parts.len());
+        eprintln!("[sky-band] {name}: no ground in the sky ({count} ground part(s) drawn)");
     } else {
         eprintln!("[sky-band] FAIL {name}: {}", faults.join("; "));
     }
@@ -435,9 +448,7 @@ pub(super) fn check(world: &mut bevy::ecs::world::World, file: &Path) {
 
 pub(super) fn record(file: &Path, faults: Vec<String>) {
     let any = !faults.is_empty();
-    if let Ok(mut v) = FAULTS.lock() {
-        v.push((file.to_path_buf(), faults));
-    }
+    FAULTS.lock().expect("the sky-band fault store: a panic while it was held lost its faults").push((file.to_path_buf(), faults));
     // A smoke that wrote its result before this picture was checked: the file is judged again.
     if any {
         super::flat_check::late();
@@ -448,12 +459,13 @@ pub(super) fn record(file: &Path, faults: Vec<String>) {
 pub(super) fn faults_of(report: &Path) -> Vec<String> {
     let Some(dir) = report.parent() else { return Vec::new() };
     let name = |f: &PathBuf| f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
-    FAULTS.lock().map(|v| v.iter().filter(|(f, _)| f.starts_with(dir)).flat_map(|(f, x)| x.iter().map(move |x| format!("{}: {x}", name(f)))).collect()).unwrap_or_default()
+    let v = FAULTS.lock().expect("the sky-band fault store: a panic while it was held lost its faults");
+    v.iter().filter(|(f, _)| f.starts_with(dir)).flat_map(|(f, x)| x.iter().map(move |x| format!("{}: {x}", name(f)))).collect()
 }
 
 /// Every fault so far (a capture run's exit).
 pub(super) fn all_faults() -> Vec<String> {
-    FAULTS.lock().map(|v| v.iter().flat_map(|(_, x)| x.clone()).collect()).unwrap_or_default()
+    FAULTS.lock().expect("the sky-band fault store: a panic while it was held lost its faults").iter().flat_map(|(_, x)| x.clone()).collect()
 }
 
 /// A smoke's result as the sky band judges it: with ground in the sky in one of its pictures, `passed` is false and `sky_band` names it.
@@ -550,7 +562,8 @@ mod tests {
             })
             .insert_resource(scenery)
             .insert_resource(SkyBand::new(true))
-            .add_systems(Update, note);
+            // In the slot main.rs gives it: after the boxes are made, before the CPU copies of the meshes are let go.
+            .add_systems(PostUpdate, note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(crate::cpu_copies::release));
         let tri = |y: f32| vec![[-2., y, 0.], [2., y, 0.], [0., y + 1., 0.]];
         let mesh = |positions: Vec<[f32; 3]>| {
             Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
