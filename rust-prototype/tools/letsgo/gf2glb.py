@@ -702,8 +702,11 @@ def fence_units(pos, idx, margin=30.0):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False):
-    """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, cut=None):
+    """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
+    barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
+    (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
+    moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
     with no FireRed entry, a thing standing on a cell one walks on).
@@ -932,6 +935,48 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 e1, e2 = cut(a, b2), cut(a, c)
                 side = 1.0 if hi[lone] else 0.0
                 cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
+        # A face the importer cuts (`cut`): its pieces' vertices are made between the corners', as the ground cuts above are.
+        face_cuts = {}
+        if cut is not None:
+            def _mix(corner_ids, w):
+                i = len(pos)
+                pos.append(tuple(sum(w[k] * pos[corner_ids[k]][q] for k in range(3)) for q in range(3)))
+                nv = tuple(sum(w[k] * nrm[corner_ids[k]][q] for k in range(3)) for q in range(3))
+                ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+                nrm.append(tuple(x / ln for x in nv))
+                colr.append(sum(w[k] * colr[corner_ids[k]] for k in range(3)))
+                for k_ in uv_ext:
+                    tab = src_cols[k_] or src_cols[3]
+                    if tab:
+                        uvs = [tab[v] for v in corner_ids]
+                        uv_ext[k_].append(tuple(sum(w[k] * uvs[k][q] for k in range(3)) for q in range(2)))
+                    else:
+                        uv_ext[k_].append((0.0, 0.0))
+                if src_cols[7]:
+                    cs = [src_cols[7][v] for v in corner_ids]
+                    col_ext.append(tuple(sum(w[k] * cs[k][q] for k in range(3)) / 255.0 for q in range(4)))
+                else:
+                    col_ext.append((1.0, 1.0, 1.0, 1.0))
+                return i
+            for pi, poly in enumerate(mesh['polys']):
+                name = m['materials'][poly['material']]['name'] or ''
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b2, c = f[t], f[t + 1], f[t + 2]
+                    if a in gone or (pi, t) in flagged or (pi, t) in cuts:
+                        continue
+                    corners = ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2]))
+                    if drop is not None and drop(name, ((corners[0][0] + corners[1][0] + corners[2][0]) / 3, (corners[0][1] + corners[1][1] + corners[2][1]) / 3,
+                                                       max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]), corners)):
+                        continue
+                    pieces = cut(name, corners)
+                    if pieces is None:
+                        continue
+                    tris = []
+                    for polygon in pieces:
+                        ids = [_mix((a, b2, c), w) for w in polygon]
+                        tris += [(ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1)]
+                    face_cuts[(pi, t)] = tris
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
@@ -986,6 +1031,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                                     pos[a], pos[b2], pos[c]):
                     continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
+                if (pi, t) in face_cuts:
+                    s, uvt = choose(shader_t, mat_t, m, (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3, (colr[a] + colr[b2] + colr[c]) / 3)
+                    for piece in face_cuts[(pi, t)]:
+                        prims.setdefault((mi_t, s, uvt), []).extend(piece)
+                    continue
                 if (pi, t) in cuts:
                     for (ca_, cb_, cc_), side in cuts[(pi, t)]:
                         s, uvt = choose(shader_t, mat_t, m, 1.0, side)

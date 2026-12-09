@@ -1,0 +1,63 @@
+"""Cutting a triangle at the edges of FireRed's cells (vermilion-canal-over-land-row14).
+
+A surface kept for the cells it covers (Let's Go's sea over FireRed's water) is a few big triangles; one that reaches over a water cell also reaches
+over the land beside it. `clip_to_cells` cuts a triangle, in the plane of the map's cells, to the cells given: every piece lies inside one of them,
+and the pieces are given as barycentric weights of the triangle's corners, so a caller can build each new vertex from the corners' own position,
+normal, pictures and colour (gf2glb.convert's `cut`).
+
+A cell c covers [c - 0.5, c + 0.5) on each axis (area_rules.cell_of). No imports but the standard library."""
+import math
+
+EPS = 1e-9
+
+
+def _clip_axis(poly, axis, bound, keep_above):
+    """Sutherland-Hodgman against one line: poly is a list of (x, z, bary); the part with coordinate >= bound (keep_above) or <= bound is kept."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        dp = (p[axis] - bound) if keep_above else (bound - p[axis])
+        dq = (q[axis] - bound) if keep_above else (bound - q[axis])
+        if dp >= 0:
+            out.append(p)
+        if (dp > 0 and dq < 0) or (dp < 0 and dq > 0):
+            t = dp / (dp - dq)
+            out.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]),
+                        tuple(p[2][k] + t * (q[2][k] - p[2][k]) for k in range(3))))
+    return out
+
+
+def _area(poly):
+    s = 0.0
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        s += p[0] * q[1] - q[0] * p[1]
+    return abs(s) / 2
+
+
+def clip_to_cells(corners, cells):
+    """The parts of the triangle `corners` ((x, z) of its three corners, in cells) that lie inside `cells` (a set of (cx, cz)): None when the
+    whole triangle does (nothing to cut), else a list of polygons, each a list of barycentric weights (w0, w1, w2) of the corners, one polygon
+    per cell the triangle overlaps inside `cells` ([] when none), so the cut follows the cell edges."""
+    xs = [c[0] for c in corners]
+    zs = [c[1] for c in corners]
+    first = ((corners[0][0], corners[0][1], (1.0, 0.0, 0.0)), (corners[1][0], corners[1][1], (0.0, 1.0, 0.0)), (corners[2][0], corners[2][1], (0.0, 0.0, 1.0)))
+    if _area(first) < EPS:
+        return []
+    pieces = []
+    outside = False
+    for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1):
+        for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1):
+            poly = list(first)
+            for axis, bound, above in ((0, cx - 0.5, True), (0, cx + 0.5, False), (1, cz - 0.5, True), (1, cz + 0.5, False)):
+                poly = _clip_axis(poly, axis, bound, above)
+                if len(poly) < 3:
+                    break
+            if len(poly) < 3 or _area(poly) <= EPS:
+                continue
+            if (cx, cz) in cells:
+                pieces.append([p[2] for p in poly])
+            else:
+                outside = True
+    return pieces if outside else None
