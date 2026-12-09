@@ -8309,7 +8309,7 @@ fainted!", None);
                 })
                 .count()
         };
-        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
+        assert_eq!(criticals(&mut session, Rules::modern()), 999, "MODERN: critical captures among 200 throws");
         assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
         // The row alone: a Modern preset with FIRERED's catch is Custom.
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };

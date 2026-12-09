@@ -20,6 +20,7 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("regional_forms", "field_screen::an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one", crate::field_screen::chooser_tests::an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one),
         ("smart_trainers", "field_screen::the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows", crate::field_screen::ai_row_tests::the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows),
         ("sensible_wild", "field_screen::the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows", crate::field_screen::ai_row_tests::the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows),
+        ("battle_scenes", "battle_director::the_camera_shots_play_only_under_the_full_battle_scenes_row", crate::battle_director::tests::the_camera_shots_play_only_under_the_full_battle_scenes_row),
         ("category chip", "pokemon_screen::a_moves_category_chip_is_shown_only_under_the_split", crate::pokemon_screen::tests::a_moves_category_chip_is_shown_only_under_the_split),
         ("shoes_from_start", "persistence::the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save", crate::persistence::tests::the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save),
     ]

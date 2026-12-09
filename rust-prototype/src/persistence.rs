@@ -1418,6 +1418,24 @@ pub(crate) mod tests {
             again.follow_rules();
             assert_eq!(again.state.rules().preset(), loaded.preset());
             assert_eq!(stored(&again.state), before, "made under {:?}, played under {:?}: every Pokemon's stored values are the same", made.preset(), loaded.preset());
+            // The numbers that follow the preset, worked out again from the save's own inputs (level from its experience, IVs, EVs, nature) with
+            // the loaded preset's base stats (CalculateMonStats), each exactly: the fault, if any, shows every input.
+            for (n, p) in again.state.party.iter().enumerate() {
+                let info = again.data.kind_row(p.species, p.form).unwrap();
+                let level = (1..=100).take_while(|&l| again.data.experience[info.growth][l] <= p.experience).last().unwrap_or(0) as u32;
+                let expected: Vec<u32> = (0..6)
+                    .map(|i| {
+                        let n0 = (2 * u32::from(info.base[i]) + u32::from(p.ivs[i]) + u32::from(p.evs[i]) / 4) * level / 100;
+                        if i == 0 { n0 + level + 10 } else { ((n0 + 5) as i32 * (100 + 10 * i32::from(again.data.natures[(p.personality % 25) as usize][i - 1])) / 100) as u32 }
+                    })
+                    .collect();
+                let held: Vec<u32> = p.stats.iter().map(|s| u32::from(*s)).collect();
+                assert_eq!(
+                    held, expected,
+                    "made under {:?}, played under {:?}: party #{n} species {} form {} level {} (saved {}) personality {} ivs {:?} evs {:?} base {:?}",
+                    made.preset(), loaded.preset(), p.species, p.form, level, p.level, p.personality, p.ivs, p.evs, info.base
+                );
+            }
         }
         let _ = std::fs::remove_file(&path);
     }

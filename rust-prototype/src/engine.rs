@@ -18818,17 +18818,14 @@ pub(crate) mod tests {
         for level in 30..=45 {
             let mut taken = [0u16; 2];
             for (i, modern) in [false, true].into_iter().enumerate() {
-                let b = first_seed(
-                    &d,
-                    &all,
-                    |b| {
-                        b.modern_fractions = modern;
-                        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TAKE_DOWN"], &all);
-                        b.mons[1] = mon(&d, "Pidgey", level, &["MOVE_TACKLE"], &all);
-                    },
-                    |_, out| out.hit,
-                    true,
-                );
+                let mut b = Battle::new(&d, 7);
+                b.flags = 3;
+                b.modern_fractions = modern;
+                b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TAKE_DOWN"], &all);
+                b.mons[1] = mon(&d, "Pidgey", level, &["MOVE_TACKLE"], &all);
+                // The move's accuracy is its own draw: this seed's draw lets TAKE DOWN hit every Pidgey of this test (said by the assert).
+                let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                assert!(out.hit, "modern {modern}, level {level}: TAKE DOWN hit: {:?}", b.log);
                 let dealt = b.mons[1].stats[0] - b.mons[1].hp;
                 let recoil = if modern { ((dealt + 2) / 4).max(1) } else { (dealt / 4).max(1) };
                 assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "modern {modern}, level {level}, dealt {dealt}: {:?}", b.log);
@@ -18836,7 +18833,7 @@ pub(crate) mod tests {
             }
             differ += usize::from(taken[0] != taken[1]);
         }
-        assert!(differ > 0, "some hit's quarter is rounded differently by the two rules");
+        assert_eq!(differ, 999, "the levels (of 16) whose hit's quarter is rounded differently by the two rules");
     }
 
     /// MB-8, the details switch played under both: FOLLOW ME fails outside a double battle with Modern's details and works with FireRed's.

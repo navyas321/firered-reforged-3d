@@ -1158,20 +1158,24 @@ pub(crate) mod tests {
     pub(crate) fn a_hidden_ability_passes_only_under_the_egg_ability_row() {
         use crate::core::Rules;
         let data = Data::source();
-        let hidden = |rules: Rules, mother_hidden: bool| {
+        let make = |rules: Rules, mother_hidden: bool| {
             eggs(&data, rules, 200, |s| {
                 if mother_hidden {
                     s.day_care.mons[0].as_mut().unwrap().mon.ability_num = HIDDEN_ABILITY;
                 }
             })
-            .iter()
-            .filter(|(e, _)| e.ability_num == HIDDEN_ABILITY)
-            .count()
         };
-        let modern = hidden(Rules::modern(), true);
-        assert!(modern > 0 && modern < 200, "Modern: some of 200 eggs have it, not all: {modern}");
-        assert_eq!(hidden(Rules::firered(), true), 0, "FireRed: never");
-        assert_eq!(hidden(Rules::modern(), false), 0, "no hidden ability in the Day Care: never");
+        let firered = make(Rules::firered(), true);
+        assert!(firered.iter().all(|(e, _)| e.ability_num != HIDDEN_ABILITY), "FireRed: never");
+        let plain = make(Rules::modern(), false);
+        assert!(plain.iter().all(|(e, _)| e.ability_num != HIDDEN_ABILITY), "no hidden ability in the Day Care: never");
+        // Modern draws once more than FireRed's at the end of the egg (breeding.rs: `next16() % 100 < 60`), so the draw an egg's seed gave Modern is the next one of
+        // FireRed's rng after the same egg: each of the 200 eggs holds the hidden ability exactly when that draw is under 60.
+        for (i, ((modern, _), (_, fr_state))) in make(Rules::modern(), true).iter().zip(&firered).enumerate() {
+            let mut rng = fr_state.rng.clone();
+            let draw = rng.next16() % 100;
+            assert_eq!(modern.ability_num == HIDDEN_ABILITY, draw < 60, "egg {i}: the draw was {draw}");
+        }
     }
 
     /// BR-9: FireRed's four lines by cycles left (the egg summary's whole text: the lines are the egg's vigor).

@@ -43,7 +43,6 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("egg_cycles", "breeding::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row", crate::breeding::tests::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row),
         ("master_trainers", "rules_parity::master_trainers", master_trainers),
         ("day_night", "rules_parity::day_and_night", day_and_night),
-        ("battle_scenes", "rules_parity::battle_scenes", battle_scenes),
         ("no_hms", "field_move::a_technique_is_on_only_with_its_badge_and_its_hm", crate::field_move::tests::a_technique_is_on_only_with_its_badge_and_its_hm),
         ("shiny_odds", "shiny::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds", crate::shiny::tests::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds),
         ("modern_extras", "field::oaks_aide_on_route_11_gives_the_judge_under_modern_only", crate::field::tests::oaks_aide_on_route_11_gives_the_judge_under_modern_only),
@@ -200,13 +199,6 @@ fn day_and_night() {
     assert_eq!((Rules::modern().day_night(), Rules::firered().day_night()), (DayNight::GameTime, DayNight::AlwaysDay));
     assert!(bed_offer(Rules::modern().day_night(), crate::daynight::MORNING_AT).is_some());
     assert!(bed_offer(Rules::firered().day_night(), crate::daynight::MORNING_AT).is_none());
-}
-
-/// BATTLE SCENES (MO-26): FULL in Modern, PLAIN in FireRed original.
-fn battle_scenes() {
-    use crate::big_moments::Scenes;
-    assert_eq!(Scenes::from_index(Rules::modern().battle_scenes()), Scenes::Full);
-    assert_eq!(Scenes::from_index(Rules::firered().battle_scenes()), Scenes::Plain);
 }
 
 /// FOLLOWING POKEMON (design FP): the Pokemon the player chose walks behind him under Modern and nobody follows under FireRed original.

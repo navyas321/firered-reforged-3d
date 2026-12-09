@@ -83,7 +83,7 @@ pub fn rows() -> Vec<Row> {
         field("egg_cycles", Lib),
         field("master_trainers", Lib),
         field("day_night", Lib),
-        field("battle_scenes", Lib),
+        field("battle_scenes", Bin),
         follows("no_hms", |r| r.no_hms().to_string(), Lib),
         follows("shoes_from_start", |r| r.shoes_from_start().to_string(), Bin),
         follows("shiny_odds", |r| r.shiny_odds().to_string(), Lib),

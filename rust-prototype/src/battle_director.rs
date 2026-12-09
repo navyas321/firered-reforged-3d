@@ -4923,6 +4923,37 @@ RATTATA") } else { name.to_string() };
         assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
     }
 
+    /// BATTLE SCENES (MO-26), each preset's own value through the director: the same turn (a hit that leaves its target standing) is played with the
+    /// scenes the rules give, and the camera takes its shots under FULL (Modern's) and never under PLAIN (FireRed original's).
+    pub(crate) fn the_camera_shots_play_only_under_the_full_battle_scenes_row() {
+        use firered_native_prototype::{big_moments::Scenes, core::Rules};
+        let shots = |rules: Rules| {
+            let mut p = Player::default();
+            p.battle_scenes = Scenes::from_index(rules.battle_scenes());
+            p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+            let ev = vec![
+                ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
+                ShowEvent::WaitAnimation,
+                ShowEvent::HitAnimation { side: 1, plays: true },
+                ShowEvent::WaitState,
+                ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 5, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: 1, from: 20, to: 5, max: 20, substitute: false },
+            ];
+            p.chosen(turn_beats(&ev, false, "", true));
+            let mut taken = 0;
+            for _ in 0..1800 {
+                p.step(1. / 60., false, false);
+                taken += usize::from(p.shot.is_some());
+            }
+            (p.battle_scenes, taken)
+        };
+        let (modern_scenes, modern_shots) = shots(Rules::modern());
+        let (firered_scenes, firered_shots) = shots(Rules::firered());
+        assert_eq!((modern_scenes, firered_scenes), (Scenes::Full, Scenes::Plain));
+        assert_eq!(firered_shots, 0, "PLAIN plays none of the added camera");
+        assert!(modern_shots > 0, "FULL's camera takes its shots");
+    }
+
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
     #[test]
