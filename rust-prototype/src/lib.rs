@@ -1975,6 +1975,14 @@ mod tests {
             })
             .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
             .collect();
+        // And the other way: every section of the Kanto page (region_map_layout_kanto.h) whose row names a heal location is on the game's
+        // FLY map (the Sevii rows are on their own pages, row fly-sevii-pages).
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/region_map/region_map_layout_kanto.h")).expect("the decomp's Kanto page");
+        let mut on_page: Vec<&String> = rows.keys().filter(|k| page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == k.as_str())).collect();
+        on_page.sort();
+        let mut flown: Vec<&String> = fly.keys().collect();
+        flown.sort();
+        assert_eq!(flown, on_page, "the game's FLY sections are the Kanto page's sections with a heal location");
         let decomp_id = |map: &str| {
             let source = &w.map(map).source;
             let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));

@@ -708,8 +708,8 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::SkyAtRest, Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
     v.extend([Step::HoldUntilOverWater(KeyCode::ArrowDown), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::UntilLine, Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
-    v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::UntilLine, Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
     v
 }
 
@@ -1782,7 +1782,10 @@ pub(super) fn drive(
             if sm.t == 1 {
                 s.game.last_collision = firered_native_prototype::Collision::None;
             }
-            if s.game.motion.is_none() && s.world.map(&s.game.map).water(s.game.position) {
+            if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("he flies out over the water", false, format!("the game said {said:?} at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() && s.world.map(&s.game.map).water(s.game.position) {
                 sm.next();
             } else if let Some(why) = refusal(&s.game) {
                 sm.check("he flies out over the water", false, format!("the game refused the step at {:?} on {} ({why:?})", s.game.position, s.game.map));
