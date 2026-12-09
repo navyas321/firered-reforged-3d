@@ -288,8 +288,8 @@ fn unprepared_materials(main: &mut World, prepared: &ErasedRenderAssets<Prepared
     missing
 }
 
-/// What the main world shows that has not loaded yet: a shown UI picture whose image is not in `Assets<Image>`, a shown text
-/// whose font is not in `Assets<Font>`, a scene not spawned whole (`SceneSpawner::instance_is_ready`; hidden ones too: a model is spawned
+/// What the main world shows that has not loaded yet: a shown UI picture whose image the asset server is still bringing in (not in
+/// `Assets<Image>` and its load state Loading), a shown text whose font is, a scene not spawned whole (`SceneSpawner::instance_is_ready`; hidden ones too: a model is spawned
 /// hidden and shown once it is ready, models::spawn), and a shown Let's Go mesh whose material `letsgo_material::swap` has not taken yet.
 /// A UI picture, font or scene whose load failed is not counted: it never comes, and what shows it is the step's own check. What can never
 /// be drawn goes to `never`, by name: a shown mesh whose mesh failed to load, and a Let's Go mesh `swap` can never take (no scene file above
@@ -311,19 +311,24 @@ fn loading(main: &mut World, never: &mut Vec<String>, waiting: &mut Vec<String>)
         return 0;
     };
     let failed = |id: bevy::asset::UntypedAssetId| matches!(server.get_load_state(id), Some(LoadState::Failed(_)));
+    // Only what the asset server is still bringing in waits (the rule of scenery_loaded's `in_flight`). "Not in the store" alone is not
+    // loading: a picture the game made (Assets::add) has no load state, and one only the render world uses (RenderAssetUsages::RENDER_WORLD:
+    // ui_icons.rs's icons) leaves the main world's Assets<Image> at its extract (bevy_render 0.17.3 src/render_asset.rs 284-290,
+    // `assets.remove(id)`). #705's stills (12-09) waited 60000 frames on three such icons, on the GPU all along.
+    let in_flight = |id: bevy::asset::UntypedAssetId| matches!(server.get_load_state(id), Some(LoadState::Loading));
     let path = |id: bevy::asset::UntypedAssetId| server.get_path(id).map_or_else(|| format!("{id:?}"), |p| p.to_string());
     let mut name = |what: String| {
         if waiting.len() < STILL_LOADING_NAMED {
             waiting.push(what);
         }
     };
-    let image_waits = |h: &Handle<Image>| !images.contains(h.id()) && !failed(h.id().untyped());
+    let image_waits = |h: &Handle<Image>| !images.contains(h.id()) && in_flight(h.id().untyped());
     let mut n = 0;
     for (i, _) in ui.iter(world).filter(|(i, v)| v.get() && image_waits(&i.image)) {
         n += 1;
         name(format!("UI picture {}", path(i.image.id().untyped())));
     }
-    for (t, _) in texts.iter(world).filter(|(t, v)| v.get() && !fonts.contains(t.font.id()) && !failed(t.font.id().untyped())) {
+    for (t, _) in texts.iter(world).filter(|(t, v)| v.get() && !fonts.contains(t.font.id()) && in_flight(t.font.id().untyped())) {
         n += 1;
         name(format!("font {}", path(t.font.id().untyped())));
     }
@@ -393,5 +398,32 @@ mod tests {
         assert_eq!(pipeline_draw(&CachedPipelineState::Err(PipelineCacheError::ShaderImportNotYetAvailable)), ViewDraw::Short);
         assert_eq!(pipeline_draw(&CachedPipelineState::Err(PipelineCacheError::CreateShaderModule("x".into()))), ViewDraw::Failed);
         assert!(ViewDraw::Failed > ViewDraw::Short && ViewDraw::Short > ViewDraw::Whole, "a view is as bad as its worst mesh");
+    }
+
+    /// #705's stills (12-09): the team smoke's first step waited 60000 frames on three UI icons that ui_icons.rs draws for the render world
+    /// only (RenderAssetUsages::RENDER_WORLD): Bevy takes such an image out of the main world's Assets<Image> at its extract (bevy_render
+    /// 0.17.3 src/render_asset.rs 284-290), so it was "not in the store" for ever though it was on the GPU. Through the game's own `loading`
+    /// on a real asset server: a shown picture in the store does not wait, nor one the extract took out, and one the server is reading does,
+    /// by its path.
+    #[test]
+    fn a_ui_picture_waits_only_while_the_asset_server_brings_it_in() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::scene::ScenePlugin)).init_asset::<Image>().init_asset::<bevy::text::Font>();
+        let icon = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![255; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+        let made = app.world_mut().resource_mut::<Assets<Image>>().add(icon);
+        app.world_mut().spawn((ImageNode::new(made.clone()), InheritedVisibility::VISIBLE));
+        let (mut never, mut waiting) = (Vec::new(), Vec::new());
+        assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 0, "a picture in the store: {waiting:?}");
+        // What the extract does to a render-world-only asset (render_asset.rs 287: `assets.remove(id)`).
+        assert!(app.world_mut().resource_mut::<Assets<Image>>().remove(&made).is_some());
+        assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 0, "a picture the render world took: {waiting:?}");
+        // A picture the asset server is reading is still loading, named by its path.
+        let asked: Handle<Image> = app.world().resource::<AssetServer>().load("never/here.png");
+        app.world_mut().spawn((ImageNode::new(asked), InheritedVisibility::VISIBLE));
+        assert_eq!(loading(app.world_mut(), &mut never, &mut waiting), 1);
+        assert_eq!(waiting, vec!["UI picture never/here.png".to_string()]);
+        assert!(never.is_empty(), "{never:?}");
     }
 }
