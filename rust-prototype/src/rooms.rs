@@ -878,7 +878,11 @@ pub fn plan(map: &Map) -> Plan {
     let wall_mass = |c: Cell| {
         !map.in_bounds(c)
             || stair_off.contains(&c)
-            || matches!(name(c), Some("void" | "wall" | "exit opening"))
+            || name(c) == Some("exit opening")
+            // FireRed's collision decides wall or floor, not the metatile's picture: one metatile of the Power Plant (its cave-floor
+            // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
+            // table calls wall or void is wall mass only where FireRed blocks it; one it calls floor is wall mass where FireRed blocks it.
+            || (matches!(name(c), Some("void" | "wall" | "floor")) && blocked(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -1694,7 +1698,9 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 0;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 7_586;
+    /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
+    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays (its ten unclear cells are now gate).
+    const FIXTURE_CELLS_NOT_BUILT: usize = 5_083;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1770,6 +1776,7 @@ mod tests {
                 "CeladonCity_House1",
                 "CeladonCity_PokemonCenter_1F",
                 "CeladonCity_PokemonCenter_2F",
+                "CeladonCity_Restaurant",
                 "CeruleanCity_BikeShop",
                 "CeruleanCity_Gym",
                 "CeruleanCity_House1",
@@ -1798,6 +1805,7 @@ mod tests {
                 "FourIsland_PokemonCenter_1F",
                 "FourIsland_PokemonCenter_2F",
                 "FourIsland_PokemonDayCare",
+                "FuchsiaCity_Gym",
                 "FuchsiaCity_House1",
                 "FuchsiaCity_House2",
                 "FuchsiaCity_House3",
@@ -1848,6 +1856,7 @@ mod tests {
                 "PokemonTower_5F",
                 "PokemonTower_6F",
                 "PokemonTower_7F",
+                "PowerPlant",
                 "RocketHideout_B1F",
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",
@@ -1876,6 +1885,8 @@ mod tests {
                 "Route4_PokemonCenter_1F",
                 "Route4_PokemonCenter_2F",
                 "Route5_PokemonDayCare",
+                "Route5_SouthEntrance",
+                "Route6_NorthEntrance",
                 "Route7_EastEntrance",
                 "Route8_WestEntrance",
                 "SSAnne_1F_Corridor",
@@ -1910,6 +1921,7 @@ mod tests {
                 "SaffronCity_CopycatsHouse_1F",
                 "SaffronCity_CopycatsHouse_2F",
                 "SaffronCity_Dojo",
+                "SaffronCity_Gym",
                 "SaffronCity_House",
                 "SaffronCity_Mart",
                 "SaffronCity_MrPsychicsHouse",
@@ -2151,11 +2163,15 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        assert_eq!(rules, [("needs nothing", 969), ("no rule", 1_009), ("piece rule", 325), ("structure", 5_283)]);
+        // 0.20.0 rooms-kanto-rest on the line that built the Sevii rooms (D-840): needs nothing 969 - Power Plant 969 = 0 (no entry); no rule 1,009 - Power Plant 991
+        // - Cinnabar 10 (unclear -> gate) - Restaurant 2 - Fuchsia 1 - Saffron 1 + the unclear the line left (15 - 10 - 2 - 1 - 1 = 1) = porthole 3 + 1 = 4;
+        // piece rule 325 - Restaurant 32 - Fuchsia 2 - Saffron 2 - the gates 30 + 30 = 229; structure 5,283 - Restaurant 35 - Fuchsia 99 - Saffron 269
+        // - the gates 20 + 20 + Cinnabar 10 = 4,850.
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 229), ("structure", 4_850)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
-            [("porthole", 3), ("secondary/power_plant (no row)", 991), ("unclear", 15)]
+            [("porthole", 3), ("unclear", 1)]
         );
     }
 
@@ -2982,6 +2998,56 @@ mod tests {
             bad.push(format!("{source}: no way over drawn floor from the door to {}, {} (before {})", front.0, front.1, if who.is_empty() { "the champion" } else { who }));
         }
         bad
+    }
+
+    /// 0.20.0 rooms-kanto-rest: FireRed's collision decides wall or floor, not the metatile's picture. In every built room, an open cell the
+    /// kind table calls wall or void is floor with no wall box, and a blocked cell it calls floor is a wall box. Only the Power Plant (MB_CAVE:
+    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose ten unclear cells are named
+    /// gate (the quiz gates), keeps its stand-in until a gate opens with its quiz.
+    #[test]
+    fn firereds_collision_decides_wall_or_floor() {
+        const OPEN_WALL: [(i32, i32); 22] = [
+            (1, 3), (9, 3), (11, 3), (21, 3), (32, 3), (22, 5), (25, 5), (13, 6), (16, 6), (3, 7), (6, 7), (22, 13), (25, 13), (38, 13), (41, 13),
+            (4, 19), (4, 23), (14, 23), (5, 28), (16, 28), (13, 33), (16, 33),
+        ];
+        const BLOCKED_FLOOR: [(i32, i32); 34] = [
+            (20, 5), (18, 6), (19, 6), (20, 6), (10, 7), (10, 13), (11, 13), (13, 13), (30, 13), (45, 13), (46, 13), (47, 13), (20, 18), (30, 18),
+            (1, 19), (10, 23), (20, 27), (9, 28), (10, 28), (10, 33), (24, 33), (25, 33), (34, 33), (40, 33), (41, 33), (42, 33), (43, 33), (44, 33),
+            (45, 33), (46, 33), (47, 33), (4, 39), (5, 39), (6, 39),
+        ];
+        let w = world();
+        let rooms_built = built_maps(&w);
+        assert!(rooms_built.iter().any(|m| m.source == "PowerPlant"), "the Power Plant is built");
+        for m in rooms_built {
+            let p = plan(m);
+            let (mut open_wall, mut blocked_floor) = (Vec::new(), Vec::new());
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    let CellKind::Kind(n) = cell_kind(m, c) else { continue };
+                    let walled = p.walls.iter().any(|b| b.rect == Rect::of_cell(c));
+                    if m.shipped_walkable(c) && matches!(n.as_str(), "wall" | "void") {
+                        assert!(!walled && p.floor.contains(&c), "{} {c:?}: open, called {n}: floor, no wall", m.source);
+                        open_wall.push((x, z));
+                    }
+                    if !m.shipped_walkable(c) && n == "floor" {
+                        assert!(walled, "{} {c:?}: blocked, called floor: a wall box", m.source);
+                        blocked_floor.push((x, z));
+                    }
+                }
+            }
+            if m.source == "PowerPlant" {
+                assert_eq!(open_wall, OPEN_WALL, "the Power Plant's open cells called wall");
+                assert_eq!(blocked_floor, BLOCKED_FLOOR, "the Power Plant's blocked cells called floor");
+            } else {
+                assert!(open_wall.is_empty() && blocked_floor.is_empty(), "{}: {open_wall:?} {blocked_floor:?}", m.source);
+            }
+        }
+        let gym = w.maps.iter().find(|m| m.source == "CinnabarIsland_Gym").unwrap();
+        for (x, z) in [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17)] {
+            assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
+        }
+        assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
     }
 
     #[test]
