@@ -85,7 +85,11 @@ FORMS = {
 # First match wins. A name is matched without its "gSpriteTemplate" or "SpriteTemplate" decoration, case as written.
 RULES = [
     (r'PaletteBlend|ShakeMonOrTerrain', 'stage'),
-    (r'^(SlideMon|HorizontalLunge|VerticalDip|SlidingKick|RapidSpin|FlyBallUp|FlyBallAttack|BounceBall|DiveBall)|SlideMonTo', 'body'),
+    # gSlidingKickSpriteTemplate draws the HANDS_AND_FEET sprite (battle_anim_fight.c:143-152) and gRapidSpinSpriteTemplate the RAPID_SPIN sprite
+    # (battle_anim_effects_3.c:412-421): each is a picture, not a task of the body, so each has its own form.
+    (r'^SlidingKick', 'foot'),
+    (r'^RapidSpin', 'whirl'),
+    (r'^(SlideMon|HorizontalLunge|VerticalDip|FlyBallUp|FlyBallAttack|BounceBall|DiveBall)|SlideMonTo', 'body'),
     (r'HitSplat', 'splat'),
     (r'AirCutterSlice|AirWaveCrescent|KnockOffStrike', 'slash'),
     (r'SkyAttackBird', 'orb_big'),
@@ -163,8 +167,14 @@ def form_of(name):
 
 
 def row_of(template):
+    """A sprite named `template/anim` (tools/move_facts.py: its callback draws the anim an argument picks) takes the form of that
+    picture when a rule names it (gFistFootSpriteTemplate/sAnim_Fist is a fist, /sAnim_FootWide a foot), else its template's; the
+    size, life and path are its template's."""
+    template, _, anim = template.partition('/')
     name = clean(template)
-    form, why = form_of(name)
+    form, why = form_of(re.sub(r'^s(Anim_)?', '', anim)) if anim else (DEFAULT, None)
+    if why is None:
+        form, why = form_of(name)
     spec = dict(FORMS[form])
     row = {'form': form}
     if spec['kind'] in ('stage', 'body'):
@@ -190,6 +200,46 @@ def row_of(template):
     return row
 
 
+# What a sprite graphics tag a script loads (`loadspritegfx ANIM_TAG_*`) stands for in our kit: the form a move whose script draws only
+# the plain hit splat takes from the graphics it loads (#698: FireRed's own script decides, not a hand table). These are graphics that a
+# visual TASK draws (no sprite template of its own to take a form from): HANDS_AND_FEET (the tasks of MACH PUNCH and the kicks), ROCKS and
+# MUD_SAND (ROLLOUT's task), SWEAT_DROP (FACADE's and ENDEAVOR's tasks), RAPID_SPIN.
+TAG_FORMS = {
+    'ANIM_TAG_HANDS_AND_FEET': 'foot', 'ANIM_TAG_RAPID_SPIN': 'whirl', 'ANIM_TAG_ROCKS': 'rocks', 'ANIM_TAG_MUD_SAND': 'dust',
+    'ANIM_TAG_SWEAT_DROP': 'drops',
+}
+# Every other tag a plain move can load, said out loud: it gives no form, and the move keeps what its script draws (its splat and its body
+# steps). A tag in neither table stops the build (gen_move_o1.py), so a new one is a decision, never a silent skip.
+#   IMPACT is the splat itself; ROUND_SHADOW is the attacker drawn as a ball by gFlyBallUp/AttackSpriteTemplate (battle_anim_flying.c:129-150)
+#   and gBounceBallShrink/LandSpriteTemplate (battle_anim_flying.c:245-255, 267-277): body templates, steps of FLY and BOUNCE, not a part on the ground;
+#   the rest are drawn by tasks and templates that have no form in our kit yet: the census counts those moves as generic.
+NO_FORM_TAGS = [
+    'ANIM_TAG_IMPACT', 'ANIM_TAG_ROUND_SHADOW',
+    'ANIM_TAG_ICE_CRYSTALS', 'ANIM_TAG_GLOWY_BLUE_ORB', 'ANIM_TAG_HORN_HIT', 'ANIM_TAG_HORN_HIT_2', 'ANIM_TAG_RED_BALL',
+    'ANIM_TAG_GHOSTLY_SPIRIT', 'ANIM_TAG_NAIL', 'ANIM_TAG_WHITE_SHADOW', 'ANIM_TAG_RAIN_DROPS', 'ANIM_TAG_SPEED_DUST', 'ANIM_TAG_HAIL',
+    'ANIM_TAG_BLUEGREEN_ORB', 'ANIM_TAG_PURPLE_FLAME', 'ANIM_TAG_ICE_CHUNK', 'ANIM_TAG_SPARKLE_6', 'ANIM_TAG_WATER_IMPACT',
+    'ANIM_TAG_ICE_CUBE',
+]
+# The same for the effect sprites Pokemon Showdown's battle animation names (tools/showdown_sprites.py): the parts of the moves FireRed
+# has no script for.
+SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': 'glow', 'mudwisp': 'dust', 'heart': 'hearts', 'mistball': 'mist'}
+
+
+def added_of(path):
+    """move-showdown.json -> {move: {'forms': [...]}}: the forms of the sprites of its Showdown animation, in the order they first appear."""
+    if not Path(path).exists():
+        raise SystemExit(f'{path} is missing: run tools/showdown_sprites.py first (the six added moves take their parts from it)')
+    doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    out = {}
+    for mid, m in doc['moves'].items():
+        unmapped = [n for n in m['sprites'] if n not in SHOWDOWN_FORMS]
+        if unmapped:
+            raise SystemExit(f'{mid}: the Showdown sprites {unmapped} have no form in SHOWDOWN_FORMS: decide them in tools/build_move_parts.py')
+        forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
+        out[mid] = {'forms': forms}
+    return out
+
+
 def build(template_names):
     return {t: row_of(t) for t in sorted(template_names)}
 
@@ -205,8 +255,12 @@ def main(argv):
         'format': 1,
         'about': "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's "
                  "move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. "
-                 "`stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used.",
+                 "`stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used. `tags` says what each sprite graphics tag a script loads stands for, `added` the "
+                 "forms of the moves FireRed has no script for, from Showdown's animation of them.",
         'forms': FORMS,
+        'tags': TAG_FORMS,
+        'no_form_tags': NO_FORM_TAGS,
+        'added': added_of(ROOT / 'move-showdown.json'),
         'templates': table,
     }
     out.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8', newline='\n')
