@@ -1371,7 +1371,7 @@ pub(crate) mod tests {
         let world = world();
         let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        // What the save stores of every Pokemon, the team and the boxes: its box form as the save writes it, without the PP (see above).
+        // Every Pokemon of the team as the save writes it (level, HP, status and stats too) and the boxes' forms, without the PP (see above).
         fn without_pp(v: &mut serde_json::Value) {
             match v {
                 serde_json::Value::Object(map) => {
@@ -1383,7 +1383,7 @@ pub(crate) mod tests {
             }
         }
         let stored = |state: &State| -> serde_json::Value {
-            let party: Vec<serde_json::Value> = state.party.iter().cloned().map(|p| serde_json::to_value(BoxPokemon::from(p)).unwrap()).collect();
+            let party: Vec<serde_json::Value> = state.party.iter().map(|p| serde_json::to_value(p).unwrap()).collect();
             let mut v = serde_json::json!({ "party": party, "boxes": serde_json::to_value(&state.storage).unwrap() });
             without_pp(&mut v);
             v
