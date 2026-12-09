@@ -2964,7 +2964,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut edges = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, 1.);
+            surface.floor(r, -DEPTH, look.water.as_ref().map_or(1., |w| w.1));
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -2977,7 +2977,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
             }
         }
-        surface.spawn(c, meshes, a.colors[WATER].clone());
+        // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
+        // has no `water` in its rooms.json and keeps the field's water colour.
+        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.0.clone()));
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -3033,7 +3035,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
