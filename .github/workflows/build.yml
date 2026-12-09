@@ -1,4 +1,4 @@
-name: Build
+name: Tests on every change, releases on a tag
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
 # the setup program (installer/), and smoke-tests an unattended install and uninstall.
