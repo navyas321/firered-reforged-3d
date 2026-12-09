@@ -47,7 +47,7 @@ fn ask_waterfall(game: &firered_native_prototype::Game) -> Option<surf::Ask> {
     game.pending_surf.filter(|a| matches!(a, surf::Ask::Waterfall | surf::Ask::WallOfWater))
 }
 
-/// FieldCB_FallWarpExit (field_effect.c 1155): a player who fell onto the water of the Seafoam Islands' B3F or B4F lands surfing, with FH-17's
+/// FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): a player who fell onto the water of the Seafoam Islands' B3F or B4F lands surfing, with FH-17's
 /// Pokemon (as ForcePlayerToStartSurfing): the party's knower of SURF whose model can carry him (`fit`, the test `surf::keep` applies), else the
 /// technique's lent one. `Field::scene` marks the landing; the carrier is chosen here, where the model catalog is.
 pub(super) fn land_from_fall(field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, fit: &dyn Fn(u16) -> bool) {

@@ -833,7 +833,7 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
-            // FieldCB_FallWarpExit (field_effect.c 1155): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
+            // FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
             // the current: VAR_TEMP_1 is 1, which the two maps' OnFrame tables answer (the current carries him on unless both of its boulders
             // are in place). The map load above cleared the temporary variables, so it is set after it.
             if std::mem::take(&mut simulation.game.fell)
@@ -7297,7 +7297,7 @@ mod map_load_tests {
         assert_eq!(simulation.free.position, [cell.0 as f32 + 2., cell.1 as f32]);
     }
 
-    /// FieldCB_FallWarpExit (field_effect.c 1155): a player who falls onto the water of the Seafoam Islands' B3F or B4F lands surfing. His
+    /// FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): a player who falls onto the water of the Seafoam Islands' B3F or B4F lands surfing. His
     /// carrier is chosen (surf_field::land_from_fall) as surf::keep chooses it (FH-17 with `fit`): the party's knower of SURF when its model can carry him, else the lent one.
     #[test]
     fn a_fall_onto_the_seafoam_water_is_carried_by_a_kind_whose_model_fits() {
