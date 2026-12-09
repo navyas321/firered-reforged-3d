@@ -16,7 +16,7 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod task_stack;
+mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -63,6 +63,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -593,8 +594,6 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
     gpu_watch::mark_start(test_run(&args));
@@ -759,6 +758,14 @@ fn main() {
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // `--promo <folder>`, the bill smoke's take (bill_smoke::promo_dir): asked for wrongly, the run stops here, named.
+    let promo = match bill_smoke::promo_dir(&args) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("--promo: {e}");
+            std::process::exit(1)
+        }
+    };
     // The Center's PC, see pc_smoke.
     let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
@@ -1317,8 +1324,15 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "FireRed Reforged 3D".into(),
-                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540).
-                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else { (1280, 720) }.into(),
+                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540); `--promo` (bill_smoke's
+                        // take for the showcase reel): PROMO_SIZE in pixels whatever the desktop's scaling (its scale factor held at 1).
+                        resolution: if std::env::args().any(|a| a == "--narrow") {
+                            (960, 540).into()
+                        } else if promo.is_some() {
+                            bevy::window::WindowResolution::new(bill_smoke::PROMO_SIZE.0, bill_smoke::PROMO_SIZE.1).with_scale_factor_override(1.)
+                        } else {
+                            (1280, 720).into()
+                        },
                         mode: start_mode,
                         // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
                         // measurement sees the real cost (the look sheet's `--crowd`).
@@ -1557,6 +1571,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
@@ -1631,7 +1650,7 @@ fn main() {
         .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
-        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), promo.clone()))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
