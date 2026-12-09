@@ -323,6 +323,12 @@ impl State {
 
 /// The recipe an install without notes (0.2.0) has, worked out from its files; None when the group
 /// is not there at all.
+/// Groups the table added to a source after its first import, each with the group whose files show the install has that source: an
+/// install with those files and none of this group's has it at recipe 0, so an update makes it from the remembered files (as the
+/// rooms, in `inferred`). 0.19.0's item pictures (D-592): Let's Go's with its people (the five balls the game draws are the people's
+/// models), FireRed's with its music (FireRed's first group).
+const ADDED_LATER: [(&str, &str); 2] = [("letsgo_items", "letsgo_people"), ("firered_items", "firered_music")];
+
 fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     let folder = dir.join(&r.folder);
     let has_files = std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some());
@@ -333,7 +339,9 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
         return scenery.then_some(0);
     }
     if !has_files {
-        return None;
+        // A group added to its source later than the install was made: at recipe 0 when the source is there (ADDED_LATER).
+        let with = ADDED_LATER.iter().find(|(g, _)| *g == r.group).and_then(|(_, w)| recipes().into_iter().find(|x| x.group == *w));
+        return with.filter(|w| std::fs::read_dir(dir.join(&w.folder)).is_ok_and(|mut d| d.next().is_some())).map(|_| 0);
     }
     match r.group.as_str() {
         // 0.2.0 imported two tracks (field themes); recipe 2 added battle and victory music.
@@ -367,7 +375,9 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
 /// game draws itself (the same rule the game draws by, rust-prototype models.rs `entry_left_out`, so what Setup repairs is what the
 /// game's start-up line says is missing); the rooms' (`assets/letsgo/rooms/rooms.json`) names each room's scene, rail and
 /// textures; the models' (`assets/models/slice-models.json`) names each model's file and its shiny file, the Pokémon's
-/// being the entries with a `dex`, the people's and things' the rest.
+/// being the entries with a `dex`, the people's and things' the rest. The item pictures' listings (`assets/letsgo_items/items.json`,
+/// `assets/items/icons/icons.json`) name each picture (the balls the game draws from models are the people's), and a listing that is
+/// gone or cannot be read is itself missing: the game's rule (rust-prototype item_picture.rs `Listings`), where such a picture is blank.
 fn files_missing(dir: &Path, r: &Recipe) -> bool {
     let assets = dir.join("assets");
     let manifest = |name: &str| std::fs::read_to_string(assets.join(name)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -387,10 +397,38 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
                 paths.into_iter().any(|p| gone(p))
             })
         }),
-        "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
-            let pokemon = r.group == "letsgo_pokemon";
-            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        "letsgo_items" => !manifest("letsgo_items/items.json").is_some_and(|m| {
+            let view = &m["ball_view"];
+            let balls = view["balls"].as_object();
+            let view_whole = view["rotation"].as_array().is_some_and(|r| r.len() == 4 && r.iter().all(|x| x.is_number()))
+                && view["fov"].is_number()
+                && view["fill"].is_number()
+                && balls.is_some_and(|b| b.values().all(|v| v.is_string()));
+            view_whole
+                && m["items"].as_object().is_some_and(|items| {
+                    items.iter().all(|(key, e)| e["file"].as_str().is_some_and(|f| balls.is_some_and(|b| b.contains_key(key)) || assets.join(f).is_file()))
+                })
         }),
+        "firered_items" => !manifest("items/icons/icons.json")
+            .is_some_and(|m| m["items"].as_object().is_some_and(|items| items.keys().all(|key| assets.join(format!("items/icons/{key}.png")).is_file()))),
+        // The people's group also misses a ball model the item listing draws (its view's `balls`) when the models' catalog has no row for
+        // it, or is gone or cannot be read (the game's rule: item_balls.rs `missing_models` names the catalog then).
+        "letsgo_pokemon" | "letsgo_people" => match manifest("models/slice-models.json") {
+            None => {
+                r.group == "letsgo_people"
+                    && manifest("letsgo_items/items.json").is_some_and(|items| items["ball_view"]["balls"].as_object().is_some_and(|b| !b.is_empty()))
+            }
+            Some(m) => {
+                let pokemon = r.group == "letsgo_pokemon";
+                let rows: Vec<&serde_json::Value> = m.as_array().into_iter().flatten().collect();
+                let files_gone = rows.iter().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()));
+                let ball_without_row = !pokemon
+                    && manifest("letsgo_items/items.json").is_some_and(|items| {
+                        items["ball_view"]["balls"].as_object().into_iter().flatten().any(|(_, key)| !rows.iter().any(|e| e["key"] == *key))
+                    });
+                files_gone || ball_without_row
+            }
+        },
         _ => false,
     }
 }
@@ -484,6 +522,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
                 "letsgo_rooms" => "room",
                 "letsgo_pokemon" => "Pokémon",
                 "letsgo_people" => "people",
+                "letsgo_items" | "firered_items" => "item picture",
                 _ => "game",
             })]),
             _ => None,
@@ -564,6 +603,12 @@ mod tests {
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
         assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into()]));
+        // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
+        // both item groups, every row.
+        for g in ["letsgo_items", "firered_items"] {
+            let r = recipes().into_iter().find(|r| r.group == g).unwrap();
+            assert_eq!(of_after(&dir, g), State::CanBeImproved(r.rows.clone()), "{g}");
+        }
         // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
         // recipe 0, so an update makes them; one with no Let's Go import has none to add.
         std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
@@ -587,6 +632,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The item groups' listings as their importers write them, whole and listing nothing: what an install whose notes say the item groups
+    /// were made has beside them (without them those groups are damaged, `files_missing`).
+    fn whole_item_listings(dir: &Path) {
+        for (file, text) in [
+            ("assets/letsgo_items/items.json", r#"{"size": 128, "items": {}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {}}}"#),
+            ("assets/items/icons/icons.json", r#"{"size": 96, "items": {}}"#),
+        ] {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    }
+
     /// D-424: an import makes only the groups that are not current for the files it is handed.
     #[test]
     fn an_import_makes_only_what_is_not_current_for_its_files() {
@@ -597,13 +654,14 @@ mod tests {
         let update = Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() };
         let both = vec![game.clone(), update.clone()];
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
-        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects"];
+        let all = ["letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_pokemon", "letsgo_effects", "letsgo_items"];
         // Nothing added yet: everything from that source, and nothing from the other.
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), all);
-        assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music"]);
+        assert_eq!(names(to_make(&dir, "FireRed", &[game.clone()], false)), ["firered_battle", "firered_music", "firered_items"]);
         // All five made by the current recipe from these files: nothing, also when the files are renamed or
         // handed in the other order.
         write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
+        whole_item_listings(&dir);
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty());
         let renamed = vec![Source { name: "u.nsp".into(), ..update.clone() }, Source { name: "g.nsp".into(), ..game.clone() }];
         assert!(to_make(&dir, "Let's Go", &renamed, false).is_empty());
@@ -628,11 +686,11 @@ mod tests {
         let file = dir.join("firered.gba");
         std::fs::write(&file, vec![7u8; 4096]).unwrap();
         let rom = vec![fingerprint(&file).unwrap()];
-        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 2);
-        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), "")]).unwrap();
+        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 3);
+        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert!(to_make(&dir, "FireRed", &[fingerprint(&file).unwrap()], false).is_empty());
         // The music made by an older recipe: its two scripts, and not the battle pictures'.
-        write(&dir, &[older("firered_music", &rom)]).unwrap();
+        write(&dir, &[older("firered_music", &rom), note("firered_battle", rom.clone(), ""), note("firered_items", rom.clone(), "")]).unwrap();
         assert_eq!(stages_of(&to_make(&dir, "FireRed", &rom, false), &crate::install::FIRERED_STAGES), ["import_music.py", "import_sound.py"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -706,6 +764,7 @@ mod tests {
         }
         std::fs::write(dir.join("assets/letsgo/a_0.glb"), b"glb").unwrap();
         std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"a": {"scenes": [{"path": "letsgo/a_0.glb"}]}}"#).unwrap();
+        whole_item_listings(&dir);
         let names = |v: Vec<Recipe>| v.into_iter().map(|r| r.group).collect::<Vec<_>>();
         let scenery = |dir: &Path| status(dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").map(|(_, s, _)| s).unwrap();
         assert!(to_make(&dir, "Let's Go", &both, false).is_empty() && scenery(&dir) == State::UpToDate, "every file is there: nothing to make");
@@ -759,6 +818,98 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The item pictures hold up to the same rule (D-592, #705): a note that says made and a listing that names a picture that is not
+    /// there, or a listing that is gone or cannot be read, and the group is made again. A ball's own Let's Go icon is not needed (the game
+    /// draws the ball from its model, which the people's group makes).
+    #[test]
+    fn an_item_group_whose_listing_or_picture_is_gone_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        for r in recipes().iter().filter(|r| r.group == "letsgo_items" || r.group == "firered_items") {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            std::fs::create_dir_all(dir.join(&r.folder)).unwrap();
+            std::fs::write(dir.join(&r.folder).join("import.json"), format!(r#"[{{"group":"{}","rows":[{rows}],"version":"0.19.0","date":"2026-12-08","counts":"","sources":{sources}}}]"#, r.group)).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        let lg = r#"{"size": 128, "items": {"potion": {"file": "letsgo_items/potion.png"}, "poke_ball": {"file": "letsgo_items/poke_ball.png"}}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke"}}}"#;
+        let fr = r#"{"size": 96, "items": {"antidote": {"item": "ITEM_ANTIDOTE"}}}"#;
+        put("letsgo_items/items.json", lg);
+        put("letsgo_items/potion.png", "x");
+        put("items/icons/icons.json", fr);
+        put("items/icons/antidote.png", "x");
+        let damaged = |dir: &Path| {
+            let mut d: Vec<String> = status(dir).into_iter().filter(|(r, s, _)| *s == State::Damaged && r.group.ends_with("_items")).map(|(r, _, _)| r.group).collect();
+            d.sort();
+            d
+        };
+        assert!(damaged(&dir).is_empty(), "every listed picture is there (the ball's own icon is not needed): none is damaged");
+        for (gone, group) in [("letsgo_items/potion.png", "letsgo_items"), ("items/icons/antidote.png", "firered_items"), ("letsgo_items/items.json", "letsgo_items"), ("items/icons/icons.json", "firered_items")] {
+            let text = std::fs::read_to_string(dir.join("assets").join(gone)).unwrap();
+            std::fs::remove_file(dir.join("assets").join(gone)).unwrap();
+            assert_eq!(damaged(&dir), [group], "{gone}");
+            let from = if group == "letsgo_items" { "Let's Go" } else { "FireRed" };
+            assert!(to_make(&dir, from, &both, false).iter().any(|r| r.group == group), "{gone}: the plan lists {group}");
+            put(gone, &text);
+        }
+        // A listing that cannot be read, or one without Let's Go's view of the balls.
+        for (listing, bad, group) in [("letsgo_items/items.json", "{", "letsgo_items"), ("letsgo_items/items.json", r#"{"items": {}}"#, "letsgo_items"), ("items/icons/icons.json", "[]", "firered_items")] {
+            let text = std::fs::read_to_string(dir.join("assets").join(listing)).unwrap();
+            put(listing, bad);
+            assert_eq!(damaged(&dir), [group], "{listing}: {bad}");
+            put(listing, &text);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The balls the item listing draws are Let's Go people's models (item_balls.rs `missing_models`): a people group whose catalog has
+    /// no row for one, or whose catalog is gone or cannot be read while the listing draws balls, is Damaged and the plan makes it again;
+    /// the Pokemon's group (the same catalog's rows with a `dex`) is not touched by the balls.
+    #[test]
+    fn a_people_group_whose_catalog_lacks_a_drawn_ball_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-balls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        for r in recipes().iter().filter(|r| ["letsgo_people", "letsgo_pokemon", "letsgo_items"].contains(&r.group.as_str())) {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            std::fs::create_dir_all(dir.join(&r.folder)).unwrap();
+            let path = dir.join(&r.folder).join("import.json");
+            let mut notes: Vec<serde_json::Value> = std::fs::read_to_string(&path).ok().map(|t| serde_json::from_str(&t).unwrap()).unwrap_or_default();
+            notes.push(serde_json::from_str(&format!(r#"{{"group":"{}","rows":[{rows}],"version":"0.19.0","date":"2026-12-08","counts":"","sources":{sources}}}"#, r.group)).unwrap());
+            std::fs::write(&path, serde_json::to_string(&notes).unwrap()).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        put("letsgo_items/items.json", r#"{"size": 128, "items": {"poke_ball": {"file": "letsgo_items/poke_ball.png"}}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke"}}}"#);
+        put("models/ball_poke/ball_poke.glb", "x");
+        put("models/bulbasaur/bulbasaur.glb", "x");
+        let whole = r#"[{"key": "ball_poke", "file": "models/ball_poke/ball_poke.glb"}, {"key": "bulbasaur", "dex": 1, "file": "models/bulbasaur/bulbasaur.glb"}]"#;
+        let damaged = |dir: &Path| {
+            let mut d: Vec<String> = status(dir).into_iter().filter(|(r, s, _)| *s == State::Damaged && r.group.starts_with("letsgo_")).map(|(r, _, _)| r.group).collect();
+            d.sort();
+            d
+        };
+        put("models/slice-models.json", whole);
+        assert!(damaged(&dir).is_empty(), "every model and the ball's row are there: {:?}", damaged(&dir));
+        for (catalog, why) in [(Some(r#"[{"key": "bulbasaur", "dex": 1, "file": "models/bulbasaur/bulbasaur.glb"}]"#), "no row for ball_poke"), (Some("[{"), "not Setup's JSON"), (None, "gone")] {
+            match catalog {
+                Some(text) => put("models/slice-models.json", text),
+                None => std::fs::remove_file(dir.join("assets/models/slice-models.json")).unwrap(),
+            }
+            assert_eq!(damaged(&dir), ["letsgo_people"], "{why}");
+            assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == "letsgo_people"), "{why}: the plan lists letsgo_people");
+            put("models/slice-models.json", whole);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
     fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
         let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
@@ -801,6 +952,7 @@ mod tests {
         old_notes(&dir, &|r| r.rows.iter().all(|row| row.was.is_some()));
         let newer: Vec<Note> = recipes().iter().filter(|r| r.from == "Let's Go" && r.rows.iter().any(|row| row.was.is_none())).map(|r| note(&r.group, both.to_vec(), "")).collect();
         write(&dir, &newer).unwrap();
+        whole_item_listings(&dir);
         assert!(!recipes().iter().find(|r| r.group == "letsgo_rooms").unwrap().rows.iter().any(|row| row.id == "look-route-24-ledges"), "this test adds a rooms row the table does not have yet");
         let state = |table: Vec<Recipe>, g: &str| status_of(table, &dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap();
         // The table those notes were made by: every number became a row the note holds, so nothing is made.
@@ -873,7 +1025,7 @@ mod tests {
         // The numbers as they stood when rows replaced them (0.18.1): a number raised or lowered here changes what every
         // note on a player's disk holds. A change to an import is a new row, never a number.
         let frozen: Vec<(String, u64)> = table["recipes"].as_array().unwrap().iter().map(|r| (r["group"].as_str().unwrap().to_string(), r["recipe"].as_u64().unwrap())).collect();
-        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("bdsp_pokemon", 1)];
+        let expected = [("firered_battle", 7), ("firered_music", 14), ("letsgo_scenery", 46), ("letsgo_people", 9), ("letsgo_rooms", 21), ("letsgo_pokemon", 16), ("letsgo_effects", 2), ("letsgo_items", 1), ("firered_items", 1), ("bdsp_pokemon", 1)];
         assert_eq!(frozen, expected.map(|(g, n)| (g.to_string(), n)), "the recipe numbers are frozen");
         let mut seen = std::collections::BTreeSet::new();
         for r in table["recipes"].as_array().unwrap() {

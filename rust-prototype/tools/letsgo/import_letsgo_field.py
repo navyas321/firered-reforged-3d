@@ -29,7 +29,8 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   one walks on; the manifest marks it `cave` (no sky).
 - Ground: a map with ledge cells its model's ground does not step down at (under half of them) has FireRed's own
   ground (D-184, LS-3b), met to the maps beside it (WR-7), and is dressed by the game (`overlay`); others keep the
-  model's own ground, whose holes the game fills (BL-3103).
+  model's own ground, whose holes the game fills (BL-3103). D-740: a town (FireRed's MAP_TYPE_TOWN) always keeps the model's ground,
+  and its ledges are the kit's raised ledge (`ledge_ground`), never FireRed's map-wide steps.
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
 import gc
@@ -550,23 +551,76 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+# Where a ledge's top and foot are read, this far toward the drop from the cell's centre: the test below and world_gaps_report.py's ledges()
+# (0.3 and 0.7). The game's lip on Let's Go ground reads its top at the same 0.3 (presentation.rs spawn_ledge_lips: `edge - 0.2` with the
+# front at the jump edge 0.5) and its foot at 0.8 (`edge + 0.3`).
+LEDGE_TOP_AT, LEDGE_FOOT_AT = 0.3, 0.7
+RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
+LIP_MIN_DROP = 0.2  # the least fall the game draws a ledge's lip over (presentation.rs LIP_MIN_DROP): a fall the game reads as a step
+
+
+def town(fm):
+    """D-740: FireRed's own map type says a town: its one-way ledges are short pieces in the streets, never a step of the whole map."""
+    return fm.get('map_type') == 'MAP_TYPE_TOWN'
 
 
 def ledge_ground(fm, grid, res, log=print):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
     does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
-    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed."""
+    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed.
+    D-740: in a town the ground beyond a ledge is not lower (lowering it near the ledge alone left a pit, Cerulean's "brown open boxes"): the
+    ledge cell itself is the kit's raised ledge (world_fill.rs kit_ridge, D-360) on the ground, rising over its depth from the upper side to
+    LEDGE_STEP above the ground at its foot (LEDGE_FOOT_AT, where the importer and world_gaps_report read a ledge's foot; on a slope down
+    the game's lip reads lower ground still, at 0.8) where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
+    draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run (a run is the built cells of one drop side by
+    side). (The kit's own ridge reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at
+    the jump edge and reads its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)
+    #755 (review 12-08): a town's ledge cell is built only where Let's Go's model has no step of its own (`model_steps`: the importer's ledge
+    reading finds a step somewhere between where one stands before the jump and where one lands). Cerulean's model steps a quarter cell
+    inside the upper cell, before the game's reading points, and a ridge built there stood a second ledge past a trench. A ridge that is
+    built rises from no lower than the upper cell's ground, and the front half of the upper cell is filled up to that ground where the model
+    falls below it there, so nothing dips between where one stands and the ridge. Those two (the ledge cell and the upper cell's front
+    half) are the only cells a town's ledge changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     todo = []
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
-            if d and terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
+            if d and terrain.sample(res, grid, x + LEDGE_TOP_AT * d[0], z + LEDGE_TOP_AT * d[1]) - terrain.sample(res, grid, x + LEDGE_FOOT_AT * d[0], z + LEDGE_FOOT_AT * d[1]) < LEDGE_MIN:
                 todo.append((x, z, d))
     if not todo:
         return 0
     old = [row[:] for row in grid]
+    if town(fm):
+        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
+        todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
+        # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
+        # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).
+        built = {(x, z): d for x, z, d in todo}
+        for x, z, d in todo:
+            high = terrain.sample(res, old, x - d[0], z - d[1])        # where one stands before the jump: the upper cell's centre
+            a = (abs(d[1]), abs(d[0]))      # along the run
+            open_lo, open_hi = built.get((x - a[0], z - a[1])) != d, built.get((x + a[0], z + a[1])) != d
+            for j in range(max(0, int((z - 1.5) * res)), min(hh * res - 1, int((z + 1.5) * res)) + 1):
+                pz = (j + 0.5) / res - 0.5
+                for i in range(max(0, int((x - 1.5) * res)), min(w * res - 1, int((x + 1.5) * res)) + 1):
+                    px = (i + 0.5) / res - 0.5
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    if not (abs(u) < 0.5 and -1.0 < along < 0.5):
+                        continue
+                    rise = min(1.0, max(0.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5)))
+                    lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
+                    hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
+                    low = terrain.sample(res, old, px + d[0] * (LEDGE_FOOT_AT - along), pz + d[1] * (LEDGE_FOOT_AT - along))
+                    base = max(old[j][i], high)
+                    top = max(base, low + LEDGE_STEP)
+                    lift = base + (top - base) * rise - old[j][i]
+                    grid[j][i] = round(old[j][i] + lift * max(0.0, min(lo, hi)), 3)
+        log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at are the kit's raised ledge (a town, D-740); "
+            f"{len(own)} are the model's own step, left as it is (#755)")
+        return len(todo)
     best = {}
     for x, z, d in todo:
         high = terrain.sample(res, old, x - d[0], z - d[1])
@@ -888,6 +942,57 @@ def join_heights(models, res, w, h, rows=3):
     return grid
 
 
+def model_steps(grid, res, x, z, d):
+    """#755: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d), wherever between where one stands before the jump
+    (the upper cell's centre) and where one lands (the foot cell's centre) the model puts it: the importer's own ledge reading, a fall of
+    LEDGE_MIN or more over LEDGE_FOOT_AT - LEDGE_TOP_AT of a tile (the reading at 0.3 / 0.7 above, world_gaps_report.py ledges()), finds one
+    at some point of that line, taken at every sample of the grid. A plain slope that falls LEDGE_MIN over the two cells is no step: over
+    0.4 of a tile it falls a fifth of that."""
+    span = LEDGE_FOOT_AT - LEDGE_TOP_AT
+    for k in range(int((2.0 - span) * res) + 1):
+        t = -1.0 + k / res
+        top = terrain.sample(res, grid, x + t * d[0], z + t * d[1])
+        if top - terrain.sample(res, grid, x + (t + span) * d[0], z + (t + span) * d[1]) >= LEDGE_MIN:
+            return True
+    return False
+
+
+def ledge_trenches(fm, grid, res):
+    """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
+    upper cell's centre to the cell's jump edge, a low sample below the ground one stands on (the upper cell's centre, where FireRed stands
+    the player) with ground above it again further on: a fall and a rise. Its depth is the smaller of the two. A depth of LIP_MIN_DROP or
+    more is a trench: the game reads a fall that deep as a step (presentation.rs LIP_MIN_DROP, the least fall it draws a ledge's lip over), so
+    the ground steps down and up again before the jump edge, a second ledge stood past the first (the 7ffee1a Cerulean import: 10 cells, 0.43
+    to 0.51 deep). The kit's raised ledge of a town (D-740) rises from the ground one stands on with no fall before it, and is no trench.
+    Returns [(x, z, depth)] (the deepest per cell, in tiles); none on a good import."""
+    w = len(fm['tiles'][0])
+    rows, cols = len(grid), len(grid[0])
+    out = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
+            if not d:
+                continue
+            a = (abs(d[1]), abs(d[0]))
+            stand = terrain.sample(res, grid, x - d[0], z - d[1])
+            lines = {}
+            for j in range(max(0, int((z - 1.5) * res)), min(rows - 1, int((z + 1.5) * res)) + 1):
+                for i in range(max(0, int((x - 1.5) * res)), min(cols - 1, int((x + 1.5) * res)) + 1):
+                    px, pz = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    if abs(u) < 0.5 and -1.0 <= along <= 0.5:
+                        lines.setdefault(round(u, 6), []).append((along, grid[j][i]))
+            worst = 0.0
+            for samples in lines.values():
+                hs = [g for _, g in sorted(samples)]
+                for k in range(len(hs) - 1):
+                    worst = max(worst, min(stand - hs[k], max(hs[k + 1:]) - hs[k]))
+            if worst >= LIP_MIN_DROP:
+                out.append((x, z, round(worst, 3)))
+    return out
+
+
 def ledges_unstepped(fm, res, grid):
     """How many of FireRed's ledge cells the model's ground does not step down across (a quarter cell or more from
     the cell's north part to its south part), and how many ledge cells there are."""
@@ -910,7 +1015,7 @@ def door_key(rec, door):
 
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
-    parts = [p for p in models.aparts(rec) if p['key'] in building_of(models, rec, door)]
+    parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
     if not parts:
         return float('inf')
     return ((max(p['bbox'][1] for p in parts) - min(p['bbox'][0] for p in parts)) *
@@ -923,7 +1028,7 @@ def building_of(models, rec, door):
     key = (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
     if key in _BUILDINGS:
         return _BUILDINGS[key][1]
-    parts = [p for p in models.aparts(rec) if p['kind'] in ('building', 'door')]
+    parts = [p for p in models.boxes(rec) if p['kind'] in ('building', 'door')]
     seed = set(door.get('parts', []))
     x0, x1, z0, z1 = door['bbox']
     box = [x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3]
@@ -989,8 +1094,25 @@ def mislabelled(buildings):
     return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
 
 
+HEAVY = ('m', 'placed', 'wparts', 'aparts')     # the fields of a model record made from its vertices: most of a run's memory
+
+
+class ModelRecord(dict):
+    """A model record (Models.get). Models.lighten drops its HEAVY fields; asking for one then reads them again from the game's
+    file, the same as the first read made them (the record itself, its doors and its file in the work folder stay)."""
+
+    def __missing__(self, key):
+        if key not in HEAVY:
+            raise KeyError(key)
+        if key == 'aparts':
+            return self.models.aparts(self)
+        self.models.load(self)
+        return dict.__getitem__(self, key)
+
+
 class Models:
-    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
+    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors. A model read only as
+    a stand-in's door (candidates) is kept light: its doors and the boxes of its parts, its vertices read again only if it is drawn."""
 
     def __init__(self, romfs, work):
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
@@ -1008,23 +1130,48 @@ class Models:
     def get(self, area, name, root):
         key = (area, name, root)
         if key not in self.cache:
-            files = gfpak.read(os.path.join(self.field, area, name + '.gfpak'))
-            mdl = max(files, key=lambda f: len(f[1]))[1]
-            tmp = os.path.join(self.work, name + '.gfbmdl')
-            open(tmp, 'wb').write(mdl)
-            m = gfbmdl.load(mdl)
-            wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
-                                   doors=world_fit.doors(wparts), texdir=self.texdir(area))
+            rec = ModelRecord(area=area, name=name, root=root, tmp=os.path.join(self.work, name + '.gfbmdl'))
+            rec.models = self
+            mdl = self.load(rec)
+            open(rec['tmp'], 'wb').write(mdl)
+            rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
+            self.cache[key] = rec
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in self.cache[key]['doors']:
-                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
+            for d in rec['doors']:
+                d['kind'] = wall_kind(d, self.aparts(rec))
         return self.cache[key]
+
+    def load(self, rec):
+        """Read a record's model from the game's file: its m, placed and wparts. Returns the model file's bytes."""
+        files = gfpak.read(os.path.join(self.field, rec['area'], rec['name'] + '.gfpak'))
+        mdl = max(files, key=lambda f: len(f[1]))[1]
+        m = gfbmdl.load(mdl)
+        placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
+        rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
+        return mdl
+
+    def light(self, rec):
+        """Whether a record holds none of its HEAVY fields (lightened)."""
+        return not any(k in rec for k in HEAVY)
+
+    def lighten(self, rec):
+        """Drop a record's HEAVY fields (read again when asked for). The boxes of its parts are kept first when it has a door:
+        building_of and building_area read only them, for every stand-in candidate."""
+        if rec['doors']:
+            self.boxes(rec)
+        for k in HEAVY:
+            rec.pop(k, None)
+
+    def boxes(self, rec):
+        """The key, kind and bbox of each of the model's parts (aparts), in order."""
+        if 'boxes' not in rec:
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec)]
+        return rec['boxes']
 
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
-            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices)
+            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'])
         return rec['aparts']
 
 
@@ -1056,8 +1203,14 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
-                rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                fresh = ckey not in models.cache
+                rec = models.get(*ckey)
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
+                if fresh:
+                    # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
+                    # model of the table held whole was most of Route 23's 6.7 GiB.)
+                    models.lighten(rec)
     seen, res = set(), []
     for c in out:
         rec, d = c[0], c[1]
@@ -1382,12 +1535,15 @@ def area_things(models, row):
     if key not in _AREA_THINGS:
         ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
         fresh = ckey not in models.cache
+        light = not fresh and models.light(models.cache[ckey])
         parts = models.aparts(models.get(*ckey))
         boards = area_rules.notice_boards(parts)
         parts = [p for p in parts if p['key'] not in boards]
         _AREA_THINGS[key] = ([t for t in area_rules.things(parts) if t['kind'] in FILL_KINDS], area_rules.boulders(parts))
         if fresh:
             del models.cache[ckey]      # only its fill things are kept: a model read for this alone is not held (the run's memory)
+        elif light:
+            models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
     return _AREA_THINGS[key]
 
 
@@ -1453,7 +1609,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         res = md_list[0]['res']
         own_grid = join_heights(md_list, res, w, h)
         flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+        # MC-2: a cave's floor is always the model's own; D-740: so is a town's (its ledges are raised ledges, ledge_ground)
+        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not town(fm) and not MAPS.get(mid, {}).get('own_ground')
     else:
         # SV-3: a map with no model of its own stands on FireRed's ground
         flat, n_ledges = 0, len(area_rules.cells_of(fm, 'L'))
@@ -1709,7 +1866,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kinds in one patch.
     grass_have = set()
     for md in md_list:
-        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices)
+        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
+                                              md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None)
         for p in md['aparts']:
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):
@@ -2743,7 +2901,7 @@ def main(romfs, out, work, only=None, log=print):
         # the maps are put into parts, and how many parts run at once, changes no file.
         # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
         parts = field_parts.partition(order, V1_MAPS)
-        count = par.workers(len(parts), field_parts.PART_MEMORY)
+        count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
         if count <= 1:
             done = 0
             for part in parts:
@@ -2801,27 +2959,32 @@ def main(romfs, out, work, only=None, log=print):
             del models.cache[key]
         for key in [k for k in _AREA_THINGS if k[0] not in later_areas]:
             del _AREA_THINGS[key]
+        _THING_TRIS.clear()      # the triangles of this map's fill things (fill_<map>_<n>.glb): no other map reads them
         for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
             cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+        print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
     for mid in sevii_maps(maps):
         if want is None or mid in want:
             manifest[mid] = make_sevii(mid, maps[mid], models, out, log)
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     # SV-B: the Sevii islands under the open sky, through the same import with their donor standing in for a model of their own.
     isles = sevii_islands(maps)
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:
         if want is None or mid in want:
             manifest[mid] = make_exterior(mid, models, out)
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, made_here(order + sevii_made(maps), want), log=log)
 

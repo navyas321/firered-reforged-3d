@@ -3,8 +3,8 @@
 # (readme-slots.json: reused_from), and writes one contact sheet per slot for the lead to choose from.
 #   readme-shots.ps1 -Exe <game build> -Assets <import folder> [-Out <folder>]
 # Writes under -Out: pictures\<name>.png, sheets\slot-N.jpg (every candidate of the slot, named; a reused picture and a "nothing yet" note
-# included) and readme-index.json {slot, title, caption, how, candidates:[{name, picture, must}], sheet}. Slots whose `how` is not "shots"
-# (a battle, a ride, a follower) are not field stills: they come from reused_from or from their own smoke, and say so on their sheet.
+# included) and readme-index.json {slot, title, caption, how, candidates:[{name, picture, must}], sheet}. A slot whose `how` is not "shots"
+# (the battle, slot 4: battle-looks-smoke) is not a field still: it comes from reused_from or from its own smoke, and says so on its sheet.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param([Parameter(Mandatory)][string]$Exe, [string]$Assets, [string]$Out)
 $ErrorActionPreference = 'Stop'
