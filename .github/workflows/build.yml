@@ -518,6 +518,10 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # The world census's own tests on small made-up maps (no game files): the seams it measures from each map's own gaps
+          # equal the seams over every map's triangles (pc-memory-spikes-1207).
+          python -I tools/test_world_gaps_report.py
+          if ($LASTEXITCODE) { throw 'test_world_gaps_report.py failed' }
           # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
           python -I tools/test_dropped_warps.py
           if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
