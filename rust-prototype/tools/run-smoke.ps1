@@ -271,7 +271,7 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
-# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081). A test run then
+# The graphics device is sometimes lost when the card is busy (BL-3081; the errors log says when). A test run then
 # ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ended (test run)". That run FAILS like any
 # other and is never started again here (lead, 12-08, gpu-device-lost-under-load: a loss is a fault with its evidence,
 # and nothing retries past it): its logs, with the game's memory lines, are the run's own, where the play test reads them.

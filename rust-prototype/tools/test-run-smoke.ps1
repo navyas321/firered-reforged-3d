@@ -91,7 +91,7 @@ try {
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         if ($case -in 'lost-once', 'lost-early') {
             $mark = Join-Path $elsewhere 'lost-once.mark'
-            if ($why -notmatch 'device was lost \(BL-3081' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost start must fail, named, with no second start ($why)" }
+            if ($why -notmatch 'device was lost \(BL-3081' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost device must fail, named, with no second start ($why)" }
             if (Test-Path $mark) { Remove-Item $mark }
         }
         Write-Output ('{0,-12} {1}' -f $case, $said)
