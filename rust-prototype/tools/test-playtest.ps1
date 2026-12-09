@@ -642,6 +642,25 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode5 = $LASTEXITCODE
     Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"
     $env:FR3D_PLAYTEST_DIR = $keepDir; $env:FR3D_PLAYTEST_STANDIN = $keepStand; $env:FR3D_GAME_DATA = $keepData
+
+    # -Census reads world_gaps_report.py's json (12-09: the tour's census threw "Cannot index into a null array" on a map whose census is {}).
+    # A stand-in report program in the tree writes the report's own rows: census {} for a map not drawn from Let's Go, every class 'ADEF'
+    # for one that is. The groups become world-look records; a census missing a class stops the run, named. -CensusMax 0: no captures.
+    @'
+import json, sys
+out = sys.argv[sys.argv.index('--json') + 1]
+json.dump(json.loads(open(sys.argv[0][:-3] + '.rows.json').read()), open(out, 'w'))
+'@ | Set-Content -Encoding ascii (Join-Path $tools 'world_gaps_report.py')
+    $rows = Join-Path $tools 'world_gaps_report.rows.json'
+    '{"maps": {"beta_cave": {"census": {}}, "alpha_town": {"census": {"A": [{"first": [3, 4], "cells": 2, "tiles": [[3, 4], [4, 4]]}], "D": [], "E": [], "F": [{"first": [7, 1], "cells": 1, "tiles": [[7, 1]]}]}}}}' | Set-Content -Encoding ascii $rows
+    $cOut = Run-Playtest @('-Census', '-CensusMax', '0')
+    $recs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue') -Recurse -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { "$($_.signature)" -match '^world-look\|(alpha_town|beta_cave)\|' })
+    $sigs = @($recs | ForEach-Object { "$($_.signature)" } | Sort-Object)
+    Check ($cOut -match 'census: 1 map\(s\) not counted, their census is \{\} \(not drawn from a Let''s Go area\): beta_cave') "-Census names each map it does not count and why"
+    Check ($cOut -match 'census: 2 groups of touching cells' -and ($sigs -join ';') -eq 'world-look|alpha_town|A|3,4;world-look|alpha_town|F|7,1') "-Census files one world-look record per group of a counted map and none for a map whose census is {} ($($sigs -join ';'))"
+    '{"maps": {"alpha_town": {"census": {"A": [], "D": [], "F": []}}}}' | Set-Content -Encoding ascii $rows
+    $cOut2 = Run-Playtest @('-Census', '-CensusMax', '0')
+    Check ($cOut2 -match 'census of alpha_town has no class E') "-Census stops, naming the map and the class, on a census that lacks a class"
     # A paired check (C13, D-824): the base build walks the stutter smoke first with its own data and its own run-smoke, then the build;
     # the verdict is tools\stutter_paired.py's, and the smoke's own failure (its 4 ms rule fails every run) is not the verdict. A fake
     # run-smoke writes the smoke's three files from the numbers in FR3D_GAME_DATA's stutter-test.json, then fails as the real smoke does.
@@ -707,3 +726,5 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
 }
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
+# The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
+exit 0

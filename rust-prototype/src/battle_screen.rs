@@ -2786,8 +2786,8 @@ pub(super) fn draw(
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
-            // (A flow screen's question clears the box: BL-3288.)
-            director.player.box_line()
+            // (A flow screen's question clears the box: BL-3288.) The line is printed a letter at a time at the TEXT SPEED (the director's printer).
+            director.player.box_shown()
         } else {
             screen.battle.log.join("\n")
         };
@@ -4844,7 +4844,11 @@ mod tests {
             let name = s.data.items[&ball].fields["itemId"].as_str().unwrap().to_string();
             carry(&mut s, &[(name.as_str(), 3)]);
             assert_eq!(super::battle_items(&s, 2).iter().any(|(id, _)| *id == ball), ball != safari, "{name} listed when carried");
-            assert!(models.contains(super::super::battle_stage::ball_key(ball)), "{name}'s model");
+            // Without Brilliant Diamond's balls each takes a Let's Go model; with them the seven take their own.
+            assert!(models.contains(super::super::battle_stage::ball_key(ball, |_| false)), "{name}'s model");
+            let own = ["ball_safari", "ball_net", "ball_dive", "ball_nest", "ball_repeat", "ball_timer", "ball_luxury"];
+            let with_bd = super::super::battle_stage::ball_key(ball, |_| true);
+            assert_eq!(with_bd, if (5..=11).contains(&ball) { own[usize::from(ball - 5)] } else { super::super::battle_stage::ball_key(ball, |_| false) }, "{name} with Brilliant Diamond's balls");
             if ball == safari {
                 continue;
             }

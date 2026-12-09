@@ -96,9 +96,17 @@ def ladder_foot(ladder, anchors, reach=LADDER_REACH):
     return min(near)[1] if near else (cx, cz)
 
 
+MB_LADDER = 0x61        # include/constants/metatile_behaviors.h
+
+
+def is_ladder_cell(fm, x, z):
+    """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
+    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
+
+
 def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
     """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
-    (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns
+    (`warps`: [(cell, destination map)], the ones to another floor of the cave or on a ladder cell) within `reach`. Returns
     ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder]).
     G4: with `anchors` (hole_anchors of the model's ground) the foot is the middle of the hole the ladder is set in, and the move only takes out
     the model's lean: the ladder stays in its hole, which the ground keeps where it is, and the warp is the cell that hole lies in (within `reach`)."""
@@ -406,13 +414,19 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
     rest = []
+    spared = set()      # the census: the things a cell FireRed blocks keeps that the cull took before this rule
     for t in all_things:
         x, z = cell_of(*t['centre'])
-        if t['kind'] == 'fence':
+        if t['kind'] == 'fence' and (x, z) in (fm.get('rails') or ()):
+            rest.append(t)      # R17: a lane map's fence on its rail is Let's Go's fence on FireRed's rail (its pieces are too thin for the run test)
+        elif t['kind'] == 'fence':
             x0, x1, z0, z1 = t['bbox']
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
-            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
+            no_run = world_fit.best_run(line, runs) is None and inside(fm, t)
+            if no_run and not walkable(fm, x, z):
+                spared.add(id(t))
+            (gone if no_run and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
@@ -435,6 +449,12 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
+                taken = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                if max(by, key=by.get) not in taken:
+                    spared.add(id(rest[max(by, key=by.get)]))      # (the census: the cull's first choice here was a thing on a cell FireRed blocks)
+                by = taken
+                if not by:
+                    continue
                 k = max(by, key=by.get)
                 if worst is None or by[k] > worst[1]:
                     worst = (k, by[k])
@@ -448,6 +468,16 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     off = [t for t in kept if t['kind'] == 'prop' and prop_off_ground(t, ground, lift)]
     gone += off
     kept = [t for t in kept if t not in off]
+    # The census (the run stops if it fails): a fence or tree is taken only where FireRed's cell is walkable, so none of those taken has its middle on a
+    # cell FireRed blocks. The line says how many of each kind went, all of them on walkable cells.
+    cell_rule = [t for t in gone if t['kind'] in ('fence', 'tree')]
+    on_blocked = [t for t in cell_rule if not walkable(fm, *cell_of(*t['centre']))]
+    kinds = {}
+    for t in cell_rule:
+        kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
+    log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks; {len(spared)} thing(s) on cells FireRed blocks kept that the cull took before")
+    if on_blocked:
+        raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 
@@ -490,6 +520,21 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
     about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
+    samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+    free = set(free)
+    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
+    return cells, dy
+
+
+def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0):
+    """Every cell, one walks on or not, that a building placed as `placed_cells` places it covers half or more of with its standing
+    triangles: its footprint on FireRed's grid, by the same measure (field-footprints.json)."""
+    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+    return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
+
+
+def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz):
+    """The standing samples of a placed building by cell, and its dy (`placed_cells`)."""
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     dy = sill_dy(parts, src_face, dst_face, k, ground, low)
@@ -507,9 +552,7 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
                 # maps batch 1: a roof or a porch the report counts (a whole triangle standing above a quarter tile, not wholly above head height)
                 for sx, sz in world_fit.tri_samples(t):
                     samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-    free = set(free)
-    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
-    return cells, dy
+    return samples, dy
 
 
 PIN_SCALES = (0.95, 0.9, 0.85)      # D-595: a door-placed building is scaled down along ONE axis about its door face, by at most 15%
@@ -559,11 +602,8 @@ def building_clusters(parts, strict=False):
     return list(out.values())
 
 
-def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
-    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
-    batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
-    are drawn with a `walk` material and stand over the cells one walks on all the same."""
-    import numpy as np
+def _cover_points(cluster, ground, strict):
+    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`)."""
     pts = []
     for p in cluster:
         for n, tri in p['tris']:
@@ -575,6 +615,26 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
                 # what the report counts against an open cell: standing above a quarter tile, not wholly above head height
                 pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.tri_samples(tri)]
+    return pts
+
+
+def cover_cells(cluster, ground, strict=False):
+    """Every cell, one walks on or not, that a cluster of building parts covers by `_cover`'s measure as it stands (more than half of the
+    cell's samples): its footprint on FireRed's grid (field-footprints.json). This is the measure of the doorless fit (`_cover`), the one that
+    decides whether such a cluster stands on a cell; a building at an entry is measured by `covered_cells`, the placement's own (half or more)."""
+    count = {}
+    for x, z in set(_cover_points(cluster, ground, strict)):
+        c = (math.floor(x + 0.5), math.floor(z + 0.5))
+        count[c] = count.get(c, 0) + 1
+    return sorted(c for c, n in count.items() if n > world_fit.SUB ** 2 / 2)
+
+
+def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
+    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
+    batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
+    are drawn with a `walk` material and stand over the cells one walks on all the same."""
+    import numpy as np
+    pts = _cover_points(cluster, ground, strict)
     if not pts:
         return None
     pts = np.array(sorted(set(pts)), dtype=float)
@@ -770,8 +830,8 @@ def fill_kind(fm, x, z):
     if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES:
-        return 'fence'
+    if metatile in world_fit.FENCES or (x, z) in (fm.get('rails') or ()):
+        return 'fence'      # R17: and a lane map's rail
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a

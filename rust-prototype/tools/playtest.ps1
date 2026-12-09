@@ -297,6 +297,24 @@ function Invoke-Init {
         $have = @($t.rows | ForEach-Object { $_.id })
         $rows = @($t.rows)
         foreach ($r in $route) { if ($have -notcontains $r.id) { $rows += (New-Row $r) } }
+        # The route file is the truth for a leg's place in the chain: a row made from an older file takes its start leg and its after and
+        # end beats again, and a leg given the old end beat as its start beat takes the new one and is played again (12-08: P01's row kept
+        # its end from before the chain was written, its made state gave P02 that name, and P02 was held for naming no beat).
+        foreach ($r in $route) {
+            $row = $rows | Where-Object { $_.id -eq $r.id } | Select-Object -First 1
+            if (-not $row) { continue }
+            $oldEnd = "$($row.end)"
+            if ($oldEnd -ne "$($r.end)") {
+                foreach ($o in $rows) {
+                    if ($o.kind -eq 'leg' -and "$($o.start_after)" -eq $oldEnd -and "$($o.start_leg)" -eq "$($r.id)") {
+                        Set-Prop $o 'start_after' "$($r.end)"
+                        if ($o.state -in 'skipped-over', 'held') { Set-Prop $o 'state' 'not-run'; Set-Prop $o 'outside_count' 0 }
+                        Say "table: $($o.id) starts after ""$($r.end)"" ($($r.id)'s end in the route file; the table had ""$oldEnd"")"
+                    }
+                }
+            }
+            Set-Prop $row 'start_leg' "$($r.start)"; Set-Prop $row 'after' "$($r.after)"; Set-Prop $row 'end' "$($r.end)"
+        }
         $t.rows = $rows
         Update-Starts $t
     }
@@ -2230,13 +2248,22 @@ function Invoke-CensusCommand {
     if (-not $rep) { Say "census: NOT A RESULT for classes A, D, E, F: $(Get-Oneline "$pyOut" 220)"; Invoke-WarpCensus $exe $stamp $buildDir; return }
     $what = @{ A = 'a cell one walks on whose top surface is water'; D = "FireRed water drawn as land (planks, pier, ship): an invisible wall"; E = 'FireRed water under two or more water surfaces (two kinds of water)'; F = "a cell one walks on drawn with the game's fall-back green ground" }
     $groups = @()
+    $skipped = @()
+    # world_gaps_report.py writes `census` as every class of CENSUS_CLASSES ('ADEF', each a list of groups) for a map drawn from a Let's Go area,
+    # and as {} for any other map (its report['maps'][i] row): {} is "not counted", never "none found". A census that lacks a class is a broken
+    # report and stops the census, named (12-09: an empty census read as four empty classes threw "Cannot index into a null array").
     foreach ($mp in $rep.maps.PSObject.Properties) {
+        if (@($mp.Value.PSObject.Properties | ForEach-Object { $_.Name }) -notcontains 'census') { throw "census: the report's row of $($mp.Name) has no census (world_gaps_report.py writes one for every map)" }
         $cen = $mp.Value.census
-        if (-not $cen) { continue }
+        $has = @($cen.PSObject.Properties | ForEach-Object { $_.Name })
+        if (-not $has.Count) { $skipped += $mp.Name; continue }
         foreach ($c in 'A', 'D', 'E', 'F') {
+            if ($has -notcontains $c) { throw "census: the report's census of $($mp.Name) has no class $c (it has $($has -join ', ')): world_gaps_report.py census() writes every class" }
             foreach ($g in @($cen.$c)) { $groups += [pscustomobject]@{ map = $mp.Name; cls = $c; x = [int]$g.first[0]; z = [int]$g.first[1]; cells = [int]$g.cells } }
         }
     }
+    # Every map not counted is named, so a map that should have been counted cannot pass unseen.
+    Say "census: $($skipped.Count) map(s) not counted, their census is {} (not drawn from a Let's Go area): $(($skipped | Sort-Object) -join ', ')"
     Say "census: $(@($groups).Count) groups of touching cells over the outdoor maps"
     $caps = @($groups | Select-Object -First $CensusMax)
     $list = Join-Path $dir 'capture-list.txt'

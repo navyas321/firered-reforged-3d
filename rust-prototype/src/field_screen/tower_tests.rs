@@ -17,11 +17,24 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
 pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
     let (mut app, dir) = rig_unentered(map, at, scope, leave);
-    // The map's entry is over before anything else.
-    for _ in 0..200 {
-        frame(&mut app, false);
+    // The map's entry is over before anything else: the game's own signal (`quiet`), not a count of frames.
+    // A scene the entry starts (the player lands on a trigger tile) that stops at a message goes on when the player presses A, as in play.
+    for _ in 0..6000u32 {
+        let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
+        frame(&mut app, on_message);
+        if quiet(&app) {
+            return (app, dir);
+        }
     }
-    (app, dir)
+    panic!("{map}: the entry never ended, waiting on {}", app.world().resource::<Field>().waiting_on());
+}
+
+/// The map is taken in and nothing runs: the game's own record of the map it entered is this map, its entry (map scripts, the ON_FRAME table,
+/// a fade) is over (`Field::in_transition`), and no script, sighting, line or step is under way.
+pub(super) fn quiet(app: &App) -> bool {
+    let field = app.world().resource::<Field>();
+    let sim = app.world().resource::<Simulation>();
+    field.taken_in == sim.game.map && !field.in_transition() && idle(app) && sim.game.motion.is_none()
 }
 
 /// `rig` before any frame has run: the map's entry has not begun (a caller waits for it by the game's own signals).
@@ -85,6 +98,7 @@ pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) ->
     .init_resource::<super::super::team_screen::Team>()
     .init_resource::<super::super::boxes_screen::BoxesScreen>()
     .init_resource::<super::super::script_music::ScriptMusic>()
+    .init_resource::<super::super::field_hud::BoxPrinter>()
     .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())

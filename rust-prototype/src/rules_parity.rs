@@ -43,6 +43,7 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("egg_cycles", "breeding::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row", crate::breeding::tests::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row),
         ("master_trainers", "rules_parity::master_trainers", master_trainers),
         ("day_night", "rules_parity::day_and_night", day_and_night),
+        ("text_speed", "core::text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default", crate::core::rules_tests::text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default),
         ("no_hms", "field_move::a_technique_is_on_only_with_its_badge_and_its_hm", crate::field_move::tests::a_technique_is_on_only_with_its_badge_and_its_hm),
         ("shiny_odds", "shiny::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds", crate::shiny::tests::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds),
         ("modern_extras", "field::oaks_aide_on_route_11_gives_the_judge_under_modern_only", crate::field::tests::oaks_aide_on_route_11_gives_the_judge_under_modern_only),
