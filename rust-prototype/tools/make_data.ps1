@@ -27,7 +27,7 @@ function Invoke-Make([string]$root, [switch]$Fetched) {
             $dirty = @(git -C (Join-Path $root "reference\$r") status --porcelain)
             if ($dirty.Count) { throw "reference\$r has $($dirty.Count) changed or untracked paths (first: $($dirty[0])); the data would not be what GitHub makes" }
         }
-        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat') {
+        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille') {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
         }

@@ -9,9 +9,11 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bdsp_clips as bc
+import bdsp_measure as bm
 import bdsp_import as bi
 import bdsp_reader as br
 import bdsp_stages as st
+import import_letsgo_pokemon as lp
 import bdsp_unity as bu
 import test_bdsp_reader as tr
 
@@ -118,6 +120,10 @@ def test_hit_frames_are_kept_per_sex_and_the_female_look_takes_the_female_row():
     assert e['hit_frames'] == {'kick': 20} and e['female_hit_frames'] == {'kick': 31}
 
 
+# The seven balls' writer (bdsp_balls) reads the game's files: the kinds' tests give one that writes none.
+NO_BALLS = types.SimpleNamespace(BALLS=[], write_balls=lambda romfs, models: ([], {}, {}))
+
+
 def made_up_bu(png_of):
     """A stand-in for bdsp_unity: every row reads as the tests' made-up prefab, its colour picture chosen by the row's Rare."""
     def read_kind(romfs, r):
@@ -128,7 +134,7 @@ def made_up_bu(png_of):
                     prims=[(br.convert_triangles([(0, 1, 2)]), 0)], hidden=False)
         mat = tr.material('Body', png_of(r), (br.GL_MIRROR, br.GL_REPEAT))
         clip = bc.Clip(tr.walk_clip())
-        chosen = {role: ('fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
+        chosen = {role: ('ba20_buturi01' if role == 'Attack' else 'fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}
         rep = dict(missing_roles=['Faint'], materials=[dict(renderer='Body', material='Body', written='OPAQUE')],
                    undrawn_submeshes=['Body: submesh 1 has no material, so Unity does not draw it'])
         return sk, [mesh], [mat], chosen, rep
@@ -143,16 +149,22 @@ def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_p
     models = tmp_path / 'models'
     models.mkdir()
     (models / 'slice-models.json').write_text(json.dumps([dict(key='pikachu', file='models/pikachu/pikachu.glb')]))
-    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 0
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 0
     assert sorted(os.listdir(models / 'bd0152')) == ['bd0152.glb', 'bd0152_shiny.glb']
     assert os.listdir(models / 'bd0153') == ['bd0153.glb'], 'a shiny that is the normal is not kept'
     manifest = json.loads((models / 'slice-models.json').read_text())
-    assert [e['key'] for e in manifest] == ['pikachu', 'bd0152', 'bd0153'], 'Let\'s Go\'s entries are left as they were'
-    e = manifest[1]
+    assert [e['key'] for e in manifest] == ['pikachu', 'bayleef', 'chikorita'], "Let's Go's entries are left as they were; the kinds by FireRed's keys"
+    e = manifest[2]
     assert e['source'] == 'bdsp' and e['dex'] == 152 and e['shiny_file'] == 'models/bd0152/bd0152_shiny.glb' and 'shiny_sha256' in e
+    assert e['bd_key'] == 'bd0152' and e['file'] == 'models/bd0152/bd0152.glb' and e['moves'] == 'walk' and 'form_of' not in e
+    # BD-23: drawn at Let's Go's size for its own height, measured from the file written
+    own = bm.own_height(str(models / 'bd0152' / 'bd0152.glb'))
+    assert e['height'] == lp.drawn_height(own) and e['scale'] == round(lp.drawn_height(own) / round(own, 4), 5)
+    rate = bc.Clip(tr.walk_clip()).rate
+    assert e['attacks'] == [dict(clip='ba20_buturi01', kind='physical', hit_s=round(7 / rate, 4))], "Buturi01's hit frame (7) at the clip's rate"
     assert e['bd_scale'] == 1.5 and e['bd_run'] == 3.0 and e['missing_roles'] == ['Faint']
     assert e['clip_speed'][1] == 2.0, 'the walk clip travels 2 m in a second'
-    assert 'shiny_file' not in manifest[2]
+    assert 'shiny_file' not in manifest[1]
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 2 and report['failed'] == {}
     # every look's own lines reach the report: its materials, the submeshes Unity does not draw, the roles with no clip
@@ -171,7 +183,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
         return good(romfs, r)
     bu.read_kind = read_kind
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153)), info(row(153, 0, 0, 1))]
-    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 1 and list(report['failed']) == ['bd0153']
 
@@ -179,7 +191,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
 def test_a_table_with_other_names_ends_the_run_naming_the_fields(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     with pytest.raises(st.TableError) as e:
-        bi.finish('romfs', str(tmp_path), [152], [row(152)], bu)
+        bi.finish('romfs', str(tmp_path), [152], [row(152)], bu, NO_BALLS)
     assert 'fields' in str(e.value)
 
 
@@ -193,7 +205,7 @@ def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path)
         return good(romfs, r)
     bu.read_kind = read_kind
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(152, 0, 1, 0, 'pm0152_01_00')), info(row(152, 0, 1, 1, 'pm0152_01_01'))]
-    assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert list(report['failed']) == ['bd0152'] and 'female' in report['failed']['bd0152'] and report['written'] == 0
 
@@ -204,7 +216,7 @@ def female_cat():
 
 def test_a_female_look_takes_the_female_hit_row_even_when_its_model_is_the_males(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())       # every look is the same picture: the female model is dropped as identical to the male
-    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 0
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu, NO_BALLS) == 0
     e = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())[0]
     assert 'female_file' not in e and e['hit_frames'] == {'buturi01': 7} and e['female_hit_frames'] == {'buturi01': 8}
 
@@ -212,7 +224,7 @@ def test_a_female_look_takes_the_female_hit_row_even_when_its_model_is_the_males
 def test_a_female_look_with_no_hit_row_of_its_own_fails_the_run(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     bu.read_motion_timing = lambda romfs: [timing(152, 0, Buturi01=7), timing(153, 0, Buturi01=7)]
-    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert 'female look' in report['failed']['bd0152']
 
@@ -220,7 +232,7 @@ def test_a_female_look_with_no_hit_row_of_its_own_fails_the_run(tmp_path):
 def test_a_kind_asked_that_the_table_does_not_hold_fails_the_run_and_a_kind_with_no_shiny_row_fails_that_kind(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153))]
-    assert bi.finish('romfs', str(tmp_path), [152, 153, 154], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152, 153, 154], cat, bu, NO_BALLS) == 1
     failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
     assert 'kind 154 is not in the game table' in failed['table'] and 'no Rare 1 row' in failed['bd0153'] and 'bd0152' not in failed
 
@@ -295,11 +307,13 @@ def test_another_forms_clip_in_the_kinds_folders_is_not_this_models():
         bc.clip_owner('waitA01')
 
 
-def test_a_visibility_node_is_read_at_the_idles_first_frame_or_its_own_transform():
+def test_a_visibility_node_is_read_at_the_idles_first_frame_and_one_the_idle_does_not_key_hides_nothing():
     trs = tr.prefab()
     trs[6] = dict(name='CusAnimVis_Feeler', parent=1, t=(-0.01, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=60)
     trs[7] = dict(name='CusAnimVis_Flame', parent=1, t=(-0.01, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=70)
     idle0 = {bc.crc_path('CusAnimVis_Flame'): dict(pos=(0.0, 0.0, 0.0))}
+    assert bu.visibility_nodes(trs, idle0) == {'Flame': 0.0}, 'Feeler: at -0.01 in its own Transform, not keyed: GARDEVOIR is drawn whole'
+    idle0[bc.crc_path('CusAnimVis_Feeler')] = dict(pos=(-0.01, 0.0, 0.0))
     assert bu.visibility_nodes(trs, idle0) == {'Feeler': -0.01, 'Flame': 0.0}
     trs[8] = dict(name='CusAnimVis_Tail', parent=2, t=(0, 0, 0), q=(0, 0, 0, 1), s=(1, 1, 1), children=[], go=80)
     with pytest.raises(ValueError) as e:
