@@ -69,7 +69,7 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Route 24 and Route 25 | Partly done | Not played through yet | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | Not played through yet | Yes | 4 of 6 | Yes |
 | Vermilion City | Partly done | Not played through yet | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not played through yet | In part | 149 of 177 | In part |
+| The rest of Kanto | Partly done | Not played through yet | In part | 161 of 177 | In part |
 
 Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -102,7 +102,7 @@ No game files are included. The battle sprites, the music, the sound effects and
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
-- **Pokémon Brilliant Diamond** (.nsp, optional, not switched on yet): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds nothing yet. It is being built to add animated 3D models for the Pokémon beyond the first 151 (Chikorita to Deoxys), with their shiny colours, female looks and forms. Without it nothing is missing: this version does not read the file, and the game plays the same with or without it. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
+- **Pokémon Brilliant Diamond** (.nsp, optional): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds animated 3D models of the Pokémon beyond the first 151 (Chikorita to Deoxys) in battle and in the world, in their shiny colours, with Unown's letters and Castform's and Deoxys's forms, and Brilliant Diamond's own models of the seven balls Let's Go has none of. Without it the Pokémon beyond the first 151 are drawn with FireRed's own pictures. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites, music or sounds.
 

@@ -658,10 +658,18 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     }
     let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
     let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
-    let inside = |x: i32, z: i32| around.iter().any(|(id, o)| {
-        let m = world.map(id);
-        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
-        drawn.contains(id) && lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
+    // The drawn maps' rectangles, found once (not a map lookup per cell: #746, the fill is made ahead a slice a frame).
+    let drawn_rects: Vec<(i32, i32, i32, i32)> = around
+        .iter()
+        .filter(|(id, _)| drawn.contains(id))
+        .map(|(id, o)| {
+            let m = world.map(id);
+            (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+        })
+        .collect();
+    let inside = |x: i32, z: i32| drawn_rects.iter().any(|&(ox, oz, w, h)| {
+        let (lx, lz) = (x - ox, z - oz);
+        lx >= 0 && lz >= 0 && lx < w && lz < h
     });
     for z in lo.1..hi.1 {
         for x in lo.0..hi.0 {

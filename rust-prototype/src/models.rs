@@ -2446,7 +2446,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -2467,9 +2467,9 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
-    // The person a script is speaking for, while the page they say is printing (talk.rs).
-    let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
+    // The person a script is speaking for, while the field's box prints the page they say (field_hud::BoxPrinter, run by the hud; this
+    // reads the box as the last frame drew it).
+    let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), printer.printing());
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
@@ -2617,7 +2617,9 @@ pub(super) fn update(
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
                 let shown = roamers.shown(id);
-                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
+                // ... at its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's, made at their size).
+                let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)) * own);
                 p.pokemon_models && shown >= 0.02
             }
             Role::Follower => {
@@ -2735,13 +2737,15 @@ pub(super) fn update(
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
                     // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
                     let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
+                    // and its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's).
+                    let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size * own) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
                     transform.translation = preview_origin(i);
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
-                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
+                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.) * catalog.0.get(&root.key).map_or(1., |m| m.scale);
                 }
                 battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
             }
@@ -3278,7 +3282,7 @@ pub(super) fn follower_ball(
     use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
     use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
     let drawn = follow.drawn.filter(|_| p.pokemon_models);
-    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    let key = drawn.map(|d| ball_key(d.item, |k| catalog.has(k))).filter(|k| catalog.has(k));
     // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
     for (e, ball, _, _) in &balls {
         if Some(ball.key) != key {
@@ -3452,8 +3456,6 @@ pub(super) fn hands(
 #[derive(Default)]
 pub(super) struct BattleCue {
     serial: u32,
-    /// Whose line is printing (talk.rs).
-    talk: firered_native_prototype::talk::Talk,
 }
 /// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
 /// will hold the others by name (ML-16) and they are found here without a change anywhere else.
