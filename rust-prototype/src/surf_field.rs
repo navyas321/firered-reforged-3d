@@ -10,7 +10,7 @@ use firered_native_prototype::field_move::{self, SURF, WATERFALL};
 use firered_native_prototype::surf::{self, Ask, Surfer};
 
 /// Whether a Pokemon of this kind can carry him on the water as the made files have it (the kind's ride model for the water).
-fn fits(catalog: &models::Catalog, species: u16) -> bool {
+pub(super) fn fits(catalog: &models::Catalog, species: u16) -> bool {
     catalog.water_mount(species).is_some()
 }
 
