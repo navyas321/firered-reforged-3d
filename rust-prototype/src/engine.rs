@@ -12859,7 +12859,7 @@ mod tests {
             run_move(&mut b, &all, 0, 0).unwrap();
             let used: Vec<String> = said_since(&b, 0).into_iter().filter_map(|l| l.strip_prefix("BULBASAUR used ").and_then(|r| r.strip_suffix('!')).map(String::from)).collect();
             assert_eq!(used.first().map(String::as_str), Some("METRONOME"), "seed {seed}: {used:?}");
-            assert_eq!(used.len(), 2, "seed {seed}: METRONOME and the move it called: {used:?}");
+            assert!(used.len() >= 2, "seed {seed}: METRONOME and the move it called (and any it calls in turn): {used:?}");
             assert!(pool.contains(&used[1]) && !banned.contains(&used[1]), "seed {seed}: called {} which is not of the pool", used[1]);
             called.insert(used[1].clone());
         }
