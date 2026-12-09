@@ -2025,11 +2025,9 @@ function Add-CaptureLostFault([string]$Dir, [string]$Leg, $Ctx) {
     $r = Add-Fault (New-LostFault $Dir $lost $at $null $Leg '' '') $Ctx
     return [pscustomobject]@{ record = $r; at = $at; lost = $lost }
 }
-# A run that ended with no list (the clock, a death) files the place it was in, so one stuck map is a record and not a silent loss.
+# A run that ended with no list (the clock, a death) files the place it was in, so one stuck map is a record and not a silent loss. Its caller
+# has looked for a lost graphics device first (Add-CaptureLostFault): a loss is never a stuck place.
 function Add-StuckPlaceFault([string]$Dir, [string]$Why, $Ctx) {
-    # A lost graphics device is the device-lost record with its numbers, at the place the game last named, never a stuck place.
-    $gone = Add-CaptureLostFault $Dir '' $Ctx
-    if ($gone) { return $gone.at }
     $at = Get-LastPlaced $Dir
     if (-not $at) { return '' }
     $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$at|stuck"; beat = ''; act = ''; map = $at; cell = $null
@@ -2037,6 +2035,14 @@ function Add-StuckPlaceFault([string]$Dir, [string]$Why, $Ctx) {
         log_tail = @(); picture = ''; state_at = $null }
     [void](Add-Fault $f $Ctx)
     return $at
+}
+# The end of a census or warp capture run that failed: a lost graphics device is the device-lost record and is said as no result; any
+# other end files the place the game was stuck in (Add-StuckPlaceFault).
+function Add-CaptureEndFault([string]$Dir, [string]$Why, $Ctx, [string]$What) {
+    $gone = Add-CaptureLostFault $Dir '' $Ctx
+    if ($gone) { Say "${What}: NOT A RESULT, the graphics device was lost ($($gone.record.id), device-lost|gpu, open) at $(if ($gone.at) { $gone.at } else { 'no place named' })"; return }
+    $stuck = Add-StuckPlaceFault $Dir $Why $Ctx
+    if ($stuck) { Say "${What}: stuck at $stuck (filed)" }
 }
 function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get-StampFolder $Stamp) }
 # The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
@@ -2237,7 +2243,7 @@ function Invoke-CensusCommand {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
             Move-OldRunLogs (Join-Path $buildDir 'census-shots') @('ride-smoke.log', 'ride-smoke-errors.log')
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $exe -Assets $script:AssetsDir -RunDir $buildDir -Name 'census-shots' -TimeoutSeconds 1200 | Out-Null; $captured = $true }
-            catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $buildDir 'census-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "census captures: stuck at $stuck (filed)" } }
+            catch { Say "census captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; Add-CaptureEndFault (Join-Path $buildDir 'census-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' } 'census captures' }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
     }
@@ -2285,7 +2291,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
             $env:FR3D_RIDE_SMOKE = 'capture'; $env:FR3D_CAPTURE_LIST = $list
             Move-OldRunLogs (Join-Path $BuildDir 'warp-shots') @('ride-smoke.log', 'ride-smoke-errors.log')
             try { & $rs -Mode ride-smoke -Arguments @('--ride-smoke', '--field-scripts') -Exe $Exe -Assets $script:AssetsDir -RunDir $BuildDir -Name 'warp-shots' -TimeoutSeconds 1200 | Out-Null }
-            catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; $stuck = Add-StuckPlaceFault (Join-Path $BuildDir 'warp-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' }; if ($stuck) { Say "warp captures: stuck at $stuck (filed)" } }
+            catch { Say "warp captures: $(Get-Oneline "$($_.Exception.Message)" 200)"; Add-CaptureEndFault (Join-Path $BuildDir 'warp-shots') $_.Exception.Message @{ leg = 'census'; commit = $stamp; run_dir = ''; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'census' } 'warp captures' }
             finally { Remove-Item Env:FR3D_RIDE_SMOKE, Env:FR3D_CAPTURE_LIST -ErrorAction SilentlyContinue }
         } finally { Exit-PcLock $hold }
     }
