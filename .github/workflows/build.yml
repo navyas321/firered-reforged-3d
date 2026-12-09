@@ -1,9 +1,12 @@
-name: Build and release
+name: Tests on every change, releases on a tag
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
 # the setup program (installer/), and smoke-tests an unattended install and uninstall.
 # No ROM, BIOS or Let's Go files are used or published.
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
+#   (and, when it built the game in release, the game exe it built and tested, kept 7 days: the game-exe artifact)
+# - an everyday pull request whose check runs the quick profile builds no release game exe: game-exe.yml builds it, only while
+#   the pull request carries the label game-exe (orch-tools/fetch-ci-exe.ps1 adds it)
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
@@ -16,7 +19,7 @@ name: Build and release
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
 #   words and pictures (README, docs, notes)        the wording and licence checks, no build
 #   a README line a test reads (its table, box ...)  the tests that read it
-#   the game's source or tests                       the game's tests in the quick profile; no Setup
+#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe)
 #   Setup's own source                               Setup's tests and build; no game
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
@@ -137,6 +140,128 @@ jobs:
           fi
           say true 'code changed'
 
+  # The compile check (owner 12-09, "build and use the best checker"): `cargo check` of every target of the game, with and without the
+  # renderer, and of Setup, beside "windows" and not before it. It reads its own build cache (check output only, in target/check), so a
+  # compile error in a new test is reported in minutes instead of after the windows job's whole round (about 20 minutes). When the code
+  # does not compile, stop-on-compile-error cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
+  # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
+  compile-check:
+    needs: decide
+    # The same rule as "windows": whenever "windows" builds.
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      # "true" only when cargo check itself found the code does not compile (never for a setup step that failed or a timeout)
+      compile_error: ${{ steps.check.outputs.compile_error }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+      # Its own folder: check output is not build output, and the build caches stay as they are.
+      CARGO_TARGET_DIR: ${{ github.workspace }}\rust-prototype\target\check
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Python packages for the importers
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64; build scripts and macros are linked)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      # Every run reads the check cache; only a push to the working line (next/**) saves one (the step after the check). The size
+      # budget: GitHub keeps 10 GB of caches per repository and drops the entry used least recently when a save goes over it. The two
+      # build caches hold about 9.1 GB, so ONE check entry (about 0.35 GB, the working line's) fits beside them; main, tags and pull
+      # requests save none, so no check entry pushes a build cache out. A new line branch's first push saves its own entry; the old
+      # line's, no longer read, is the one dropped first.
+      - name: Read the compile check's cache
+        id: check-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/check
+          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # The game compiles the made data in (build.rs reads FR3D_GAME_DATA, which this sets).
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
+
+      - name: cargo check, every target of the game (with and without the renderer) and of Setup
+        id: check
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          $failed = @()
+          # Every check runs even after one fails, so one red run shows every error.
+          cargo check --all-targets --locked
+          if ($LASTEXITCODE) { $failed += 'the game, every target, with the renderer (the game and its tests)' }
+          cargo check --all-targets --no-default-features --locked
+          if ($LASTEXITCODE) { $failed += 'the game without the renderer (the core library and its tests, firered-core-check, tests/)' }
+          Push-Location ../installer
+          cargo check --all-targets --locked
+          if ($LASTEXITCODE) { $failed += 'Setup, every target' }
+          Pop-Location
+          $matched = '${{ steps.check-cache.outputs.cache-matched-key }}'
+          $line = "Compile check: $(if ($failed) { 'FAILED: ' + ($failed -join '; ') } else { 'every target compiles' }); cache $(if ($matched) { "read ($matched)" } else { 'NOT read (everything checked from scratch)' })."
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
+          if ($failed) {
+            # The one signal stop-on-compile-error acts on.
+            "compile_error=true" >> $env:GITHUB_OUTPUT
+            throw "does not compile: $($failed -join '; ')"
+          }
+
+      # A push to the working line saves the check cache (see the budget above), unless it read an entry with this very key.
+      - name: Save the compile check's cache (a push to next/** only)
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/next/') && steps.check-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/check
+          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+
+  # When the code does not compile, the run stops: "windows" is cancelled. A job of its own, so compile-check itself ends as failed
+  # (a job that cancels its own run ends as cancelled, and the run's page would not say which check failed). Only cargo check's own
+  # verdict stops it: a setup step of compile-check that failed (pacman, rustup, pip, the data) or its time limit leaves "windows" running.
+  stop-on-compile-error:
+    needs: compile-check
+    if: ${{ always() && needs.compile-check.outputs.compile_error == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: The code does not compile, so this run stops (windows is cancelled)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
   windows:
     needs: decide
     # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
@@ -217,7 +342,7 @@ jobs:
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
+          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
           $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
@@ -497,6 +622,10 @@ jobs:
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-tour-plan.ps1
 
+      - name: The slow tests' log keeps a failing test's whole cargo output (no compiler; a stand-in cargo)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-run-slow-tests.ps1
+
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
           python tools/test_release_page.py
@@ -527,9 +656,25 @@ jobs:
           cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
           if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
-      - name: Test the game (quick profile, no game exe; an everyday pull request)
+      - name: Test the game (quick profile; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
+
+      # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
+      # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
+      # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
+      # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
+      - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        with:
+          name: game-exe
+          path: ci-exe/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}

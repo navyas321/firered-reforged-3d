@@ -10,6 +10,7 @@ import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
+import mips
 import scenery_kinds
 import tree_crowns
 
@@ -137,9 +138,11 @@ class GLB:
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
+        """The texture index of the picture at `path`, written once per file as a KTX2 file with its whole mip chain (mips.py)."""
         if path not in self.img_index:
-            iv = self.view(read_file(path))
-            self.j['images'].append(dict(bufferView=iv, mimeType='image/png', name=os.path.basename(path)[:-4]))
+            name = os.path.splitext(os.path.basename(path))[0]
+            iv = self.view(mips.picture(read_file(path), name))
+            self.j['images'].append(dict(bufferView=iv, mimeType=mips.MIME, name=name))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
         return self.img_index[path]
@@ -175,7 +178,52 @@ class GLB:
             self.j['materials'].append(mat)
             self.mat_index[key] = len(self.j['materials']) - 1
         return self.mat_index[key]
+    def keep_used_textures(self):
+        """Only the textures a material samples are written, each (picture, sampler) once. Bevy's glTF loader makes and decodes
+        one image for EVERY texture of a file, sampled or not (bevy_gltf 0.17.3 loader/mod.rs:597-640). image() gives each picture a
+        repeat texture and wrapped() a second one of the same picture when the material wraps it otherwise, so the repeat one was
+        decoded for nothing: 4916 of the 9579 textures of the v0.18.6 install's models, 4.78 GB decoded (12-08). A material names a
+        texture in a glTF textureInfo ('index') and in its Let's Go extras ('tex' slots and 'cloud', -1 for none: the game's
+        letsgo_material reads those numbers), and every one of them is renumbered here; a number past the end stops the save."""
+        tex = self.j.get('textures', [])
+        def refs(mat):
+            """Each place in `mat` that holds a texture number, as (holder, key)."""
+            out = []
+            def walk(o):
+                if isinstance(o, dict):
+                    for k, v in o.items():
+                        if isinstance(v, dict) and k.endswith('Texture') and isinstance(v.get('index'), int):
+                            out.append((v, 'index'))
+                        walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        walk(v)
+            # The material itself holds textureInfos too (emissiveTexture, normalTexture, occlusionTexture), not only its pbr block.
+            walk({k: v for k, v in mat.items() if k != 'extras'})
+            lg = (mat.get('extras') or {}).get('lg') or {}
+            out += [(lg['tex'], i) for i, t in enumerate(lg.get('tex', [])) if t >= 0]
+            if lg.get('cloud', -1) >= 0:
+                out.append((lg, 'cloud'))
+            return out
+        # A holder named twice is one place, renumbered once: the flame's emissiveTexture IS its baseColorTexture (char2glb.py:1120).
+        places = list({(id(h), k): (h, k) for m in self.j['materials'] for h, k in refs(m)}.values())
+        for holder, key in places:
+            if not 0 <= holder[key] < len(tex):
+                raise ValueError('a material names texture %d of %d' % (holder[key], len(tex)))
+        if not tex:
+            return
+        # The kept ones stay in their order (a file with nothing to drop is written as before); a twin goes to its first.
+        first = {}
+        for old in sorted({holder[key] for holder, key in places}):
+            first.setdefault(json.dumps(tex[old], sort_keys=True), old)
+        kept = sorted(set(first.values()))
+        new = {old: kept.index(first[json.dumps(tex[old], sort_keys=True)]) for old in {holder[key] for holder, key in places}}
+        for holder, key in places:
+            holder[key] = new[holder[key]]
+        self.j['textures'] = [tex[old] for old in kept]
     def save(self, path):
+        self.keep_used_textures()
+        mips.clamp_ramps(self.j)
         while len(self.bin) % 4: self.bin.append(0)
         self.j['buffers'] = [dict(byteLength=len(self.bin))]
         js = json.dumps(self.j, separators=(',', ':')).encode()

@@ -3,8 +3,11 @@ reads the imported models (assets/models/<kind>/<kind>.glb, every kind the manif
 covered) and, for each material written OPAQUE, samples the texels its primitives read from the picture the model
 carries, through the sampler's own wrap mode (the eyes mirror across U); any clear texel (alpha under a half) fails. Skipped when no models have been imported.
 Run: python -m pytest tools/letsgo/test_alpha.py (or run the file)."""
-import io, json, os, struct
+import json, os, struct, sys
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mips
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = os.path.normpath(os.path.join(HERE, '..', '..', 'assets', 'models'))
@@ -28,10 +31,9 @@ def accessor(j, binary, i, comps):
 
 
 def image(j, binary, tex):
-    from PIL import Image
     src = j['images'][j['textures'][tex]['source']]
     v = j['bufferViews'][src['bufferView']]
-    return np.asarray(Image.open(io.BytesIO(binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])).convert('RGBA'))
+    return mips.rgba(binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
 
 
 def wrap(x, mode):
