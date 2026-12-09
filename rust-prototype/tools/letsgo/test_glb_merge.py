@@ -2,6 +2,7 @@
 whose primitives index into the model's whole vertex list, and route2_fills.glb carried that list once per fill (221 MB, 27 MB
 distinct). The source here is written as gf2glb writes a model cut by skip_parts: two meshes over ONE shared vertex list, each
 drawing a few of its vertices."""
+import json
 import os
 import struct
 import tempfile
@@ -73,5 +74,31 @@ def test_each_mesh_keeps_only_the_vertices_it_draws_and_draws_the_same_triangles
         assert [j['accessors'][a]['count'] for a in a0.values()] == [6, 6, 6]
         pa = j['accessors'][a0['POSITION']]
         assert pa['min'] == [2.0, 0.0, -11.0] and pa['max'] == [11.0, 2.0, -2.0]
+        assert [j['accessors'][a]['count'] for a in a1.values()] == [3, 3, 3]
+        pb = j['accessors'][a1['POSITION']]
+        assert pb['min'] == [5.0, 0.0, -7.0] and pb['max'] == [7.0, 2.0, -5.0]
         # Both places stand, with the meshes written once.
         assert len(j['meshes']) == 2 and [n.get('translation') for n in j['nodes'] if n.get('name') == 'fill'] == [[1.0, 0.0, 2.0], [5.0, 0.0, 2.0]]
+
+
+def test_an_accessor_it_cannot_read_whole_is_refused_by_name():
+    """An interleaved accessor, a matrix, and one that runs past its buffer view stop the merge with a named error."""
+    import pytest
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'thing.glb')
+        _source(src)
+        j, b = glb_merge.read(src)
+        pos = j['meshes'][0]['primitives'][0]['attributes']['POSITION']
+        view = j['accessors'][pos]['bufferView']
+        bad = json.loads(json.dumps(j))
+        bad['bufferViews'][view]['byteStride'] = 16
+        with pytest.raises(ValueError, match='interleaved'):
+            glb_merge.accessor_values(bad, b, pos)
+        bad = json.loads(json.dumps(j))
+        bad['accessors'][pos]['type'] = 'MAT3'
+        with pytest.raises(ValueError, match='not read here'):
+            glb_merge.accessor_values(bad, b, pos)
+        bad = json.loads(json.dumps(j))
+        bad['accessors'][pos]['count'] = 13
+        with pytest.raises(ValueError, match='runs past the end'):
+            glb_merge.accessor_values(bad, b, pos)

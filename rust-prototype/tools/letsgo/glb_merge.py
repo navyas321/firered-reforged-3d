@@ -56,20 +56,26 @@ class Out:
 
 
 COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
-WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
+# (no matrices: a matrix of 1- or 2-byte components pads each column, so its element is not width x component; gf2glb writes none)
+WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 
 
 def accessor_values(j, b, i):
-    """The components of accessor `i` as one flat tuple, with the number per element and their struct letter. A sparse or
-    interleaved accessor is refused by name (gf2glb writes neither)."""
+    """The components of accessor `i` as one flat tuple, with the number per element and their struct letter. A sparse,
+    interleaved or matrix accessor, or one that runs past the end of its buffer view, is refused by name (gf2glb writes none)."""
     a = j['accessors'][i]
     if 'sparse' in a or 'bufferView' not in a:
         raise ValueError('accessor %d is sparse or has no buffer view' % i)
+    if a['type'] not in WIDTH or a['componentType'] not in COMPONENT:
+        raise ValueError('accessor %d is a %s of component type %d, which is not read here' % (i, a['type'], a['componentType']))
     v = j['bufferViews'][a['bufferView']]
     width, ch = WIDTH[a['type']], COMPONENT[a['componentType']]
     size = struct.calcsize('<%d%s' % (width, ch))
     if v.get('byteStride', size) != size:
         raise ValueError('accessor %d is interleaved (stride %d, element %d bytes)' % (i, v['byteStride'], size))
+    if a.get('byteOffset', 0) + a['count'] * size > v['byteLength']:
+        raise ValueError('accessor %d runs past the end of buffer view %d (%d elements of %d bytes from %d, the view holds %d)' % (
+            i, a['bufferView'], a['count'], size, a.get('byteOffset', 0), v['byteLength']))
     return struct.unpack_from('<%d%s' % (a['count'] * width, ch), b, v.get('byteOffset', 0) + a.get('byteOffset', 0)), width, ch
 
 
