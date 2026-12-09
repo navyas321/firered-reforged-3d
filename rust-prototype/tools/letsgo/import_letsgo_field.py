@@ -2483,6 +2483,10 @@ def main(romfs, out, work, only=None, log=print):
             for f in sorted(os.listdir(out)):
                 if f.startswith(mid + '_') and f.endswith('.glb'):
                     print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+        # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
+        # entries kept the released bytes' hashes).
+        for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
+            print(f'scenery.json: {p} hashed again', flush=True)
         open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how

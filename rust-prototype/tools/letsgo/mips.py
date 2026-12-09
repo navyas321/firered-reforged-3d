@@ -11,6 +11,7 @@ the levels are the bytes the game built before (box filter over 2 x 2 texels, th
 with cut-out alpha keeps level 0's alpha coverage in every level by scaling its alpha, found by 12 halvings between 1 and 4). The game
 mipped only RGBA8 pictures of at least 4 x 4 texels: a smaller one is written with its one level, as it was drawn.
 """
+import hashlib
 import io
 import json
 import os
@@ -208,6 +209,38 @@ def rewrite_glb(path):
         f.write(blob)
     os.replace(tmp, path)
     return len(new)
+
+
+def rehash_manifest(manifest_path, assets):
+    """Puts each file's sha256 in a manifest (scenery.json) in place again after `rewrite_glb` wrote files of it: every entry with a
+    `path` (from the assets folder `assets`, e.g. letsgo/pallet_0.glb) and a `sha256` whose file now hashes otherwise gets the file's
+    hash. Written as the released importer writes it (json.dump, indent=1) and only when a hash changed. Returns the paths changed. A
+    path the manifest names whose file is not there stops with its name."""
+    manifest = json.load(open(manifest_path, encoding='utf-8'))
+    changed = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get('path'), str) and 'sha256' in node:
+                f = os.path.join(assets, node['path'])
+                if not os.path.exists(f):
+                    raise FileNotFoundError('%s names %s, which is not in %s' % (manifest_path, node['path'], assets))
+                h = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+                if h != node['sha256']:
+                    node['sha256'] = h
+                    changed.append(node['path'])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(manifest)
+    if changed:
+        tmp = manifest_path + '.part'
+        with open(tmp, 'w') as f:
+            json.dump(manifest, f, indent=1)
+        os.replace(tmp, manifest_path)
+    return changed
 
 
 def rgba(data):

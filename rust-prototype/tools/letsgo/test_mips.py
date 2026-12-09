@@ -149,6 +149,40 @@ def test_a_file_from_before_written_again_is_byte_for_byte_what_the_writer_makes
     assert open(old, 'rb').read() == open(new, 'rb').read()
 
 
+def test_a_file_written_again_gets_its_new_hash_in_scenery_json(monkeypatch):
+    """rehash_manifest: after rewrite_glb, the manifest's entry for the file holds the hash of the bytes now on disk (rule 19 found
+    Pallet Town's and Route 1's entries left with the released bytes' hashes); an entry whose file did not change is left as it is,
+    the file is written only when a hash changed, and a file the manifest names that is not there stops with its name."""
+    import hashlib
+    import json
+    assets = tempfile.mkdtemp()
+    os.makedirs(os.path.join(assets, 'letsgo'))
+    old = os.path.join(assets, 'letsgo', 'pallet_0.glb')
+    with monkeypatch.context() as m:
+        m.setattr(mips, 'picture', lambda data, name='': data)
+        m.setattr(mips, 'MIME', 'image/png')
+        m.setattr(mips, 'clamp_ramps', lambda j: None)
+        write_glb(old)
+    same = os.path.join(assets, 'letsgo', 'pallet_height.bin')
+    open(same, 'wb').write(b'kept')
+    sha = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
+    manifest = os.path.join(assets, 'letsgo', 'scenery.json')
+    entry = {'path': 'letsgo/pallet_0.glb', 'sha256': sha(old), 'cells': [1, 2]}
+    kept = {'path': 'letsgo/pallet_height.bin', 'sha256': sha(same)}
+    json.dump({'pallet': {'scenes': [entry], 'leaving': kept}}, open(manifest, 'w'), indent=1)
+    assert mips.rehash_manifest(manifest, assets) == []
+    assert mips.rewrite_glb(old) == 2
+    assert mips.rehash_manifest(manifest, assets) == ['letsgo/pallet_0.glb']
+    got = json.load(open(manifest, encoding='utf-8'))
+    assert got['pallet']['scenes'][0] == dict(entry, sha256=sha(old))
+    assert got['pallet']['leaving'] == kept
+    assert open(manifest).read() == json.dumps(got, indent=1)
+    assert mips.rehash_manifest(manifest, assets) == []
+    os.remove(same)
+    with pytest.raises(FileNotFoundError, match='letsgo/pallet_height.bin'):
+        mips.rehash_manifest(manifest, assets)
+
+
 def test_a_picture_written_again_keeps_its_bytes_and_a_grey_one_stops_the_import():
     k = mips.picture(_png(leaf()))
     assert mips.picture(k) == k
