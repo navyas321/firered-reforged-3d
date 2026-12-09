@@ -59,6 +59,27 @@ pub(super) struct TeamSmoke {
     /// The A-press proof: the people to try (map, the cell to stand on, the way to face, their script) and where it stands.
     a_cases: Vec<(String, firered_native_prototype::Cell, firered_native_prototype::Cell, String)>,
     a_try: usize,
+    /// The boxes' ITEM GIVE: the item under the BAG's cursor and how many the BAG had.
+    box_item: Option<(u16, u16)>,
+    /// What the boxes showed (and whether they and the BAG were open) when the ITEM walk's last key was pressed (`box_key`).
+    box_shown: Option<(super::boxes_screen::Shown, bool, bool)>,
+}
+
+/// The ITEM walk's key: pressed now, and the walk goes on at `next` once the boxes have drawn what it did (`box_key_read`).
+fn box_key(sm: &mut TeamSmoke, keys: &mut ButtonInput<KeyCode>, key: KeyCode, boxes: &super::boxes_screen::BoxesScreen, bag: &bag_screen::BagScreen, next: u32) {
+    keys.press(key);
+    sm.box_shown = Some((boxes.shown.clone(), boxes.open, bag.open));
+    sm.step = next;
+}
+
+/// Whether the boxes (or the BAG over them) show something else than when the walk's last key was pressed: the key has been read and drawn.
+fn box_key_read(sm: &TeamSmoke, boxes: &super::boxes_screen::BoxesScreen, bag: &bag_screen::BagScreen) -> bool {
+    sm.box_shown.as_ref() != Some(&(boxes.shown.clone(), boxes.open, bag.open))
+}
+
+/// How many of `id` the ITEMS pocket holds: none left is 0 (the last one given).
+fn bag_count(session: &persistence::Session, id: u16) -> u16 {
+    bag_screen::items(session, 0).iter().filter(|(i, _)| *i == id).map(|(_, n)| *n).sum()
 }
 
 impl TeamSmoke {
@@ -207,7 +228,7 @@ pub(super) fn drive(
     (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, mut prefs, field_hud, chart_boxes, help_boxes): (Res<option_screen::OptionScreen>, ResMut<super::Preferences>, Res<super::field_hud::FieldHud>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<pokemon_screen::EvChartBox>>, Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::ui_parts::HelpBox>>),
     (mut fight, mut evo, mut boxes, sound, kept): (ResMut<battle_screen::Screen>, ResMut<evolution_screen::Evolution>, ResMut<super::boxes_screen::BoxesScreen>, Res<super::sound_device::SoundPlayer>, Res<portraits::BoxPortraits>),
-    (mut field, director): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>),
+    (mut field, director, asked): (ResMut<super::field_screen::Field>, Res<super::battle_director::Director>, Query<(), With<super::flat_check::PendingShot>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1776,20 +1797,33 @@ pub(super) fn drive(
         }
         133 => {
             sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
-            keys.press(KeyCode::Space);
-            sm.step = 134;
-            sm.wait = 10;
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 134);
         }
+        // Down to DEPOSIT (the fourth word): each key goes on once the boxes have drawn what the last one did (`box_key`).
         134 => {
-            sm.check("A on a party Pokemon shows MOVE, SUMMARY, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
-            keys.press(KeyCode::ArrowDown);
-            sm.step = 1340;
-            sm.wait = 6;
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            sm.check("A on a party Pokemon shows MOVE, SUMMARY, ITEM, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1340);
         }
         1340 => {
-            keys.press(KeyCode::ArrowDown);
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1341);
+        }
+        1341 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1342);
+        }
+        1342 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
             sm.step = 135;
-            sm.wait = 6;
         }
         135 => {
             keys.press(KeyCode::Space);
@@ -1807,15 +1841,184 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         1360 => {
-            keys.press(KeyCode::Space);
-            sm.step = 1361;
-            sm.wait = 10;
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 1361);
         }
+        // The six-word list, taken as a still (it must fit the side column above the help line), before the walk goes on.
         1361 => {
-            sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
-            keys.press(KeyCode::ArrowDown);
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            sm.check("A on a boxed Pokemon shows MOVE, SUMMARY, ITEM, WITHDRAW, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "WITHDRAW", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-list");
+            sm.step = 13600;
+        }
+        13600 => {
+            if !asked.is_empty() {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13610);
+        }
+        // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); GIVE opens the BAG on ITEMS, A gives the
+        // item under its cursor with no line; ITEM is then TAKE / INFO / CANCEL; B goes back to the list on ITEM; TAKE puts it in the BAG with
+        // "Placed item in the BAG."; then up to SUMMARY. Each step after a key waits until the boxes have drawn what the key did (`box_key`):
+        // every key of this walk changes what they show.
+        13610 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13611);
+        }
+        13611 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13612);
+        }
+        13612 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
+            sm.check("A on ITEM opens its menu with GIVE and CANCEL for a Pokemon holding nothing", words(&boxes) == Some((vec!["GIVE".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-give");
+            // Set-up, not the thing proved: the smoke's ITEMS pocket is empty here, and one POTION goes in to give.
+            let before = bag_screen::items(&session, 0);
+            let persistence::Session { data, state, .. } = &mut *session;
+            let firered_native_prototype::core::State { bag, events, .. } = state;
+            let potion = data.ids["ITEM_POTION"];
+            let added = before.is_empty() && bag.add(data, events, potion, 1);
+            sm.check("set-up: the ITEMS pocket is empty and takes one POTION to give", added, format!("ITEMS held {before:?} before the POTION"));
+            sm.box_item = Some((potion, 1));
+            sm.step = 13630;
+        }
+        // Each still of this walk is taken before the next key: a picture asked for waits for the render side's uploads
+        // (flat_check::release_shots), and the step holds still while it is pending, so it shows the screen it was asked for on.
+        13630 => {
+            if !asked.is_empty() {
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 13615;
+        }
+        // The BAG opens for this Pokemon (bag_screen.rs `pc_give`): the step stays until it is open.
+        13615 => {
+            if !bag.open {
+                return;
+            }
+            let list = bag_screen::items(&session, 0);
+            // The one POTION is the only item in ITEMS, so it is the one under the BAG's cursor (bag_screen::controls clamps it to the list).
+            sm.check("GIVE opens the BAG on ITEMS for the boxed Pokemon, on the one POTION", bag.pc_give == Some(firered_native_prototype::held_items::At::Box(0, 0)) && bag.pocket == 0 && sm.box_item.is_some_and(|p| list == [p]) && !boxes.open, format!("{:?} pocket {} ITEMS {list:?} boxes open {}", bag.pc_give, bag.pocket, boxes.open));
+            shot(sm, &mut c, "box-item-bag");
+            sm.step = 13631;
+        }
+        13631 => {
+            if !asked.is_empty() {
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 13616;
+        }
+        // A on the item: the BAG closes and the boxes are back (the step stays until they are), with the item held and no line.
+        13616 => {
+            if bag.open || !boxes.open {
+                return;
+            }
+            let held = session.state.storage.boxes[0][0].as_ref().map(|m| m.held_item);
+            match (sm.box_item, held) {
+                (Some((id, before)), Some(held)) => {
+                    let now = bag_count(&session, id);
+                    sm.check("A in the BAG gives the item: held, one fewer in the BAG, no line (GiveChosenBagItem)", held == id && now + 1 == before && boxes.line.is_none() && session.error.is_empty(), format!("held {held} of {id}, BAG {before} -> {now}, line {:?}, error {:?}", boxes.line, session.error));
+                }
+                (picked, held) => sm.check("A in the BAG gives the item", false, format!("no item picked ({picked:?}) or no Pokemon in BOX 1's first place ({held:?})")),
+            }
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13617);
+        }
+        13617 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13618);
+        }
+        13618 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13619);
+        }
+        13619 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13613);
+        }
+        13613 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            let words = |b: &super::boxes_screen::BoxesScreen| b.shown.actions.as_ref().map(|(l, sel)| (l.clone(), *sel));
+            sm.check("the Pokemon holding the item shows TAKE, INFO and CANCEL", words(&boxes) == Some((vec!["TAKE".to_string(), "INFO".to_string(), "CANCEL".to_string()], 0)), format!("{:?}", boxes.shown.actions));
+            shot(sm, &mut c, "box-item-take");
+            sm.step = 13632;
+        }
+        13632 => {
+            if !asked.is_empty() {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ShiftLeft, &boxes, &bag, 13614);
+        }
+        13614 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            sm.check("B on the item menu goes back to the list, on ITEM", boxes.item_menu.is_none() && boxes.actions == Some(2), format!("{:?} {:?}", boxes.item_menu, boxes.actions));
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13620);
+        }
+        13620 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13621);
+        }
+        13621 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            let held = session.state.storage.boxes[0][0].as_ref().map(|m| m.held_item);
+            let line = boxes.shown.line.clone();
+            match (sm.box_item, held) {
+                (Some((id, before)), Some(held)) => {
+                    let now = bag_count(&session, id);
+                    sm.check("TAKE puts the item in the BAG and says the PC's line", held == 0 && now == before && line == firered_native_prototype::held_items::PLACED_IN_BAG_LINE, format!("held {held}, BAG {before} -> {now}, line {line:?}"));
+                }
+                (picked, held) => sm.check("TAKE puts the item in the BAG", false, format!("no item picked ({picked:?}) or no Pokemon in BOX 1's first place ({held:?})")),
+            }
+            shot(sm, &mut c, "box-item-placed");
+            sm.step = 13633;
+        }
+        13633 => {
+            if !asked.is_empty() {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowUp, &boxes, &bag, 13622);
+        }
+        13622 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            sm.check("the D-pad closes TAKE's line and the cursor stays", boxes.line.is_none() && boxes.cursor == super::boxes_screen::Place::Box(0), format!("{:?} {:?}", boxes.line, boxes.cursor));
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13623);
+        }
+        13623 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13624);
+        }
+        13624 => {
+            if !box_key_read(sm, &boxes, &bag) {
+                return;
+            }
             sm.step = 1362;
-            sm.wait = 6;
         }
         1362 => {
             keys.press(KeyCode::Space);
