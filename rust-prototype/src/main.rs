@@ -117,6 +117,8 @@ mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
 mod persistence;
+#[cfg(test)]
+mod rules_parity_bin;
 mod presentation;
 mod slice_start;
 mod setup_marker;
@@ -1292,6 +1294,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::SettledMeshes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::SceneAhead>()
