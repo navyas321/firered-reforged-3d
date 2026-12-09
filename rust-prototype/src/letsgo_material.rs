@@ -337,8 +337,11 @@ pub(super) struct GlbTextures {
 #[derive(Default)]
 pub(super) struct GlbInfos {
     known: HashMap<String, (GlbStamp, GlbInfo)>,
-    reading: HashMap<String, (GlbStamp, bevy::tasks::Task<GlbInfo>)>,
-    /// How many reads were started (each file once, unless it changed).
+    reading: HashMap<String, (GlbStamp, bevy::tasks::Task<Result<GlbInfo, String>>)>,
+    /// Files whose read failed (named on stderr when it did): not taken, and not read again until they change or are let go
+    /// (`forget_failed`: a map held anew reads its files again, as before the cache).
+    failed: HashMap<String, (GlbStamp, String)>,
+    /// How many reads were started (each file once, unless it changed or its read failed).
     pub reads: usize,
 }
 /// A file's length and modified time; a missing file has none.
@@ -356,20 +359,37 @@ impl GlbInfos {
                 return Some(info.clone());
             }
         }
+        if self.failed.get(key).is_some_and(|(s, _)| *s == now) {
+            return None;
+        }
         if let Some((s, task)) = self.reading.get_mut(key) {
             if *s == now {
-                let info = bevy::tasks::futures::check_ready(task)?;
+                let read = bevy::tasks::futures::check_ready(task)?;
                 self.reading.remove(key);
-                self.known.insert(key.to_string(), (now, info.clone()));
-                return Some(info);
+                return match read {
+                    Ok(info) => {
+                        self.known.insert(key.to_string(), (now, info.clone()));
+                        Some(info)
+                    }
+                    Err(why) => {
+                        eprintln!("[glb] ERROR {key}: {why}; its textures are not taken until it changes or its map is held anew");
+                        self.failed.insert(key.to_string(), (now, why));
+                        None
+                    }
+                };
             }
             // The file changed while it was read: read it again.
             self.reading.remove(key);
         }
         let p = path.to_path_buf();
         self.reads += 1;
+        self.failed.remove(key);
         self.reading.insert(key.to_string(), (now, bevy::tasks::IoTaskPool::get().spawn(async move { glb_info(&p) })));
         None
+    }
+    /// Lets the failed reads of files no scene holds be tried again when they are held anew.
+    pub fn forget_failed(&mut self, live: &HashSet<String>) {
+        self.failed.retain(|f, _| live.contains(f));
     }
 }
 
@@ -455,7 +475,7 @@ pub(super) fn hold_textures(
 ) {
     let _slow = Timed::new("hold_textures");
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
-    let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
     let t_count = std::time::Instant::now();
     let mut counted = 0usize;
     {
@@ -477,6 +497,7 @@ pub(super) fn hold_textures(
     if *tick % 120 == 0 {
         let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
         held.files.retain(|f, _| live.contains(f));
+        held.infos.forget_failed(&live);
     }
     for (f, file) in held.files.iter_mut() {
         if file.tex.iter().all(Option::is_some) {
@@ -520,19 +541,22 @@ pub(super) struct GlbInfo {
     named: Vec<usize>,
     ramps: Vec<usize>,
 }
-pub(super) fn glb_info(path: &std::path::Path) -> GlbInfo {
+pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return GlbInfo::default() };
+    let mut f = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let size = f.metadata().map_err(|e| format!("cannot read the size of {}: {e}", path.display()))?.len();
     let mut head = [0u8; 20];
-    if f.read_exact(&mut head).is_err() || &head[0..4] != b"glTF" {
-        return GlbInfo::default();
+    f.read_exact(&mut head).map_err(|e| format!("{}: no glb header: {e}", path.display()))?;
+    if &head[0..4] != b"glTF" {
+        return Err(format!("{}: not a glb file", path.display()));
     }
-    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
-    let mut json = vec![0u8; len];
-    if f.read_exact(&mut json).is_err() {
-        return GlbInfo::default();
+    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as u64;
+    if 20 + len > size {
+        return Err(format!("{}: its JSON chunk says {len} bytes, the file has {size}", path.display()));
     }
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&json) else { return GlbInfo::default() };
+    let mut json = vec![0u8; len as usize];
+    f.read_exact(&mut json).map_err(|e| format!("{}: cannot read its JSON chunk: {e}", path.display()))?;
+    let v = serde_json::from_slice::<serde_json::Value>(&json).map_err(|e| format!("{}: its JSON chunk does not parse: {e}", path.display()))?;
     let mut info = GlbInfo { count: v["textures"].as_array().map_or(0, |a| a.len()), ..default() };
     for m in v["materials"].as_array().into_iter().flatten() {
         let mut lg = &m["extras"]["lg"];
@@ -562,12 +586,12 @@ pub(super) fn glb_info(path: &std::path::Path) -> GlbInfo {
             }
         }
     }
-    info
+    Ok(info)
 }
 /// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
 #[cfg(test)]
 fn glb_texture_count(path: &std::path::Path) -> usize {
-    glb_info(path).count
+    glb_info(path).map_or(0, |i| i.count)
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -1446,9 +1470,12 @@ mod texture_count_tests {
         glb.extend_from_slice(json);
         std::fs::write(path, &glb).unwrap();
     }
-    /// The read `get` started for `key` has ended (the IoTaskPool's thread did it; this only waits for it, the game never does).
+    /// The read `get` started for `key` has ended (the IoTaskPool's thread did it; this only waits for it, the game never does). A read
+    /// that has not ended in 10 seconds fails the test, named.
     fn read_done(infos: &super::GlbInfos, key: &str) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while infos.reading.get(key).is_some_and(|(_, task)| !task.is_finished()) {
+            assert!(std::time::Instant::now() < until, "the read of {key} did not end in 10 s");
             std::thread::yield_now();
         }
     }
@@ -1477,6 +1504,32 @@ mod texture_count_tests {
         read_done(&infos, "letsgo/a.glb");
         assert_eq!(infos.get("letsgo/a.glb", &path).expect("the second read is done").count, 5);
         let _ = std::fs::remove_file(&path);
+        // A file that does not read (no glb header) is not taken and not read again while it stays as it is; let go and held anew
+        // (`forget_failed`, the live sweep), it is read again.
+        let bad = std::env::temp_dir().join(format!("fr3d_glb_infos_bad_{}.glb", std::process::id()));
+        std::fs::write(&bad, b"not a glb file at all").unwrap();
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert_eq!(infos.reads, 3);
+        read_done(&infos, "letsgo/bad.glb");
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None, "a failed read gives no facts");
+        assert!(infos.failed.get("letsgo/bad.glb").is_some_and(|(_, why)| why.contains("not a glb file")), "the failure is kept, named");
+        for _ in 0..3 {
+            assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        }
+        assert_eq!(infos.reads, 3, "a failed file is not read again while it stays as it is");
+        infos.forget_failed(&std::collections::HashSet::new());
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert_eq!(infos.reads, 4, "let go and held anew, it is read again");
+        // A header that asks for more JSON than the file has is a failure, not a 4 GB allocation.
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&40u32.to_le_bytes());
+        glb.extend_from_slice(&u32::MAX.to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        std::fs::write(&bad, &glb).unwrap();
+        let why = super::glb_info(&bad).expect_err("a JSON chunk past the file's end");
+        assert!(why.contains("its JSON chunk says 4294967295 bytes, the file has 20"), "{why}");
+        let _ = std::fs::remove_file(&bad);
     }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
@@ -1508,7 +1561,7 @@ mod texture_count_tests {
         glb.extend_from_slice(json);
         let path = std::env::temp_dir().join("fr3d_texture_info_test.glb");
         std::fs::write(&path, &glb).unwrap();
-        let info = super::glb_info(&path);
+        let info = super::glb_info(&path).expect("the file reads");
         let (mut named, mut ramps) = (info.named.clone(), info.ramps.clone());
         named.sort();
         ramps.sort();
