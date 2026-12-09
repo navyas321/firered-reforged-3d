@@ -96,9 +96,17 @@ def ladder_foot(ladder, anchors, reach=LADDER_REACH):
     return min(near)[1] if near else (cx, cz)
 
 
+MB_LADDER = 0x61        # include/constants/metatile_behaviors.h
+
+
+def is_ladder_cell(fm, x, z):
+    """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
+    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
+
+
 def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
     """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
-    (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns
+    (`warps`: [(cell, destination map)], the ones to another floor of the cave or on a ladder cell) within `reach`. Returns
     ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder]).
     G4: with `anchors` (hole_anchors of the model's ground) the foot is the middle of the hole the ladder is set in, and the move only takes out
     the model's lean: the ladder stays in its hole, which the ground keeps where it is, and the warp is the cell that hole lies in (within `reach`)."""
@@ -158,14 +166,18 @@ def notice_boards(parts):
     return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
-def model_parts(m, root, cave, decode):
-    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles."""
+def model_parts(m, root, cave, decode, placed=None):
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. `placed`: a
+    world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
-        n, cols = decode(mesh)
-        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        if placed is not None:
+            n, pos = placed(grp['mesh'])
+        else:
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
         path = world_fit.bone_path(m, grp['bone'])
         comps = world_fit._components(n, [p['faces'] for p in mesh['polys']])
         owner = {}

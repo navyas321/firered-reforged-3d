@@ -13,7 +13,11 @@ name: Tests on every change, releases on a tag
 # - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
 # - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
 #   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
-# - pushes to the release's working branch (next/**) are built as a net nobody waits for.
+# - pushes to the release's working branch (next/**) are built as a net nobody waits for, and lean: they build the game in the release
+#   profile (its exe is the game-exe artifact) and warm the build caches, but run no test and make no Setup file (Fable audit 12-09);
+#   pull requests and release pull requests keep the full run;
+# - a release pull request (release/*) does not run the game's test suite when a green run of this workflow already ran it on a
+#   commit with the same tree (D-868, "decide" says so); it still builds, packages and runs the update test.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 # An EVERYDAY pull request (not a release pull request) runs only what its change can touch; the table of cases is in
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
@@ -24,7 +28,7 @@ name: Tests on every change, releases on a tag
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
 #   this workflow or its scripts                     everything
-# A release pull request, a tag, a push and a run by hand run everything in the full release build.
+# A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
 
 on:
   push:
@@ -62,6 +66,7 @@ jobs:
       setup: ${{ steps.decide.outputs.setup }}
       package: ${{ steps.decide.outputs.package }}
       tools: ${{ steps.decide.outputs.tools }}
+      reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -80,6 +85,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
           say() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1: $2"; }
@@ -137,6 +143,21 @@ jobs:
               # 0.10.1). Nobody waits for this run.
               if [[ "$built" == success ]]; then say true "tree $tree is green in run $id ($sha): built once more on main for the next release's build cache"; exit 0; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+          fi
+          # D-868: a release pull request (head branch release/*) does not run the game's test suite when a green run of this workflow already
+          # ran it on a commit with the same tree. Only a run whose "windows" job ran the step "Build and test the game (release)" counts: a
+          # push to next/** builds the game without its tests, and a run that skipped them for this same reason did not run them either.
+          if [[ "$EVENT" == pull_request && "$HEAD_REF" == release/* ]]; then
+            tree=$(git rev-parse "$HEAD^{tree}")
+            reuse=false
+            while read -r id sha; do
+              t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
+              [[ "$t" == "$tree" ]] || continue
+              ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "windows") | .steps[] | select(.name == "Build and test the game (release)" and .conclusion == "success")] | length')
+              if [[ "$ran" == 1 ]]; then reuse=true; echo "tree $tree: the game's tests passed in run $id ($sha); this release pull request does not run them again"; break; fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=60" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+            [[ "$reuse" == true ]] || echo "tree $tree: no green full run of it, so the game's tests run"
+            echo "reuse_game_tests=$reuse" >> "$GITHUB_OUTPUT"
           fi
           say true 'code changed'
 
@@ -331,6 +352,13 @@ jobs:
           $package = (-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')
           $gameToo = (-not $everyday) -or ('${{ needs.decide.outputs.game }}' -ne 'false')
           $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
+          # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
+          # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
+          $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
+          if ($lean) { $setup = $false; $package = $false; $tools = $false }
+          # D-868: a release pull request whose tree a green full run already tested does not run the game's test suite again.
+          $reuse = $release -and ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and "$env:GITHUB_HEAD_REF".StartsWith('release/') -and ('${{ needs.decide.outputs.reuse_game_tests }}' -eq 'true')
+          $gameTests = (-not $lean) -and (-not $reuse)
           $quick = $everyday -and (-not $package)
           # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
           # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
@@ -342,7 +370,9 @@ jobs:
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
+          "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
+          "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
+          $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run, no Setup file' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
           $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
@@ -350,7 +380,7 @@ jobs:
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Python packages for the importers
-        run: python -m pip install --disable-pip-version-check pillow
+        run: python -m pip install --disable-pip-version-check pillow pytest
 
       - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
         run: |
@@ -507,6 +537,7 @@ jobs:
         run: ./tools/make_data.ps1 -InPlace
 
       - name: The importers' own tests, and the checks over the data just made
+        if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
           foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_trainer_tower_rules', 'test_fr_forms') {
@@ -518,6 +549,10 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # The world census's own tests on small made-up maps (no game files): the seams it measures from each map's own gaps
+          # equal the seams over every map's triangles (pc-memory-spikes-1207).
+          python -I tools/test_world_gaps_report.py
+          if ($LASTEXITCODE) { throw 'test_world_gaps_report.py failed' }
           # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
           python -I tools/test_dropped_warps.py
           if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
@@ -529,6 +564,12 @@ jobs:
           # The town map's pictures come out of a made-up file naming every piece of FireRed's region map the screen draws.
           python -I tools/test_town_map_art.py
           if ($LASTEXITCODE) { throw 'the town map import does not name every piece (test_town_map_art.py)' }
+          # The horizontal fog's picture (field weather) comes out of a made-up file with FireRed's blend in its colours.
+          python -I tools/test_weather_fog_art.py
+          if ($LASTEXITCODE) { throw 'the fog import is not FireRed blend (test_weather_fog_art.py)' }
+          # The POKeDEX area screen's pictures come out of a made-up file: maps, markers, ellipse, the markers' red read from BG1's tile 15.
+          python -I tools/test_pokedex_area_art.py
+          if ($LASTEXITCODE) { throw 'the POKeDEX area pictures are not made from the file (test_pokedex_area_art.py)' }
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
@@ -538,6 +579,9 @@ jobs:
           # The 1.0.0 notes, SUPPORT.md and the issue chooser (LAUNCH-v1 LV-7, LV-10): the notes hold the known problems as the file makes them.
           python -I tools/test_release_notes.py
           if ($LASTEXITCODE) { throw 'the 1.0.0 notes, SUPPORT.md or the issue chooser is wrong (test_release_notes.py)' }
+          # Check C13's paired rule (D-824): the build at or below the base on the stutter smoke's own files, each rule named.
+          python -I tools/test_stutter_paired.py
+          if ($LASTEXITCODE) { throw 'the paired stutter rule of check C13 is wrong (test_stutter_paired.py)' }
           # The README's "What you need" is made from docs/needs.json, the numbers the setup proof measured (none measured, none written).
           python -I tools/test_needs_readme.py
           if ($LASTEXITCODE) { throw 'the README differs from docs/needs.json (test_needs_readme.py)' }
@@ -564,6 +608,9 @@ jobs:
           # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
           python -I tools/letsgo/test_lg_effects.py
           if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
+          # The Brilliant Diamond importer's stages on made-up bytes (pytest style).
+          python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py tools/letsgo/test_bdsp_one_bone_skin.py
+          if ($LASTEXITCODE) { throw 'the Brilliant Diamond importer fails its tests (tools/letsgo/test_bdsp_*.py)' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
@@ -600,6 +647,7 @@ jobs:
       # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
       # these steps reads what the long build makes.
       - name: The README's "How far you can go today" table is what the game does
+        if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
@@ -627,6 +675,7 @@ jobs:
         run: ./tools/test-run-slow-tests.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
+        if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           python tools/test_release_page.py
           if ($LASTEXITCODE) { throw 'release page tests failed' }
@@ -644,11 +693,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
       - name: Build and test the game (release)
-        if: ${{ steps.version.outputs.quick != 'true' }}
+        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
         run: ./tools/build.ps1 -Release -CI
 
+      # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
+      # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
+      - name: Build the game (release; its tests are not run in this check)
+        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' }}
+        run: ./tools/build.ps1 -Release -CI -NoTests
+
       - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
-        if: ${{ steps.version.outputs.quick != 'true' }}
+        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
         working-directory: rust-prototype
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
@@ -660,8 +715,8 @@ jobs:
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
 
-      # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
-      # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
+      # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
+      # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
       # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
       # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
@@ -676,10 +731,27 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # A push to the line saves the build cache that full pull requests read. It is complete only when the test programs and Setup are compiled
+      # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
+      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs)
+        if: ${{ steps.version.outputs.lean == 'true' }}
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked --bin firered-native-prototype --no-run
+          if ($LASTEXITCODE) { throw 'the game''s release tests did not compile' }
+          cargo test --release --no-default-features --locked --test readme_facts --no-run
+          if ($LASTEXITCODE) { throw 'the README table test did not compile' }
+          Push-Location ../installer
+          cargo test --release --locked --no-run
+          if ($LASTEXITCODE) { throw 'the setup tests did not compile' }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'setup build failed' }
+          Pop-Location
+
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}
         run: |
-          ./tools/build.ps1 -CI -TestsOnly
+          ./tools/build.ps1 -CI -TestsOnly -NoTests
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           cargo test --no-default-features --locked --test readme_facts --no-run
           if ($LASTEXITCODE) { throw 'the quick profile did not build' }
