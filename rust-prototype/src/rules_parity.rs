@@ -1,8 +1,8 @@
 //! RULES PRESET PARITY, the library's half (row battle-rules-preset-parity, design/RULES-modern-mechanics.md sections 2a, 4 and 6).
 //! Both ways to play, FireRed's original rules and the modern rules, are checked row by row: every rule row (rules_rows.rs) has a witness, a test
-//! that goes through the game's own code and real data under ORIGINAL (`Rules::firered()`) and under MODERN (`Rules::modern()`) and asserts the
-//! row's stated difference. A row with no witness is listed and the census fails; the list must be empty. The rows whose code is the game's
-//! (the bin crate) are in rules_parity_bin.rs, which is checked the same way.
+//! that goes through the game's own code and real data with the rule or the battle switch it turns on (MODERN) and off (ORIGINAL: `Rules::firered()`, or
+//! the engine's own flag that `Rules::split` sets, as the field hands it to a battle) and asserts the row's stated difference. A row with no witness is
+//! listed and the census fails; the list must be empty. The rows whose code is the game's (the bin crate) are in rules_parity_bin.rs, checked the same way.
 use crate::core::{Data, OtId, Pokemon, Rules, State};
 use crate::rules_rows::{rows, Home, SAME_IN_BOTH};
 
@@ -14,18 +14,24 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("split in the engine's turn", "engine::under_the_split_the_category_is_modern_s", crate::engine::tests::under_the_split_the_category_is_modern_s),
         ("modern formula", "battle::the_modern_formula_gives_the_simulator_s_damage", crate::battle::tests::the_modern_formula_gives_the_simulator_s_damage),
         ("critical hits", "battle::a_modern_critical_hit_is_one_and_a_half_times", crate::battle::tests::a_modern_critical_hit_is_one_and_a_half_times),
+        ("critical hits", "engine::critical_chances_by_stage", crate::engine::tests::critical_chances_by_stage),
         ("recoil and drain", "engine::modern_recoil_and_drain_round_to_the_nearest", crate::engine::tests::modern_recoil_and_drain_round_to_the_nearest),
+        ("recoil and drain", "engine::recoil_is_rounded_down_by_firered_s_fractions_and_to_the_nearest_by_modern_s", crate::engine::tests::recoil_is_rounded_down_by_firered_s_fractions_and_to_the_nearest_by_modern_s),
         ("paralysis and burn", "battle::modern_paralysis_and_burn", crate::battle::tests::modern_paralysis_and_burn),
         ("sleep", "engine::modern_sleep_lasts_one_to_three_turns", crate::engine::tests::modern_sleep_lasts_one_to_three_turns),
         ("fairy type", "engine::fairy_is_modern_s_alone", crate::engine::tests::fairy_is_modern_s_alone),
         ("modern details", "engine::modern_details_for_follow_me_conversion_2_and_endeavor", crate::engine::tests::modern_details_for_follow_me_conversion_2_and_endeavor),
+        ("modern details", "engine::follow_me_fails_in_a_single_battle_only_with_modern_details", crate::engine::tests::follow_me_fails_in_a_single_battle_only_with_modern_details),
+        ("modern numbers", "engine::modern_numbers_equal_the_table", crate::engine::tests::modern_numbers_equal_the_table),
+        ("ev cap", "rules_parity::the_ev_cap", the_ev_cap),
+        ("shedinja ball", "evolution_rules::nincada_makes_shedinja_with_a_slot_and_a_ball", crate::evolution_rules::tests::nincada_makes_shedinja_with_a_slot_and_a_ball),
+        ("owed moves", "added_moves::wild_moves_follow_the_rules_list", crate::added_moves::tests::wild_moves_follow_the_rules_list),
         ("abilities", "engine::iron_fist_acts_on_a_punch_under_modern_abilities_only", crate::engine::tests::iron_fist_acts_on_a_punch_under_modern_abilities_only),
         ("exp_share", "field::oaks_aide_by_the_exp_share_row", crate::field::tests::oaks_aide_by_the_exp_share_row),
         ("poison_field", "rules_parity::poison_in_the_field", poison_in_the_field),
         ("premier_bonus", "rules_parity::free_premier_ball", free_premier_ball),
         ("bag_unlimited", "core::the_modern_item_rows_follow_the_presets_and_the_bag_grows", crate::core::repel_tests::the_modern_item_rows_follow_the_presets_and_the_bag_grows),
         ("repel_again", "encounter::repel_use_another_is_asked_under_modern_and_not_under_firered", crate::encounter::tests::repel_use_another_is_asked_under_modern_and_not_under_firered),
-        ("badge_boost", "engine::the_badges_boost_the_player_s_side_under_firered_s_rules", crate::engine::tests::the_badges_boost_the_player_s_side_under_firered_s_rules),
         ("wild_size", "rules_parity::wild_size_and_aura", wild_size_and_aura),
         ("smart_trainers", "battle::sensible_wild_and_smart_trainer_choices_follow_the_scripts", crate::battle::tests::sensible_wild_and_smart_trainer_choices_follow_the_scripts),
         ("sensible_wild", "battle::sensible_wild_and_smart_trainer_choices_follow_the_scripts", crate::battle::tests::sensible_wild_and_smart_trainer_choices_follow_the_scripts),
@@ -141,6 +147,7 @@ fn poison_in_the_field() {
             }
         }
         assert_eq!(st.party[0].hp, if hurts { 4 } else { 5 }, "{rules:?}: five steps");
+        assert_eq!(st.events.var_get(0x4022).unwrap(), 0, "{rules:?}: the step counter ends at 0, and under Modern no step was ever counted");
     }
 }
 
@@ -180,9 +187,10 @@ fn wild_size_and_aura() {
 fn master_trainers() {
     use crate::master_trainers::{card_title, verdict, Verdict};
     let data = Data::source();
-    let (firered, modern) = (state(&data, Rules::firered(), 1), state(&data, Rules::modern(), 1));
+    let (mut firered, mut modern) = (state(&data, Rules::firered(), 1), state(&data, Rules::modern(), 1));
+    (firered.party.clear(), modern.party.clear());
     assert_eq!(verdict(&firered, 0, 1), Verdict::Off, "FireRed: no duel");
-    assert_ne!(verdict(&modern, 0, 1), Verdict::Off, "Modern: the duel is on offer");
+    assert_eq!(verdict(&modern, 0, 1), Verdict::NoPokemon, "Modern: the duel is on offer, and waits for a Pokemon to fight it");
     assert_eq!(card_title(&firered, &data), None);
 }
 
@@ -236,4 +244,9 @@ fn extra_legends() {
         st.events.flag_set(crate::encounter::FLAG_SYS_NATIONAL_DEX);
         assert_eq!(crate::mew_truck::dock_open(&st), open, "{rules:?}");
     }
+}
+
+/// STATS ST-3: the most EVs one stat can hold is FireRed's 255 with FireRed original's rules and 252 with Modern's (the last three could never add a point).
+fn the_ev_cap() {
+    assert_eq!((crate::engine_items::ev_stat_limit(Rules::firered().split), crate::engine_items::ev_stat_limit(Rules::modern().split)), (255, 252));
 }

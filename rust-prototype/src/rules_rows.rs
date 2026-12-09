@@ -1,8 +1,10 @@
 //! The rule rows of the two presets, one list for the census (battle-rules-preset-parity; design/RULES-modern-mechanics.md sections 2a, 4 and 6).
-//! Every row the Rules struct has (a field of it) or a preset has with no field of its own (a rule that follows the preset, as NO HMs does), and the
-//! parts of MODERN BATTLES that the battle's one switch turns together, each with the crate whose tests hold its witness. The census tests
-//! (rules_parity.rs in the library, rules_parity_bin.rs in the game) check that every field of `Rules` that differs between the presets is a row
-//! here, that every row here has a witness in the crate it names, and run the witnesses. A row with no witness is listed and fails the census.
+//! Every field of the Rules struct that differs between the presets, every rule a preset gives with no field of its own (as NO HMs follows the preset),
+//! and the rules the one MODERN BATTLES switch (`Rules::split`) turns together (the battle's formula, critical hits, fractions, status, types and
+//! details, and what the rest of the game hangs on it), each with the crate whose tests hold its witness. The census tests (rules_parity.rs in the
+//! library, rules_parity_bin.rs in the game) check that every field of `Rules` that differs between the presets is a row here, that every row here has
+//! a witness in the crate it names, and run the witnesses. The parts of the one switch cannot be found from the struct: a new rule that hangs on `split`
+//! is added here by hand, with its witness. A row with no witness is listed and fails the census.
 use crate::core::Rules;
 
 /// Where a row's witnesses live: the library's tests, the game's (the bin crate's), or one in each.
@@ -44,6 +46,11 @@ pub fn rows() -> Vec<Row> {
         field("boxes_from_menu", Bin),
         field("remember_moves", Bin),
         field("split", Lib),
+        part("modern numbers", Lib),
+        part("ev cap", Lib),
+        part("category chip", Bin),
+        part("shedinja ball", Lib),
+        part("owed moves", Lib),
         part("split in the engine's turn", Lib),
         part("modern formula", Lib),
         part("critical hits", Lib),
@@ -63,11 +70,11 @@ pub fn rows() -> Vec<Row> {
         field("bag_unlimited", Lib),
         field("repel_again", Lib),
         field("mega", Bin),
-        field("badge_boost", Both),
+        field("badge_boost", Bin),
         field("regional_forms", Bin),
         field("wild_size", Lib),
-        field("smart_trainers", Lib),
-        field("sensible_wild", Lib),
+        field("smart_trainers", Both),
+        field("sensible_wild", Both),
         field("egg_nature", Lib),
         field("egg_ivs", Lib),
         field("egg_mother_moves", Lib),

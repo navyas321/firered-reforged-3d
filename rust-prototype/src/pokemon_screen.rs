@@ -1295,7 +1295,7 @@ pub(super) fn draw(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The owner's find of 2026-12-07 ("healing with an item like potion in bag ... just jumps to full"): on the party screen a card's HP that
@@ -1348,6 +1348,17 @@ mod tests {
         want.push(vec![80, 5]);
         want.extend((1..=20).map(|k| vec![80, 5 + k]));
         assert_eq!(seen, want);
+    }
+
+    /// The category chip (BL-2989 G2, design section 3: each move shows its category under the split): under Modern's rule BITE is PHYSICAL and SWIFT SPECIAL
+    /// and GROWL STATUS; under FireRed original's none is shown.
+    pub(crate) fn a_moves_category_chip_is_shown_only_under_the_split() {
+        use firered_native_prototype::core::{Data, Rules};
+        let data = Data::source();
+        for (rules, chips) in [(Rules::modern(), [Some("PHYSICAL"), Some("SPECIAL"), Some("STATUS")]), (Rules::firered(), [None, None, None])] {
+            let got = ["MOVE_BITE", "MOVE_SWIFT", "MOVE_GROWL"].map(|m| category_chip(&data, data.ids[m], rules.split).map(|(word, _)| word));
+            assert_eq!(got, chips, "{rules:?}");
+        }
     }
 
     /// MOVE MEMORY (BL-3012, the rules' row): the MOVES page's bar names A as MOVE MEMORY under Modern's rule and has no A prompt under FireRed original's, for a

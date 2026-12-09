@@ -1371,18 +1371,22 @@ pub(crate) mod tests {
         let world = world();
         let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
+        // What the save stores of every Pokemon, the team and the boxes: its box form as the save writes it, without the PP (see above).
+        fn without_pp(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    map.remove("pp");
+                    map.values_mut().for_each(without_pp);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(without_pp),
+                _ => {}
+            }
+        }
         let stored = |state: &State| -> serde_json::Value {
-            let party: Vec<serde_json::Value> = state
-                .party
-                .iter()
-                .cloned()
-                .map(|p| {
-                    let mut v = serde_json::to_value(BoxPokemon::from(p)).unwrap();
-                    v.as_object_mut().unwrap().remove("pp");
-                    v
-                })
-                .collect();
-            serde_json::json!({ "party": party, "boxes": serde_json::to_value(&state.storage).unwrap() })
+            let party: Vec<serde_json::Value> = state.party.iter().cloned().map(|p| serde_json::to_value(BoxPokemon::from(p)).unwrap()).collect();
+            let mut v = serde_json::json!({ "party": party, "boxes": serde_json::to_value(&state.storage).unwrap() });
+            without_pp(&mut v);
+            v
         };
         for (made, loaded) in [(Rules::firered(), Rules::modern()), (Rules::modern(), Rules::firered())] {
             let mut game = Game::new(&world, "pallet");
@@ -1390,13 +1394,17 @@ pub(crate) mod tests {
             session.state.rules = Some(made);
             session.follow_rules();
             session.state.party.clear();
-            for (n, kind) in ["PIDGEY", "RATTATA", "BULBASAUR"].into_iter().enumerate() {
+            for (n, kind) in ["PIDGEY", "RATTATA", "BULBASAUR", "SPEAROW"].into_iter().enumerate() {
                 let species = session.data.ids[&format!("SPECIES_{kind}")];
                 let mut mon = Pokemon::create(&session.data, &mut session.state.rng, species, 12 + n as u8, 31 - 5 * n as u8, Some(0x1234_0000 + n as u32), OtId::Player, session.state.trainer_id).unwrap();
                 mon.evs = [1 + n as u8, 2, 3, 4, 5, 6];
                 mon.friendship = 70 + n as u8;
                 session.state.party.push(mon);
             }
+            // The last one goes into a box, so the boxes hold a Pokemon too.
+            let (data, state) = (&session.data, &mut session.state);
+            state.deposit(data, 3, 0, true).unwrap().unwrap();
+            assert_eq!(state.party.len(), 3);
             session.save_now(&game).unwrap();
             let before = stored(&session.state);
             let mut game = Game::new(&world, "pallet");
@@ -1417,7 +1425,7 @@ pub(crate) mod tests {
     pub(crate) fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
         use firered_native_prototype::core::Rules;
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("native-state.json");
@@ -1635,7 +1643,7 @@ pub(crate) mod tests {
         session.follow_shoes(&mut game);
         assert!(game.running_shoes && session.state.has_running_shoes() && !session.shoes_pending(&game), "Modern to Original keeps them");
         // An old save: it ran (`running_shoes` on in every save before the split) and has no flag.
-        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}.json", std::process::id()));
+        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}-{:?}.json", std::process::id(), std::thread::current().id()));
         for (shoes, kept) in [(true, true), (false, false)] {
             let mut game = Game::new(&world, "pallet");
             let mut old = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);

@@ -11755,6 +11755,25 @@ pub(crate) mod badge_row_tests {
     }
 }
 
+/// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
+/// under Modern and neither under FireRed original, with the trainer's level from its class.
+#[cfg(test)]
+pub(crate) mod ai_row_tests {
+    use super::*;
+    pub(crate) fn the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows() {
+        use firered_native_prototype::ai_smart::level_of_class;
+        let data = firered_native_prototype::core::Data::source();
+        let battle_data = firered_native_prototype::battle::Data::source();
+        for (rules, smart) in [(firered_native_prototype::core::Rules::modern(), true), (firered_native_prototype::core::Rules::firered(), false)] {
+            let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+            state.rules = Some(rules);
+            let mut battle = firered_native_prototype::battle::Battle::new(&battle_data, 1);
+            set_ai(&mut battle, &state, Some("LEADER"));
+            assert_eq!((battle.smart_ai.smart_trainers, battle.smart_ai.sensible_wild, battle.smart_ai.level), (smart, smart, level_of_class("LEADER")), "{rules:?}");
+        }
+    }
+}
+
 /// Every Pokemon that stands in the world and is fought by talking to it (the legendary birds, MEWTWO, LUGIA, HO-OH, DEOXYS, the two SNORLAX,
 /// the Power Plant's ELECTRODE, the Berry Forest's HYPNO), through the real path of the player: A on the object, its script, the field's host
 /// answers, the battle. Each begins with FireRed's kind and level; the legendary ones (`special StartLegendaryBattle`) are BATTLE_TYPE_LEGENDARY

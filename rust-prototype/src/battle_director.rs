@@ -2871,7 +2871,7 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a fill asks SE_EXP as it starts and stops it as it ends; a level gained ends at the full bar with

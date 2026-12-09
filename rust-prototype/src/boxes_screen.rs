@@ -637,17 +637,20 @@ pub(super) fn draw(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// BOXES FROM THE MENU (N-4, the rules' row): the boxes the PC opens keep a Pokemon's condition under Modern's rule and heal as FireRed's PC does under
-    /// FireRed original's; `pc` opens them with the row's own value.
-    pub(crate) fn the_pc_boxes_keep_a_condition_only_under_the_boxes_from_the_menu_row() {
+    /// BOXES FROM THE MENU (N-4, the rules' row): the BOXES key on the POKeMON screen opens the boxes under Modern's rule and does nothing under FireRed
+    /// original's (`team_screen::boxes_key_opens` is the gate the screen asks with the row's own value), and the boxes the PC opens keep a Pokemon's
+    /// condition under Modern's and heal as FireRed's PC does under FireRed original's.
+    pub(crate) fn the_boxes_open_from_the_menu_only_under_the_boxes_from_the_menu_row() {
+        use super::super::team_screen::{boxes_key_opens, Mode};
         use firered_native_prototype::core::Rules;
-        for (rules, keep) in [(Rules::modern(), true), (Rules::firered(), false)] {
+        for (rules, opens) in [(Rules::modern(), true), (Rules::firered(), false)] {
+            assert_eq!(boxes_key_opens(&Mode::List, None, true, rules.boxes_from_menu), opens, "{rules:?}");
             let mut screen = BoxesScreen::default();
             screen.open_keeping(rules.boxes_from_menu);
-            assert!(screen.open && screen.keep == keep, "{rules:?}");
+            assert!(screen.open && screen.keep == opens, "{rules:?}");
         }
     }
 

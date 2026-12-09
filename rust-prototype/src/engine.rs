@@ -18810,12 +18810,56 @@ pub(crate) mod tests {
         assert_eq!(round_share(12, 1, 2), 6);
     }
 
+    /// MB-5, the battle's fractions switch played by a real turn: TAKE DOWN's recoil is a quarter of the damage dealt rounded down with FireRed's fractions and
+    /// rounded to the nearest (a half up) with Modern's, at least 1, for the same Pokemon and the same hit.
+    pub(crate) fn recoil_is_rounded_down_by_firered_s_fractions_and_to_the_nearest_by_modern_s() {
+        let (d, all) = data();
+        let mut differ = 0;
+        for level in 30..=45 {
+            let mut taken = [0u16; 2];
+            for (i, modern) in [false, true].into_iter().enumerate() {
+                let b = first_seed(
+                    &d,
+                    &all,
+                    |b| {
+                        b.modern_fractions = modern;
+                        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TAKE_DOWN"], &all);
+                        b.mons[1] = mon(&d, "Pidgey", level, &["MOVE_TACKLE"], &all);
+                    },
+                    |_, out| out.hit,
+                    true,
+                );
+                let dealt = b.mons[1].stats[0] - b.mons[1].hp;
+                let recoil = if modern { ((dealt + 2) / 4).max(1) } else { (dealt / 4).max(1) };
+                assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "modern {modern}, level {level}, dealt {dealt}: {:?}", b.log);
+                taken[i] = recoil;
+            }
+            differ += usize::from(taken[0] != taken[1]);
+        }
+        assert!(differ > 0, "some hit's quarter is rounded differently by the two rules");
+    }
+
+    /// MB-8, the details switch played under both: FOLLOW ME fails outside a double battle with Modern's details and works with FireRed's.
+    pub(crate) fn follow_me_fails_in_a_single_battle_only_with_modern_details() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.modern_details = modern;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_FOLLOW_ME"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.log.iter().any(|l| l.replace('
+', " ") == "But it failed!"), modern, "modern details {modern}: {:?}", b.log);
+        }
+    }
+
     /// MB-4 (D-303): a critical hit's chance by stage. With Modern's critical hits the same stages (FOCUS ENERGY two, a
     /// high-critical move one) take 1/24, 1/8, 1/2 and always (stage 3 and up, FOCUS ENERGY with SLASH); FireRed's
     /// stay 1/16, 1/8, 1/4, 1/3. For 500 seeds each, critcalc says critical exactly when the draw is a multiple of
     /// the stage's chance.
     #[test]
-    fn critical_chances_by_stage() {
+    pub(crate) fn critical_chances_by_stage() {
         let (d, all) = data();
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
@@ -18854,7 +18898,7 @@ pub(crate) mod tests {
     /// through the game's reader; a null accuracy is FireRed's 0 (no draw). The battle data's moves, STRUGGLE and
     /// kinds' base stats too. THUNDER WAVE (accuracy 100 -> 90) and CURSE (??? -> GHOST) are named.
     #[test]
-    fn modern_numbers_equal_the_table() {
+    pub(crate) fn modern_numbers_equal_the_table() {
         let (d, all) = data();
         let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("modern.json")).unwrap()).unwrap();
         let modern = all.with_modern_numbers().unwrap();
