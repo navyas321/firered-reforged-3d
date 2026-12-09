@@ -625,7 +625,7 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn setup() -> (Data, State, Runnable) {
@@ -1092,7 +1092,7 @@ forgotten now.".to_string()]);
     /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM
     /// is kept either way.
     #[test]
-    fn a_tm_stays_in_the_bag_under_the_modern_rule() {
+    pub(crate) fn a_tm_stays_in_the_bag_under_the_modern_rule() {
         let (data, mut state, run) = setup();
         let tm = give(&mut state, &data, "ITEM_TM39", 2);
         assert!(state.rules().tms_kept());
