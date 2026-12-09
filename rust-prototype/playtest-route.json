@@ -766,7 +766,7 @@
       "title": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "start": "S02",
       "after": "The MOON STONE from the Joyful Game Corner's owner",
-      "end": "The ferry home to Vermilion City",
+      "end": "Back on Cinnabar Island with BILL",
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
@@ -798,7 +798,7 @@
       "id": "K18",
       "title": "GIOVANNI's EARTHBADGE and TM26",
       "start": "S03",
-      "after": "The ferry home to Vermilion City",
+      "after": "Back on Cinnabar Island with BILL",
       "end": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
       "written": true,
       "proofs": [
