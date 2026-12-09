@@ -517,7 +517,8 @@ def status_of(name, gaps):
 
 
 def reach_table(c):
-    """The table of every command and special the game's scripts reach: (name, status, the maps that reach it). Each map is walked on
+    """The table of every command and special the game's scripts reach, and every field effect a dofieldeffect starts (as
+    `dofieldeffect FLDEFF_X`, so a stand-in effect shows as one): (name, status, the maps that reach it). Each map is walked on
     its own (the walk of `coverage` follows each script once, so it credits a shared script to the first map only); the engine's own
     scripts are the map `(the engine)`."""
     archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
@@ -529,6 +530,9 @@ def reach_table(c):
         gaps, _seen = walk_scripts(starts, archive, set())
         for name in gaps['@reached']:
             maps_of.setdefault(name, set()).add(m)
+        for key in gaps:
+            if key.startswith('@use '):
+                maps_of.setdefault(key[len('@use '):], set()).add(m)
     return [(name, status_of(name, c['gaps']), sorted(maps_of[name])) for name in sorted(maps_of)]
 
 
@@ -562,6 +566,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(len(self.maps) + len(self.c['absent']), len(decomp), 'every map directory of the decompilation is walked or named')
         self.assertEqual(sorted(self.c['absent']), sorted(NOT_IN_THE_GAME), 'a map that is not in the game is named in NOT_IN_THE_GAME, and none named there is in the game')
         self.assertEqual(len(self.maps), 412, "the maps of the game: the decompilation's 425 less the 13 named in NOT_IN_THE_GAME")
+        self.assertEqual(len(self.c['starts']), 6024, "the scripts they and the engine start: the table entries, objects, signs, triggers, labels and the engine's")
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
         new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in CLOSED_FOR_NOW}
@@ -577,7 +582,9 @@ class Coverage(unittest.TestCase):
         rows = reach_table(self.c)
         names = [n for n, _, _ in rows]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(sorted(set(names)), sorted(set(self.reached)), 'the table names exactly what the walk reached')
+        self.assertEqual(sorted(set(names)), sorted(set(self.reached) | set(self.uses)), 'the table names exactly what the walk reached, and each field effect started')
+        # A stand-in field effect is its own row with its status: the slot machines' smiley over RED's head.
+        self.assertEqual(dict((n, s) for n, s, _ in rows)['dofieldeffect FLDEFF_SMILEY_FACE_ICON'], 'stand-in')
         # The gate says no UNPORTED name exists; the table agrees, and each map's walk reaches only what the whole walk did.
         self.assertEqual([n for n, status, _ in rows if status == 'UNPORTED'], [])
         every_map = {m for _, _, maps in rows for m in maps}

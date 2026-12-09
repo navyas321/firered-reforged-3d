@@ -10744,6 +10744,20 @@ mod pc_back_out_tests {
             let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
             (s.open, s.corrupted, s.pc)
         };
+        // HallOfFamePCBeginFade (hof_pc.c 23-29): the fade to black starts and the script waits on it (Task_WaitFadeAndSetCallback); the
+        // screen does not open while the fade runs.
+        until(&mut app, "the fade to black of HallOfFamePCBeginFade", |a| a.world().resource::<Field>().hof_fade);
+        assert!(app.world().resource::<Field>().fade.active(), "the fade to black runs");
+        for _ in 0..3000 {
+            if !app.world().resource::<Field>().fade.active() {
+                break;
+            }
+            assert!(app.world().resource::<Field>().hof_fade, "the wait on the fade holds while it runs");
+            assert!(!hof(&app).0, "the screen does not open during the fade to black");
+            assert!(app.world().resource::<Field>().active(), "the script waits during the fade");
+            frame(&mut app, &[]);
+        }
+        assert!(!app.world().resource::<Field>().fade.active(), "the fade to black never ended");
         until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
         assert_eq!(hof(&app), (true, true, true), "the PC's screen with no record: the corrupted-data line");
         assert!(app.world().resource::<Field>().fade.is_held(), "the field stays black under the screen");

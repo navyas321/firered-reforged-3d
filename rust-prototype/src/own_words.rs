@@ -56,10 +56,12 @@ pub fn closed_line(error: &str) -> Option<&'static str> {
 }
 
 /// Whether a script's end is the fallback of a thing FireRed has that the game neither builds nor lists as closed: "Unported original command X"
-/// or "Unported original special: X" with X not on `CLOSED_FOR_NOW`. tools/test_script_coverage.py proves no script reachable from any map ends so;
-/// a smoke run that does reach one stops with a panic (`field_screen::end_early`), so no result file is written and the smoke fails.
+/// or "Unported original special: X" with X not on `CLOSED_FOR_NOW`, or "Unported original movement action X" (actors.rs; no movement action
+/// is closed). tools/test_script_coverage.py proves no script reachable from any map ends so; a smoke run that does reach one stops with a
+/// panic (`field_screen::end_early`), so no result file is written and the smoke fails.
 pub fn unported_fault(error: &str) -> bool {
-    (error.starts_with("Unported original command ") || error.starts_with("Unported original special: ")) && closed_line(error).is_none()
+    error.starts_with("Unported original movement action ")
+        || ((error.starts_with("Unported original command ") || error.starts_with("Unported original special: ")) && closed_line(error).is_none())
 }
 
 #[cfg(test)]

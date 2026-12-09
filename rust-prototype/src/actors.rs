@@ -1696,6 +1696,21 @@ mod tests {
         assert_eq!(shown, 61, "60 frames shown");
     }
 
+    /// A movement action FireRed has and the runner does not build ends the movement with "Unported original movement action", which
+    /// `own_words::unported_fault` counts as a fault, so a smoke run that reaches one fails (field_screen::end_early).
+    #[test]
+    fn an_unbuilt_movement_action_is_a_fault_a_smoke_fails_on() {
+        let scripts = Scripts::source();
+        // MOVEMENT_ACTION_JUMP_SPECIAL_DOWN (0x46, include/constants/event_object_movement.h 158): no script of the game uses it and
+        // the runner does not build it. The step reads it from the archive's own bytes.
+        let pc = scripts.bytes.iter().position(|&b| b == 0x46).expect("a 0x46 byte in the script archive") as u32;
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let (mut at, mut face) = (Cell(5, 5), NORTH);
+        let error = step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap_err();
+        assert_eq!(error, "Unported original movement action 0x46");
+        assert!(crate::own_words::unported_fault(&error), "a smoke run that reaches it fails");
+    }
+
     /// S-4 (Viridian City's scripts use jump_2_down): a far jump moves two cells in DoJumpSpriteMovement's 32 frames.
     #[test]
     fn a_far_jump_moves_two_cells_in_32_frames() {
