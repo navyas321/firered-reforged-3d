@@ -1,7 +1,7 @@
 //! The Trainer Tower's floors (0.19.0, BUG-c6e8dc85) through the way a player takes: in the lobby he steps onto the receptionist's cell
 //! (TrainerTower_Lobby_EventScript_EntryTrigger), answers her two lists with the keys (YES, then the mode), walks through the lobby's warp,
 //! and on each floor walks from where the warp puts him to the floor's trigger cell, on the grid and in free movement, in each of the 4 modes.
-use super::tower_tests::{battle_on, end_battle, idle, rig_unentered};
+use super::tower_tests::{battle_on, end_battle, idle, quiet, rig_unentered};
 use super::*;
 use firered_native_prototype::{
     core::{OtId, Pokemon},
@@ -64,20 +64,12 @@ fn key(app: &mut App, k: Option<KeyCode>) {
     app.update();
 }
 
-/// The map is taken in and nothing runs: the game's own record of the map it entered is this map, its entry (map scripts, the ON_FRAME table,
-/// a fade) is over (`Field::in_transition`), and no script, sighting, line or step is under way.
-fn quiet(app: &App) -> bool {
-    let field = app.world().resource::<Field>();
-    let sim = app.world().resource::<Simulation>();
-    field.taken_in == sim.game.map && !field.in_transition() && idle(app) && sim.game.motion.is_none()
-}
-
-/// Runs frames until `done`, as a player answers: A on every fourth frame for the lines, and every list that opens answered at the next row
+/// Runs frames until `done`, as a player answers: A for the lines once the box has printed its page (a press while it prints only speeds it
+/// up: `BoxPrinter::printing`), and every list that opens answered at the next row
 /// of `answers` (FireRed's row number; `names` holds the row's text, checked) with the arrow keys and A. It stops with the reason when a
 /// script ends early (`Field::ended_because`), when a list opens that no answer is left for, or when the game is quiet and `done` is still
 /// false: every wait is a signal of the game, never a count of frames.
 fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &str)>, what: &str, done: &dyn Fn(&App) -> bool) -> Result<(), String> {
-    let mut n = 0u64;
     // The rows of the list the answer was given on: the answer is used once that list is gone, closed or replaced by another (FireRed's
     // ChooseChallenge opens the mode list as the Yes/No/Info list closes, with no frame between: TrainerTower_Lobby/scripts.inc 158-172).
     let mut answered: Option<Vec<String>> = None;
@@ -106,15 +98,13 @@ fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &s
                 let cursor = app.world().resource::<Field>().choice().unwrap().cursor();
                 Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
             }
-            None => Some(KeyCode::Space),
+            // A line is turned when the box has printed its page: the game's own signal (text.c: a press during the print only speeds it up).
+            None => (!app.world().resource::<super::super::field_hud::BoxPrinter>().printing()).then_some(KeyCode::Space),
         };
-        // One key a four-frame beat, so the same press is not read twice.
-        let press = if n % 4 == 0 { list } else { None };
-        if press == Some(KeyCode::Space) && rows.is_some() {
+        if list == Some(KeyCode::Space) && rows.is_some() {
             answered = rows.clone();
         }
-        key(app, press);
-        n += 1;
+        key(app, list);
         let field = app.world().resource::<Field>();
         if !field.ended_because.is_empty() {
             return Err(format!("waiting for {what}: the script {} ended early: {}", field.script_label, field.ended_because));
@@ -175,6 +165,9 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
                     // A full tilt of the stick toward the centre.
                     let (dx, dz) = (target.0 as f32 - free.position[0], target.1 as f32 - free.position[1]);
                     let length = dx.hypot(dz);
+                    if length == 0. {
+                        return Err(format!("{map}: free movement onto the warp {target:?}: his body is at the tile's centre and the warp did not take him"));
+                    }
                     let toward = [dx / length, dz / length];
                     let held = !game.script_locked && game.dialogue.is_none() && game.motion.is_none();
                     let before = game.map.clone();

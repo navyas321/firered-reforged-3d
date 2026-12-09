@@ -17,11 +17,22 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
 pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
     let (mut app, dir) = rig_unentered(map, at, scope, leave);
-    // The map's entry is over before anything else.
-    for _ in 0..200 {
+    // The map's entry is over before anything else: the game's own signal (`quiet`), not a count of frames.
+    for _ in 0..6000u32 {
         frame(&mut app, false);
+        if quiet(&app) {
+            return (app, dir);
+        }
     }
-    (app, dir)
+    panic!("{map}: the entry never ended, waiting on {}", app.world().resource::<Field>().waiting_on());
+}
+
+/// The map is taken in and nothing runs: the game's own record of the map it entered is this map, its entry (map scripts, the ON_FRAME table,
+/// a fade) is over (`Field::in_transition`), and no script, sighting, line or step is under way.
+pub(super) fn quiet(app: &App) -> bool {
+    let field = app.world().resource::<Field>();
+    let sim = app.world().resource::<Simulation>();
+    field.taken_in == sim.game.map && !field.in_transition() && idle(app) && sim.game.motion.is_none()
 }
 
 /// `rig` before any frame has run: the map's entry has not begun (a caller waits for it by the game's own signals).
