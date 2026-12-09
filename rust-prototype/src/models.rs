@@ -903,7 +903,8 @@ pub(super) struct RoomPiece {
     pub base_back: f32,
     /// RC-18: the height of the piece's lowest point (a thing hung on a wall).
     pub bottom: f32,
-    /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound: its room is not drawn.
+    /// RC-19: the piece was scaled as a whole because none of its kind fits within the squeeze bound. Only a released room holds such a piece
+    /// (`load_rooms` leaves it out of every other room, whose cells for it show blocks while the rest of the room is drawn).
     pub unbound: bool,
     /// RC-19 (i): laid as N whole pieces side by side over its cells.
     pub repeat: bool,
