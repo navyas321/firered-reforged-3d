@@ -1192,6 +1192,16 @@ impl Vm {
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
             }
+            // scrcmd.c ScrCmd_setstepcallback (705-709): ActivatePerStepCallback(ScriptReadByte). The one script that sets one is the Icefall
+            // Cave 1F's OnResume (STEP_CB_ICE, include/constants/field_tasks.h 8); the field runs the ice's step rule by the map
+            // (`specials_rest::ice_step`). Any other callback is not built and stops the script by name.
+            "setstepcallback" => {
+                const STEP_CB_ICE: u8 = 4;
+                let callback = self.byte(data)?;
+                if callback != STEP_CB_ICE {
+                    return Err(format!("Unported step callback {callback} (setstepcallback; only STEP_CB_ICE is built)"));
+                }
+            }
             // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
             "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
             // scrcmd.c ScrCmd_setflashlevel: SetFlashLevel(VarGet(half)). The level is never kept apart here: it is what the map's
@@ -2031,7 +2041,7 @@ pub fn hidden_item_vars(h: &crate::HiddenItem, core: &CoreData, state: &mut Stat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::State;
 
@@ -2197,7 +2207,7 @@ mod tests {
     /// (also when the LUCKY EGG was sold), and not twice; switched ON again nothing more. Under OFF from the start his
     /// script and lines are FireRed's: the EXP. SHARE, its name, his own last line, nothing put in place.
     #[test]
-    fn oaks_aide_by_the_exp_share_row() {
+    pub(crate) fn oaks_aide_by_the_exp_share_row() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let (share, egg) = (core.ids["ITEM_EXP_SHARE"], core.ids["ITEM_LUCKY_EGG"]);
@@ -2290,7 +2300,7 @@ mod tests {
     /// ITEMFINDER and the JUDGE is the player's, on the talk that gives the ITEMFINDER and on a later one for a save already past him;
     /// under FireRed original his lines are FireRed's and nothing is given.
     #[test]
-    fn oaks_aide_on_route_11_gives_the_judge_under_modern_only() {
+    pub(crate) fn oaks_aide_on_route_11_gives_the_judge_under_modern_only() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let judge = crate::game_flags::id(crate::game_flags::JUDGE_FROM_OAKS_AIDE);
@@ -2325,7 +2335,7 @@ mod tests {
     /// JE-6: under Modern the Center nurse says a team member may be infected with POKeRUS before she takes the team; never when
     /// none has it now, and never under FireRed original (FireRed's nurse says nothing of it).
     #[test]
-    fn the_nurse_warns_of_pokerus_under_modern_only() {
+    pub(crate) fn the_nurse_warns_of_pokerus_under_modern_only() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let takes = field.labels["Text_TakeYourPkmnForFewSeconds"];
@@ -3516,7 +3526,7 @@ mod tests {
     /// lesson: the lead is not VENUSAUR, CHARIZARD or BLASTOISE); a VENUSAUR at 254 is refused; a VENUSAUR at 255 is offered FRENZY PLANT (tutor 15) and,
     /// taught, sets FLAG_TUTOR_FRENZY_PLANT; after it the same VENUSAUR is refused (once each) and a VENUSAUR that is not the lead is not looked at.
     #[test]
-    fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
+    pub(crate) fn the_cape_brink_tutor_of_firered_original_refuses_a_sceptile() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let fresh = || {
@@ -3550,7 +3560,7 @@ mod tests {
     /// Pokemon; here the lesson is played into the slot the player chose). The three flags and the last (FLAG_LEARNED_ALL_MOVES_AT_CAPE_BRINK) come as
     /// FireRed sets them: each move's flag at its lesson, the last when the third is taught.
     #[test]
-    fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again() {
+    pub(crate) fn the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let mut state = State::new(&core, 42, 1234);
@@ -3586,7 +3596,7 @@ mod tests {
     /// TUTORS AGAIN (the owner, 0.17.2): every move tutor teaches any number of times under Modern; under FireRed original each teaches once. The MEGA PUNCH tutor
     /// of Route 4, through his real script: a lesson twice under Modern, once and then "taught" under FireRed.
     #[test]
-    fn the_mega_punch_tutor_teaches_twice_under_modern_and_once_under_firered() {
+    pub(crate) fn the_mega_punch_tutor_teaches_twice_under_modern_and_once_under_firered() {
         let field = Data::source();
         let core = crate::core::Data::source();
         let lessons = |rules: crate::core::Rules| {
