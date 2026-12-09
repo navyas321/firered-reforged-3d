@@ -74,6 +74,9 @@ pub(super) struct Roots {
     loose: u16,
     people: u16,
     other: u16,
+    /// The pieces and the people's models made ahead of a border, hidden (`presentation::SceneAhead`); not in `pieces` and `people`.
+    ahead_pieces: u16,
+    ahead_people: u16,
     /// The entities each source's scenes made (the scene roots and everything under them), in the same order: the scene
     /// spawner's cost follows entities, not roots, so `attributed` shares a frame's scene time by them.
     ents: [u32; 6],
@@ -364,15 +367,18 @@ fn summarize(sm: &StutterSmoke) -> Summary {
                 *a += b;
             }
         }
-        // What the crossing's own frames made: the pieces and the people's models of the maps it brings into view.
+        // What was made ahead of this crossing (the 20 seconds before it), and what its own frames made: the pieces and the people's
+        // models the crossing makes itself are the scenes the build ahead did not get to.
+        let ahead_before = sm.frames.iter().filter(|f| f.t < c.t && f.t >= c.t - 20.).fold((0u32, 0u32), |n, f| (n.0 + u32::from(f.roots.ahead_pieces), n.1 + u32::from(f.roots.ahead_people)));
         let at_crossing = sm.frames.get(c.row.saturating_sub(1)..(c.row + 2).min(sm.frames.len())).unwrap_or(&[]).iter().fold((0u32, 0u32, String::new()), |n, f| (n.0.max(u32::from(f.roots.pieces)), n.1.max(u32::from(f.roots.people)), format!("{} [{:?}]", n.2, f.roots)));
         let by_source = format!("terrain {:.1}, scenery {:.1}, models {:.1}, other {:.1}", by[0], by[1], by[2], by[3]);
         crossings.push(serde_json::json!({ "label": c.label, "from": c.from, "to": c.to, "t_s": c.t, "frames": window.len(),
             "slowest_ms": max_ms, "slowest_update_ms": worst.map_or(0., |f| f.update_ms), "slowest_post_ms": worst.map_or(0., |f| f.post_ms),
             "slowest_rebuild_ms": worst.map_or(0., |f| f.rebuild_ms), "slowest_scene_ms": worst.map_or(0., |f| f.scene_ms),
             "slowest_hidden_ms": hidden, "slowest_roots": worst.map_or(String::new(), |f| format!("{:?}", f.roots)),
-            "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other)).sum::<u32>(),
+            "roots_in_window": window.iter().map(|f| u32::from(f.roots.scenes + f.roots.trees + f.roots.pieces + f.roots.loose + f.roots.people + f.roots.other + f.roots.ahead_pieces + f.roots.ahead_people)).sum::<u32>(),
             "window_scene_ms_by_source": by_source,
+            "ahead_pieces_before": ahead_before.0, "ahead_people_before": ahead_before.1,
             "crossing_frame_pieces": at_crossing.0, "crossing_frame_people": at_crossing.1, "crossing_frame_roots": at_crossing.2,
             "slowest_at_ms_from_crossing": at_ms, "frames_over_limit": over, "within_rule": met, "frame": c.row }));
     }
@@ -447,7 +453,7 @@ pub(super) fn drive(
         let walked = sm.checks.is_empty() && sm.crossings.len() >= expected;
         sm.check("the whole route was walked", walked, format!("{} crossings of {expected} walks", sm.crossings.len()));
         sm.check("every crossing's slowest frame is within 4 ms of the average", sum.all_met, format!("average {:.2} ms", sum.average_ms));
-        // A border's crossing gives its kit pieces their scenes over the next frames (`release_pieces`): the frames around it make no
+        // The build ahead (presentation::SceneAhead) leaves a border's crossing only the budget of kit pieces: the frames around it make no
         // more of a map's scene roots than `release_pieces` gives in a frame.
         let over: Vec<String> = sum.crossings.iter()
             .filter(|c| !c["label"].as_str().is_some_and(|l| l.starts_with("door")) && c["crossing_frame_pieces"].as_u64().unwrap_or(0) > super::presentation::PIECES_PER_FRAME as u64)
@@ -459,12 +465,12 @@ pub(super) fn drive(
             "p99_ms": sum.p99_ms, "slowest_ms": sum.slowest_ms, "frames_counted": sum.counted, "frames_all": sm.frames.len(),
             "crossings": sum.crossings, "spikes_over_average_plus_allowed": sum.spikes, "checks": sm.checks, "pictures": sm.shots,
             "error": (!session.error.is_empty()).then(|| session.error.clone()) });
-        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other,e_scenes,e_trees,e_pieces,e_loose,e_people,e_other,scene_ms_terrain,scene_ms_scenery,scene_ms_models,scene_ms_other\n");
+        let mut csv = String::from("t_s,ms,update_ms,post_ms,rebuild_ms,scene_ms,map,counted,dark,scenes,trees,pieces,loose,people,other,e_scenes,e_trees,e_pieces,e_loose,e_people,e_other,scene_ms_terrain,scene_ms_scenery,scene_ms_models,scene_ms_other,ahead_pieces,ahead_people\n");
         for f in &sm.frames {
             let r = f.roots;
             let (e, at) = (r.ents, attributed(f.scene_ms, &r));
-            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
-                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other, e[0], e[1], e[2], e[3], e[4], e[5], at[0], at[1], at[2], at[3]));
+            csv.push_str(&format!("{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{},{}\n", f.t, f.ms, f.update_ms, f.post_ms, f.rebuild_ms, f.scene_ms, sm.maps[f.map as usize], u8::from(f.counted),
+                u8::from(f.dark), r.scenes, r.trees, r.pieces, r.loose, r.people, r.other, e[0], e[1], e[2], e[3], e[4], e[5], at[0], at[1], at[2], at[3], r.ahead_pieces, r.ahead_people));
         }
         let _ = std::fs::write(path.with_file_name("stutter-frames.csv"), csv);
         let _ = std::fs::write(path.with_file_name("stutter-spans.csv"), spans_csv());
@@ -559,14 +565,14 @@ pub(super) fn mark_last(mut sm: ResMut<StutterSmoke>, fade: Res<super::fade::Fad
 /// entities in the SpawnScene schedule that has just run), counted by what made them.
 pub(super) fn count_roots(
     mut sm: ResMut<StutterSmoke>,
-    made: Query<(Entity, Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>), Added<SceneRoot>>,
+    made: Query<(Entity, Option<&super::presentation::MapPiece>, Option<&super::presentation::BorderTree>, Option<&super::presentation::LetsGoScene>, Option<&super::models::Character>, Option<&super::presentation::AheadPiece>, Option<&super::presentation::AheadPerson>), Added<SceneRoot>>,
     children: Query<&Children>,
 ) {
     if sm.result.is_none() {
         return;
     }
     let mut r = Roots::default();
-    for (e, piece, tree, scene, person) in &made {
+    for (e, piece, tree, scene, person, held_piece, held_person) in &made {
         let made_here = 1 + children.iter_descendants(e).count() as u32;
         let slot = match (scene.is_some(), tree.is_some(), person.is_some(), piece.map(|p| p.0)) {
             (true, ..) => 0,
@@ -580,8 +586,10 @@ pub(super) fn count_roots(
         match slot {
             0 => r.scenes += 1,
             1 => r.trees += 1,
+            4 if held_person.is_some() => r.ahead_people += 1,
             4 => r.people += 1,
             3 => r.loose += 1,
+            2 if held_piece.is_some() => r.ahead_pieces += 1,
             2 => r.pieces += 1,
             _ => r.other += 1,
         }

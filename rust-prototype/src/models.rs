@@ -2110,7 +2110,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>),
+    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -2458,6 +2458,7 @@ pub(super) fn update(
                 person_shown(side, directed, director.player.in_opening())
             }
         };
+        // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
         // FireRed's hit blink (DoHitAnimBlinkSpriteEffect): hidden and shown every 4 frames for 32, from the frame of the hit sound.
         let blinking = root.hit_at.is_some_and(|at| {
             let frames = ((now - at).max(0.) * 60. * game_speed) as u32;
@@ -2466,7 +2467,7 @@ pub(super) fn update(
         if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
             root.hit_at = None;
         }
-        *visibility = if enabled && root.ready && !blinking { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = if enabled && root.ready && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()

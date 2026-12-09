@@ -72,7 +72,7 @@ pub(super) fn track(
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility)>,
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
-    deferred: Query<(), With<presentation::Deferred>>,
+    deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
     drawn_assets: (
         Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
         Res<Assets<Mesh>>,
@@ -301,6 +301,8 @@ mod tests {
             .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
             .init_resource::<presentation::BorderTrees>()
+            .init_resource::<presentation::TerrainAhead>()
+            .init_resource::<presentation::SceneAhead>()
             .init_resource::<daynight_scene::DayLook>()
             .init_resource::<fade::Fade>()
             .init_resource::<SceneryLoaded>()

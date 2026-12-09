@@ -1293,6 +1293,8 @@ fn main() {
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::BorderTrees>()
+        .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::SceneAhead>()
         .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
@@ -1692,6 +1694,9 @@ fn main() {
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, models::hand_over_meshes.after(presentation::keep_scenes))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
+        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
