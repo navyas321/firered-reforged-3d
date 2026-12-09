@@ -293,8 +293,9 @@ pub(super) struct LgImages {
     shown: HashSet<AssetId<Image>>,
     /// Textures already made GPU-only (BL-3287).
     gpu: HashSet<AssetId<Image>>,
-    /// Textures whose chain came in their file (`arrived_with_chain`): a `Modified` of one of these is a second read of its file. A
-    /// chain `images` built on the CPU is never in it, so its `Modified` (the chain given back) is left to `images`.
+    /// Textures whose chain came in their file (`arrived_with_chain`): a `Modified` of one of these is a second read of its file that
+    /// found the first copy still in the main world. A chain `images` built on the CPU is never in it, so its `Modified` (the chain
+    /// given back) is left to `images`.
     from_file: HashSet<AssetId<Image>>,
 }
 
@@ -863,12 +864,14 @@ fn chain_sampler(sampler: &ImageSampler) -> ImageSamplerDescriptor {
 /// (bevy_render 0.17.3 render_asset.rs:285-290) and the render world lets the pixels go once they are written to the GPU, so they are in
 /// main memory only from the frame the file's read lands to that frame's extraction: no queue, no copy kept (they used to wait in
 /// `images`' queue at full size, 2.03 GB of the Vermilion bike smoke's scenery). The change is made untracked, in PostUpdate after Bevy
-/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A file read again puts a
-/// fresh copy of each picture in place of the old one (`Modified`, with its pixels and both worlds' usage again: Bevy reads a file a
-/// second time when two of its labels are asked for before its first read lands, bevy_asset 0.17.3 server/mod.rs:750-763, and a
-/// reload), so that copy is made GPU-only the same way: a `Modified` is acted on only for a picture whose chain came in its file
-/// (`LgImages::from_file`), never for a chain `images` built on the CPU and gave back (that is a `Modified` too, and its clamp may
-/// still be registered after it). A picture without its chain (a .png the game loads by its own path, or a .glb written before this
+/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A file read again (Bevy
+/// reads a file a second time when two of its labels are asked for before its first read lands, bevy_asset 0.17.3 server/mod.rs:750-763,
+/// and on a reload; `hold_textures` reads a file again when a texture was let go before it could be taken) puts a fresh copy of each
+/// picture in its place, with its pixels and both worlds' usage again, and that copy is made GPU-only the same way. In the game the first
+/// copy has left the main world at its extraction (`Assets::remove`, render_asset.rs:285-290), so the fresh copy arrives as an `Added`;
+/// where the first copy is still there (a second read in the frame of the first, or a world with no render side) it arrives as a
+/// `Modified`, which is acted on only for a picture whose chain came in its file (`LgImages::from_file`), never for a chain `images` built
+/// on the CPU and gave back (that is a `Modified` too, and its clamp may still be registered after it). A picture without its chain (a .png the game loads by its own path, or a .glb written before this
 /// row until Setup makes its group again) is `images`' to mip.
 pub(super) fn arrived_with_chain(
     mut events: MessageReader<AssetEvent<Image>>,
@@ -1580,8 +1583,10 @@ mod chain_tests {
     /// RENDER_WORLD only (the usage Bevy's extraction moves out of the main world, bevy_render 0.17.3 render_asset.rs:285-290; this app has
     /// no render world, so the test reads the usage), it was announced once (Added, never Modified: the render world takes it once), its
     /// chain is the game's own `build_mips` of its level 0, its filtering is the chain's (the ramp clamped by its file), and the CPU mip
-    /// queue never takes it. Then the file is read again (`AssetServer::reload`, the second read Bevy makes): each fresh copy (`Modified`,
-    /// both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering by the end of that frame.
+    /// queue never takes it. Then the file is read again (`AssetServer::reload`) twice: with the first copies still in the main world (each
+    /// fresh copy a `Modified`) and with them taken out first, as the game's extraction takes them (each fresh copy an `Added`); either
+    /// way each fresh copy (both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering, the ramp
+    /// clamped, by the end of the frame it arrives.
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
         let (mut app, dir, file, leaf, ramp) = tree_app("--write");
@@ -1613,21 +1618,37 @@ mod chain_tests {
         assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
         let lg = app.world().resource::<LgImages>();
         assert!(lg.gpu.contains(&leaf.id()) && lg.gpu.contains(&ramp.id()));
-        // The file read again: Bevy puts a fresh copy of each picture in its place (Modified). The read ends by itself, with the copies
-        // or with the file failed.
+        // The file read again, both ways its fresh copies arrive. Each read ends by itself: with a fresh copy of both pictures, or with the
+        // file failed. (1) The first copies still in the main world (this app has no render world to take them): each fresh copy is a
+        // `Modified`. (2) As in the game, the first copies taken out of the main world first, as Bevy's extraction takes a picture that is
+        // the render world's alone (`Assets::remove`, bevy_render 0.17.3 render_asset.rs:285-290): each fresh copy is an `Added`.
         let server = app.world().resource::<AssetServer>().clone();
-        app.world_mut().resource_mut::<Sent>().0.clear();
-        server.reload("tree.glb");
-        let changed = |app: &App| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Modified { id: i } if *i == leaf.id()));
-        while !changed(&app) && !matches!(server.load_state(&file), LoadState::Failed(_)) {
-            app.update();
-        }
-        assert!(changed(&app), "the second read put a fresh copy of the leaf in its place");
-        let images = app.world().resource::<Assets<Image>>();
-        for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
-            let again = images.get(h).expect("the fresh copy is in the main world until the render world takes it");
-            assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "the second read's {name} is the render world's alone");
-            assert!(matches!(&again.sampler, ImageSampler::Descriptor(d) if d.anisotropy_clamp == 8), "the second read's {name} has the chain's filtering");
+        for (how, gone_first) in [("Modified", false), ("Added", true)] {
+            if gone_first {
+                let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+                assert!(images.remove(&leaf).is_some() && images.remove(&ramp).is_some(), "the first copies were in the main world to take");
+            }
+            app.world_mut().resource_mut::<Sent>().0.clear();
+            server.reload("tree.glb");
+            let arrived = |app: &App, id: AssetId<Image>| {
+                app.world().resource::<Sent>().0.iter().any(|e| match e {
+                    AssetEvent::Modified { id: i } => !gone_first && *i == id,
+                    AssetEvent::Added { id: i } => gone_first && *i == id,
+                    _ => false,
+                })
+            };
+            while !(arrived(&app, leaf.id()) && arrived(&app, ramp.id())) && !matches!(server.load_state(&file), LoadState::Failed(_)) {
+                app.update();
+            }
+            let images = app.world().resource::<Assets<Image>>();
+            for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
+                assert!(arrived(&app, h.id()), "the second read's {name} arrived as an {how}");
+                let again = images.get(h).expect("the fresh copy is in the main world until the render world takes it");
+                assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "the second read's {name} ({how}) is the render world's alone");
+                assert!(matches!(&again.sampler, ImageSampler::Descriptor(d) if d.anisotropy_clamp == 8), "the second read's {name} ({how}) has the chain's filtering");
+            }
+            let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+            assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the second read's ramp ({how}) is clamped by its file");
         }
         app.update();
         assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
@@ -1636,17 +1657,21 @@ mod chain_tests {
 
     /// A .glb written before this row (PNG pictures, one level, no clamp in the file) still goes through `images`: its chains are built on
     /// the CPU and given back (a `Modified`, which `arrived_with_chain` leaves alone: the chain did not come in the file), so a picture
-    /// no material holds yet keeps both worlds' usage, and a light ramp registered after its chain came back is clamped then.
+    /// no material holds yet keeps both worlds' usage, and a light ramp a material takes after its chain came back is clamped then, and
+    /// only then made GPU-only.
     #[test]
     fn a_picture_written_before_its_chain_is_mipped_by_images_and_clamped_when_registered_late() {
         let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old");
         assert_eq!(app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf arrived").texture_descriptor.mip_level_count, 1);
-        // The chains are built on the task pool and given back by `images`: this ends by itself, once both are given back.
+        // The chains are built on the task pool and given back by `images`: this ends once both are given back, or stops by name the
+        // first frame `images` holds no work while one is not back.
         let back = |app: &App| {
             let lg = app.world().resource::<LgImages>();
             lg.done.contains(&leaf.id()) && lg.done.contains(&ramp.id())
         };
+        app.update();
         while !back(&app) {
+            assert!(app.world().resource::<MipWork>().0 > 0, "images holds no chain to build while a picture of the file has none");
             app.update();
         }
         {
@@ -1661,12 +1686,20 @@ mod chain_tests {
             let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
             assert_eq!(r.address_mode_u, ImageAddressMode::Repeat, "the ramp is not clamped before it is registered");
         }
-        // A material registers the ramp's clamp after its chain came back (`register` does this for the textures a field material names).
-        app.world_mut().resource_mut::<LgImages>().clamp.insert(ramp.id());
+        // A material takes the ramp after its chain came back, as `register` does for the textures a field material names: held (`seen`)
+        // and to be clamped. In the next frame `images` clamps it and then, its clamp settled, makes it GPU-only.
+        {
+            let mut lg = app.world_mut().resource_mut::<LgImages>();
+            lg.seen.insert(ramp.id());
+            lg.clamp.insert(ramp.id());
+        }
         app.update();
         let images = app.world().resource::<Assets<Image>>();
-        let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+        let late = images.get(&ramp).expect("the ramp");
+        let ImageSampler::Descriptor(r) = &late.sampler else { panic!("the ramp has its chain's sampler") };
         assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the ramp is clamped once registered");
+        assert_eq!(late.asset_usage, RenderAssetUsages::RENDER_WORLD, "held and clamped, the ramp is the render world's alone");
+        assert_eq!(images.get(&leaf).expect("the leaf").asset_usage, RenderAssetUsages::default(), "the leaf, held by nothing, keeps both worlds' usage");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 }
