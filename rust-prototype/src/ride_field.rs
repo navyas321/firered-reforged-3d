@@ -362,7 +362,7 @@ mod tests {
 
     /// The rules of getting on and off, against FireRed's and the design's: the BICYCLE and the card's entry go through one rule; indoors
     /// FireRed's line; a water rider, a fainted Pokemon and a script's lock refuse; the mount is a party Pokemon (a reorder, a faint or a release ends
-    /// the ride); on Route 1 three steps take 1 + 3 x 6 ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 1 + 3 x 16, and the next three exactly 3 x 6 and 3 x 16; a
+    /// the ride); on Route 1 three steps take exactly 3 x 6 ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 3 x 16, and the next three the same; a
     /// turn in place takes no wait on the bike; a ledge is a jump of 32. (The same path through real key events and the update is the
     /// hidden ride smoke, `--ride-smoke`.)
     #[test]

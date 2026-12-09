@@ -1961,10 +1961,31 @@ mod tests {
         let mut sections: Vec<(&String, &u16)> = fly.iter().collect();
         sections.sort();
         assert!(!sections.is_empty(), "the FLY map has no section to fly to");
-        for (section, heal) in sections {
+        // The decomp's own FLY table (region_map.c sMapFlyDestinations: a section, its map and its heal location), read from the source: each
+        // section FLY can go to lands on the cell of the heal location that row names, on the map the decomp's heal location names (the
+        // map's own decomp folder says its MAP_ id). Not the game's respawn table, which fly_destination itself reads.
+        let rm = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/region_map.c")).expect("the decomp's region_map.c");
+        let rows: std::collections::HashMap<String, String> = rm
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let section = l.strip_prefix('[')?.split_whitespace().next()?.to_string();
+                let heal = l.rsplit_once("HEAL_LOCATION_")?.1.trim_end_matches(['}', ',', ' ']).to_string();
+                Some((section, format!("HEAL_LOCATION_{heal}")))
+            })
+            .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
+            .collect();
+        let decomp_id = |map: &str| {
+            let source = &w.map(map).source;
+            let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
+        };
+        for (section, _) in sections {
             let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
-            let r = &w.respawns[usize::from(*heal) - 1];
-            assert_eq!((Some(dest.map.as_str()), dest.cell), (r.fly_map.as_deref(), Cell(r.fly_x, r.fly_y)), "FLY to {section} lands on its heal spot");
+            let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
+            let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
+            let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
+            assert_eq!((decomp_id(&dest.map), dest.cell), want, "FLY to {section} lands on {heal_id}");
         }
         for r in &spots {
             let map = r.fly_map.clone().expect("a FLY spot");

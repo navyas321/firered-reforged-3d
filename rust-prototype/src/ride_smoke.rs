@@ -113,7 +113,7 @@ enum Step {
     SkyAtRest,
     /// Flight: until the landing has ended (no sky any more).
     SkyLanded,
-    /// RD-7: hold a direction for 90 frames, the picture taken 40 frames in (mid-stride), the game's ticks and the cells gone counted.
+    /// RD-7: ride `RIDE_CELLS` cells in a direction, the picture taken on the way, the game's ticks of the first and last cell read for the pace.
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
@@ -216,9 +216,15 @@ enum Step {
     MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
-    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). He can
-    /// only go as far as the map is wide and long: past that with no answer the step fails by name.
+    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
+    /// the game refuses with no line (`refusal`) fails by name; the world's edge is such a refusal, so the hold always ends.
     HoldUntilAnswer(KeyCode),
+    /// Hold a key until the game refuses the next step (`refusal`: the shore stops a low flyer as it stops a walker) with him standing still.
+    HoldUntilRefused(KeyCode),
+    /// Hold a key until he stands still over a water cell; a step the game refuses on the way fails by name.
+    HoldUntilOverWater(KeyCode),
+    /// Until a line is up (the game's answer to the press before it).
+    UntilLine,
     /// Hold a key until he stands over the tile he rose from (a landing there is always allowed, FL-13); if the sky is gone before that the step
     /// fails by name.
     HoldUntilHome(KeyCode),
@@ -698,10 +704,10 @@ fn fieldmoves_script() -> Vec<Step> {
 fn flight_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
     v.extend([Step::RideSlot(0), Step::Mounted, Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
-    v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
+    v.extend([Step::HoldUntilRefused(KeyCode::ArrowDown), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::SkyAtRest, Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
-    v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::HoldUntilOverWater(KeyCode::ArrowDown), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::UntilLine, Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
     v
@@ -1759,11 +1765,45 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::HoldUntilRefused(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("the step ahead is refused", false, format!("the game said {said:?} at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() && refusal(&s.game).is_some() {
+                sm.next();
+            } else if s.game.motion.is_none() {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilOverWater(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            if s.game.motion.is_none() && s.world.map(&s.game.map).water(s.game.position) {
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("he flies out over the water", false, format!("the game refused the step at {:?} on {} ({why:?})", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() {
+                keys.press(k);
+            }
+        }
+        Step::UntilLine => {
+            if s.game.dialogue.is_some() {
+                sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] still waiting for a line at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky);
+            }
+        }
         Step::HoldUntilHome(k) => {
             if sm.t == 1 {
                 s.game.last_collision = firered_native_prototype::Collision::None;
             }
-            let home = s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
+            // Over the tile, standing still: a step under way may carry him past it on the frame's next tick.
+            let home = s.game.motion.is_none() && s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
             if home {
                 sm.next();
             } else if s.game.sky.is_none() {
@@ -1775,7 +1815,7 @@ pub(super) fn drive(
             } else if let Some(why) = refusal(&s.game) {
                 sm.check("he lands over the tile he rose from", false, format!("the game refused the step at {:?} on {} ({why:?}), the home is {:?}", s.game.position, s.game.map, s.game.sky.as_ref().map(|k| (k.home_map.clone(), k.home))));
                 sm.next();
-            } else {
+            } else if s.game.motion.is_none() {
                 keys.press(k);
             }
         }
