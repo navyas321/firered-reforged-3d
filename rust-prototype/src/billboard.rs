@@ -41,9 +41,15 @@ pub(super) fn side_of(battler: usize) -> Side {
 /// about this high (the GHOST's board, which this is the size of).
 pub(super) const BATTLE_FRAME_M: f32 = 1.4;
 
+/// The key whose picture a look is drawn as: FireRed has no picture of an Alolan form (only Let's Go's model has one), so with no model it
+/// is its kind's picture (`models::Catalog::entry` falls back the same way for the model).
+pub(super) fn picture_kind(key: &str) -> &str {
+    key.strip_suffix("_alola").unwrap_or(key)
+}
+
 /// The picture file (under the assets) of `key` on `side`; the shiny pair when `shiny`.
 pub(super) fn picture_file(key: &str, side: Side, shiny: bool) -> String {
-    let lower = key.to_lowercase();
+    let lower = picture_kind(key).to_lowercase();
     match (side, shiny) {
         (Side::Front, false) => super::battle_screen::sprite_path(&lower, true),
         (Side::Back, false) => super::battle_screen::sprite_path(&lower, false),
@@ -159,7 +165,7 @@ pub(super) fn field_frame_m(height_dm: Option<u16>) -> f32 {
 
 /// A kind's height in decimetres from the data, by its model key (the one key rule, battle::kind_key_of).
 pub(super) fn height_dm(data: &firered_native_prototype::core::Data, key: &str) -> Option<u16> {
-    let key = kind_and_shiny(key).0;
+    let key = picture_kind(kind_and_shiny(key).0);
     let id = data.ids.iter().find(|(k, _)| k.strip_prefix("SPECIES_").is_some_and(|n| firered_native_prototype::battle::kind_key_of(n) == key))?.1;
     data.species.get(id).map(|s| s.height_dm).filter(|h| *h > 0)
 }
@@ -379,6 +385,25 @@ mod tests {
                 if follower_file(has, kind, shiny).is_none() {
                     misses.push(format!("{key}: its kind {kind} has no follower picture, shiny {shiny}"));
                 }
+            }
+        }
+        // The places ask for an Alolan form by its own key (`models::species_form_key`) when it has no model: its picture is its kind's.
+        for row in data.forms.all() {
+            let kind = crate::models::species_key(&data, row.kind);
+            for shiny in [false, true] {
+                let want = picture_file(&kind, Side::Front, shiny);
+                for (place, got) in [("follower", follower_file(has, &row.key, shiny)), ("battle", battle_file(has, &row.key, 1, shiny))] {
+                    if got.as_deref() != Some(want.as_str()) {
+                        misses.push(format!("{}: asked by its own key, the {place} picture is {got:?}, not {want}, shiny {shiny}", row.key));
+                    }
+                }
+            }
+            let menu = crate::portraits::pick(has, &row.key);
+            if menu != crate::portraits::Pick::Front(picture_file(&kind, Side::Front, false)) {
+                misses.push(format!("{}: menus: {menu:?}", row.key));
+            }
+            if !has(&crate::portraits::icon_path(&row.key)) {
+                misses.push(format!("{}: icon {}", row.key, crate::portraits::icon_path(&row.key)));
             }
         }
         for miss in &misses {

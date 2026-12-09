@@ -477,7 +477,7 @@ pub(super) fn fallback(server: &AssetServer, key: &str) -> Portrait {
 
 /// The file a kind's party icon is read from (made by tools/import_battle_art.py: two 32 by 32 frames, the first on top).
 pub(super) fn icon_path(key: &str) -> String {
-    format!("battle/{}_icon.png", key.to_lowercase())
+    format!("battle/{}_icon.png", super::billboard::picture_kind(key).to_lowercase())
 }
 
 /// Which of a kind's pictures the fallback draws (`has` says whether a file under the assets exists).
