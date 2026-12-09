@@ -185,6 +185,11 @@ pub(super) struct Field {
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
     pub(super) hof_pc: bool,
+    /// The PC's HALL OF FAME row was taken (hof_pc.c HallOfFamePCBeginFade): when its screen (or its line) is done the PC's list is asked again
+    /// (ReshowPCMenuAfterHallOfFamePC: CreatePCMenu and the startup prompt), and its answer is the script's.
+    pub(super) hof_reshow: bool,
+    /// HallOfFamePCBeginFade's fade to black is running: the HALL OF FAME's PC screen opens when it is over (Task_WaitFadeAndSetCallback).
+    pub(super) hof_fade: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -205,6 +210,9 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
+    /// The field's game frames so far: one for each pass of the update's TICK_HZ loop. The field's weather (Task_WeatherMain, a task of the
+    /// overworld's frame) runs on exactly these (`weather_screen::step`).
+    pub(super) game_frames: u64,
     pub(super) script_label: String,
     /// Why the last script ended early (end_early), for the tests that ask.
     pub(super) ended_because: String,
@@ -296,6 +304,13 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
+    easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
+    /// Its keys as ReadKeys gives them (joypad.rs), the time not yet run as whole game frames, and the presses that came and went
+    /// between two game frames (a tap shorter than a frame still reaches the next one).
+    easy_chat_pad: firered_native_prototype::joypad::Joypad,
+    easy_chat_time: f64,
+    easy_chat_taps: u16,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -452,6 +467,7 @@ impl Field {
             before_game: None,
             before_actors: None,
             actor_time: 0.,
+            game_frames: 0,
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
@@ -481,6 +497,8 @@ impl Field {
             town_map_fly: None,
             hall_of_fame: 0,
             hof_pc: false,
+            hof_reshow: false,
+            hof_fade: false,
             flash_use: false,
             sweet_use: None,
             teleport_use: None,
@@ -516,6 +534,10 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            easy_chat: None,
+            easy_chat_pad: Default::default(),
+            easy_chat_time: 0.,
+            easy_chat_taps: 0,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -596,6 +618,33 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// Whether the Easy Chat screen is reading the keys (Task_RunEasyChat's state 1: the fields, the footer, the groups, the words and its
+    /// own yes/no questions), not running a command, fading or gone.
+    #[cfg(test)]
+    pub(super) fn easy_chat_screen_up(&self) -> bool {
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().is_some_and(|f| f.run == Run::Input)
+    }
+    /// The Easy Chat screen is open (its script waits for it): its keys are its own, START (Tab) included, so no panel opens over it.
+    pub(super) fn easy_chat_open(&self) -> bool {
+        self.easy_chat.is_some()
+    }
+    /// The Easy Chat screen as a hidden run sees it between two keys (ride_smoke `easychat`): reading the keys (state 1), no press waiting
+    /// for its next game frame, its fade-in over. None while the screen is not up.
+    pub(super) fn easy_chat_settled(&self) -> Option<&firered_native_prototype::easy_chat_flow::Flow> {
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().filter(|f| f.run == Run::Input && self.easy_chat_taps == 0 && !f.fade.active)
+    }
+    /// A hidden run gives the Mystery Event Club's woman a profile (ride_smoke `easychat`): FireRed's own EventScript_GiveProfile
+    /// (data/scripts/mystery_event_club.inc), which sets the type, fades to black, opens the screen and says what she says after it.
+    pub(super) fn easy_chat_script_for_still(&mut self) -> Result<(), String> {
+        self.vm = Some(Vm::start(&self.data, "EventScript_GiveProfile")?);
+        Ok(())
+    }
+    /// The Easy Chat screen as it is drawn now (easy_chat_draw.rs), None while it is not up.
+    pub(super) fn easy_chat_view(&self, session: &Session) -> Option<firered_native_prototype::easy_chat_flow::View> {
+        self.easy_chat.as_ref().map(|f| f.view())
+    }
     /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
     pub(super) fn vm_place(&self) -> u32 {
         self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
@@ -614,7 +663,7 @@ impl Field {
     }
     /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some() || self.easy_chat.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
     }
     /// The script's list, open or suspended, for the part that draws it and the prompt bar.
     pub fn choice(&self) -> Option<&ChoiceList> {
@@ -670,6 +719,7 @@ impl Field {
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
         self.item_pc = None;
+        self.easy_chat = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
     }
@@ -788,6 +838,13 @@ impl Field {
                 && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
             {
                 session.state.events.var_set(0x4001, 1)?;
+                // SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING): he lands on the water surfing, with FH-17's Pokemon (as
+                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise.
+                if simulation.game.surf.is_none() {
+                    let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                    simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                    simulation.game.mount = None;
+                }
             }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
@@ -1705,11 +1762,20 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     let player = session.state.player_name();
     // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
     // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
-    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
-        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, Some(firered_native_prototype::engine::SPEECH_ID))).collect() }
+    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<String>)> {
+        // One person's text is one string: each page but the last goes on to the next (engine::continues_string).
+        let pages = if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
+        let last = pages.len().saturating_sub(1);
+        pages.into_iter().enumerate().map(|(i, l)| (l, Some(if i < last { firered_native_prototype::engine::SPEECH_ID } else { firered_native_prototype::engine::SPEECH_LAST_ID }.to_string()))).collect()
     };
-    let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
-    let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
+    // OAK's strings page by page as engine::say_oak says them: a page followed by "\\p" carries the page mark (it goes on in its string), the
+    // last one the string's own id.
+    let oak = |id: &'static str| {
+        let pages = firered_native_prototype::engine::string_pages(id, player);
+        let last = pages.len().saturating_sub(1);
+        pages.into_iter().enumerate().map(move |(i, l)| (l, Some(if i < last { firered_native_prototype::engine::page_id(id) } else { id.to_string() })))
+    };
+    let mut lines: Vec<(String, Option<String>)> = Vec::new();
     match battle.battle.winner {
         Some(0) => {
             // A trainer's next Pokemon is still to come (next_foe sends it in).
@@ -1717,12 +1783,12 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
+                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1".to_string())));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                 if mode != firered_native_prototype::master_trainers::DUEL_MODE {
-                    lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
+                    lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY".to_string())));
                 }
                 if battle.battle.first_battle {
                     lines.extend(oak("gText_WinEarnsPrizeMoney"));
@@ -1739,17 +1805,19 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 }
             } else {
                 if mode != firered_native_prototype::master_trainers::DUEL_MODE {
-                    lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
+                    lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT".to_string())));
                 }
                 if trainer.is_some() {
-                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
+                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER".to_string())));
                 }
             }
         }
         _ => return,
     }
     field.end_said = true;
-    battle.battle.say_all(lines);
+    for (text, id) in lines {
+        battle.battle.say(text, id.as_deref());
+    }
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -2786,6 +2854,10 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    // A smoke run that reaches a thing FireRed has and the game neither builds nor lists as closed fails: the panic leaves no result file.
+    if super::smoke_report::in_smoke() && firered_native_prototype::own_words::unported_fault(error) {
+        panic!("a smoke reached an unported original thing at {label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1);
+    }
     // A release build shows no console: the cause is kept in crash-log.txt beside the saves (the time, version, map and the last input
     // are the entry's own), so the next stop names it.
     firered_native_prototype::crash_log::record("script ended early", &format!("{label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1));
@@ -2898,6 +2970,54 @@ pub(super) struct FieldMoveFx {
     pub bird: Option<f32>,
 }
 
+/// The GBA keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): A, B, START, SELECT and the D-pad.
+fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
+    use firered_native_prototype::joypad::*;
+    let map: [(u16, &[KeyCode]); 8] = [
+        (A_BUTTON, &[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]),
+        (B_BUTTON, &[KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]),
+        (START_BUTTON, &[KeyCode::Tab, KeyCode::KeyP]),
+        (SELECT_BUTTON, &[KeyCode::KeyO]),
+        (DPAD_UP, &[KeyCode::ArrowUp, KeyCode::KeyW]),
+        (DPAD_DOWN, &[KeyCode::ArrowDown, KeyCode::KeyS]),
+        (DPAD_LEFT, &[KeyCode::ArrowLeft, KeyCode::KeyA]),
+        (DPAD_RIGHT, &[KeyCode::ArrowRight, KeyCode::KeyD]),
+    ];
+    map.iter().filter(|(_, ks)| ks.iter().any(|k| down(keys, *k))).fold(0, |bits, (bit, _)| bits | bit)
+}
+
+/// The Easy Chat screen while its script waits, a game frame at a time at the game's speed (CB2_EasyChatScreen once a frame, ReadKeys
+/// before it): the keys held this frame (and any press that came and went since the last game frame), the sounds it plays. True when the
+/// screen has been left, with what it leaves for the script set (easy_chat_2.c 187-197).
+fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<KeyCode>, sound: &mut super::sound_device::SoundPlayer, delta: f64) -> Result<bool, String> {
+    use firered_native_prototype::easy_chat_flow::{FLAG_PROFILE_SET, TYPE_PROFILE};
+    // Called only while the script waits on ShowEasyChatScreen, which opened the screen: none open is a fault, named.
+    let mut flow = field.easy_chat.take().ok_or_else(|| "ShowEasyChatScreen: the script waits on an Easy Chat screen that is not open".to_string())?;
+    let Session { data, state, .. } = &mut *session;
+    field.easy_chat_taps |= easy_chat_input(keys, |k, c| k.just_pressed(c));
+    field.easy_chat_time += delta;
+    while field.easy_chat_time >= 1. / firered_native_prototype::TICK_HZ && !flow.done() {
+        field.easy_chat_time -= 1. / firered_native_prototype::TICK_HZ;
+        let input = easy_chat_input(keys, |k, c| k.pressed(c)) | std::mem::take(&mut field.easy_chat_taps);
+        field.easy_chat_pad.read(input);
+        for _ in flow.frame(&field.easy_chat_pad, data, state) {
+            // SE_SELECT, through the hook table (menu_sounds.rs: FireRed's one menu sound).
+            sound.sounds.hook("menu.cursor");
+        }
+    }
+    if flow.done() {
+        field.easy_chat_time = 0.;
+        if flow.kind == TYPE_PROFILE {
+            state.events.flag_set(FLAG_PROFILE_SET);
+        }
+        state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, flow.result)?;
+        state.events.var_set(0x8004, flow.passphrase_answer())?;
+        return Ok(true);
+    }
+    field.easy_chat = Some(flow);
+    Ok(false)
+}
+
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
 /// to read, or the quantity (the text box says the question and the amount).
 fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
@@ -2935,7 +3055,7 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
 /// One frame of the item storage while its script waits: an answered list goes on, a read line is acknowledged, the quantity takes the
 /// arrows (a held key repeats: menu_repeat.rs), and a list with a line for each row shows the one under the cursor. True when the
 /// storage has been left.
-fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>) -> Result<bool, String> {
+fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>, printing: bool) -> Result<bool, String> {
     use firered_native_prototype::item_pc::{Out, Press};
     let Some(mut flow) = field.item_pc.take() else { return Ok(true) };
     let Session { data, state, .. } = &mut *session;
@@ -2961,7 +3081,8 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
             }
         }
         Out::Message(_) => {
-            if pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+            // The storage's message is printed at TEXT SPEED; a press while it prints only speeds it up (field_hud::BoxPrinter).
+            if !printing && pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
                 flow.ack(state);
             }
         }
@@ -3005,6 +3126,33 @@ impl FieldMoveFx {
         Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
+/// HallOfFamePCBeginFade's wait (hof_pc.c Task_WaitFadeAndSetCallback): while its fade to black runs the script waits; when it is over the
+/// HALL OF FAME's PC screen is asked for (`hall_of_fame`), and the script waits on it as before.
+pub(super) fn hof_pc_waits(field: &mut Field) -> bool {
+    if !field.hof_fade {
+        return false;
+    }
+    if !field.fade.active() {
+        field.hof_fade = false;
+        field.hall_of_fame = 1;
+    }
+    true
+}
+
+/// ReshowPCMenuAfterHallOfFamePC (hof_pc.c): back from the HALL OF FAME's screen the PC's list is asked again under FireRed's startup prompt
+/// ("Which PC should be accessed?") as the screen fades in from black, and the player's pick is what the script's `waitstate` ends with.
+fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut Session) -> Result<(), String> {
+    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+    let at = field.data.labels.get("Text_AccessWhichPC").copied().ok_or("the PC's startup prompt (Text_AccessWhichPC) is not in the script archive")?;
+    let prompt = field.data.text(at)?.to_string();
+    simulation.game.dialogue = Some((field.speaker.clone(), vec![prompt], 0));
+    field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+    field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
+    field.choice_answer = None;
+    field.waiting = Some(Host::Choice(Request::PcMenu));
+    Ok(())
+}
+
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
 fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
     simulation.game.dialogue = Some((field.name.clone(), vec![line.into()], 0));
@@ -3189,7 +3337,7 @@ pub(super) fn sweet_keep_player(
 
 /// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
 #[derive(Component)]
-pub(super) struct ScentPlain(Handle<StandardMaterial>);
+pub(super) struct ScentPlain(pub(super) Handle<StandardMaterial>);
 
 /// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
 /// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
@@ -3239,7 +3387,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
+    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3434,6 +3582,7 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            field.game_frames += 1;
             // The player's own effect at a warp: a frame a tick, his hands held until it is over.
             if field.warp_fx.is_some() {
                 let mut facing = simulation.game.facing;
@@ -4014,9 +4163,10 @@ pub(super) fn update(
         }
     }
     if !field.active() {
-        // With the map's scenes on, a person who walked is where the world's data says only once this puts them there: the
-        // cell the player talks to is the one the person stands on (as the fixture's people have it, every frame).
-        if !field.actors.fixture && !field.actors.map.is_empty() {
+        // A person who walked is where the world's data says only once this puts them there: the cell the player talks to is
+        // the one the person stands on. That holds for the fixture's people too (MAP SCENES off): their sync further down in
+        // this system is never reached while no script runs, so a walker was talked to on the cell they had left.
+        if !field.actors.map.is_empty() {
             field.actors.sync_fixture(&mut simulation.world);
         }
         if let Err(e) = tick_result {
@@ -4024,8 +4174,10 @@ pub(super) fn update(
         }
         return;
     }
+    // text.c: a press while the box prints its page only speeds the printer up (field_hud::BoxPrinter); the page turns on a press once it
+    // is printed (TextPrinterWaitWithDownArrow / WaitForAorBPress after IsTextPrinterActive is false).
     let advance =
-        !started && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+        !started && !printer.printing() && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     let result = (|| -> Result<(), String> {
         tick_result?;
         // D-570(2): the card of the end credits holds the script until its time is up and the player presses on.
@@ -4240,8 +4392,11 @@ pub(super) fn update(
                     }
                 }
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
-                    if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
+                    }
+                    if std::mem::take(&mut field.hof_reshow) {
+                        return reshow_pc_menu(&mut field, &mut simulation, &mut session);
                     }
                 }
                 // `waitmoncry`: until the cry has sounded.
@@ -4295,7 +4450,7 @@ pub(super) fn update(
                 }
                 // The player's PC (item_pc.rs): its lists are asked one after another, each answered by the player, until TURN OFF.
                 Host::Special { ref name, .. } if name == "BedroomPC" || name == "PlayerPC" => {
-                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys)? {
+                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys, printer.printing())? {
                         return Ok(());
                     }
                     // TURN OFF: what the player did in it (the items he stored or took) is his work, kept if the script is abandoned.
@@ -4306,6 +4461,12 @@ pub(super) fn update(
                     // PC in a Center goes on with the script, which asks its menu again.
                     if name == "BedroomPC" {
                         field.vm = Some(Vm::start(&field.data, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC")?);
+                    }
+                }
+                // The Easy Chat screen (easy_chat_flow.rs): its lists are asked one after another until OK or CANCEL is answered YES.
+                Host::Special { ref name, .. } if name == "ShowEasyChatScreen" => {
+                    if !easy_chat_step(&mut field, &mut session, &keys, &mut sound, delta)? {
+                        return Ok(());
                     }
                 }
                 // The ship is leaving (special DoSSAnneDepartureCutscene, then waitstate): the script goes on when its task ends.
@@ -4702,9 +4863,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
+                        }
+                        if std::mem::take(&mut field.hof_reshow) {
+                            return reshow_pc_menu(&mut field, &mut simulation, &mut session);
                         }
                     }
                     // scrcmd.c ScrCmd_animateflash: AnimateFlash(level) from the level the map itself is at (the flag FldEff_UseFlash set
@@ -4881,6 +5045,41 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
+                        // ShowEasyChatScreen (easy_chat_2.c 256-283): FireRed opens a screen for the profile, the three battle phrases, the
+                        // questionnaire and a mail (EASY_CHAT_TYPE_PROFILE 0, BATTLE_START/WON/LOST 1-3, MAIL 4, QUESTIONNAIRE 14) and the script
+                        // waits for it; any other type returns with nothing opened (`default: return`). Built here: the profile and the
+                        // questionnaire; a battle phrase or a mail stops the script by name (no script of FireRed's asks for one).
+                        "ShowEasyChatScreen" => {
+                            let kind = session.state.events.var_get(0x8004)?;
+                            match kind {
+                                firered_native_prototype::easy_chat_flow::TYPE_PROFILE | firered_native_prototype::easy_chat_flow::TYPE_QUESTIONNAIRE => {
+                                    let flow = firered_native_prototype::easy_chat_flow::Flow::new(kind, &session.data, &session.state)
+                                        .ok_or_else(|| format!("ShowEasyChatScreen: the Easy Chat screen of type {kind} did not open"))?;
+                                    field.easy_chat = Some(flow);
+                                    // The keys held as the screen opens are not new to it (the A that answered the script's last line).
+                                    field.easy_chat_pad = firered_native_prototype::joypad::Joypad::holding(easy_chat_input(&keys, |k, c| k.pressed(c)));
+                                    (field.easy_chat_time, field.easy_chat_taps) = (0., 0);
+                                    field.waiting = Some(Host::Special { name, destination });
+                                    return Ok(());
+                                }
+                                1..=4 => return Err(format!("ShowEasyChatScreen: Easy Chat type {kind} (a battle phrase or a mail, easy_chat_2.c 264-272 and 276-278) is not built")),
+                                _ => {}
+                            }
+                        }
+                        // ShowEasyChatMessage (easy_chat.c 276-317): the saved words of the type VAR_0x8004 as a message the script's
+                        // `waitmessage` waits for: the profile (0, two columns, two rows) and the three battle phrases (1-3); any other type shows
+                        // nothing (`default: return`). Built here: the profile (the one the game keeps, else FireRed's default); a battle phrase
+                        // stops the script by name (the game keeps no battle phrases yet).
+                        "ShowEasyChatMessage" => match session.state.events.var_get(0x8004)? {
+                            firered_native_prototype::easy_chat_flow::TYPE_PROFILE => {
+                                let table = firered_native_prototype::easy_chat::EasyChat::source();
+                                let words = firered_native_prototype::easy_chat_flow::saved_profile(&session.state, &table);
+                                simulation.game.dialogue = Some((String::new(), vec![table.phrase(&words, 2, 2)], 0));
+                                field.message_ack = false;
+                            }
+                            kind @ 1..=3 => return Err(format!("ShowEasyChatMessage: the battle phrase of Easy Chat type {kind} (easy_chat.c 287-309) is not built")),
+                            _ => {}
+                        },
                         // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
                         "BedroomPC" | "PlayerPC" => {
                             field.item_pc = Some(firered_native_prototype::item_pc::Flow::new(name == "BedroomPC"));
@@ -4888,17 +5087,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
-                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
+                        // The PC's HALL OF FAME row (hof_pc.c, hall_of_fame.c Task_HofPC_CopySaveData): the teams recorded, newest first
+                        // (hall_of_fame_screen.rs); with no record the screen's own line (gText_HOFCorrupted) is read and A leaves. Either way the
+                        // PC's list is asked again when it is done (`hof_reshow`, ReshowPCMenuAfterHallOfFamePC), not answered for the player.
                         "HallOfFamePCBeginFade" => {
-                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
-                            if session.state.hall_of_fame.is_empty() {
-                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
-                            } else {
-                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
-                                field.hall_of_fame = 1;
-                                field.hof_pc = true;
-                            }
+                            // hof_pc.c HallOfFamePCBeginFade: the screen fades to black, then the HALL OF FAME's PC screen opens
+                            // (hall_of_fame_screen.rs: the records, or with none FireRed's corrupted-data line until A); the script's
+                            // waitstate holds through all of it (`hof_pc_waits`).
+                            field.hof_reshow = true;
+                            field.hof_pc = true;
+                            field.hof_fade = true;
+                            field.fade.start(super::script_music::FADE_TO_BLACK, 0);
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -5641,9 +5840,12 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::link_answers::LINKUP_FAILED)?;
                         }
                         // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
-                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerBag copy between FireRed's live party and bag
-                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
-                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerBag" => {}
+                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerParty, LoadPlayerBag copy between FireRed's live party and bag
+                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do. The wireless
+                        // monitor's screen (ShowWirelessCommunicationScreen, cable_club.inc 1076-1089) comes only after IsWirelessAdapterConnected
+                        // says TRUE, which it never does here.
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerParty" | "LoadPlayerBag"
+                        | "ShowWirelessCommunicationScreen" => {}
                         // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
                         "IsPokemonJumpSpeciesInParty" => {
                             let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
@@ -6133,6 +6335,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
     .init_resource::<super::screens_up::ScreensUp>()
+    .init_resource::<super::field_hud::BoxPrinter>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -6890,6 +7093,114 @@ mod text_tests {
             assert!(pages.iter().any(|p| p.contains(mark)), "text {address}: {mark} lost in {pages:?}");
         }
     }
+
+    /// The fat man's two pages in Pallet Town (PalletTown_Text_CanStoreItemsAndMonsInPC), as the field decodes them for the box.
+    fn pallet_pages() -> Vec<String> {
+        let field = firered_native_prototype::field::Data::source();
+        let address = field.label("PalletTown_Text_CanStoreItemsAndMonsInPC").unwrap();
+        let (raw, _) = super::split_text_song(field.text(address).unwrap());
+        let pages = super::decode_pages(&raw, &[], &["RED".to_string(), "BLUE".to_string()]).unwrap();
+        assert_eq!(pages, ["Technology is incredible!", "You can now store and recall items\nand POK\u{e9}MON as data via PC."]);
+        pages
+    }
+
+    /// The box after each game frame of one printer through the message's pages at a TEXT SPEED, no button touched: each page until its end
+    /// is read, then the next page of the same message.
+    fn print(pages: &[String], speed: u8) -> Vec<Vec<String>> {
+        let mut t = firered_native_prototype::talk::Typed::default();
+        pages
+            .iter()
+            .enumerate()
+            .map(|(n, page)| {
+                let mut boxes = vec![t.run(1, n, page, 1, speed, false, false)];
+                while !t.done() {
+                    boxes.push(t.run(1, n, page, 1, speed, false, false));
+                }
+                boxes
+            })
+            .collect()
+    }
+
+    /// TEXT SPEED on a real message: text.c RENDER_STATE_HANDLE_CHAR with AddTextPrinter's textSpeed less one (text_printer.c 91-94). A letter
+    /// takes 8, 4 and 1 frames at SLOW, MID and FAST (sTextSpeedFrameDelays); the line break takes 7, 3 and 0 (RENDER_REPEAT starts its delay in
+    /// its own frame); a page's end ("\p") is read after the last letter's delay and sets the delay again, so the next page's first letter
+    /// waits textSpeed frames (RENDER_STATE_CLEAR keeps the counter). INSTANT puts each page on the box at once.
+    #[test]
+    fn the_printer_prints_a_real_message_at_firereds_frames_for_each_text_speed() {
+        use firered_native_prototype::talk::{FAST, MID, SLOW};
+        let pages = pallet_pages();
+        let (first, second) = ("Technology is incredible!", "You can now store and recall items");
+        let letters = pages[1].chars().filter(|c| *c != '\n').count();
+        assert_eq!((first.len(), second.len(), letters), (25, 34, 61));
+        for (speed, delay) in [(0u8, SLOW as usize), (1, MID as usize), (2, FAST as usize)] {
+            let boxes = print(&pages, speed);
+            let ts = delay - 1;
+            // Page 1: letter n on frame (n - 1) * delay + 1, and the end read after the last letter's delay.
+            assert_eq!(boxes[0].len(), first.len() * delay + 1, "speed {speed}: frames for page 1");
+            for n in 1..=first.len() {
+                assert_eq!(boxes[0][(n - 1) * delay].as_str(), &first[..n], "speed {speed}: page 1 letter {n}");
+                if delay > 1 && n > 1 {
+                    assert_eq!(boxes[0][(n - 1) * delay - 1].as_str(), &first[..n - 1], "speed {speed}: the frame before page 1 letter {n}");
+                }
+            }
+            // Page 2: the delay the "\p" set first, then the same pace; the break takes ts frames; the end read after the last delay.
+            let p2 = &boxes[1];
+            assert_eq!(p2.len(), ts + letters * delay + ts + 1, "speed {speed}: frames for page 2");
+            if ts > 0 {
+                assert_eq!(p2[ts - 1], "", "speed {speed}: page 2 waits the delay first");
+            }
+            for n in 1..=second.len() {
+                assert_eq!(p2[ts + (n - 1) * delay].as_str(), &second[..n], "speed {speed}: page 2 letter {n}");
+            }
+            let broke = ts + second.len() * delay;
+            if ts > 0 {
+                assert_eq!(p2[broke], format!("{second}\n"), "speed {speed}: the break on its own frame");
+                assert_eq!(p2[broke + ts - 1], format!("{second}\n"));
+            }
+            assert_eq!(p2[broke + ts], format!("{second}\na"), "speed {speed}: the second line's first letter");
+            let whole = p2.iter().position(|b| *b == pages[1]).expect("page 2 is printed");
+            assert_eq!(p2.len() - whole, ts + 2, "speed {speed}: the last letter's frame, its delay, the end read");
+        }
+        let boxes = print(&pages, 3);
+        assert_eq!((boxes[0].as_slice(), boxes[1].as_slice()), (&[pages[0].clone()][..], &[pages[1].clone()][..]), "INSTANT");
+    }
+
+    /// text.c 639-650 on a real message: only a fresh press (JOY_NEW) while a letter's delay runs sets hasPrintBeenSpedUp; from then on a held A
+    /// clears the delay every frame (a letter a frame), on this page and the message's next (RENDER_STATE_CLEAR keeps it). A held A with no
+    /// fresh press speeds nothing; a new message (a new printer) forgets the press.
+    #[test]
+    fn a_fresh_press_speeds_a_real_message_and_a_held_one_alone_does_not() {
+        let pages = pallet_pages();
+        let run = |t: &mut firered_native_prototype::talk::Typed, message: u64, n: usize, new_press: bool, held: bool| t.run(message, n, &pages[n], 1, 0, new_press, held);
+        // SLOW, held from the first frame with no fresh press: still 8 frames a letter.
+        let mut t = firered_native_prototype::talk::Typed::default();
+        let held: Vec<String> = (0..9).map(|_| run(&mut t, 1, 0, false, true)).collect();
+        assert_eq!((held[7].as_str(), held[8].as_str()), ("T", "Te"));
+        // A fresh press on frame 2 (the first letter's delay): that frame prints nothing; then a letter a frame while A is held.
+        let mut t = firered_native_prototype::talk::Typed::default();
+        assert_eq!(run(&mut t, 1, 0, false, false), "T");
+        assert_eq!(run(&mut t, 1, 0, true, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Te");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Tec");
+        // Let go: the setting's pace again (the next letter 8 frames on).
+        let paced: Vec<String> = (0..8).map(|_| run(&mut t, 1, 0, false, false)).collect();
+        assert_eq!((paced[6].as_str(), paced[7].as_str()), ("Tec", "Tech"));
+        // Held to the page's end, then the message's next page: still sped up, its first letter on its first frame.
+        while !t.done() {
+            run(&mut t, 1, 0, false, true);
+        }
+        assert_eq!(run(&mut t, 1, 1, false, true), "Y");
+        assert_eq!(run(&mut t, 1, 1, false, true), "Yo");
+        // A new message forgets the press.
+        assert_eq!(run(&mut t, 2, 0, false, true), "T");
+        assert_eq!(run(&mut t, 2, 0, false, true), "T");
+        // A press in a stretch with no whole game frame counts on the next frame.
+        let mut t = firered_native_prototype::talk::Typed::default();
+        assert_eq!(run(&mut t, 1, 0, false, false), "T");
+        assert_eq!(t.run(1, 0, &pages[0], 0, 0, true, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "T");
+        assert_eq!(run(&mut t, 1, 0, false, true), "Te");
+    }
 }
 
 /// The first thing of every map load, however the map is entered (a door, a stair, a crossing between areas, a script's warp,
@@ -7246,6 +7557,7 @@ pub(crate) mod trainer_battle_tests {
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -7287,6 +7599,186 @@ pub(crate) mod trainer_battle_tests {
         assert!(lines[2].ends_with(&tower::time_text(4000)), "{}", lines[2]);
         assert!(lines[0].ends_with(&tower::time_text(tower::MAX_TIME)), "{}", lines[0]);
         Ok(())
+    }
+    /// MAP SCENES off (the fixture's people), no script running: a person who walked is in the world's data on the cell they
+    /// walked to, the one the player talks to, after the field's own update. Pallet Town's fat man is put two tiles from his home.
+    #[test]
+    fn a_walker_of_the_fixture_is_talked_to_where_he_stands_while_no_script_runs() {
+        use firered_native_prototype::Cell;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.map = "pallet".into();
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = false;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        let (who, home) = {
+            let field = app.world().resource::<Field>();
+            assert!(field.actors.fixture && field.actors.map == "pallet", "the fixture's people of Pallet Town");
+            let fat = field.actors.actors.iter().find(|a| a.object.script.contains("FatMan")).expect("the fat man");
+            (fat.object.local_id, fat.home)
+        };
+        let to = {
+            let sim = app.world().resource::<Simulation>();
+            let map = sim.world.map("pallet");
+            [Cell(0, 2), Cell(0, -2), Cell(2, 0), Cell(-2, 0)]
+                .into_iter()
+                .map(|d| Cell(home.0 + d.0, home.1 + d.1))
+                .find(|c| map.walkable(*c) && !map.npcs.iter().any(|n| n.at == *c) && *c != sim.game.position)
+                .expect("a free cell two tiles from his home")
+        };
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            let a = field.actors.object(who).expect("the fat man");
+            a.at = to;
+            a.walk = Default::default();
+        }
+        app.update();
+        assert!(app.world().resource::<Field>().vm.is_none(), "no script runs");
+        let stands = app.world_mut().resource_mut::<Field>().actors.object(who).map(|a| a.at).expect("the fat man");
+        let data: Vec<Cell> = app.world().resource::<Simulation>().world.map("pallet").npcs.iter().filter(|n| n.local_id == who).map(|n| n.at).collect();
+        assert_ne!(stands, home, "he stands away from his home");
+        assert_eq!(data, vec![stands], "the world's data has him where he stands");
+    }
+    /// TEXT SPEED (text.c RENDER_STATE_HANDLE_CHAR, then TextPrinterWaitWithDownArrow): Pallet Town's fat man's own script, through the field's
+    /// own update, shows his two pages; while the box's printer (field_hud::BoxPrinter, the one the hud prints with) is printing his first
+    /// page at MID, a press does not turn it; once the printer is done with it, a press turns it to his second page.
+    #[test]
+    fn a_press_while_the_page_prints_does_not_turn_it() {
+        use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.map = "pallet".into();
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        // His script, as a talk to him starts it (the actor's own script name from the map's data).
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            let script = field.actors.actors.iter().find(|a| a.object.script.contains("FatMan")).expect("the fat man").object.script.clone();
+            let vm = Vm::start(&field.data, &script).expect("his script");
+            field.vm = Some(vm);
+        }
+        app.world_mut().resource_mut::<Simulation>().game.script_locked = true;
+        // The script runs to its message and waits on it (Host::WaitMessage).
+        while !matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage)) {
+            assert!(app.world().resource::<Field>().vm.is_some(), "his script ended without waiting on a message: {}", app.world().resource::<Session>().error);
+            app.update();
+        }
+        let pages = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, pages, i)| (pages.clone(), *i)).expect("his message is on the box");
+        assert_eq!(pages, (vec!["Technology is incredible!".to_string(), "You can now store and recall items\nand POK\u{e9}MON as data via PC.".to_string()], 0));
+        let (pages, _) = pages;
+        let press = |app: &mut App| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            keys.press(KeyCode::Space);
+        };
+        // One game frame of his first page: the printer is printing it.
+        assert_eq!(app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>().print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false), "T");
+        assert!(app.world().resource::<crate::field_hud::BoxPrinter>().printing());
+        press(&mut app);
+        app.update();
+        let index = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, _, i)| *i);
+        assert_eq!(index, Some(0), "a press while the page prints does not turn it");
+        assert!(matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage)), "the script still waits on his message");
+        // The printer prints the rest of the page, a frame at a time, until it is done with it.
+        let mut printer = app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>();
+        while printer.printing() {
+            printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        assert_eq!(printer.progress(), (25, 25), "his whole first page is on the box");
+        press(&mut app);
+        app.update();
+        let index = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, _, i)| *i);
+        assert_eq!(index, Some(1), "a press once the page is printed turns it");
+        // The hud prints his second page in the same frame, the press still JOY_NEW there and held after: that press was the first page's
+        // answer, so it speeds nothing up (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow took it). Held alone, his second page's
+        // letters come at MID's 4 frames each.
+        let mut printer = app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>();
+        printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, true, true);
+        while printer.progress().0 < 1 {
+            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, false, true);
+        }
+        let mut frames = 0;
+        while printer.progress().0 < 2 {
+            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, false, true);
+            frames += 1;
+        }
+        assert_eq!(frames, 4, "held alone after the page-turning press: MID's 4 frames a letter");
     }
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
@@ -7927,18 +8419,18 @@ pub(crate) mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (the Easy Chat screen) ends with the plain
-    /// "closed for now" line, never the story's line and never nothing.
+    /// Review row 9: a place reachable but not built (the braille cursor, EventScript_BrailleCursorWaitButton's
+    /// `special BrailleCursorToggle`, event_scripts.s 1313) ends with the plain "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "Common_ShowEasyChatScreen".into();
+        field.script_label = "EventScript_BrailleCursorWaitButton".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: ShowEasyChatScreen");
+        end_early(&mut field, &session, &mut game, "Unported original special: BrailleCursorToggle");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -8591,6 +9083,7 @@ pub(crate) mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -8690,6 +9183,11 @@ pub(crate) mod chooser_tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
+    thread_local! {
+        /// The keys the Easy Chat screen is played with in a test, in order.
+        pub(super) static EASY_CHAT_KEYS: std::cell::RefCell<std::collections::VecDeque<KeyCode>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    }
+
     /// What the player and the game did in one talk.
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
@@ -8731,11 +9229,16 @@ pub(crate) mod chooser_tests {
         let mut dark = Vec::new();
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            let on_easy_chat = app.world().resource::<Field>().easy_chat_screen_up();
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.reset_all();
                 if frame % 4 == 0 {
-                    keys.press(KeyCode::Space);
+                    // On the Easy Chat screen the keys are the test's own (`EASY_CHAT_KEYS`, one every fourth frame); anywhere else A.
+                    let key = if on_easy_chat { EASY_CHAT_KEYS.with(|q| q.borrow_mut().pop_front()) } else { Some(KeyCode::Space) };
+                    if let Some(key) = key {
+                        keys.press(key);
+                    }
                 }
             }
             // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
@@ -8936,6 +9439,99 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "CableClub_EventScript_MysteryGiftMan", &[], Pick::Cancel).said.join("\n");
         assert!(said.contains("MYSTERY GIFT") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+    }
+
+    /// The keys that fill the four places of an Easy Chat screen with `words` (names of plain words), from the first place with the cursor
+    /// there: A on the place, to the word's group in the grid (two to a row, with nothing seen and the game not cleared TRAINER, group 1,
+    /// is the first), A, to the word in its list (two to a row), A; then to the next place.
+    fn easy_chat_keys(words: [&str; 4]) -> Vec<KeyCode> {
+        let table = firered_native_prototype::easy_chat::EasyChat::source();
+        let mut keys = Vec::new();
+        let (mut row, mut col) = (0, 0);
+        for (slot, name) in words.iter().enumerate() {
+            let value = table.value(name);
+            let group = (value >> 9) as usize;
+            let word = table.groups[&group.to_string()].words.iter().position(|w| w.value == value).expect("the word is in its group");
+            let (to_row, to_col) = (slot / 2, slot % 2);
+            if to_col != col {
+                keys.push(KeyCode::ArrowRight);
+            }
+            if to_row != row {
+                keys.push(KeyCode::ArrowDown);
+            }
+            (row, col) = (to_row, to_col);
+            keys.push(KeyCode::Space);
+            let at = group - 1;
+            keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(at / 2));
+            keys.extend(std::iter::repeat(KeyCode::ArrowRight).take(at % 2));
+            keys.push(KeyCode::Space);
+            keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(word / 2));
+            keys.extend(std::iter::repeat(KeyCode::ArrowRight).take(word % 2));
+            keys.push(KeyCode::Space);
+        }
+        keys
+    }
+
+    fn play_easy_chat(keys: Vec<KeyCode>) {
+        EASY_CHAT_KEYS.with(|q| *q.borrow_mut() = keys.into());
+    }
+
+    /// The Pewter Center's Mystery Event Club woman asks for the player's profile (FireRed's easy_chat_2.c screen, played with its keys): the
+    /// four places are filled through their groups and words, START and YES keep it, and her script says it back; the words the player made are
+    /// in the save and the screen's flag is set. B then YES keeps nothing and she says her own line for it.
+    #[test]
+    fn the_mystery_event_club_woman_takes_a_profile_made_on_the_easy_chat_screen() {
+        let table = firered_native_prototype::easy_chat::EasyChat::source();
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let go = |keys: Vec<KeyCode>, answers: &[u16]| {
+            let mut app = app_in("PewterCity_PokemonCenter_1F", &[("CHARMANDER", 8)], &[], &[]);
+            play_easy_chat(keys);
+            let said = talk(&mut app, "MysteryEventClub_EventScript_Woman", answers, Pick::Cancel).said.join("
+");
+            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            (said, app)
+        };
+        // A on the first place, MISC. (the 15th group: seven rows down, the left column), its first word, START, and A on the YES its question
+        // starts on (easy_chat_2.c: the confirm question's cursor is YES).
+        let mut keys = vec![KeyCode::Space];
+        keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(7));
+        keys.extend([KeyCode::Space, KeyCode::Space, KeyCode::Tab, KeyCode::Space]);
+        let (said, app) = go(keys, &[0, 0]);
+        let session = app.world().resource::<Session>();
+        // The first place is MISC.'s first word, the other three FireRed's default (A POKeMON FRIEND); she says the profile as
+        // ShowEasyChatMessage writes it (two words a line).
+        let profile = vec![table.groups["15"].words[0].value, table.value("EC_WORD_A"), table.value("EC_WORD_POKEMON"), table.value("EC_WORD_FRIEND")];
+        assert_eq!(session.state.easy_chat_profile, profile);
+        assert!(said.contains(&table.phrase(&profile, 2, 2)), "{said}");
+        assert!(session.state.events.flag_get(0x82d), "FLAG_SYS_SET_TRAINER_CARD_PROFILE");
+        // B, then UP to YES (the quit question starts on NO) and A: nothing is kept.
+        let (said, app) = go(vec![KeyCode::Escape, KeyCode::ArrowUp, KeyCode::Space], &[0, 0]);
+        assert!(app.world().resource::<Session>().state.easy_chat_profile.is_empty());
+        assert!(said.contains("you've decided not to"), "{said}");
+        // The story's four words, however it is left: she says her passphrase line (VAR_0x8004 is 0).
+        let mut keys = easy_chat_keys(["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"]);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
+        let (said, app) = go(keys, &[0, 0]);
+        let passphrase: Vec<u16> = ["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"].iter().map(|n| table.value(n)).collect();
+        assert_eq!(app.world().resource::<Session>().state.easy_chat_profile, passphrase);
+        assert!(said.contains(&table.phrase(&passphrase, 2, 2)), "{said}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x8004).unwrap(), 0, "the passphrase");
+    }
+
+    /// The Viridian Mart's questionnaire (EventScript_Questionnaire): the screen opens on its first place with nothing in it, and the four words
+    /// LINK TOGETHER WITH ALL are the story's passphrase: the clerk takes it as FireRed's script has it and Mystery Gift is switched on.
+    #[test]
+    fn the_questionnaire_with_the_passphrase_switches_mystery_gift_on() {
+        let mut app = app_in("ViridianCity_Mart", &[("CHARMANDER", 8)], &[], &[]);
+        // The clerk's turn and the "!" are movement of the original actors, which this rig does not load: with MAP SCENES' own switch off they are left out.
+        app.world_mut().resource_mut::<Preferences>().field_scripts = false;
+        let mut keys = easy_chat_keys(["EC_WORD_LINK", "EC_WORD_TOGETHER", "EC_WORD_WITH", "EC_WORD_ALL"]);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
+        play_easy_chat(keys);
+        let said = run_script(&mut app, "EventScript_Questionnaire", &[1, 0], Pick::Cancel).said.join("
+");
+        assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+        assert!(app.world().resource::<Session>().state.events.flag_get(0x839), "FLAG_SYS_MYSTERY_GIFT_ENABLED: {said}");
     }
 
     /// The SEAGALLOP (seagallop.c): the sailor's own EventScript_SetSail fades out, the crossing runs its frames and the player is set down
@@ -9198,6 +9794,7 @@ mod scripted_walk_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -9311,6 +9908,7 @@ mod ss_anne_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -9486,6 +10084,7 @@ mod trainer_music_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -9655,6 +10254,7 @@ mod no_save_tests {
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -10052,6 +10652,7 @@ mod exhibit_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -10203,6 +10804,7 @@ mod script_music_tests {
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::evolution_screen::Evolution>()
         .init_resource::<crate::script_music::ScriptMusic>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -10356,6 +10958,7 @@ mod songs_reach_the_music_tests {
         .init_resource::<crate::team_screen::Team>()
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::script_music::ScriptMusic>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -10493,6 +11096,94 @@ mod songs_reach_the_music_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The field's weather through the field's own update, one TICK_HZ game frame at a time (weather_screen::step and shade_plain after it,
+    /// as main.rs runs them):
+    /// - Viridian Forest (WEATHER_SHADE) is met in its shade at once (FadeInScreenWithWeather: gammaIndex 3): the world's factor takes off
+    ///   48/256 (the normal table's 208/256), the actors' nothing (the alt table); the kit's piece wears the field shader, another piece does not.
+    /// - `setweather 0` / `doweather` (what HO-OH's scene does on Navel Rock's summit) clears it by None_Init's delay 0, a step a frame:
+    ///   32/256, 16/256, 0; the kit's piece wears its own material again; the script's weather belongs to this map.
+    /// - The Pokemon Tower's fog floor is met in the full fog (FogHorizontal_InitAll: 12/16 over 8/16) and the script's weather of the map
+    ///   left is gone (SetSavedWeatherFromCurrMapHeader); the fog layer follows the player as he is drawn, a sixteenth of a cell a pixel; the
+    ///   next map without fog has none from its first frame.
+    #[test]
+    fn the_weather_runs_in_the_fields_frames_and_meets_each_map_as_firered_starts_it() {
+        use firered_native_prototype::weather as w;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let find = |weather: &str, name: &str| world.maps.iter().find(|m| m.weather == weather && m.id.contains(name)).unwrap_or_else(|| panic!("{name}")).id.clone();
+        let (forest, tower) = (find(w::SHADE, "viridian_forest"), find(w::FOG, "pokemon_tower"));
+        let dir = songs("weather", &[]);
+        let mut a = app(&world, &forest, world.map(&forest).spawn, Cell(0, 1), &dir, &[], false);
+        let kit = crate::weather_screen::tests::add(&mut a);
+        let other = a.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let piece = a.world_mut().spawn(MeshMaterial3d(kit.clone())).id();
+        let mark = a.world_mut().spawn(MeshMaterial3d(other)).id();
+        let step = |a: &mut App| {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ runs its loop once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            let before = a.world().resource::<Field>().game_frames;
+            frame(a, false);
+            assert_eq!(a.world().resource::<Field>().game_frames, before + 1);
+        };
+        let worn = |a: &App, e: Entity| a.world().get::<MeshMaterial3d<crate::letsgo_material::FieldMaterial>>(e).is_some();
+        step(&mut a);
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::new(48. / 256., 0., 0., 0.), "the forest is met in its shade");
+        assert!(worn(&a, piece) && !worn(&a, mark), "the kit's piece is in the field shader, the other piece is not");
+        for _ in 0..30 {
+            step(&mut a);
+        }
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "the shade holds");
+        // HO-OH's setweather 0 / doweather.
+        a.world_mut().resource_mut::<Session>().state.weather = Some(0);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            step(&mut a);
+            seen.push(crate::weather_screen::tests::shade(&a).x);
+        }
+        assert_eq!(seen, [32. / 256., 16. / 256., 0., 0.]);
+        step(&mut a);
+        assert!(!worn(&a, piece), "the kit's piece wears its own material again");
+        assert_eq!(a.world().get::<MeshMaterial3d<StandardMaterial>>(piece).map(|m| m.0.id()), Some(kit.id()));
+        assert_eq!(a.world().resource::<Session>().state.weather_map, forest, "the script's weather is this map's");
+        // The fog's floor.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = tower.clone();
+            s.game.position = world.map(&tower).spawn;
+        }
+        step(&mut a);
+        let state = &a.world().resource::<Session>().state;
+        assert_eq!((state.weather, state.weather_map.as_str()), (None, ""), "the map left takes its script's weather with it");
+        let fog = crate::weather_screen::tests::fog(&a);
+        assert!(fog.shown() && (fog.blend.eva, fog.blend.evb) == w::FOG_BLEND, "met in the full fog: {fog:?}");
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::ZERO);
+        let (look, place) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10., 0., 4.));
+        assert_eq!(look.truncate().truncate(), Vec2::new(12. / 16., 8. / 16.));
+        assert_eq!(place.y, w::fog_offset_y(-64.));
+        let (_, moved) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10. + 1. / 16., 0., 4.));
+        assert_eq!(w::fog_pos_x(place.x - 1., 0), moved.x, "a sixteenth of a cell to the right moves the fog a pixel to the left");
+        // A battle on the fog's floor and back: CB2_ReturnToField's ResumeMap (overworld.c 2103-2119) starts the weather again, so the fog is
+        // FogHorizontal_InitAll's once more, not where it had run to.
+        for _ in 0..40 {
+            step(&mut a);
+        }
+        assert_ne!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "the fog has run on since the arrival");
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = true;
+        frame(&mut a, false);
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = false;
+        frame(&mut a, false);
+        assert_eq!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "back from the battle the fog starts again as FogHorizontal_InitAll leaves it");
+        // And off the fog's floor: no fog from the first frame.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = forest.clone();
+            s.game.position = world.map(&forest).spawn;
+        }
+        step(&mut a);
+        assert!(!crate::weather_screen::tests::fog(&a).shown(), "the fog is gone with the map");
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "and the forest is met in its shade again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
     /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
     /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
@@ -10550,13 +11241,17 @@ mod pc_back_out_tests {
     use super::super::team_screen::Team;
     use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
 
-    #[test]
-    fn b_backs_out_of_every_level_of_the_pc() {
+    /// The PC of the Viridian Center with one Pokemon on the team and `flags` set, its script (EventScript_PC) started, the screens
+    /// the PC opens running in main.rs's order.
+    fn pc_app(flags: &[u16]) -> App {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "viridian_center");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
+        for flag in flags {
+            session.state.events.flag_set(*flag);
+        }
         game.pending_script = Some(("EventScript_PC".into(), String::new()));
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
@@ -10584,6 +11279,7 @@ mod pc_back_out_tests {
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -10603,6 +11299,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::ride_field::SelectPicker>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
+        .init_resource::<super::super::hand_back::HandBack>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()
@@ -10614,56 +11311,131 @@ mod pc_back_out_tests {
         .add_message::<bevy::window::CursorMoved>()
         .add_systems(
             Update,
-            (super::super::choice_screen::controls, super::super::boxes_screen::controls, update, super::super::input).chain(),
+            (super::super::hand_back::new_frame, super::super::choice_screen::controls, super::super::boxes_screen::controls, super::super::hall_of_fame_screen::controls, update, super::super::input).chain(),
         );
         app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
+        app
+    }
 
-        // One frame with `keys` pressed (and nothing else), or none.
-        fn frame(app: &mut App, keys: &[KeyCode]) {
-            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
-            {
-                let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                input.reset_all();
-                for k in keys {
-                    input.press(*k);
-                }
+
+    // One frame with `keys` pressed (and nothing else), or none.
+    fn frame(app: &mut App, keys: &[KeyCode]) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            for k in keys {
+                input.press(*k);
             }
-            app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
-            app.update();
         }
-        // The controller's button as the game's own context turns it into keys, for the screen that is up.
-        fn pad(app: &mut App, button: Gb) {
-            let keys = {
-                let w = app.world();
-                let ctx = super::super::gamepad::context(
-                    &w.resource::<Preferences>(),
-                    &w.resource::<Simulation>(),
-                    &w.resource::<super::super::battle_screen::Screen>(),
-                    &w.resource::<Field>(),
-                    &w.resource::<Session>(),
-                    &w.resource::<super::super::start_menu::StartMenu>(),
-                    &w.resource::<super::super::launcher::Launcher>(),
-                    &w.resource::<super::super::boxes_screen::BoxesScreen>(),
-                    false,
-                );
-                super::super::gamepad::button_keys(ctx, button)
-            };
-            assert!(!keys.is_empty(), "{button:?} does something on this screen");
-            frame(app, &keys);
+        app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+        app.update();
+    }
+    // The controller's button as the game's own context turns it into keys, for the screen that is up.
+    fn pad(app: &mut App, button: Gb) {
+        let keys = {
+            let w = app.world();
+            let ctx = super::super::gamepad::context(
+                &w.resource::<Preferences>(),
+                &w.resource::<Simulation>(),
+                &w.resource::<super::super::battle_screen::Screen>(),
+                &w.resource::<Field>(),
+                &w.resource::<Session>(),
+                &w.resource::<super::super::start_menu::StartMenu>(),
+                &w.resource::<super::super::launcher::Launcher>(),
+                &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                false,
+            );
+            super::super::gamepad::button_keys(ctx, button)
+        };
+        assert!(!keys.is_empty(), "{button:?} does something on this screen");
+        frame(app, &keys);
+        frame(app, &[]);
+    }
+    // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
+    fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
+        for _ in 0..3000 {
+            if done(app) {
+                return;
+            }
+            let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
+            frame(app, if reading { &[KeyCode::Space] } else { &[] });
             frame(app, &[]);
         }
-        // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
-        fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
-            for _ in 0..3000 {
-                if done(app) {
-                    return;
-                }
-                let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
-                frame(app, if reading { &[KeyCode::Space] } else { &[] });
-                frame(app, &[]);
-            }
-            panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+        panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+    }
+
+    /// The PC's HALL OF FAME row with no record, through the PC's own script (EventScript_PC, special HallOfFamePCBeginFade, hof_pc.c):
+    /// the screen fades to black and FireRed's corrupted-data screen opens (hall_of_fame.c 969-982, gText_HOFCorrupted from strings.c);
+    /// B, the D-pad and the other keys do nothing, A alone leaves (Task_HofPC_ExitOnButtonPress); then the PC's list is asked again under
+    /// Text_AccessWhichPC as the screen fades in from black (ReshowPCMenuAfterHallOfFamePC), and its B logs off.
+    #[test]
+    fn the_hall_of_fame_row_with_no_record_shows_the_corrupted_line_then_the_pc_list_again() {
+        const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+        let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
+        assert!(app.world().resource::<Session>().state.hall_of_fame.is_empty());
+        // SOMEONE'S PC, the player's PC, PROF. OAK's PC, HALL OF FAME, LOG OFF: the game cleared, five rows (pc_menu::rows,
+        // CreatePCMenuWindow); row 3 answers 3, EventScript_AccessHallOfFame.
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 5);
+        until(&mut app, "the PC's list", menu_up);
+        assert_eq!(app.world().resource::<Field>().choice().unwrap().rows[3].left, "HALL OF FAME");
+        for _ in 0..3 {
+            frame(&mut app, &[KeyCode::ArrowDown]);
+            frame(&mut app, &[]);
         }
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        let hof = |a: &App| {
+            let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
+            (s.open, s.corrupted, s.pc)
+        };
+        // HallOfFamePCBeginFade (hof_pc.c 23-29): the fade to black starts and the script waits on it (Task_WaitFadeAndSetCallback); the
+        // screen does not open while the fade runs.
+        until(&mut app, "the fade to black of HallOfFamePCBeginFade", |a| a.world().resource::<Field>().hof_fade);
+        assert!(app.world().resource::<Field>().fade.active(), "the fade to black runs");
+        for _ in 0..3000 {
+            if !app.world().resource::<Field>().fade.active() {
+                break;
+            }
+            assert!(app.world().resource::<Field>().hof_fade, "the wait on the fade holds while it runs");
+            assert!(!hof(&app).0, "the screen does not open during the fade to black");
+            assert!(app.world().resource::<Field>().active(), "the script waits during the fade");
+            frame(&mut app, &[]);
+        }
+        assert!(!app.world().resource::<Field>().fade.active(), "the fade to black never ended");
+        until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
+        assert_eq!(hof(&app), (true, true, true), "the PC's screen with no record: the corrupted-data line");
+        assert!(app.world().resource::<Field>().fade.is_held(), "the field stays black under the screen");
+        assert!(app.world().resource::<Field>().active(), "the script waits on the screen");
+        for k in [KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            frame(&mut app, &[k]);
+            frame(&mut app, &[]);
+            assert_eq!(hof(&app), (true, true, true), "{k:?} does not leave: A alone does");
+        }
+        // The line the screen shows is FireRed's own.
+        let strings = std::fs::read_to_string("reference/pokefirered/src/strings.c").expect("the decomp's strings.c");
+        let line = strings.lines().find(|l| l.contains("gText_HOFCorrupted[]")).expect("gText_HOFCorrupted");
+        let line = &line[line.find("_(\"").unwrap() + 3..line.rfind("\")").unwrap()];
+        assert_eq!(super::super::hall_of_fame_screen::CORRUPTED_LINE, line.replace("\\n", "\n"));
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        assert!(!hof(&app).0, "A leaves");
+        // ReshowPCMenuAfterHallOfFamePC: the list again, under the startup prompt, fading in from black.
+        assert!(menu_up(&app), "the PC's list is asked again");
+        let prompt = {
+            let field = app.world().resource::<Field>();
+            field.data.text(field.data.labels["Text_AccessWhichPC"]).unwrap().to_string()
+        };
+        assert_eq!(app.world().resource::<Simulation>().game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![prompt]));
+        assert!(app.world().resource::<Field>().fade.active(), "the screen fades in from black");
+        // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
+
+    #[test]
+    fn b_backs_out_of_every_level_of_the_pc() {
+        let mut app = pc_app(&[]);
         let boxes = |a: &App| a.world().resource::<super::super::boxes_screen::BoxesScreen>().open;
         let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 3);
 
@@ -10757,6 +11529,7 @@ mod gym_leader_text_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -11076,6 +11849,7 @@ mod vermilion_gym_tests {
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -11304,6 +12078,7 @@ mod twins_battle_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())

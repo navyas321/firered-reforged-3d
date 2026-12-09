@@ -1885,6 +1885,38 @@ class RoomRun:
         self.lent = set()
 
 
+def left_out(art, released):
+    """RC-19 as the game reads it (models.rs, the room's pieces: `p["unbound"].is_number() && !released` -> not drawn): a piece scaled
+    whole below the squeeze bound is left out of its room, whose cells show blocks, unless the room is released (it keeps its own)."""
+    return "unbound" in art and not released
+
+
+def counter_bars(name, laid, entry, bare_kinds, dest, released):
+    """A counter's straight bar (room_cover.straight_run, `art["run"]`): a straight part of its own mesh, with its picture and colours, for
+    each kind with blocking cells to cover (`bare_kinds`; the game lengthens a counter's run with it, never by stretching the whole curved
+    piece) and for each counter FireRed draws round a corner (an L or a U, laid by the game as one row of pieces per rectangle, rooms.rs
+    `rectangles`) and not as one whole piece: the game closes each corner with that bar, from the end of one rectangle's row to the side of
+    the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
+    with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
+    (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
+    is released (frozen)."""
+    cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")
+                and not left_out(entry["pieces"].get(p["kind"], {}), released)}
+    for k in sorted(set(bare_kinds) | cornered):
+        art = entry["pieces"].get(k, {})
+        if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+            src = os.path.join(dest, os.path.basename(art["path"]))
+            run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
+            size = room_cover.straight_run(src, os.path.join(dest, run_file))
+            if size:
+                art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+            else:
+                if os.path.exists(os.path.join(dest, run_file)):
+                    os.remove(os.path.join(dest, run_file))
+                if k in cornered:
+                    raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
+
+
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
@@ -2441,18 +2473,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
-        # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
-        # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
-        for k in sorted({k for c, (k, share) in bare.items()}):
-            art = entry["pieces"].get(k, {})
-            if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
-                src = os.path.join(dest, os.path.basename(art["path"]))
-                run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
-                size = room_cover.straight_run(src, os.path.join(dest, run_file))
-                if size:
-                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
-                elif os.path.exists(os.path.join(dest, run_file)):
-                    os.remove(os.path.join(dest, run_file))
+        # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
+        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name))
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
