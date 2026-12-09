@@ -300,7 +300,7 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
-# 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `areas`, kept equal to this list by a test; the tools carry no
+# 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `rooms_built`, kept equal to this list by a test; the tools carry no
 # recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
 # before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
 # rooms-drawn-piece-first-changes-six-shipped-picks).
