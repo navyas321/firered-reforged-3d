@@ -112,7 +112,7 @@ pub fn friendship_after_battle(data: &Data, party: &mut [Pokemon], before: &[(u8
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::OtId;
 
@@ -190,7 +190,7 @@ mod tests {
 
     /// NINCADA at level 20 is NINJASK; SHEDINJA comes with it with a spare slot, and under Modern a POKe BALL, which it takes.
     #[test]
-    fn nincada_makes_shedinja_with_a_slot_and_a_ball() {
+    pub(crate) fn nincada_makes_shedinja_with_a_slot_and_a_ball() {
         let data = Data::source();
         let (nincada, ninjask, shedinja) = (data.ids["SPECIES_NINCADA"], data.ids["SPECIES_NINJASK"], data.ids["SPECIES_SHEDINJA"]);
         let ball = data.ids["ITEM_POKE_BALL"];
