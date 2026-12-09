@@ -9252,6 +9252,9 @@ pub(crate) mod chooser_tests {
                     // the line waits for a press (field_move_use::drive), then the scene runs
                     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
                 }
+                // The game's clock as the rig's play() moves it: 17 ms an update, more than one game frame (1 / TICK_HZ), so each update
+                // runs at least one frame of the scene and the bound above is never short.
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
                 app.update();
                 if modern {
                     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Space);
