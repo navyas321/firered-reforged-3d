@@ -450,6 +450,9 @@ The game and its setup use these components. Their licence texts are in this fol
 
 Python 3.12 (embedded, used by setup)   PSF License         python-LICENSE.txt
 numpy, pillow, lz4, texture2ddecoder    see their files     numpy-*, pillow-*, lz4-*, texture2ddecoder-*
+UnityPy, astc-encoder-py, brotli, attrs MIT                 unitypy-*, astc_encoder_py-*, brotli-*, attrs-*
+fsspec                                  BSD-3-Clause        fsspec-*
+archspec                                Apache-2.0 or MIT   archspec-*
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt

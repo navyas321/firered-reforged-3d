@@ -14,6 +14,7 @@ Stages:
 """
 import hashlib
 import json
+import os
 
 import bdsp_reader as br
 
@@ -26,8 +27,34 @@ FORM_KINDS = {201: 28, 351: 4, 386: 4}
 
 
 def kind_key(kind, form=0):
-    """The key of a model in the manifest and its folder: 'bd0152' (the plain look), 'bd0201_f05' (Unown's form 5)."""
+    """The key of a model's folder and files: 'bd0152' (the plain look), 'bd0201_f05' (Unown's form 5). The manifest names it by game_key."""
     return 'bd%04d' % kind if not form else 'bd%04d_f%02d' % (kind, form)
+
+
+# BD-23 (0.20.0, switched on): the key the game draws a kind by is FireRed's (models.rs species_key: the SPECIES_ constant's name in lower
+# case, battle::kind_key_of), found by the kind's national number. bdsp_kind_keys.json holds it for 152 to 386, from the build's own
+# data/core.json (each species' `dex` and its SPECIES_ id); test_bdsp_kind_keys.py holds the two equal.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bdsp_kind_keys.json'), encoding='utf-8') as _f:
+    GAME_KEYS = {int(k): v for k, v in json.load(_f).items()}
+# The forms' keys as the game names them (fr_forms.rs): Unown's letters (`unown` is A; `unown_b` ... `unown_z`, `unown_exclamation`,
+# `unown_question`), Castform's looks (`castform_sunny` ...), Deoxys's Formes (`deoxys_attack` is FireRed's own DEOXYS). The table's
+# FormNo orders are the games': Unown A to Z, !, ?; Castform normal, sunny, rainy, snowy; Deoxys normal, attack, defense, speed.
+FORM_NAMES = {351: (None, 'sunny', 'rainy', 'snowy'), 386: (None, 'attack', 'defense', 'speed')}
+
+
+def game_key(kind, form=0):
+    """The key the game draws the look of (kind, form) by: FireRed's (GAME_KEYS) and the form's (FORM_NAMES, Unown's letters)."""
+    if kind not in GAME_KEYS:
+        raise TableError('kind %d has no FireRed key (bdsp_kind_keys.json)' % kind)
+    base = GAME_KEYS[kind]
+    if not form:
+        return base
+    if kind == 201 and 1 <= form <= 27:
+        return base + '_' + ('exclamation' if form == 26 else 'question' if form == 27 else chr(ord('a') + form))
+    names = FORM_NAMES.get(kind)
+    if not names or form >= len(names):
+        raise TableError('kind %d form %d has no key the game draws' % (kind, form))
+    return base + '_' + names[form]
 
 
 def choose_variants(catalog, kinds=None):
@@ -183,28 +210,67 @@ def hit_frames(rows):
 
 # ---- S4: the manifest entry ----
 
-def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None):
+def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None):
     """The entry of one variant in the manifest, in the shape of Let's Go's (key, file, sha256, shiny_file, shiny_sha256, source, clips, clip_speed,
-    ...) so the game reads it the same way. kept: keep_looks' answer; clips: write_model's report ({role: dict(seconds, frames, ...)});
+    ...) so the game reads it the same way. kept: keep_looks' answer; clips: write_model's report ({role: dict(code, frames, rate, seconds, ...)});
     speed: {role: metres a second} from bdsp_clips.travel_speed for Idle, Walk and Run; numbers/hits: S3's rows of this (kind, form).
-    Female looks are listed beside it as `female_file` and `female_shiny_file`. It holds no measures the importer cannot make yet (floor, turn
-    envelope); the game's own fallbacks apply to those."""
-    key = variant['key']
-    e = dict(key=key, file='models/%s/%s.glb' % (key, key), sha256=kept['normal'][1], source='bdsp', dex=variant['kind'], form=variant['form'],
+    Female looks are listed beside it as `female_file` and `female_shiny_file`.
+    BD-23 (switched on): the entry is keyed by the key the game draws the look by (game_key: `chikorita`, `unown_b`, `deoxys_attack`); its
+    files stay in the folder of its own key (`bd_key`, kind_key). A form other than the plain look names its kind (`form_of`), as Let's Go's
+    regional forms do, so the kind's number finds the plain look. own_m: the model's own height (bdsp_measure.own_height); drawn_m: the height
+    it is drawn at (Let's Go's rule, import_letsgo_pokemon.drawn_height): `height` is drawn_m and `scale` drawn_m / own_m (models.rs
+    `model_from_entry`). `attacks`: where each attack clip lets its move go (`hit_s`, the game's own hit frame in that clip at the clip's
+    rate), physical for the Attack clip and special for Special, by the motion each clip is (its code: buturi or tokusyu). `moves`: 'walk'
+    when the model has a Walk clip. It holds no measures the importer cannot make yet (floor, turn envelope); the game's own fallbacks apply."""
+    bd = variant['key']
+    key = game_key(variant['kind'], variant['form'])
+    e = dict(key=key, bd_key=bd, file='models/%s/%s.glb' % (bd, bd), sha256=kept['normal'][1], source='bdsp', dex=variant['kind'], form=variant['form'],
              clips=sorted(clips), clip_speed=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')],
-             idle_s=clips.get('Idle', {}).get('seconds'), pokedex_m=dex_height_m)
+             idle_s=clips.get('Idle', {}).get('seconds'), pokedex_m=dex_height_m, moves='walk' if 'Walk' in clips else 'hop')
+    if variant['form']:
+        e['form_of'] = game_key(variant['kind'])
+    if own_m is not None:
+        if not (own_m > 0 and drawn_m and drawn_m > 0):
+            raise ValueError('%s: a height of %r drawn at %r is no size' % (bd, own_m, drawn_m))
+        e['height'] = drawn_m
+        e['scale'] = round(drawn_m / own_m, 5)
     for look, field in (('shiny', 'shiny'), ('female', 'female'), ('female_shiny', 'female_shiny')):
         if look in kept:
             suffix = dict(LOOKS)[look]
-            e[field + '_file'] = 'models/%s/%s%s.glb' % (key, key, suffix)
+            e[field + '_file'] = 'models/%s/%s%s.glb' % (bd, bd, suffix)
             e[field + '_sha256'] = kept[look][1]
     if numbers:
         e['bd_scale'], e['bd_walk'], e['bd_run'] = numbers['scale'], numbers['walk'], numbers['run']
     if hits:
         e['hit_frames'] = hits   # the normal look's own row (its Sex); the female look's row, where it differs, is `female_hit_frames`
+        e['attacks'] = attacks_of(clips, hits)
     if female_hits and female_hits != hits:
         e['female_hit_frames'] = female_hits
     return e
+
+
+def attacks_of(clips, hits):
+    """[dict(clip, kind, hit_s)] of the Attack and Special clips, as Let's Go's entries hold them (models.rs `attack_release_of` reads the first
+    physical and the first special): the clip's code names its motion (ba20_buturi01 or ba21_tokusyu01, BD-3), the motion's column of the hit
+    table (buturi01, tokusyu01) its hit frame, at the clip's own rate. A motion with no hit frame (negative in the table, so absent here) or a
+    frame of 0 gives no hit_s, and the game plays that clip with its class's timing."""
+    out = []
+    for role, kind in (('Attack', 'physical'), ('Special', 'special')):
+        c = clips.get(role)
+        if not c:
+            continue
+        code = c.get('code') or ''
+        motion = 'buturi01' if 'buturi' in code else 'tokusyu01' if 'tokusyu' in code else None
+        if motion is None:
+            raise ValueError('%s clip %r is neither a buturi nor a tokusyu motion' % (role, code))
+        row = dict(clip=code, kind=kind)
+        frame = hits.get(motion)
+        if frame:
+            if not c.get('rate'):
+                raise ValueError('%s clip %r has no rate' % (role, code))
+            row['hit_s'] = round(frame / c['rate'], 4)
+        out.append(row)
+    return out
 
 
 def merge_manifest(manifest, entries):
