@@ -741,6 +741,9 @@
    "class": "wall",
    "letsgo": [],
    "made": "door"
+  },
+  "invisible wall": {
+   "class": "structure"
   }
  },
  "rows": [
@@ -6611,8 +6614,8 @@
     "282",
     "28a"
    ],
-   "kind": "wall",
-   "note": "pink tiled walls"
+   "kind": "invisible wall",
+   "note": "Koga's invisible maze: drawn as the floor's pink tiles and blocked (FireRed's collision only); the room draws the floor and nothing on it (rooms-fuchsia-gym-invisible-walls; was named wall: pink tiled walls)"
   },
   {
    "tileset": "secondary/fuchsia_gym",

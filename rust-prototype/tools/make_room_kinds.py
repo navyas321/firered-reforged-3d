@@ -29,7 +29,7 @@ PRIMARY_COUNT = 0x280
 # names that are this kind, best first (research/furniture-facts.md sections 3 and 5; FA-9, RC-4).
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
              "stairs down", "escalator up", "escalator down", "sea", "pool", "pier",
-             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "railing"]
+             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "railing", "invisible wall"]
 WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],

@@ -601,6 +601,9 @@ pub struct Plan {
     pub marked: Vec<Cell>,
     /// RC-27: the cells of a pool (Misty's gym): water below the walkways, no floor on them.
     pub water: Vec<Cell>,
+    /// Invisible walls (Koga's maze in the Fuchsia Gym): cells FireRed blocks and draws as floor. The room draws its floor there and
+    /// nothing on it: no piece, no wall; the map's own collision blocks the step (rooms-fuchsia-gym-invisible-walls).
+    pub unseen: Vec<Cell>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -1137,6 +1140,7 @@ pub fn plan(map: &Map) -> Plan {
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
+    out.unseen = out.floor.iter().copied().filter(|&c| name(c) == Some("invisible wall")).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
     // wall, the way through a notch one cell wide) is a door one cell wide, with its mat on the floor row inside it, one cell wide: as wide
     // as the notch the room draws, never under the wall, never off the door.
@@ -2047,7 +2051,8 @@ mod tests {
                         || p.openings.contains(&c)
                         || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
-                        || (m.terrain_walkable(c) && p.floor.contains(&c));
+                        || (m.terrain_walkable(c) && p.floor.contains(&c))
+                        || p.unseen.contains(&c);
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2960,7 +2965,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
@@ -3782,6 +3787,28 @@ mod tests {
             let p = plan(m);
             let q = p.pieces.iter().find(|q| q.kind == kind && q.cells == want).unwrap_or_else(|| panic!("{source}: no {kind} on {want:?}"));
             assert_eq!(q.stairs.unwrap().1, side, "{source} {kind} {want:?}");
+        }
+    }
+
+    /// rooms-fuchsia-gym-invisible-walls: Koga's maze (FuchsiaCity_Gym, metatiles 282 and 28a, the kind "invisible wall") blocks every step
+    /// onto it and the room draws nothing there but its floor, as FireRed draws it: the plan's unseen cells are exactly the maze's 54, each
+    /// blocked, each floor, under no piece and no wall box.
+    #[test]
+    fn the_fuchsia_gym_s_maze_blocks_and_draws_nothing_but_floor() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "FuchsiaCity_Gym").unwrap();
+        assert!(built(m), "the Fuchsia Gym is built");
+        let p = plan(m);
+        let maze: Vec<Cell> = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| matches!(metatile(m, c).1, 0x282 | 0x28a)).collect();
+        assert_eq!(maze.len(), 54);
+        let mut unseen = p.unseen.clone();
+        unseen.sort_by_key(|c| (c.1, c.0));
+        assert_eq!(unseen, maze);
+        for &c in &maze {
+            assert!(!m.terrain_walkable(c), "{c:?} blocks the step");
+            assert!(p.floor.contains(&c), "{c:?}: the floor is drawn");
+            assert!(!p.pieces.iter().any(|q| q.cells.contains(&c)), "{c:?}: no piece stands there");
+            assert!(!p.walls.iter().any(|b| b.rect.covers(c) > 0.), "{c:?}: no wall stands there");
         }
     }
 
