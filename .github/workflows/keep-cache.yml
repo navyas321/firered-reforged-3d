@@ -9,11 +9,13 @@
 # - GitHub drops an entry that nobody has read for seven days, and main's is read only at a release. So `read` reads
 #   it every day (reading is all it takes), and says loudly when there is none.
 # It builds nothing. A run started by hand does both.
-name: Keep the release build cache
+name: Cache Warmer
 
 on:
   workflow_run:
-    workflows: ["Build and release"]
+    # Both names of the build (owner 12-09): the build is renamed "Build" after v0.20.0 (#834), and GitHub reads this list from main's copy
+    # only, so main must already listen for the new name when the line's build takes it. A name with no workflow behind it matches nothing.
+    workflows: ["Tests on every change, releases on a tag", "Build"]
     types: [completed]
     branches: [main, 'next/**']
   schedule:

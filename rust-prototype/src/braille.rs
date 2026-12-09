@@ -87,6 +87,12 @@ pub fn encode(raw: &str) -> Result<Vec<Vec<u8>>, String> {
     Ok(lines)
 }
 
+/// The words a braille string was written with, a line each (the build's `.braille` letters up to `$`, its `\n` the line breaks):
+/// what BRAILLE READING shows under the dots (core::Rules::braille_reading).
+pub fn reading(raw: &str) -> Vec<String> {
+    raw.split('$').next().unwrap_or_default().split("\\n").map(str::to_string).collect()
+}
+
 /// GetStringWidth(FONT_BRAILLE, ...): the width of the widest line.
 pub fn width(lines: &[Vec<u8>]) -> u16 {
     lines.iter().map(|l| l.len() as u16 * CELL_WIDTH).max().unwrap_or(0)
@@ -101,7 +107,7 @@ const PAGE_BASE: u32 = 0xE100;
 pub fn page(lines: &[Vec<u8>]) -> String {
     lines
         .iter()
-        .map(|line| line.iter().filter_map(|&c| char::from_u32(PAGE_BASE + u32::from(c))).collect::<String>())
+        .map(|line| line.iter().map(|&c| char::from_u32(PAGE_BASE + u32::from(c)).unwrap_or_else(|| panic!("braille cell {c:#x} has no page character"))).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -143,10 +149,15 @@ impl Font {
         let mut rgba = vec![0u8; w * h * 4];
         for (row, line) in lines.iter().enumerate() {
             for (col, &code) in line.iter().enumerate() {
-                let Some(glyph) = self.glyphs.get(usize::from(code)) else { continue };
+                let glyph = self.glyphs.get(usize::from(code)).unwrap_or_else(|| panic!("braille cell {code:#x} has no glyph in the imported font ({} glyphs)", self.glyphs.len()));
                 for (y, pixels) in glyph.iter().enumerate() {
                     for (x, p) in pixels.bytes().enumerate() {
-                        let Some(color) = (p as char).to_digit(10).filter(|&d| d > 0).and_then(|d| self.font_colors.get(d as usize - 1)) else { continue };
+                        // DecompressGlyph_Braille's colour indices: 0 is clear, 1 to 3 the printer's colours; any other is a fault of the import.
+                        let d = (p as char).to_digit(10).filter(|&d| d <= 3).unwrap_or_else(|| panic!("braille glyph {code:#x}: pixel {p:?} is no colour index"));
+                        if d == 0 {
+                            continue;
+                        }
+                        let color = &self.font_colors[d as usize - 1];
                         let at = ((row * (GLYPH + LINE_SPACING) + y) * w + col * GLYPH + x) * 4;
                         rgba[at..at + 3].copy_from_slice(color);
                         rgba[at + 3] = 255;
@@ -178,11 +189,14 @@ impl Font {
     }
 }
 
-/// Where the cursor sprite's top left stands in the window's picture of the text, in game pixels, for the x BrailleCursorToggle was given
-/// (VAR_0x8004 + 27, where VAR_0x8004 is the width of the text): the cell after the text, on the last of `lines` lines (CreateTextCursorSprite puts
-/// the 16 pixel sprite's centre at x + 3, y + 4 of the window's origin, so its top left is 5 left of x and 4 above y; the text starts 27 in).
-pub fn cursor_in_window(x: u16, lines: usize) -> (f32, f32) {
-    (f32::from(x) - 27. - 5., (lines.saturating_sub(1) * (GLYPH + LINE_SPACING)) as f32)
+/// Where the cursor sprite's top left stands against the braille text's own origin, in game pixels, for the screen point BrailleCursorToggle
+/// was given (x = VAR_0x8004 + 27, field_specials.c 2484-2492; y = VAR_0x8005, set by the sign's script: 130 on the Ruby Path).
+/// CreateTextCursorSprite (text.c 1313-1323) centres the 16 x 16 sprite (gOamData_AffineOff_ObjNormal_16x16) at (x + 3, y + 4), so its top
+/// left is (x - 5, y - 4) on the screen; the dialogue window stands at (16, 120) (new_menu_helpers.c sStandardTextBox_WindowTemplates:
+/// tilemapLeft 2, tilemapTop 15, 8 pixels a tile) and ScrCmd_braillemessage prints the text at (0, 1) in it (scrcmd.c 1558-1568). So the
+/// cursor's top left is (x - 21, y - 125) from the text's origin.
+pub fn cursor_in_window(x: u16, y: u16) -> (f32, f32) {
+    (f32::from(x) - 21., f32::from(y) - 125.)
 }
 
 #[cfg(test)]
@@ -199,13 +213,13 @@ mod tests {
         assert_eq!(width(&two), 32);
         assert!(encode("A_$").is_err());
     }
-    /// The cursor stands after the text (its centre 3 right of the cell's start) on the last line: the width of DOWN (4 cells) puts it 64 - 5 in.
+    /// The cursor's top left from the text's origin (CreateTextCursorSprite at the screen point BrailleCursorToggle gives): on the Ruby Path
+    /// (VAR_0x8005 130) after a text of 4 cells (64 wide) it stands 6 right of the text's end and 5 down.
     #[test]
-    fn the_cursor_stands_after_the_last_line() {
-        let lines = encode("AB\nCDE$").unwrap();
-        let x = width(&lines) + 27;
-        assert_eq!(cursor_in_window(x, lines.len()), (48. - 5., 18.));
-        assert_eq!(cursor_in_window(4 * 16 + 27, 1), (59., 0.));
+    fn the_cursor_stands_where_firered_puts_its_sprite() {
+        let lines = encode("DOWN$").unwrap();
+        assert_eq!(width(&lines), 64);
+        assert_eq!(cursor_in_window(width(&lines) + 27, 130), (70., 5.));
     }
 
     /// FireRed's own picture of the font is what is drawn: A's first dot (the top left 3 by 3 block) is the text colour, and its five

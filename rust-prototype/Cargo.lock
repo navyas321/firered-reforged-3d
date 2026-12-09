@@ -647,8 +647,6 @@ dependencies = [
 [[package]]
 name = "bevy_gltf"
 version = "0.17.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3479fbaf897320a3ee30c1626b4a1bee0be874ca27699c3b2f3494891d103d9b"
 dependencies = [
  "base64 0.22.1",
  "bevy_animation",
@@ -716,10 +714,12 @@ dependencies = [
  "bevy_utils",
  "bitflags 2.13.2",
  "bytemuck",
+ "flate2",
  "futures-lite",
  "guillotiere",
  "half",
  "image",
+ "ktx2",
  "rectangle-pack",
  "serde",
  "thiserror 2.0.21",
@@ -2055,13 +2055,14 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "firered-native-prototype"
-version = "0.17.0"
+version = "0.18.6"
 dependencies = [
  "bevy",
  "bevy_hanabi",
  "serde",
  "serde_json",
  "ttf-parser 0.21.1",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -2627,6 +2628,15 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "ktx2"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff7f53bdf698e7aa7ec916411bbdc8078135da11b66db5182675b2227f6c0d07"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]

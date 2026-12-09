@@ -334,15 +334,33 @@ impl Session {
             self.state.keep_pp_spent(&self.data, &spent);
             self.state.pp_modern = modern;
         }
-        if !numbers_change {
+        if !numbers_change && self.state.stats_modern == Some(modern) {
             return;
         }
         self.data.use_modern_numbers(modern);
         let Session { data, state, .. } = self;
+        let shedinja = match data.id("SPECIES_SHEDINJA") {
+            Ok(id) => id,
+            Err(e) => {
+                eprintln!("[rules] the team's stats could not be worked out again: {e}");
+                return;
+            }
+        };
+        let mut worked_out = true;
         for p in &mut state.party {
+            // The hit points keep what they were by the change of the most HP, never below 1 for one that stood and never above the new most
+            // (FireRed's own CalculateMonStats formula wraps a 16-bit number when a preset's base HP is lower, which a change of rules must not do).
+            let (hp, old_max) = (i32::from(p.hp), i32::from(p.stats[0]));
             if let Err(e) = p.recalculate(data) {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
+                worked_out = false;
+            } else if hp != 0 && p.species != shedinja {
+                p.hp = (hp + i32::from(p.stats[0]) - old_max).clamp(1, i32::from(p.stats[0])) as u16;
             }
+        }
+        // Only when every Pokemon's stats were worked out: otherwise the flag stays and the next frame tries again.
+        if worked_out {
+            state.stats_modern = Some(modern);
         }
     }
     /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
@@ -930,7 +948,7 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn world() -> World {
@@ -1362,13 +1380,136 @@ mod tests {
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
     }
 
+    /// RULES-modern-mechanics section 6, test 4 (battle-rules-preset-parity): a save made under one preset loads under the other and changing the rules
+    /// never changes what the game stores of a Pokemon (its kind, personality, experience, IVs, EVs, moves, friendship, ability, item and the rest of its
+    /// box form), in the team or in the boxes, both ways. The save is compared as the whole party Pokemon and the boxes serialise, less two keys: the PP, which
+    /// follows the rules' own numbers (MP-1: what it spent is kept), and the stats, which are worked out from the rules' base stats and so follow the preset by
+    /// design; the stats are then checked on their own, each recomputed exactly from the save's level, IVs, EVs and nature with the loaded preset's base stats.
+    /// The four Pokemon (PIDGEY, RATTATA, BULBASAUR, SPEAROW) have the same base HP under both presets, so their current HP is the same too (a kind whose base HP
+    /// differs keeps its HP by the change of its most HP, as `follow_rules` does).
+    pub(crate) fn a_save_made_under_one_preset_loads_under_the_other_with_every_pokemon_unchanged() {
+        use firered_native_prototype::core::{BoxPokemon, OtId, Pokemon, Rules, State};
+        let world = world();
+        let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // Every Pokemon of the team as the save writes it (level, HP, status, nature, moves, EVs, IVs and the rest) and the boxes' forms, without the PP
+        // and the stats: both are worked out from the rules' numbers (a preset's base stats and PP, MP-1), so a Pokemon's numbers move with the preset by
+        // design while what the save stores of it does not (CI run 48219938339: RATTATA's DEFENSE 15 under FireRed's numbers, 14 under Modern's).
+        fn without_pp(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    map.remove("pp");
+                    map.remove("stats");
+                    map.values_mut().for_each(without_pp);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(without_pp),
+                _ => {}
+            }
+        }
+        let stored = |state: &State| -> serde_json::Value {
+            let party: Vec<serde_json::Value> = state.party.iter().map(|p| serde_json::to_value(p).unwrap()).collect();
+            let mut v = serde_json::json!({ "party": party, "boxes": serde_json::to_value(&state.storage).unwrap() });
+            without_pp(&mut v);
+            v
+        };
+        for (made, loaded) in [(Rules::firered(), Rules::modern()), (Rules::modern(), Rules::firered())] {
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+            session.state.rules = Some(made);
+            session.follow_rules();
+            session.state.party.clear();
+            for (n, kind) in ["PIDGEY", "RATTATA", "BULBASAUR", "SPEAROW"].into_iter().enumerate() {
+                let species = session.data.ids[&format!("SPECIES_{kind}")];
+                let mut mon = Pokemon::create(&session.data, &mut session.state.rng, species, 12 + n as u8, 31 - 5 * n as u8, Some(0x1234_0000 + n as u32), OtId::Player, session.state.trainer_id).unwrap();
+                mon.evs = [1 + n as u8, 2, 3, 4, 5, 6];
+                mon.friendship = 70 + n as u8;
+                session.state.party.push(mon);
+            }
+            // The last one goes into a box, so the boxes hold a Pokemon too.
+            let (data, state) = (&session.data, &mut session.state);
+            state.deposit(data, 3, 0, true).unwrap().unwrap();
+            assert_eq!(state.party.len(), 3);
+            session.save_now(&game).unwrap();
+            let before = stored(&session.state);
+            let mut game = Game::new(&world, "pallet");
+            let mut again = Session::open(path.clone(), true, &mut game, &world);
+            assert_eq!(again.state.rules().preset(), made.preset(), "the save holds the rules it was made under");
+            assert_eq!(stored(&again.state), before, "{made:?}: the save loads as it was made");
+            again.state.rules = Some(loaded);
+            again.follow_rules();
+            assert_eq!(again.state.rules().preset(), loaded.preset());
+            assert_eq!(again.data.modern_numbers, loaded.split, "the data's numbers are the loaded rules'");
+            assert_eq!(again.state.stats_modern, Some(loaded.split), "the team's stats are marked as worked out under the loaded rules'");
+            assert_eq!(stored(&again.state), before, "made under {:?}, played under {:?}: every Pokemon's stored values are the same", made.preset(), loaded.preset());
+            // The numbers that follow the preset, worked out again from the save's own inputs (level from its experience, IVs, EVs, nature) with
+            // the loaded preset's base stats (CalculateMonStats), each exactly: the fault, if any, shows every input.
+            for (n, p) in again.state.party.iter().enumerate() {
+                let info = again.data.kind_row(p.species, p.form).unwrap();
+                let level = (1..=100).take_while(|&l| again.data.experience[info.growth][l] <= p.experience).last().expect("a level") as u32;
+                let expected: Vec<u32> = (0..6)
+                    .map(|i| {
+                        let n0 = (2 * u32::from(info.base[i]) + u32::from(p.ivs[i]) + u32::from(p.evs[i]) / 4) * level / 100;
+                        if i == 0 { n0 + level + 10 } else { ((n0 + 5) as i32 * (100 + 10 * i32::from(again.data.natures[(p.personality % 25) as usize][i - 1])) / 100) as u32 }
+                    })
+                    .collect();
+                let held: Vec<u32> = p.stats.iter().map(|s| u32::from(*s)).collect();
+                assert_eq!(
+                    held, expected,
+                    "made under {:?}, played under {:?}: party #{n} species {} form {} level {} (saved {}) personality {} ivs {:?} evs {:?} base {:?};                      data modern_numbers {}, rules split {}, pp_modern {}, nature row {:?}",
+                    made.preset(), loaded.preset(), p.species, p.form, level, p.level, p.personality, p.ivs, p.evs, info.base,
+                    again.data.modern_numbers, again.state.rules().split, again.state.pp_modern, again.data.natures[(p.personality % 25) as usize]
+                );
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The hit points follow a change of the most HP when the rules change (Session::follow_rules): a MAGCARGO's base HP is 50 under FireRed's numbers and 60 under
+    /// Modern's, so at level 20 its most HP changes with the preset; its HP changes by the same amount, never below 1 for one that stood and never above the new
+    /// most (full stays full, 1 stays 1), both ways. The most HP is worked out here from the preset's own base HP, the IVs, the EVs and the level, not read back.
+    #[test]
+    pub(crate) fn the_hit_points_keep_in_step_with_the_most_hp_when_the_rules_change() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rules};
+        let world = world();
+        let path = std::env::temp_dir().join(format!("fr3d-hp-swap-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+        for (from, to) in [(Rules::modern(), Rules::firered()), (Rules::firered(), Rules::modern())] {
+            for start in [Some(1u16), Some(20), None] {
+                let _ = std::fs::remove_file(&path);
+                let mut game = Game::new(&world, "pallet");
+                let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+                session.state.rules = Some(from);
+                session.follow_rules();
+                session.state.party.clear();
+                let species = session.data.ids["SPECIES_MAGCARGO"];
+                let mut mon = Pokemon::create(&session.data, &mut session.state.rng, species, 20, 31, Some(0x1234_0000), OtId::Player, session.state.trainer_id).unwrap();
+                let max_hp = |data: &firered_native_prototype::core::Data, mon: &Pokemon| {
+                    let base = u32::from(data.kind_row(mon.species, mon.form).unwrap().base[0]);
+                    ((2 * base + u32::from(mon.ivs[0]) + u32::from(mon.evs[0]) / 4) * u32::from(mon.level) / 100 + u32::from(mon.level) + 10) as i32
+                };
+                let (old_max, base_from) = (max_hp(&session.data, &mon), session.data.kind_row(mon.species, mon.form).unwrap().base[0]);
+                assert_eq!(i32::from(mon.stats[0]), old_max, "its most HP under {:?}", from.preset());
+                mon.hp = start.unwrap_or(mon.stats[0]);
+                let hp = i32::from(mon.hp);
+                session.state.party.push(mon);
+                session.state.rules = Some(to);
+                session.follow_rules();
+                let held = &session.state.party[0];
+                let new_max = max_hp(&session.data, held);
+                assert_ne!(base_from, session.data.kind_row(held.species, held.form).unwrap().base[0], "the base HP differs between the presets");
+                assert_eq!(i32::from(held.stats[0]), new_max, "its most HP under {:?}", to.preset());
+                assert_eq!(i32::from(held.hp), (hp + new_max - old_max).clamp(1, new_max), "{:?} to {:?} from {hp} of {old_max}", from.preset(), to.preset());
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// H-16: AUTOSAVE is a rule. A new game (Modern) autosaves; FireRed original writes nothing; a save from
     /// 0.6.0 takes its preset's value and says so once when it is on.
     #[test]
-    fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
+    pub(crate) fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
         use firered_native_prototype::core::Rules;
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("native-state.json");
@@ -1569,7 +1710,7 @@ mod tests {
     /// Modern to Original keeps them; a save made before the split (`running_shoes` on, no flag) under FireRed original keeps running. A new
     /// FireRed original game's save (shoes off, no flag) loads still without them.
     #[test]
-    fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
+    pub(crate) fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
         use firered_native_prototype::core::Rules;
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
@@ -1586,7 +1727,7 @@ mod tests {
         session.follow_shoes(&mut game);
         assert!(game.running_shoes && session.state.has_running_shoes() && !session.shoes_pending(&game), "Modern to Original keeps them");
         // An old save: it ran (`running_shoes` on in every save before the split) and has no flag.
-        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}.json", std::process::id()));
+        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}-{:?}.json", std::process::id(), std::thread::current().id()));
         for (shoes, kept) in [(true, true), (false, false)] {
             let mut game = Game::new(&world, "pallet");
             let mut old = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
@@ -1618,7 +1759,7 @@ pub(super) fn follow_rules(mut session: ResMut<Session>) {
     // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
     firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
-    if modern != session.data.modern_numbers || modern != session.state.pp_modern {
+    if modern != session.data.modern_numbers || modern != session.state.pp_modern || session.state.stats_modern != Some(modern) {
         session.follow_rules();
     }
 }

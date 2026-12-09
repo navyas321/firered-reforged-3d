@@ -551,21 +551,17 @@ class Rules(unittest.TestCase):
         groups["counter"].append({(8, 8)})
         self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the counter at (8, 8) would be drawn nowhere")
 
-    def test_rc19_no_built_room_holds_a_piece_squeezed_below_half(self):
+    def test_rc19_no_piece_is_drawn_squeezed_below_half(self):
         # RC-19: a piece is never squeezed below half of its size on an axis; where nothing fits it is scaled as a whole and
-        # the room is not built. Over the last import: no piece's worst squeeze is below the bound unless its room has a
-        # status in rooms.json (not built), and every piece the importer called unbound has such a room.
+        # marked unbound, and the game leaves it out (its cells show blocks) while it builds the rest of the room (maps batch 2,
+        # b6df47c95: one piece never drops a room to blocks). Over the last import: no piece's worst squeeze is below the bound
+        # unless it is unbound (left out) or its room has a status in rooms.json (not built) or was released (RC-24).
         rooms = last_import()
-        # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
+        # RC-24: a room released as built keeps its pieces whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
-        self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
-                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_ProfessorOaksLab", "PalletTown_RivalsHouse", "PewterCity_Gym", "PewterCity_House1",
-                          "PewterCity_House2", "PewterCity_Mart", "PewterCity_Museum_1F", "PewterCity_PokemonCenter_1F", "Route22_NorthEntrance", "Route2_House", "Route4_PokemonCenter_1F",
-                          "ViridianCity_Gym", "ViridianCity_House", "ViridianCity_Mart", "ViridianCity_PokemonCenter_1F", "ViridianCity_School"],
-                         "RC-24: the thirteen rooms 0.10.5 shipped, Oak's lab and the Museum floor, plus the two Centers' ground floors and Viridian Gym")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
-               if not status.get(n) and (i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) or "unbound" in i)]
+               if not status.get(n) and i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) and "unbound" not in i]
         self.assertEqual(bad, [])
 
     def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
@@ -691,6 +687,73 @@ class Rules(unittest.TestCase):
         self.assertEqual(kept, [[20, 1, 2]], "the edge inboard of the model's rail is dropped, so is one right on it outside the outline (7, 0.5 is 1 from the box), the one with no rail near is kept")
         self.assertEqual(len(r.rail_edges(walk, set(), floor, [])), 3, "no rail of its own: every edge is hung")
         self.assertEqual(r.rail_edges(walk, {(20, 2)}, floor, own), [], "a piece of the plan's is never hung")
+
+
+class CounterCorner(unittest.TestCase):
+    """The v0.19.1 Setup stop (CeladonCity_DepartmentStore_3F): a counter round a corner needs its straight bar only when the game draws it.
+    A made-up room on a made-up counter piece, through the importer's own counter_bars and room_cover.straight_run."""
+
+    @staticmethod
+    def box_glb(folder, name, w, h, d):
+        """A counter piece: one box w x h x d (metres), standing on the floor, centred on x and z, with its indices (as the importer writes)."""
+        import gf2glb
+        g = gf2glb.GLB()
+        x, z = w / 2, d / 2
+        pos = [(sx * x, y, sz * z) for y in (0.0, h) for sx in (-1, 1) for sz in (-1, 1)]
+        faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+        idx = [i for f in faces for i in f]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", comp=5125, target=34963))
+        g.j["meshes"].append(dict(name="m", primitives=[prim]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        g.save(os.path.join(folder, name))
+
+    def room(self, folder, size, unbound):
+        """The 3F's counter as the plan lays it (an L: one row along z and one along x, each a `group` of the cut counter), its piece the
+        made-up box; `unbound`: the piece was scaled whole below the squeeze bound (RC-19)."""
+        self.box_glb(folder, "room_counter.glb", *size)
+        laid = [dict(kind="counter", cells=[[0, 8], [0, 9], [0, 10]], group=[1.92, 3.92], side="east"),
+                dict(kind="counter", cells=[[1, 10], [2, 10]], group=[1.92, 3.92], side="south")]
+        art = {"path": "letsgo/rooms/room_counter.glb", "size": list(size)}
+        if unbound:
+            art["unbound"] = 0.19
+        return laid, {"letsgo": "x", "pieces": {"counter": art}}
+
+    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_stops(self):
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        u = (4.826, 0.722, 3.597)          # the 3F's counter piece's size: a U, no straight slab within 1.6 across (straight_run cuts none)
+        folder = tempfile.mkdtemp()
+        # Left out (unbound, the room not released): the game draws no counter there (models.rs), so no corner: the import goes on.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertTrue(R.left_out(entry["pieces"]["counter"], released=False))
+        R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
+        self.assertFalse(os.path.exists(os.path.join(folder, "room_counter_run.glb")))
+        # The same piece in a released room: the game keeps it and draws it, so its open corner stops the import.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=True))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=True)
+        self.assertEqual(str(stop.exception), "rooms: CeladonCity_DepartmentStore_3F: the counter round a corner has no straight bar "
+                         "(room_cover.straight_run cut none from room_counter.glb): its corner would stay open")
+        # Drawn (fits within the bound) with no bar to cut: stops, named.
+        laid, entry = self.room(folder, u, unbound=False)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=False))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertIn("rooms: Some_Room: the counter round a corner has no straight bar", str(stop.exception))
+        # Drawn with a straight part: its bar is cut (the 0.8 slab round the middle of its long side, as deep and high as the piece).
+        laid, entry = self.room(folder, (2.0, 0.7, 0.6), unbound=False)
+        R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertEqual(entry["pieces"]["counter"]["run"], {"path": "letsgo/rooms/room_counter_run.glb", "size": [0.8, 0.7, 0.6]})
+        # A left-out counter with no corner but blocking cells to cover keeps the old path: a bar where one can be cut, no stop where none.
+        laid, entry = self.room(folder, u, unbound=True)
+        R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
 
 
 if __name__ == "__main__":

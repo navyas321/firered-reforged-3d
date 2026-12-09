@@ -48,7 +48,9 @@ used = sorted({arrow.getpixel((x, y)) for x in range(16) for y in range(16)})
 cursor_colors = {str(i): std[i] for i in used if i}  # the sprite uses gStandardMenuPalette (text.c sSpritePalettes_TextCursor)
 text_c = (REF / 'src/text.c').read_text(encoding='utf-8')
 sources['src/text.c'] = hashlib.sha256((REF / 'src/text.c').read_bytes()).hexdigest()
-delay = int(re.search(r'#define CURSOR_DELAY (\d+)', text_c).group(1))
+found = re.search(r'#define CURSOR_DELAY (\d+)', text_c)
+assert found, 'CURSOR_DELAY not found in src/text.c'
+delay = int(found.group(1))
 # SpriteCB_TextCursor: its states 0, 1, 2, 3 in order, each setting y2 after sDelay (CURSOR_DELAY) frames counted down; read from its body.
 body = re.search(r'static void SpriteCB_TextCursor\(struct Sprite \*sprite\)\s*\{(.*?)\n\}', text_c, re.S)
 assert body, 'SpriteCB_TextCursor not found in src/text.c'

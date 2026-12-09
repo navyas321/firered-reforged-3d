@@ -165,6 +165,16 @@ pub fn default_profile(table: &EasyChat) -> Vec<u16> {
     ["EC_WORD_I_AM", "EC_WORD_A", "EC_WORD_POKEMON", "EC_WORD_FRIEND"].iter().map(|n| table.value(n)).collect()
 }
 
+/// The profile the game keeps (gSaveBlock1Ptr->easyChatProfile, four words), or FireRed's default before one is made (none saved); a
+/// saved profile of another length is a fault of the save, named.
+pub fn saved_profile(state: &State, table: &EasyChat) -> Vec<u16> {
+    match state.easy_chat_profile.len() {
+        4 => state.easy_chat_profile.clone(),
+        0 => default_profile(table),
+        n => panic!("the saved Easy Chat profile has {n} words; FireRed keeps 4"),
+    }
+}
+
 impl Flow {
     /// The screen for `kind` (the script's VAR_0x8004), opened on the save's words: the profile's (its default words while none was made),
     /// the questionnaire's (four empty places while none was given, InitQuestionnaireWords).
@@ -172,11 +182,16 @@ impl Flow {
         let table = EasyChat::source();
         let (words, passphrase) = match kind {
             TYPE_PROFILE => {
-                let saved = if state.easy_chat_profile.len() == 4 { state.easy_chat_profile.clone() } else { default_profile(&table) };
+                let saved = saved_profile(state, &table);
                 (saved, ["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"].iter().map(|n| table.value(n)).collect())
             }
             TYPE_QUESTIONNAIRE => {
-                let saved = if state.easy_chat_questionnaire.len() == 4 { state.easy_chat_questionnaire.clone() } else { vec![EMPTY; 4] };
+                // mysteryGift.questionnaireWords: four words, all EC_EMPTY_WORD before the questionnaire is first answered.
+                let saved = match state.easy_chat_questionnaire.len() {
+                    4 => state.easy_chat_questionnaire.clone(),
+                    0 => vec![EMPTY; 4],
+                    n => panic!("the saved questionnaire has {n} words; FireRed keeps 4"),
+                };
                 (saved, ["EC_WORD_LINK", "EC_WORD_TOGETHER", "EC_WORD_WITH", "EC_WORD_ALL"].iter().map(|n| table.value(n)).collect())
             }
             _ => return None,
@@ -209,7 +224,7 @@ impl Flow {
             result: 0,
             committed: false,
         };
-        flow.groups = flow.offered(data, state);
+        flow.groups = flow.offered(state);
         Some(flow)
     }
 
@@ -260,15 +275,19 @@ impl Flow {
         Cursors { alpha: self.alpha, group_rows_above: self.g_above, word_rows_above: self.w_above }
     }
 
+    /// Whether the POKeMON a word names is seen (a word that names none: false); a name the game's data lacks stops by name.
     fn seen(&self, data: &Data, state: &State, mon: &Option<String>) -> bool {
-        mon.as_ref().and_then(|m| data.ids.get(m)).is_some_and(|id| state.pokedex.seen(*id))
+        mon.as_ref().is_some_and(|m| {
+            let id = data.ids.get(m).unwrap_or_else(|| panic!("Easy Chat POKeMON word {m}: no species of that name in the game's data"));
+            state.pokedex.seen(*id)
+        })
     }
 
-    /// The groups the screen offers (easy_chat.c PopulateECGroups).
-    fn offered(&self, data: &Data, state: &State) -> Vec<u16> {
+    /// The groups the screen offers (easy_chat.c PopulateECGroups 500-519): POKeMON once any species is seen
+    /// (GetNationalPokedexCount(FLAG_GET_SEEN), pokedex.c 29-49, over the National POKeDEX).
+    fn offered(&self, state: &State) -> Vec<u16> {
         let mut groups = Vec::new();
-        let any_seen = self.table.groups.get(&GROUP_POKEMON.to_string()).is_some_and(|g| g.words.iter().any(|w| self.seen(data, state, &w.mon)));
-        if any_seen {
+        if state.pokedex.count(false, true) > 0 {
             groups.push(GROUP_POKEMON);
         }
         groups.extend(FIRST_PLAIN..=LAST_ALWAYS);
@@ -284,7 +303,7 @@ impl Flow {
     /// The words of a group as the screen lists them (easy_chat.c UnlockedECMonOrMove): a POKéMON must have been seen (POKéMON2 only for
     /// DEOXYS), a word of any other group is listed.
     pub fn listed(&self, group: u16, data: &Data, state: &State) -> Vec<(u16, String)> {
-        let Some(g) = self.table.groups.get(&group.to_string()) else { return Vec::new() };
+        let g = self.table.groups.get(&group.to_string()).unwrap_or_else(|| panic!("Easy Chat group {group} is not in the imported table (data/easy_chat.json)"));
         g.words
             .iter()
             .filter(|w| match group {
@@ -299,7 +318,7 @@ impl Flow {
     /// The words of a letter in ABC mode (easy_chat.c PopulateAlphabeticalGroups): each line of the letter's list is shown once, as the first
     /// of its words (IsWordUnlocked) that the player may use: its group offered and the word listed there.
     pub fn listed_by_letter(&self, letter: usize, data: &Data, state: &State) -> Vec<u16> {
-        let Some(lines) = self.table.by_letter.get(letter) else { return Vec::new() };
+        let lines = self.table.by_letter.get(letter).unwrap_or_else(|| panic!("Easy Chat ABC list {letter} is not in the imported table (data/easy_chat.json)"));
         lines
             .iter()
             .filter_map(|line| {
@@ -831,11 +850,10 @@ impl Flow {
     }
 
     /// The screen as the part that draws it needs it (ShouldDrawECUpArrow and ShouldDrawECDownArrow for the arrows).
-    pub fn view(&self, data: &Data, state: &State) -> View {
-        let _ = (data, state);
+    pub fn view(&self) -> View {
         let places: Vec<String> = self.words.iter().map(|w| if *w == EMPTY { String::new() } else { self.table.text_of(*w) }).collect();
         let cells: Vec<String> = if !self.alpha {
-            self.groups.iter().map(|g| self.table.groups.get(&g.to_string()).map_or(String::new(), |g| g.name.clone())).collect()
+            self.groups.iter().map(|g| self.table.groups.get(&g.to_string()).unwrap_or_else(|| panic!("Easy Chat group {g} is not in the imported table (data/easy_chat.json)")).name.clone()).collect()
         } else {
             let mut cells = Vec::new();
             for (y, row) in ALPHABET.iter().enumerate() {
@@ -940,7 +958,7 @@ mod tests {
         state.pokedex.set_seen(abra, 0).unwrap();
         state.events.flag_set(FLAG_GAME_CLEAR);
         state.events.flag_set(FLAG_NATIONAL_DEX);
-        f.groups = f.offered(&data, &state);
+        f.groups = f.offered(&state);
         assert_eq!(f.groups.first(), Some(&GROUP_POKEMON));
         assert_eq!(&f.groups[f.groups.len() - 4..], [GROUP_EVENTS, GROUP_MOVE_1, GROUP_MOVE_2, GROUP_POKEMON_2]);
         assert_eq!(f.listed(GROUP_POKEMON, &data, &state), vec![(f.table.groups["21"].words[0].value, "ABRA".to_string())]);
@@ -957,7 +975,7 @@ mod tests {
         let mut black = Vec::new();
         for _ in 0..20 {
             f.frame(&pad, &data, &mut state);
-            black.push(f.view(&data, &state).black);
+            black.push(f.view().black);
         }
         assert_eq!(black, [16, 16, 13, 13, 10, 10, 7, 7, 4, 4, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(f.run, Run::Input, "keys are read from the frame after the fade began");
@@ -1029,7 +1047,7 @@ mod tests {
         state.pokedex.set_seen(data.ids["SPECIES_ABRA"], 0).unwrap();
         state.events.flag_set(FLAG_GAME_CLEAR);
         state.events.flag_set(FLAG_NATIONAL_DEX);
-        f.groups = f.offered(&data, &state);
+        f.groups = f.offered(&state);
         assert_eq!(f.groups.len(), 21);
         press(&mut f, &mut pad, &[A_BUTTON], &data, &mut state);
         assert_eq!((f.phase, f.gx, f.gy, f.g_above), (Phase::Group, 0, 0, 0));
@@ -1072,7 +1090,7 @@ mod tests {
         let (mut f, data, mut state, mut pad) = flow(TYPE_PROFILE);
         press(&mut f, &mut pad, &[A_BUTTON, SELECT_BUTTON], &data, &mut state);
         assert!(f.alpha);
-        let cells = f.view(&data, &state).cells;
+        let cells = f.view().cells;
         assert_eq!(cells.iter().filter(|c| *c == "OTHERS").count(), 1, "OTHERS once, on the first row");
         assert_eq!((cells[6].as_str(), cells[13].as_str()), ("OTHERS", ""));
         // The letter A: its lines of sEasyChatWordsByLetter_A whose word is unlocked with the sixteen word groups offered.
@@ -1152,13 +1170,13 @@ mod tests {
         assert_eq!((f.phase, f.words[0]), (Phase::Field, first));
         // START: YES first, the two lines.
         press(&mut f, &mut pad, &[START_BUTTON], &data, &mut state);
-        let v = f.view(&data, &state);
+        let v = f.view();
         assert_eq!((f.phase, v.yes_no, v.instructions.clone()), (Phase::Confirm, Some(0), ["Your profile".to_string(), "is as shown. Okay?".to_string()]));
         // DOWN to NO (a move: SE_SELECT), A: back to the fields (A's SE_SELECT and the action's).
         assert_eq!(press(&mut f, &mut pad, &[DPAD_DOWN], &data, &mut state), [SE_SELECT]);
         assert_eq!(press(&mut f, &mut pad, &[A_BUTTON], &data, &mut state), [SE_SELECT, SE_SELECT]);
         assert_eq!(f.phase, Phase::Field, "NO goes back to the fields");
-        assert_eq!(f.view(&data, &state).instructions[1], "and make your profile.");
+        assert_eq!(f.view().instructions[1], "and make your profile.");
         press(&mut f, &mut pad, &[START_BUTTON, A_BUTTON], &data, &mut state);
         assert!(f.done() && f.committed && f.result == 1 && f.passphrase_answer() == 1);
         assert_eq!(state.easy_chat_profile, f.words);
@@ -1171,7 +1189,7 @@ mod tests {
         // B, UP to YES, A: the screen fades out and nothing is kept.
         press(&mut g, &mut pad, &[B_BUTTON, DPAD_UP, A_BUTTON], &data, &mut state);
         assert!(g.done() && !g.committed && g.result == 0 && state.easy_chat_profile.is_empty());
-        assert_eq!(g.view(&data, &state).black, 16, "faded to black");
+        assert_eq!(g.view().black, 16, "faded to black");
         // DELETE ALL (footer, A, UP to YES, A) empties the places and stays on the footer; OK then asks to quit.
         let (mut h, data, mut state, mut pad) = flow(TYPE_PROFILE);
         press(&mut h, &mut pad, &[DPAD_UP, A_BUTTON], &data, &mut state);

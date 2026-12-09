@@ -45,7 +45,6 @@ pub struct EasyChat {
     pub widths: BTreeMap<char, u32>,
     /// The alphabetical mode's lists (easy_chat_words_by_letter.h): index 0 the others, 1 to 26 A to Z; each a list of lines, each line the word values
     /// that share it (one, or the species written in both Pokemon groups: the line shows the first of them the player may use).
-    #[serde(default)]
     pub by_letter: Vec<Vec<Vec<u16>>>,
 }
 
@@ -55,9 +54,9 @@ impl EasyChat {
         serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/easy_chat.json")))).expect("Original Easy Chat words")
     }
 
-    /// The value of a plain word by its name (`EC_WORD_I_AM`).
+    /// The value of a plain word by its name (`EC_WORD_I_AM`); a name the imported table lacks stops by name (the names are the decomp's).
     pub fn value(&self, name: &str) -> u16 {
-        self.values.get(name).copied().unwrap_or(EMPTY)
+        self.values.get(name).copied().unwrap_or_else(|| panic!("Easy Chat word {name} is not in the imported table (data/easy_chat.json)"))
     }
 
     /// CopyEasyChatWord: the text of a saved word value, "" for none and "???" for one no group lists.

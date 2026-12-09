@@ -14,6 +14,7 @@ import re, subprocess, sys
 # they are cannot change any test, so it needs no build. A new reader that is not named here makes every README change
 # build (readers() finds it), so this list cannot go stale unseen.
 README_READERS = {'installer/src/ui.rs', 'rust-prototype/src/gamepad.rs', 'rust-prototype/tests/readme_facts.rs'}
+PLAY_TEST_FILES = {'rust-prototype/playtest-route.json', 'rust-prototype/playtest-results.json'}
 READS_README = r'include_str!\("[./]*README\.md"\)|join\("(\.\./)?README\.md"\)'
 
 
@@ -43,12 +44,13 @@ def decide(names, readme_same):
     # The whole Setup file (game exe, packaging, install smoke): what it ships or builds from, except Setup's own sources,
     # whose tests and build say enough for an everyday change (the release's check always packages).
     own = [n for n in code if re.match(r'installer/(src/|assets/|build\.rs$|Cargo\.(toml|lock)$)', n)]
-    # playtest-route.json is the play test's own table; Setup does not ship it.
-    beside = [n for n in ours if n.startswith('rust-prototype/') and n != 'rust-prototype/playtest-route.json' and not re.match(r'rust-prototype/(src|tests)/', n)]
+    # playtest-route.json is the play test's own table and playtest-results.json its result (read by tests/readme_facts.rs);
+    # Setup ships neither.
+    beside = [n for n in ours if n.startswith('rust-prototype/') and n not in PLAY_TEST_FILES and not re.match(r'rust-prototype/(src|tests)/', n)]
     package = bool(workflow or beside or 'VERSION' in names or [n for n in code if n.startswith('installer/') and n not in own])
     setup = bool(package or own or readme)
     tools = workflow or any(
-        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|test-run-smoke|test-pc-lock|test-playtest)\.ps1|smoke-map\.json)$', n) for n in names)
+        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|tour-plan|run-slow-tests|test-run-smoke|test-pc-lock|test-playtest|test-tour-plan|test-run-slow-tests)\.ps1|smoke-map\.json)$', n) for n in names)
     build = bool(code or readme)
     game = package or readme or any(n not in own for n in code)
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools}
@@ -73,7 +75,10 @@ CASES = [
     (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0)),
     (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1)),  # the smoke runner or the machine lock
     (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1)),  # the play test runner
+    (['rust-prototype/tools/tour-plan.ps1'], True, (1, 1, 1, 1, 1)),  # the tour's plan, its own test
+    (['rust-prototype/tools/run-slow-tests.ps1'], True, (1, 1, 1, 1, 1)),  # the slow tests' runner: its own test
     (['rust-prototype/playtest-route.json'], True, (1, 1, 0, 0, 0)),  # the play test's route: Setup does not ship it
+    (['rust-prototype/playtest-results.json'], True, (1, 1, 0, 0, 0)),  # the play test's result: the README test reads it
     (['VERSION', '.github/release/NOTES.md', 'README.md'], True, (1, 1, 1, 1, 0)),
     (['.github/workflows/build.yml'], True, (1, 1, 1, 1, 1)),       # this check itself: everything
     (['LICENSE'], True, (1, 1, 0, 0, 0)),
