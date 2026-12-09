@@ -158,16 +158,20 @@ def notice_boards(parts):
     return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
-def model_parts(m, root, cave, decode, tree_of=None):
-    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. With `tree_of(m, mesh, mesh index)`
-    ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries `tree` = (group, its tree): `things` takes a tree whole.
-    A part that holds two trees' vertices stops with TreeCrownError."""
+def model_parts(m, root, cave, decode, placed=None, tree_of=None):
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. `placed`: a
+    world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here.
+    With `tree_of(m, mesh, mesh index)` ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries
+    `tree` = (group, its tree): `things` takes a tree whole. A part that holds two trees' vertices stops with TreeCrownError."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
-        n, cols = decode(mesh)
-        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        if placed is not None:
+            n, pos = placed(grp['mesh'])
+        else:
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
         path = world_fit.bone_path(m, grp['bone'])
         comps = world_fit._components(n, [p['faces'] for p in mesh['polys']])
         owner = {}

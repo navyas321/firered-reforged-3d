@@ -93,6 +93,7 @@ pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
+pub mod item_picture;
 pub mod intro;
 pub mod item_use;
 pub mod itemfinder;
