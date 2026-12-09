@@ -1030,10 +1030,11 @@ pub(super) fn drive(
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
     let menus = a_menu_is_up(menu.open, bag.open, team.open, town.blocks_field());
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
-    // arrival was pictured black in the dark of the way through).
+    // arrival was pictured black in the dark of the way through), and after a battle's return has lifted its black (stills7-brock-badge-dark:
+    // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
     // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
-    let holds = fade.alpha() == 0. && (beat.reached)(&seen);
+    let holds = lit(fade.alpha(), director.player.black) && (beat.reached)(&seen);
     if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
@@ -1884,8 +1885,39 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
     exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
 }
 
+/// The screen is shown: no darkness over it, neither a way through's fade (fade.rs) nor a battle's return (battle_director.rs, Beat::Return: black
+/// over the field while the battle fades out and the field fades in).
+fn lit(fade: f32, battle_black: f32) -> bool {
+    fade == 0. && battle_black == 0.
+}
+
 #[cfg(test)]
 mod tests {
+    /// stills7-brock-badge-dark: a beat met while the field fades in from a battle (Brock's BOULDERBADGE, set by the gym's script as the
+    /// battle returns) is pictured only once the screen is lit. The battle's own return (Beat::Return) is played: black over the field while
+    /// it fades out, the LeaveBattle cue, then the field fading in: the screen is not lit until its black is gone.
+    #[test]
+    fn a_beat_met_as_a_battle_returns_is_pictured_once_its_black_has_lifted() {
+        use super::super::battle_director::{Beat, Cue, Player};
+        let mut p = Player::default();
+        p.begin(vec![Beat::Return]);
+        let (mut left, mut dark_after_leaving, mut frames) = (false, 0, 0);
+        while !(left && p.black == 0.) {
+            frames += 1;
+            assert!(frames < 600, "the return ends: black {}", p.black);
+            if p.step(1. / 60., false, false) == Some(Cue::LeaveBattle) {
+                left = true;
+            }
+            if left && p.black > 0. {
+                dark_after_leaving += 1;
+                assert!(!super::lit(0., p.black), "the field fading in from the battle (black {}) is not a lit screen", p.black);
+            }
+        }
+        assert!(dark_after_leaving > 0, "the field fades in after the battle is left (the frames a badge can be set in)");
+        assert!(super::lit(0., p.black), "the return over: lit");
+        assert!(!super::lit(0.5, 0.), "a way through's fade is not lit either");
+    }
+
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
     #[test]
     fn a_resumed_run_starts_at_its_saved_act() {

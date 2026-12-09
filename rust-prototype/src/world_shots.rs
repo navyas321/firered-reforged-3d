@@ -17,6 +17,9 @@
 //! - `flags`: optional, a list of flag numbers set before the shot (a story state a picture needs: the National POKeDEX, a switch pressed).
 //! - `follower`: optional, a kind's name (PIKACHU): it is the party's lead and the Pokemon that follows, and stands beside the player on the
 //!   side the camera's right is, as the game's own follower does after a walk (the party is that one Pokemon);
+//! - `surf`: optional, a kind's name (LAPRAS): the party is that one Pokemon and the player rides it on the water at the shot's place, as a
+//!   player who comes into a map standing on surfable water is surfing (overworld.c GetAdjustedInitialTransitionFlags, surf.rs `keep`); the
+//!   place must be surfable water;
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -59,6 +62,8 @@ pub(super) struct Shot {
     pub flags: Vec<u16>,
     /// The kind that follows the player in this picture (`SPECIES_` name without the prefix).
     pub follower: Option<String>,
+    /// The kind the player rides on the water in this picture (`SPECIES_` name without the prefix).
+    pub surf: Option<String>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -83,6 +88,8 @@ pub(super) struct WorldShots {
     fades: u32,
     first: bool,
     probe: bool,
+    /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
+    failed: bool,
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -109,6 +116,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 lit: s["lit"].as_bool(),
                 ship: s["ship"].as_bool().unwrap_or(false),
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
             })
         })
@@ -182,6 +190,34 @@ pub(super) fn with_follower(
     Ok(())
 }
 
+/// A shot's `surf`: `kind` is the party's one Pokemon and the player rides it on the water he stands on (surf.rs: a player standing on surfable
+/// water is surfing, on the party Pokemon that carries him). An error, and nothing changed, when the place is not surfable water.
+pub(super) fn on_water(
+    session: &mut super::persistence::Session,
+    kind: &str,
+    game: &mut firered_native_prototype::Game,
+    world: &firered_native_prototype::World,
+) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    use firered_native_prototype::field_move::Doer;
+    use firered_native_prototype::surf::Surfer;
+    let here = world.map(&game.map);
+    if !firered_native_prototype::surfable_behavior(here.behavior(game.position)) {
+        return Err(format!("{} {:?} is not water to surf on", game.map, game.position));
+    }
+    let super::persistence::Session { data, state, .. } = session;
+    let species = *data.ids.get(&format!("SPECIES_{kind}")).ok_or(format!("no kind {kind}"))?;
+    if state.party.len() != 1 || state.party[0].species != species {
+        let mon = Pokemon::create(data, &mut state.rng, species, 40, 31, None, OtId::Player, state.trainer_id)?;
+        state.party.clear();
+        state.party.push(mon);
+    }
+    game.elevation = here.elevation(game.position);
+    game.mount = None;
+    game.surf = Surfer::of(Doer::Team(0), &state.party);
+    Ok(())
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -199,6 +235,9 @@ pub(super) fn drive(
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
+    if w.failed {
+        return;
+    }
     if w.probe {
         clear.0 = PROBE;
         p.effects = false;
@@ -241,9 +280,22 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
+        // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
             if let Err(e) = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, [x, z], shot.look) {
-                println!("world shots: {}: {e}", shot.name);
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
+            }
+        }
+        if let Some(kind) = &shot.surf {
+            let Simulation { game, world, .. } = &mut *s;
+            if let Err(e) = on_water(&mut session, kind, game, world) {
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
             }
         }
         match shot.lit {
@@ -298,7 +350,8 @@ mod tests {
     }
 
     /// The shots files of the looks (`shots/*.json`, the stills of a design as data): each goes through the game's own parser, names a map the
-    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another.
+    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another;
+    /// a shot that rides on the water stands where the game lets him surf.
     #[test]
     fn the_shots_files_of_the_looks_are_data_the_game_takes() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -321,6 +374,12 @@ mod tests {
                 assert!(map.in_bounds(Cell(shot.x.round() as i32, shot.z.round() as i32)), "{at}: ({}, {}) is outside {}", shot.x, shot.z, shot.map);
                 assert!([0., 90., 180., 270.].contains(&shot.look), "{at}: the facing is not a compass direction");
                 assert!(r["must"].as_str().is_some_and(|m| m.trim().len() > 10), "{at}: it does not say what must be seen");
+                // A ride on the water is taken where the game lets him surf (on_water refuses any other place and ends the run).
+                if shot.surf.is_some() {
+                    let (m, x, z) = resolve(&world, &shot.map, shot.x, shot.z);
+                    let cell = Cell(x.round() as i32, z.round() as i32);
+                    assert!(firered_native_prototype::surfable_behavior(world.map(&m).behavior(cell)), "{at}: {m} {cell:?} is not water to surf on");
+                }
             }
         }
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
@@ -376,6 +435,29 @@ mod tests {
         with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
         assert_eq!(session.state.party.len(), 1);
         assert!(!trail.moving(), "it stands, it does not walk on the spot");
+    }
+
+    /// A shot with `surf` puts the player on the water on the party's one Pokemon of that kind; on land it is refused and nothing changes.
+    #[test]
+    fn a_shot_with_surf_has_the_player_ride_that_pokemon_on_the_water() {
+        let shots = parse(r#"[{"name": "s", "map": "route19", "x": 12, "z": 20, "look": 0, "pitch": 0.3, "surf": "lapras"}]"#).unwrap();
+        assert_eq!(shots[0].surf.as_deref(), Some("LAPRAS"));
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route19");
+        let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", std::process::id()));
+        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        // Route 19's first rows are Fuchsia's beach (land); row 20 is open sea.
+        game.position = Cell(10, 1);
+        assert!(on_water(&mut session, "LAPRAS", &mut game, &world).is_err(), "land is no water to surf on");
+        assert!(game.surf.is_none());
+        game.position = Cell(12, 20);
+        on_water(&mut session, "LAPRAS", &mut game, &world).unwrap();
+        let party = &session.state.party;
+        assert_eq!(party.len(), 1);
+        assert_eq!(session.data.species_id_name(party[0].species), "LAPRAS");
+        let surf = game.surf.expect("he rides on the water");
+        assert_eq!((surf.species, surf.slot), (party[0].species, 0));
+        assert!(surf.still(party), "the game keeps him on it: the Pokemon in that slot is the one he rides");
     }
 
     #[test]
