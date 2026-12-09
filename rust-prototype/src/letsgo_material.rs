@@ -1540,9 +1540,10 @@ mod chain_tests {
             app.update();
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
-        // Its pictures by label: the file is read, so these are the handles of that read (no second read).
-        let leaf: Handle<Image> = server.load(GltfAssetLabel::Texture(0).from_asset("tree.glb"));
-        let ramp: Handle<Image> = server.load(GltfAssetLabel::Texture(1).from_asset("tree.glb"));
+        // Its pictures as the game takes them (`take_texture`: the handles of that read, no second read; asking by label once the read's
+        // own handle is let go reads the whole file again, which CI showed as the ramp `Loading`).
+        let leaf = take_texture(&server, "tree.glb", 0).expect("the file's read made its leaf");
+        let ramp = take_texture(&server, "tree.glb", 1).expect("the file's read made its ramp");
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         {
