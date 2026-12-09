@@ -501,7 +501,7 @@ pub fn sweet_scent(world: &crate::World, game: &crate::Game, state: &mut State, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mon_with(data: &Data, moves: [&str; 4]) -> Pokemon {
@@ -571,7 +571,7 @@ mod tests {
     /// FH-15: a technique is on only with the badge AND the HM (neither, one of the two, both), for every wired one; and a save that
     /// already holds both has it with no further step. Every one of the seven is wired.
     #[test]
-    fn a_technique_is_on_only_with_its_badge_and_its_hm() {
+    pub(crate) fn a_technique_is_on_only_with_its_badge_and_its_hm() {
         let d = Data::source();
         for k in [CUT, FLASH, FLY, STRENGTH, SURF, ROCK_SMASH, WATERFALL] {
             let mut state = State::new(&d, 1, 2);
