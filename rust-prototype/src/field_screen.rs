@@ -200,6 +200,8 @@ pub(super) struct Field {
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
+    /// A fall onto the water of the Seafoam Islands' B3F or B4F has just landed him: the carrier is still to be chosen (surf_field::land_from_fall).
+    pub(super) fall_landing: bool,
     /// WATERFALL began (A at the waterfall, or the party card's WATERFALL): the Pokemon's scene is playing; once it is released he
     /// climbs (waterfall.rs, surf_field.rs).
     pub(super) waterfall_use: bool,
@@ -505,6 +507,7 @@ impl Field {
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
+            fall_landing: false,
             waterfall_use: false,
             flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
@@ -761,7 +764,6 @@ impl Field {
         simulation: &mut Simulation,
         session: &mut Session,
         enabled: bool,
-        fit: &dyn Fn(u16) -> bool,
     ) -> Result<(), String> {
         if self.active() {
             return Ok(());
@@ -840,13 +842,9 @@ impl Field {
             {
                 session.state.events.var_set(0x4001, 1)?;
                 // SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING): he lands on the water surfing, with FH-17's Pokemon (as
-                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise. The carrier
-                // is a kind whose made model can carry him on the water (`fit`, the test surf::keep applies).
-                if simulation.game.surf.is_none() {
-                    let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|m| fit(m.species));
-                    simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
-                    simulation.game.mount = None;
-                }
+                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise. The carrier is
+                // chosen by surf_field::land_from_fall, with the model-fit test surf::keep applies (the kind whose made model can carry him).
+                self.fall_landing = true;
             }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
@@ -3389,7 +3387,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu, printer, catalog): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>, Res<super::models::Catalog>),
+    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -3435,7 +3433,6 @@ pub(super) fn update(
         &mut simulation,
         &mut session,
         prefs.actor_scenes && prefs.field_scripts,
-        &|species| super::surf_field::fits(&catalog, species),
     ) {
         session.error = format!("Original map scene unavailable: {e}");
         return;
@@ -7301,7 +7298,7 @@ mod map_load_tests {
     }
 
     /// FieldCB_FallWarpExit (field_effect.c 1155): a player who falls onto the water of the Seafoam Islands' B3F or B4F lands surfing. His
-    /// carrier is chosen as surf::keep chooses it (FH-17 with `fit`): the party's knower of SURF when its model can carry him, else the lent one.
+    /// carrier is chosen (surf_field::land_from_fall) as surf::keep chooses it (FH-17 with `fit`): the party's knower of SURF when its model can carry him, else the lent one.
     #[test]
     fn a_fall_onto_the_seafoam_water_is_carried_by_a_kind_whose_model_fits() {
         use firered_native_prototype::core::{OtId, Pokemon};
@@ -7333,7 +7330,7 @@ mod map_load_tests {
                 };
                 let mut field = Field::new(0);
                 let fit = |species: u16| carries || species != squirtle;
-                field.scene(&mut simulation, &mut session, true, &fit).unwrap();
+                field.scene(&mut simulation, &mut session, true).unwrap();
                 let m = world.map(map_id);
                 let water = (0..m.tiles.len() as i32)
                     .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| firered_native_prototype::Cell(x, z)))
@@ -7341,7 +7338,9 @@ mod map_load_tests {
                     .expect("the floor has water");
                 simulation.place(map_id, water, None);
                 simulation.game.fell = true;
-                field.scene(&mut simulation, &mut session, true, &fit).unwrap();
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                assert_eq!(session.state.events.var_get(0x4001).unwrap(), 1, "{map_id}: the current carries him");
+                super::super::surf_field::land_from_fall(&mut field, &mut simulation, &session, &fit);
                 let carrier = simulation.game.surf.unwrap_or_else(|| panic!("{map_id} ({who}): he lands surfing"));
                 if carries {
                     assert_eq!((carrier.species, carrier.is_lent()), (squirtle, false), "{map_id}: the party's knower carries him");
@@ -7377,7 +7376,7 @@ mod map_load_tests {
                 dirty: false,
             };
             let mut field = Field::new(0);
-            field.scene(&mut simulation, &mut session, scripts, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
             // A temporary flag and variable left on the map behind; the player walks into the next.
             session.state.events.flag_set(2);
             session.state.events.var_set(0x4002, 7).unwrap();
@@ -7389,23 +7388,23 @@ mod map_load_tests {
             simulation.game.pending_script = None;
             // A line is up as the map loads (the whiteout's, after a lost battle).
             simulation.game.dialogue = Some(("Whiteout".into(), vec!["a line".into()], 0));
-            field.scene(&mut simulation, &mut session, scripts, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(!session.actors.contains_key("route1"), "scripts {scripts}: the entered map's templates are fresh from its header");
             // The hold waits behind that line without locking the player, or A could never close it; once it is closed the
             // entry scripts are looked at and the hold ends (Route 1 has none).
             assert!(!simulation.game.script_locked, "scripts {scripts}: a line up at a map load can be answered");
             simulation.game.dialogue = None;
-            field.scene(&mut simulation, &mut session, scripts, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(!field.entering() && !simulation.game.script_locked, "scripts {scripts}: the hold ends after the line");
             assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
             // A warp that lands on the SAME map is a map load too (FireRed's LoadMapFromWarp runs at every warp).
             session.state.events.flag_set(2);
             simulation.game.warps += 1;
-            field.scene(&mut simulation, &mut session, scripts, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(!session.state.events.flag_get(2), "scripts {scripts}: a warp onto the same map clears the temporaries");
             // Standing on the map is not a map load: a value a script sets now lives on.
             session.state.events.flag_set(2);
-            field.scene(&mut simulation, &mut session, scripts, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(session.state.events.flag_get(2), "scripts {scripts}: only a load clears");
         }
     }
@@ -7443,7 +7442,7 @@ mod sighting_turn_tests {
                 dirty: false,
             };
             let mut field = Field::new(0);
-            field.scene(&mut simulation, &mut session, true, &|_| true).unwrap();
+            field.scene(&mut simulation, &mut session, true).unwrap();
             let (at, facing, sight) = field
                 .actors
                 .actors
@@ -7458,7 +7457,7 @@ mod sighting_turn_tests {
             simulation.game.script_locked = false;
             simulation.game.pending_script = None;
             for _ in 0..40 {
-                field.scene(&mut simulation, &mut session, true, &|_| true).unwrap();
+                field.scene(&mut simulation, &mut session, true).unwrap();
                 if field.sighting.is_some() {
                     break;
                 }

@@ -10,7 +10,7 @@ use firered_native_prototype::field_move::{self, SURF, WATERFALL};
 use firered_native_prototype::surf::{self, Ask, Surfer};
 
 /// Whether a Pokemon of this kind can carry him on the water as the made files have it (the kind's ride model for the water).
-pub(super) fn fits(catalog: &models::Catalog, species: u16) -> bool {
+fn fits(catalog: &models::Catalog, species: u16) -> bool {
     catalog.water_mount(species).is_some()
 }
 
@@ -47,6 +47,18 @@ fn ask_waterfall(game: &firered_native_prototype::Game) -> Option<surf::Ask> {
     game.pending_surf.filter(|a| matches!(a, surf::Ask::Waterfall | surf::Ask::WallOfWater))
 }
 
+/// FieldCB_FallWarpExit (field_effect.c 1155): a player who fell onto the water of the Seafoam Islands' B3F or B4F lands surfing, with FH-17's
+/// Pokemon (as ForcePlayerToStartSurfing): the party's knower of SURF whose model can carry him (`fit`, the test `surf::keep` applies), else the
+/// technique's lent one. `Field::scene` marks the landing; the carrier is chosen here, where the model catalog is.
+pub(super) fn land_from_fall(field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, fit: &dyn Fn(u16) -> bool) {
+    if !std::mem::take(&mut field.fall_landing) || s.game.surf.is_some() {
+        return;
+    }
+    let who = field_move::pick(&session.data, &session.state, SURF, None, &|m| fit(m.species));
+    s.game.surf = who.and_then(|who| Surfer::of(who, &session.state.party));
+    s.game.mount = None;
+}
+
 pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
@@ -56,6 +68,7 @@ pub(super) fn drive(
     mut sound: ResMut<sound_device::SoundPlayer>,
 ) {
     let s = &mut *s;
+    land_from_fall(&mut field, s, &session, &|species| fits(&catalog, species));
     // A boulder pushed: the people of the room move it.
     if let Some((at, d)) = s.game.pending_push.take() {
         if field.actors.push_boulder(at, d) {
