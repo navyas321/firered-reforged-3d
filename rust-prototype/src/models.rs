@@ -1397,7 +1397,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
-        let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
+        let wall_rows = r["wall"]["rows"].as_f64().map(|c| c as f32).unwrap_or(wall.1);
         out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, fill });
     }
     out

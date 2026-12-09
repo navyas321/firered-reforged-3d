@@ -237,6 +237,27 @@ class KindTable(unittest.TestCase):
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 
+    def test_face_rates_are_exact_along_and_up_whatever_the_lean_or_the_turn_of_the_picture(self):
+        """room-wall-rows-thresholds: a face's picture rate along it and up it is read from its own axes, with no lean cut and no fallback."""
+        import import_letsgo_rooms as R
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 0), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        # the wall leans back 45 degrees: the same picture spreads over a longer way up
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 250), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / (250 * 2 ** 0.5))
+        # the picture turned a quarter: its u runs up the wall and its v along it; the rates stay those of the axes
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 0), (0, 0), (0, 1), (-1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        # a wall turned to face another way gives the same
+        along, up = R.face_rates((0, 0, 0), (0, 0, 600), (0, 250, 600), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        self.assertIsNone(R.face_rates((0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0), (1, 0), (2, 0)))     # a face with no area
+        self.assertIsNone(R.face_rates((0, 0, 0), (600, 0, 0), (600, 0, 600), (0, 0), (1, 0), (1, 1)))     # a floor has no along or up
+
     def test_no_centre_or_mart_wall_repeats_its_picture_to_the_cell(self):
         """Census over the last room import: every Pokemon Center and Mart wall covers more than two cells to a repeat along
         (Let's Go's own span is 4 to 6), so none shows as a stripe a cell wide."""
