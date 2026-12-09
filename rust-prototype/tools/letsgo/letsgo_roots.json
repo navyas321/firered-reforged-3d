@@ -1803,52 +1803,6 @@
    ]
   },
   {
-   "map": "cerulean_cave_b1f",
-   "area": "t004d01",
-   "model": "t004d0103_00",
-   "root": [
-    -202.25,
-    -0.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    40,
-    0,
-    23
-   ],
-   "cave": true,
-   "score": 1.212,
-   "registration": [
-    -202.25,
-    -0.75
-   ],
-   "sharpness": 0.449
-  },
-  {
-   "map": "seafoam_islands_b4f",
-   "area": "r020d01",
-   "model": "r020d0105_1_00",
-   "root": [
-    -102.25,
-    -91.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": true,
-   "score": 0.603,
-   "registration": [
-    -102.25,
-    -91.75
-   ],
-   "sharpness": 0.102
-  },
-  {
    "map": "victory_road_2f",
    "area": "r023d01",
    "model": "r023d0102_00",

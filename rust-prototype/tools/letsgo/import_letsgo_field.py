@@ -2483,6 +2483,14 @@ def write_walls(out, mids=None, log=print):
         log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
 
 
+# Cave floors with no Let's Go row, each with why (D-899): Let's Go redrew them, so none of FireRed's ladders pairs with one of its ladders and
+# no root follows from its placement. They draw as a cave floor with no model does: the kit, FireRed's own layout, ladders on their warp cells.
+NO_LETSGO_ROW = {
+    'cerulean_cave_b1f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
+    'seafoam_islands_b4f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
+}
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -2552,6 +2560,9 @@ def main(romfs, out, work, only=None, log=print):
             made[mid] = json.load(open(hp, encoding='utf-8'))
     want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
+    for m in (want if want is not None else list(NO_LETSGO_ROW)):
+        if m in NO_LETSGO_ROW and m not in order:
+            print(f'field: {m}: {NO_LETSGO_ROW[m]}', flush=True)
     # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
     # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
     field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))

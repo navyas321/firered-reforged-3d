@@ -74,6 +74,21 @@ def test_a_floor_no_warp_reaches_stops_with_a_named_error_and_the_placed_floors(
     assert e.value.roots is None
 
 
+def test_beside_is_the_cell_and_the_eight_round_it():
+    assert c.beside((350.0, 350.0), (400.0, 400.0)) and c.beside((350.0, 350.0), (250.0, 450.0))
+    assert not c.beside((350.0, 350.0), (560.0, 400.0)), "two cells away along x"
+
+
+def test_two_ladders_beside_the_arrival_point_is_no_pair_and_said():
+    zones, maps, rows, other = made()
+    zones['zb'].append(lg((450.0, 450.0), 'za'))           # a second Let's Go ladder to a, in the cell beside the arrival (400, 400)
+    ladders(maps)
+    said = []
+    with pytest.raises(c.CaveArrivalError):
+        c.arrival_roots(zones, maps, rows, other, log=said.append)
+    assert any("skipped: 2 Let's Go ladders on or beside the cell of its arrival point" in m for m in said), said
+
+
 ROMFS = os.environ.get('FR3D_LETSGO_ROMFS')
 
 

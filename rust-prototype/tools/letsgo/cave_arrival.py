@@ -24,6 +24,7 @@ import math
 import os
 import struct
 
+CELL = 100.0         # Let's Go units to a cell
 MB_LADDER = 0x61     # pokefirered include/constants/metatile_behaviors.h:73
 
 
@@ -101,6 +102,11 @@ def zone_warps(romfs):
     return out
 
 
+def beside(at, point):
+    """Whether `point` lies in the cell of `at` or in one of the eight cells round it (a cell is 100 model units)."""
+    return all(abs(math.floor(a / CELL) - math.floor(p / CELL)) <= 1 for a, p in zip(at, point))
+
+
 def snap(v):
     """The model's own cell grid: a root is a whole cell plus a half."""
     return math.floor(v) + 0.5
@@ -156,13 +162,15 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
         exits_lg = [w for w in zones.get(zone_of[a], []) if w['to'] not in mid_of]
         # The door: each exit of FireRed against Let's Go's exit that leads to a zone of the map it goes to. Let's Go names the destination of an
         # exit by the zone it arrives in, which is not always the outdoor zone that has the door (Mt. Moon 1F's exit says road003 and arrives in
-        # road004_1's frame), so the pair is found from the outdoor zone's own warp into this floor: the exit arriving nearest to it.
+        # road004_1's frame), so the pair is found from the outdoor zone's own warp into this floor: the one exit of this floor in the cell column of the point where it arrives.
         door_x = set()
         for e in exits_fr:
             for oz in outside.get(e['map'], ()):
                 for ow in (w for w in zones.get(oz, []) if w['to'] == zone_of[a]):
+                    # NOTE (open with the lead, D-899): the exits stand beyond the map's edge as triggers, up to two cells from the arrival point
+                    # (Mt. Moon 1F, Cerulean 1F, Seafoam 1F, Victory Road 1F), so no "on or beside" rule finds them; the exit nearest to it.
                     if exits_lg:
-                        x = min(exits_lg, key=lambda x: math.hypot(x['arrive'][0] - ow['at'][0], x['arrive'][1] - ow['at'][1]))
+                        x = min(exits_lg, key=lambda x: math.hypot(x['at'][0] - ow['arrive'][0], x['at'][1] - ow['arrive'][1]))
                         door_x.add(snap(e['at'][0] - x['at'][0] / 100.0))
         if not door_x:
             raise CaveArrivalError(f"{a}: no exit of Let's Go's zone {zone_of[a]} leads to a zone of the map any FireRed exit leads to ({sorted({e['map'] for e in exits_fr})})")
@@ -203,8 +211,14 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
                 if not mine or not back:
                     log(f"{a}: warp at {list(w['at'])} to {b} skipped: no Let's Go ladder", (a, tuple(w['at'])))
                     continue
+                # The arrival ladder is THE one Let's Go ladder of the new floor in the cell of the arrival point or a cell beside it (one arrives
+                # on or beside the ladder one climbs); none, or two, is a warp that cannot be paired (D-899).
                 q = mine[0]['arrive']
-                ladder = min(back, key=lambda x: math.hypot(x['at'][0] - q[0], x['at'][1] - q[1]))
+                near = [x for x in back if beside(x['at'], q)]
+                if len(near) != 1:
+                    log(f"{a}: warp at {list(w['at'])} to {b} skipped: {len(near)} Let's Go ladders on or beside the cell of its arrival point", (a, tuple(w['at'])))
+                    continue
+                ladder = near[0]
                 roots[b] = (*_root(w['to'], ladder['at']), f"arrival from {a} by the warp at {list(w['at'])}")
                 queue.append(b)
                 break
