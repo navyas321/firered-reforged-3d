@@ -41,7 +41,7 @@ def made():
     zones = {
         'za': [lg((550.0, 650.0), 'zb', (400.0, 400.0)), lg((1890.0, 4000.0), 'zout')],
         'zb': [lg((350.0, 350.0), 'za'), lg((950.0, 950.0), 'za')],
-        'zout': [lg((1890.0, 3850.0), 'za')],
+        'zout': [lg((1890.0, 3850.0), 'za', (1890.0, 3900.0))],
     }
     rows = [dict(map='a', model='za_00'), dict(map='b', model='zb_00')]
     ladders(maps)
@@ -67,7 +67,7 @@ def test_a_warp_with_no_lets_go_ladder_is_skipped_and_said_once():
 
 def test_a_floor_no_warp_reaches_stops_with_a_named_error_and_the_placed_floors():
     zones, maps, rows, other = made()
-    zones['za'] = [zones['za'][1]]                          # no Let's Go ladder of a leads to b at all
+    zones['za'] = [lg((550.0, 650.0), 'zelsewhere'), zones['za'][1]]                          # no Let's Go ladder of a leads to b at all
     with pytest.raises(c.CaveArrivalError) as e:
         c.arrival_roots(zones, maps, rows, other, log=lambda m: None)
     assert str(e.value) == "a: no ladder warp of the floor has a Let's Go ladder that gives one root agreeing with the door's x [-0.5]"
@@ -87,6 +87,14 @@ def test_two_ladders_beside_the_arrival_point_is_no_pair_and_said():
     with pytest.raises(c.CaveArrivalError):
         c.arrival_roots(zones, maps, rows, other, log=said.append)
     assert any("skipped: 2 Let's Go ladders on or beside the cell of its arrival point" in m for m in said), said
+
+
+def test_the_door_exit_is_the_one_beyond_the_arrival_point_in_its_column_on_the_outer_side():
+    floor = [lg((100.0, 100.0), 'x'), lg((1000.0, 300.0), 'x'), lg((1890.0, 4000.0), 'o'), lg((1890.0, 4300.0), 'o'), lg((900.0, 4100.0), 'o')]
+    exits = [floor[2], floor[3], floor[4]]
+    assert c.door_exits(exits, floor, (1890.0, 3900.0)) == [floor[2], floor[3]], "two exits beyond the arrival in its column: the caller skips the pairing"
+    assert c.door_exits(exits[:1], floor, (1890.0, 3900.0)) == [floor[2]]
+    assert c.door_exits(exits[:1], floor, (1890.0, 4200.0)) == [], "an exit on the inner side of the arrival is none"
 
 
 ROMFS = os.environ.get('FR3D_LETSGO_ROMFS')

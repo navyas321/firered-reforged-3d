@@ -107,6 +107,24 @@ def beside(at, point):
     return all(abs(math.floor(a / CELL) - math.floor(p / CELL)) <= 1 for a, p in zip(at, point))
 
 
+# Floors of a cave Let's Go redrew, with no ladder pair and so no row in letsgo_roots.json (D-899); they are drawn from the kit.
+ROWLESS = ('cerulean_cave_b1f', 'seafoam_islands_b4f')
+
+
+def door_exits(exits, floor_warps, arrive):
+    """The exits of a floor that lie beyond the arrival point `arrive` in its column (the same cell in x, or in z), on the outer side of the
+    floor: away from the middle of all the floor's warps (the exits stand past the map's edge, as triggers)."""
+    mx = sum(w['at'][0] for w in floor_warps) / len(floor_warps)
+    mz = sum(w['at'][1] for w in floor_warps) / len(floor_warps)
+    out = []
+    for x in exits:
+        dx, dz = x['at'][0] - arrive[0], x['at'][1] - arrive[1]
+        cx, cz = math.floor(x['at'][0] / CELL) - math.floor(arrive[0] / CELL), math.floor(x['at'][1] / CELL) - math.floor(arrive[1] / CELL)
+        if cx == 0 and cz != 0 and dz * (arrive[1] - mz) > 0 or cz == 0 and cx != 0 and dx * (arrive[0] - mx) > 0:
+            out.append(x)
+    return out
+
+
 def snap(v):
     """The model's own cell grid: a root is a whole cell plus a half."""
     return math.floor(v) + 0.5
@@ -116,10 +134,12 @@ def _root(cell, at):
     return (snap(cell[0] - at[0] / 100.0), snap(cell[1] - at[1] / 100.0))
 
 
-def arrival_roots(zones, maps, rows, other_rows=(), log=print):
+def arrival_roots(zones, maps, rows, other_rows=(), log=print, rowless=None):
     """rows: the table's cave rows [{map, model}] in the table's order; maps: FireRed's world by id; zones: zone_warps(romfs).
     other_rows: the table's rows of the maps outside the cave (an exit's Let's Go zone is one of the models of the map FireRed's exit leads to).
+    rowless: floors of the cave the table has no row for (Let's Go redrew them): a warp to one is neither a way out nor a way the walk takes.
     Returns {map id: (tx, tz, how)}. Raises CaveArrivalError."""
+    rowless = ROWLESS if rowless is None else rowless
     said = set()
     _log = log
 
@@ -144,7 +164,7 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
         """FireRed's warps of the floor in event order: the ones to another floor of the cave only where the warp is on a ladder cell (MB_LADDER;
         a hole or a landing is no ladder), the exits all."""
         return [w for w in maps[m]['warps'] if (w.get('source_index') is None or w['source_index'] >= 0)
-                and (w['map'] not in cave or w['map'] == m or ladder_cell(m, w['at']))]
+                and w['map'] not in rowless and (w['map'] not in cave or w['map'] == m or ladder_cell(m, w['at']))]
 
     def lg_to(m, dest_zone):
         return [w for w in zones.get(zone_of[m], []) if w['to'] == dest_zone]
@@ -159,7 +179,7 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
         ladders = [w for w in ws if w['map'] in cave and w['map'] != a]
         if not ladders:
             raise CaveArrivalError(f"{a}: an entrance floor with no warp to another floor of its cave: its root has no ladder pair")
-        exits_lg = [w for w in zones.get(zone_of[a], []) if w['to'] not in mid_of]
+        zone_exits = [w for w in zones.get(zone_of[a], []) if w['to'] not in mid_of]
         # The door: each exit of FireRed against Let's Go's exit that leads to a zone of the map it goes to. Let's Go names the destination of an
         # exit by the zone it arrives in, which is not always the outdoor zone that has the door (Mt. Moon 1F's exit says road003 and arrives in
         # road004_1's frame), so the pair is found from the outdoor zone's own warp into this floor: the one exit of this floor in the cell column of the point where it arrives.
@@ -167,11 +187,14 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
         for e in exits_fr:
             for oz in outside.get(e['map'], ()):
                 for ow in (w for w in zones.get(oz, []) if w['to'] == zone_of[a]):
-                    # NOTE (open with the lead, D-899): the exits stand beyond the map's edge as triggers, up to two cells from the arrival point
-                    # (Mt. Moon 1F, Cerulean 1F, Seafoam 1F, Victory Road 1F), so no "on or beside" rule finds them; the exit nearest to it.
-                    if exits_lg:
-                        x = min(exits_lg, key=lambda x: math.hypot(x['at'][0] - ow['arrive'][0], x['at'][1] - ow['arrive'][1]))
-                        door_x.add(snap(e['at'][0] - x['at'][0] / 100.0))
+                    # D-899: the door's exit is THE one Let's Go exit of the floor in the arrival point's column (or row, on a floor whose way out
+                    # is east or west) that lies beyond the arrival on the floor's outer side (away from the middle of its warps), where the exits
+                    # stand as triggers past the map's edge; none or two is no pair, said.
+                    near = door_exits(zone_exits, zones.get(zone_of[a], []), ow['arrive'])
+                    if len(near) != 1:
+                        log(f"{a}: the way in from {e['map']} skipped for the door: {len(near)} Let's Go exits beyond the arrival point {list(ow['arrive'])} in its column", (a, 'door', e['map']))
+                        continue
+                    door_x.add(snap(e['at'][0] - near[0]['at'][0] / 100.0))
         if not door_x:
             raise CaveArrivalError(f"{a}: no exit of Let's Go's zone {zone_of[a]} leads to a zone of the map any FireRed exit leads to ({sorted({e['map'] for e in exits_fr})})")
         chosen = None
