@@ -88,6 +88,8 @@ pub(super) struct WorldShots {
     fades: u32,
     first: bool,
     probe: bool,
+    /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
+    failed: bool,
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -233,6 +235,9 @@ pub(super) fn drive(
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
+    if w.failed {
+        return;
+    }
     if w.probe {
         clear.0 = PROBE;
         p.effects = false;
@@ -275,15 +280,22 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
+        // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
             if let Err(e) = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, [x, z], shot.look) {
-                println!("world shots: {}: {e}", shot.name);
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
             }
         }
         if let Some(kind) = &shot.surf {
             let Simulation { game, world, .. } = &mut *s;
             if let Err(e) = on_water(&mut session, kind, game, world) {
-                println!("world shots: {}: {e}", shot.name);
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
             }
         }
         match shot.lit {
@@ -338,7 +350,8 @@ mod tests {
     }
 
     /// The shots files of the looks (`shots/*.json`, the stills of a design as data): each goes through the game's own parser, names a map the
-    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another.
+    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another;
+    /// a shot that rides on the water stands where the game lets him surf.
     #[test]
     fn the_shots_files_of_the_looks_are_data_the_game_takes() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -361,6 +374,12 @@ mod tests {
                 assert!(map.in_bounds(Cell(shot.x.round() as i32, shot.z.round() as i32)), "{at}: ({}, {}) is outside {}", shot.x, shot.z, shot.map);
                 assert!([0., 90., 180., 270.].contains(&shot.look), "{at}: the facing is not a compass direction");
                 assert!(r["must"].as_str().is_some_and(|m| m.trim().len() > 10), "{at}: it does not say what must be seen");
+                // A ride on the water is taken where the game lets him surf (on_water refuses any other place and ends the run).
+                if shot.surf.is_some() {
+                    let (m, x, z) = resolve(&world, &shot.map, shot.x, shot.z);
+                    let cell = Cell(x.round() as i32, z.round() as i32);
+                    assert!(firered_native_prototype::surfable_behavior(world.map(&m).behavior(cell)), "{at}: {m} {cell:?} is not water to surf on");
+                }
             }
         }
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");

@@ -190,7 +190,10 @@ impl LooksSmoke {
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
             modern: args.iter().any(|a| a == "--battle-looks-modern").then(|| only.clone().unwrap_or_default().split(',').next().unwrap_or_default().trim().to_string()).filter(|m| !m.is_empty()),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
-            level: after("--battle-looks-level").and_then(|s| s.parse().ok()).filter(|l| (1..=100).contains(l)),
+            level: after("--battle-looks-level").map(|s| match s.parse::<u8>() {
+                Ok(l) if (1..=100).contains(&l) => l,
+                _ => panic!("--battle-looks-level {s}: a level is a number from 1 to 100"),
+            }),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             when: after("--battle-looks-when").unwrap_or_default(),
             double: args.iter().any(|a| a == "--battle-looks-double"),
