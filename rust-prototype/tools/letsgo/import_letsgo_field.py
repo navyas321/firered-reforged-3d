@@ -1339,6 +1339,50 @@ def fence_off(parts, keep, src, dst, k, ground, fm, free):
     return out
 
 
+OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}   # the way a door of each opening faces, in model (x, z)
+
+
+def alcove_depth(fm, cells, opening):
+    """R1: how many rows deep FireRed's own front stands behind the face of an entry: from the entry's row inwards (away from the way its door faces),
+    a row is an alcove while the cells on both sides of the entry's cells in it are walkable (Route 2's gates: two door cells with a walkable cell each
+    side); 0 for a door in its building's front (a house: walls beside it). The alcove stands in front of FireRed's building: the cells one row in from
+    the entry's cells are that building (inside the map, not walkable). A door facing the other way faces away from FireRed's building at this entry
+    and stands in no alcove: 0 (12-08 census: Route 16's west gate, a door facing right, walked 19 rows of open route and was placed 19 cells off)."""
+    if opening not in OUTWARD or not cells:
+        return 0
+    ox, oz = OUTWARD[opening]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not all(0 <= x - ox < w and 0 <= z - oz < h and not area_rules.walkable(fm, x - ox, z - oz) for x, z in cells):
+        return 0
+    px, pz = abs(oz), abs(ox)            # along the front
+    first = min(cells, key=lambda c: c[0] * px + c[1] * pz)
+    last = max(cells, key=lambda c: c[0] * px + c[1] * pz)
+    depth = 0
+    while area_rules.walkable(fm, first[0] - px - ox * depth, first[1] - pz - oz * depth) and \
+            area_rules.walkable(fm, last[0] + px - ox * depth, last[1] + pz - oz * depth):
+        depth += 1
+    return depth
+
+
+def door_recess(parts, src, door):
+    """R1 (receipts 12-06 #7): how far the WALLS of a building stand in front of its door's slab, along the way the door faces (model units): the door
+    is set back in them (Route 2's gates: the door is half a cell behind the front of the wings). A porch or steps that lie wholly outside the door's
+    wall (`beyond_door`), and any part that hangs above the building's floor (a canopy), are no wall. 0 for a door that is the front of its building."""
+    if door['opening'] not in OUTWARD:      # a door that faces no way has no front to recess from
+        return 0.0
+    ox, oz = OUTWARD[door['opening']]
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    # the walls are the parts that stand on the building's floor (their lowest vertex is the building's lowest): a canopy, an eave or a lamp over the door hangs above it
+    walls = [p for p in parts if not beyond_door(p, door, 0.0) and min(v[1] for _, tri in p['tris'] for v in tri) == low]
+    if not walls:
+        return 0.0
+    if oz:
+        far = min(p['bbox'][2] for p in walls) if oz < 0 else max(p['bbox'][3] for p in walls)
+        return max(0.0, (far - src[1]) * oz)
+    far = min(p['bbox'][0] for p in walls) if ox < 0 else max(p['bbox'][1] for p in walls)
+    return max(0.0, (far - src[0]) * ox)
+
+
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
@@ -1349,6 +1393,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     15% about its door face (the door and its face never move: area_rules.pinned_axes), and a building that still covers such a cell is NOT kept:
     None, the kind's stand-in for that building alone (never cut). The cells of a door or warp are never counted. Each outcome is logged."""
     own = bool(cands) and cands[0][2:3] == ('own',)
+    entry0_cells = [tuple(c) for c in entry['cells']]
     if landmark(entry) and own:
         cands = cands[:1]
     def order():
@@ -1359,6 +1404,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
         else:
             yield from cands[1:]
     tried, best, pin_best = [], None, None
+    alcoves = {}      # R1: FireRed's alcove depth in front of this entry, per way a door faces (the entry's own cells, before any are added below)
     if pinned:
         free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
@@ -1370,6 +1416,18 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             continue
         src = world_fit.door_face(d)
         dst = world_fit.entry_face(entry, d['opening'])
+        # R1: a building is placed by the FRONT of its walls, and that front stands on FireRed's front: the entry's face, moved in by the rows of
+        # FireRed's alcove before the door (Route 2's gates: one row, the door cells with a walkable cell each side; a house: none). The model's own
+        # numbers say where its front is: `recess`, how far its walls stand in front of the door's slab (0 for a door that is the front), so the
+        # door stands back inside its walls as the model has it. One rule for every building, no size of recess decides anything.
+        if d['opening'] in OUTWARD:
+            ox, oz = OUTWARD[d['opening']]
+            if d['opening'] not in alcoves:
+                alcoves[d['opening']] = alcove_depth(fm, list(entry0_cells), d['opening'])
+            # An arrow warp that points into the building: its face (world_fit.entry_face) is already on the far side of the warp cell, the alcove's first row: that row is not counted again.
+            recess, depth = door_recess(parts, src, d), max(0, alcoves[d['opening']] - (1 if entry.get('arrow') and OUTWARD.get(entry['arrow']) == (-ox, -oz) else 0))
+            src = (src[0] + ox * recess, src[1] + oz * recess)
+            dst = (dst[0] - ox * depth, dst[1] - oz * depth)
         tried.append((rec, d, keep, parts, src, dst))
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
@@ -1945,6 +2003,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     footprints = dict(buildings=[], clusters=[], hidden=[])
     area_rules.STRICT_PLACED = map_generation(mid) >= 4
     standin_tiles = []
@@ -1989,12 +2048,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         b['door_off'] = round(abs(pl['dst'][axis] + (d['centre'][axis] - pl['src'][axis]) * k - e['at'][axis]), 3)
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
+        face, front = world_fit.door_face(d), world_fit.entry_face(e, d['opening'])
+        if pl['src'] != face or pl['dst'] != front:
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
+                f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')
         report['buildings'].append(b)
         fp_parts = [p for p in models.aparts(rec) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
         placed_buildings.append((rec, set(pl['keep'])))
+        meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
             standin_tiles.append((tuple(e['at']), e['kind']))
@@ -2002,6 +2066,41 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+    # R2 (receipts 12-06 #7): the ground meets each placed building, never covers it: set down to its floor under its foundation and on its door's
+    # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
+    # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
+    report['sunk_parts'] = []
+    changed_by_buildings = set()
+    for pl, rec_m, e_m, d_m in meet_jobs:
+        if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
+            continue
+        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        if not parts_m:
+            continue
+        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
+        ox_m, oz_m = OUTWARD[d_m['opening']]
+        apron = {tuple(c_) for c_ in e_m['cells']}
+        apron |= {(c_[0] + ox_m, c_[1] + oz_m) for c_ in e_m['cells']}
+        apron = {c_ for c_ in apron if 0 <= c_[0] < w and 0 <= c_[1] < h}
+        changed_by_buildings |= area_rules.meet_ground(grid, res, w, h, parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], sorted(apron), kx_m, kz_m)
+    if changed_by_buildings:
+        H_g, W_g = h * res, w * res
+        near_b = [[False] * W_g for _ in range(H_g)]
+        for i_b, j_b in changed_by_buildings:
+            for jj_b in range(max(0, j_b - 1), min(H_g, j_b + 2)):
+                for ii_b in range(max(0, i_b - 1), min(W_g, i_b + 2)):
+                    near_b[jj_b][ii_b] = True
+        reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
+        log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
+    for pl, rec_m, e_m, d_m in meet_jobs:
+        if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
+            continue
+        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
+        for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
+            report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))
+    if report['sunk_parts']:
+        log(f'{mid}: R3 {len(report["sunk_parts"])} part(s) of a placed building below the ground: ' + ', '.join(f'{x["node"]} {x["depth"]}' for x in report['sunk_parts'][:6]))
     # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
     # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
     # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
@@ -2557,7 +2656,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
                           standins=report['standins'], buildings=report['buildings'],
-                          no_building=report.get('no_building', [])),
+                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', [])),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],
                               how=md['row']['how']) for md in md_list])
     if sea_edges:

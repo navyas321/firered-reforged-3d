@@ -41,6 +41,9 @@ pub(super) struct Follow {
     pub trail: Trail,
     /// The model key of the Pokemon chosen (None: nobody follows under these rules, or nobody is chosen).
     pub key: Option<String>,
+    /// battle-152-plus-pictures-census: the picture it is drawn as when its look has no model (billboard::follower_file: its look's front
+    /// picture, the shiny one when it is shiny), with its frame height in metres. None: it has a model, or no picture is there.
+    pub card: Option<(String, f32)>,
     /// Its party slot (D-589: a field move it does is done by this model itself, not by a second one).
     pub slot: Option<usize>,
     /// Why it is not drawn (None: it is).
@@ -116,6 +119,17 @@ pub(super) fn observe(
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
+    // A look with no model is FireRed's picture standing up (the Brilliant Diamond fallback, "Following Pokemon"): the
+    // look's own key (an UNOWN's letter, DEOXYS's ATTACK Forme: fr_forms::pokemon_key) and its shiny colours, in its height class.
+    follow.card = match (who, &follow.key) {
+        (Some(m), Some(key)) if p.pokemon_models && catalog.is_some() && !model => {
+            let look = firered_native_prototype::fr_forms::pokemon_key(&session.data, m, key.clone());
+            super::billboard::follower_file(super::billboard::exists, &look, m.is_shiny())
+                .map(|file| (file, super::billboard::field_frame_m(super::billboard::height_dm(&session.data, key))))
+        }
+        _ => None,
+    };
+    let height = follow.card.as_ref().map_or(height, |(_, h)| *h);
     // How far behind it walks: its own size, so no kind overlaps RED (follower::gap_for).
     let gap = match (&catalog, &follow.key) {
         (Some(c), Some(key)) if model => {
@@ -131,7 +145,8 @@ pub(super) fn observe(
     let view = Scene {
         rule,
         mon: who,
-        model,
+        // It has a look: its model, or its picture.
+        model: model || follow.card.is_some(),
         height,
         inside: s.world.map(&s.game.map).inside_building(),
         mount: s.game.mount.map(|m| (m.ticks_per_tile(), stride)),
@@ -200,6 +215,8 @@ fn day_care_scene(follow: &mut Follow, scene: &mut DayCareScene, field: &mut fie
     let shown = field.actors.displayed(1).and_then(|(man, _)| active.escort.look(man, time.delta_secs()));
     let key = models::species_form_key(&session.data, active.species, 0);
     follow.key = Some(key.clone());
+    // The escorted Pokemon is drawn by its model only: the player's follower's picture is not its.
+    follow.card = None;
     follow.hidden = (!models_on || !catalog.is_some_and(|c| c.has(&key))).then_some(firered_native_prototype::follower::Hidden::NoModel);
     follow.drawn = match (shown, follow.hidden) {
         (Some(sh), None) => Some(Drawn { at: sh.at, face: sh.face, lift: 0., gone: 1., moving: sh.moving, pop: 1., ball: None, item: 0 }),
