@@ -1488,6 +1488,19 @@ mod chain_tests {
         sent.0.extend(events.read().cloned());
     }
 
+    /// The file's two pictures, taken as the game's `hold_textures` takes a file's (PreUpdate, after Bevy hands over the loaded assets and
+    /// before it removes the ones let go; `take_texture`, so no request reads the file again): no material holds a ramp, so its handle
+    /// from the read is let go in the frame the file lands.
+    #[derive(Resource, Default)]
+    struct Held(Vec<Handle<Image>>);
+    fn hold(server: Res<AssetServer>, mut held: ResMut<Held>) {
+        if held.0.is_empty() {
+            if let (Some(leaf), Some(ramp)) = (take_texture(&server, "tree.glb", 0), take_texture(&server, "tree.glb", 1)) {
+                held.0 = vec![leaf, ramp];
+            }
+        }
+    }
+
     /// Row scenery-textures-decoded, through Bevy's own glTF reader and asset server and the game's own systems: a file written by the
     /// importer's own writer (gf2glb.GLB, run here through tools/letsgo/test_mips.py --write: a 48 x 20 cut-out leaf and a 16 x 4 ramp of a
     /// tree material; no picture file is committed, the push guard keeps every .glb out) arrives with each picture's chain. In the frame it arrives the picture is GPU-only (Bevy's extraction then moves it out
@@ -1528,6 +1541,8 @@ mod chain_tests {
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
+            .init_resource::<Held>()
+            .add_systems(PreUpdate, hold.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
             .add_systems(Update, images)
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
             .add_systems(Last, record);
@@ -1540,10 +1555,10 @@ mod chain_tests {
             app.update();
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
-        // Its pictures as the game takes them (`take_texture`: the handles of that read, no second read; asking by label once the read's
-        // own handle is let go reads the whole file again, which CI showed as the ramp `Loading`).
-        let leaf = take_texture(&server, "tree.glb", 0).expect("the file's read made its leaf");
-        let ramp = take_texture(&server, "tree.glb", 1).expect("the file's read made its ramp");
+        // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again,
+        // which CI showed as the ramp `Loading`).
+        let held = app.world().resource::<Held>().0.clone();
+        let [leaf, ramp] = <[Handle<Image>; 2]>::try_from(held).expect("both pictures were taken in the frame the file landed");
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         {
