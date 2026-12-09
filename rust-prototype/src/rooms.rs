@@ -663,12 +663,18 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
     (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
 }
 
+/// Every cell of a room a player leaves it by: its warps (the lane's own excepted) and its lift's doors, FireRed's dynamic warps
+/// (`Map::dynamic_warps`, the cells `SetDynamicWarp` sends on: a lift has no warp of its own).
+pub fn ways_out(map: &Map) -> Vec<Cell> {
+    map.warps.iter().filter(|w| w.source_index != LANE).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
+}
+
 /// D-563: the warps of a room that show no FireRed marker (a mat, a door or an opening, the cell beside stairs or a way between floors, or
 /// a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
 /// The census test and the playtest's map tour share this one rule (the owner, 2026-12-07: "the warp point missing door ... make sure the
 /// playtest catches it"). The robbed Cerulean house's back wall is a hole by design (`is_broken_wall_warp`) and is not one.
 pub fn warps_without_marker(w: &crate::World, m: &Map) -> Option<Vec<Cell>> {
-    if !m.indoor || m.warps.is_empty() {
+    if !m.indoor || ways_out(m).is_empty() {
         return Some(Vec::new());
     }
     let p = plan(m);
@@ -677,8 +683,7 @@ pub fn warps_without_marker(w: &crate::World, m: &Map) -> Option<Vec<Cell>> {
     }
     let steps = stair_steps(m, &p);
     let mut bad = Vec::new();
-    for warp in &m.warps {
-        let c = warp.at;
+    for c in ways_out(m) {
         let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
         let shown = p.openings.contains(&c)
             || p.door_cells.contains(&c)
@@ -1076,8 +1081,9 @@ pub fn plan(map: &Map) -> Plan {
     // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
     // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
     let steps = stair_steps(map, &out);
-    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
-        let c = w.at;
+    // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
+    // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
+    for c in ways_out(map) {
         if !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
             continue;
         }
@@ -3314,7 +3320,8 @@ mod tests {
         // robbed house's hole, now shown by the rule).
         let mut unbuilt: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         let (mut looked, mut warps, mut skipped) = (0, 0, 0);
-        for m in w.maps.iter().filter(|m| m.indoor && !m.warps.is_empty()) {
+        let mut lifts = 0;
+        for m in w.maps.iter().filter(|m| m.indoor && !ways_out(m).is_empty()) {
             let p = plan(m);
             let complete = p.complete();
             if !complete {
@@ -3323,15 +3330,17 @@ mod tests {
                 looked += 1;
             }
             let steps = stair_steps(m, &p);
-            for warp in m.warps.iter().filter(|x| x.source_index != LANE) {
-                let c = warp.at;
+            // (a lift's doors are dynamic warps: they lead wherever the lift was called from)
+            let to = |c: Cell| m.warps.iter().find(|x| x.at == c && x.source_index != LANE).map_or("the lift's floor".to_string(), |x| x.map.clone());
+            lifts += m.dynamic_warps.len();
+            for c in ways_out(m) {
                 if complete {
                     warps += 1;
                     if !shown(m, &p, &steps, c) {
-                        bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
+                        bad.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, to(c)));
                     }
                 } else if !shown(m, &p, &steps, c) {
-                    unbuilt.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, warp.map));
+                    unbuilt.entry(m.id.clone()).or_default().push(format!("({}, {}) to {}", c.0, c.1, to(c)));
                 }
             }
         }
@@ -3363,6 +3372,21 @@ mod tests {
         let missed: usize = bad.values().map(Vec::len).sum();
         eprintln!("warp census: {warps} warps in {looked} rooms ({skipped} rooms not built yet, counted in the list above), {missed} with nothing drawn on them, in {} rooms", bad.len());
         assert!(looked > 0, "no room was looked at");
+        assert_eq!(lifts, 6, "the lifts' doors are looked at too: the six dynamic warps of the four lifts");
+        // Each lift's own door, by name: among its ways out, and shown (its exit mat, or the opening in the wall row below it).
+        for (lift, doors) in [
+            ("silph_co_elevator", vec![Cell(2, 5)]),
+            ("celadon_dept_store_elevator", vec![Cell(2, 5), Cell(2, 6)]),
+            ("rocket_hideout_elevator", vec![Cell(1, 5), Cell(2, 5)]),
+            ("trainer_tower_elevator", vec![Cell(2, 5)]),
+        ] {
+            let m = w.map(lift);
+            let (p, ways) = (plan(m), ways_out(m));
+            let steps = stair_steps(m, &p);
+            for c in doors {
+                assert!(ways.contains(&c) && shown(m, &p, &steps, c), "{lift}: its door {c:?} is a way out with its marker");
+            }
+        }
         assert!(bad.is_empty(), "{missed} warps with nothing drawn on them (a door, an opening that shows the light outside, a mat or a way between floors is what shows one), by map: {bad:#?}");
         assert!(arrivals.0 > 0, "no outdoor door into a room was looked at");
         assert!(unbuilt.is_empty(), "{n_unbuilt} warps with nothing drawn on them in rooms whose plan is not complete, by map: {unbuilt:#?}");
