@@ -1,7 +1,8 @@
 # -CI: GitHub runner mode. Runners have no GPU and no ROM, so the packaged-exe checks (they open a
 # window and need ROM-only sprites/music) are skipped; core check, tests and the build still run.
 # -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
-param([switch]$Release, [switch]$CI, [switch]$TestsOnly)
+# -NoTests: run no test (D-868 and the line's own pushes: the game is built, or with -TestsOnly the tests are only compiled for the build cache).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -9,6 +10,18 @@ $env:CARGO_HOME = Join-Path $PSScriptRoot 'cargo'
 $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
 Push-Location $root
 try {
+    if ($NoTests) {
+        # No test runs. With -TestsOnly the test programs are compiled (the build cache the next pull request reads); without it the game is built below.
+        if ($TestsOnly) {
+            cargo build --bin firered-core-check --no-default-features --locked
+            if ($LASTEXITCODE) { throw 'Core check build failed' }
+            cargo test --lib --no-default-features --locked --no-run
+            if ($LASTEXITCODE) { throw 'Gameplay checks did not compile' }
+            if ($Release) { cargo test --release --bin firered-native-prototype --locked --no-run }
+            else { cargo test --bin firered-native-prototype --locked --no-run }
+            if ($LASTEXITCODE) { throw 'The game''s own tests did not compile' }
+        }
+    } else {
     cargo run --bin firered-core-check --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
     cargo test --lib --no-default-features --locked
@@ -17,6 +30,7 @@ try {
     if ($Release) { cargo test --release --bin firered-native-prototype --locked }
     else { cargo test --bin firered-native-prototype --locked }
     if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
+    }
     if ($TestsOnly) { return }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }
