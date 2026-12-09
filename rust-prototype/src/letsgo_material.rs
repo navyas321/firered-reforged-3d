@@ -1699,8 +1699,10 @@ pub(super) fn clear_near_eye(
 #[cfg(test)]
 mod chain_tests {
     use super::*;
-    use bevy::asset::{AssetEventSystems, AssetPlugin, LoadState, RenderAssetUsages};
-    use bevy::gltf::{Gltf, GltfLoader};
+    use bevy::asset::io::Reader;
+    use bevy::asset::{AssetEventSystems, AssetLoader, AssetPlugin, LoadContext, LoadState, RenderAssetUsages};
+    use bevy::gltf::{Gltf, GltfError, GltfLoader, GltfLoaderSettings};
+    use std::sync::{Arc, Mutex};
 
     /// Every picture event the app sent, as the render world's extraction reads them.
     #[derive(Resource, Default)]
@@ -1709,17 +1711,35 @@ mod chain_tests {
         sent.0.extend(events.read().cloned());
     }
 
-    /// The file's two pictures, taken as the game's `hold_textures` takes a file's (PreUpdate, after Bevy hands over the loaded assets and
-    /// before it removes the ones let go; `take_texture`, so no request reads the file again), each in the frame it lands: no material
-    /// holds a ramp, so its handle from the read is let go that frame, and Bevy may hand a file's pictures over in different frames (CI
-    /// saw the two not there together), so each is taken on its own.
-    #[derive(Resource, Default)]
-    struct Held([Option<Handle<Image>>; 2]);
-    fn hold(server: Res<AssetServer>, mut held: ResMut<Held>) {
-        for (i, slot) in held.0.iter_mut().enumerate() {
-            if slot.is_none() {
-                *slot = take_texture(&server, "tree.glb", i);
+    /// The file's two pictures (leaf, ramp), each held from inside the read that makes it.
+    type Kept = Arc<Mutex<[Option<Handle<Image>>; 2]>>;
+
+    /// Bevy's own glTF reader, which also takes a handle of each of the file's two pictures before its read ends
+    /// (`LoadContext::get_label_handle`: the handle the read made for that label, so the same picture, no second read). No material holds
+    /// a ramp, and a handle taken once the picture has landed can be too late: bevy_asset 0.17.3 drops the read's own handle of a labelled
+    /// asset just after sending its `Loaded` (server/mod.rs:818-823), and when that drop is handled before the event (`track_assets` in the
+    /// frame the event missed `handle_internal_asset_events`) the picture is removed (server/info.rs:672-720) and its event thrown away
+    /// (info.rs:387-389): CI run 48324019825, attempt 1. A handle taken inside the read is held before that drop, whatever the frames.
+    struct KeepingGltfLoader {
+        gltf: GltfLoader,
+        kept: Kept,
+    }
+    impl AssetLoader for KeepingGltfLoader {
+        type Asset = Gltf;
+        type Settings = GltfLoaderSettings;
+        type Error = GltfError;
+        async fn load(&self, reader: &mut dyn Reader, settings: &GltfLoaderSettings, load_context: &mut LoadContext<'_>) -> Result<Gltf, GltfError> {
+            let gltf = self.gltf.load(reader, settings, load_context).await?;
+            let mut taken: [Option<Handle<Image>>; 2] = [None, None];
+            for (i, slot) in taken.iter_mut().enumerate() {
+                let label = GltfAssetLabel::Texture(i).to_string();
+                *slot = load_context.has_labeled_asset(label.clone()).then(|| load_context.get_label_handle::<Image>(label));
             }
+            *self.kept.lock().expect("the test's own lock is never poisoned") = taken;
+            Ok(gltf)
+        }
+        fn extensions(&self) -> &[&str] {
+            &["glb"]
         }
     }
 
@@ -1729,8 +1749,8 @@ mod chain_tests {
     /// picture file is committed, the push guard keeps every .glb out). `how` is test_mips.py's mode: `--write` as the importers
     /// write now, `--write-old` as they wrote before this row (PNG pictures, no chain, no clamp in the file). The file is asked for
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
-    /// server/mod.rs:750-763), and the test looks in the frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a
-    /// file that is loaded) and the leaf and the ramp.
+    /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
+    /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
     fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}", std::process::id(), how.trim_start_matches('-')));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
@@ -1742,6 +1762,7 @@ mod chain_tests {
             .output()
             .expect("python runs the importer's writer");
         assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));
+        let kept = Kept::default();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
             .init_asset::<Image>()
@@ -1753,18 +1774,19 @@ mod chain_tests {
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Scene>()
-            .register_asset_loader(GltfLoader {
-                supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
-                custom_vertex_attributes: default(),
-                // The game's: ImagePlugin::default_nearest (main.rs).
-                default_sampler: std::sync::Arc::new(std::sync::Mutex::new(ImageSamplerDescriptor::nearest())),
-                default_use_model_forward_direction: false,
+            .register_asset_loader(KeepingGltfLoader {
+                gltf: GltfLoader {
+                    supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
+                    custom_vertex_attributes: default(),
+                    // The game's: ImagePlugin::default_nearest (main.rs).
+                    default_sampler: Arc::new(Mutex::new(ImageSamplerDescriptor::nearest())),
+                    default_use_model_forward_direction: false,
+                },
+                kept: kept.clone(),
             })
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
-            .init_resource::<Held>()
-            .add_systems(PreUpdate, hold.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
             .add_systems(Update, images)
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
             .add_systems(Last, record);
@@ -1775,8 +1797,10 @@ mod chain_tests {
             app.update();
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
-        // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again).
-        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("each picture was taken in the frame it landed"));
+        // Its pictures, held from inside its one read (both are pictures of the file: the read made a handle for each label).
+        let [leaf, ramp] = kept.lock().expect("the test's own lock is never poisoned").clone();
+        let leaf = leaf.expect("the read made the file's picture 0, the leaf");
+        let ramp = ramp.expect("the read made the file's picture 1, the ramp");
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
