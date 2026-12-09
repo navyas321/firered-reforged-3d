@@ -23,17 +23,24 @@ def test_the_rules_by_name_and_by_tileset():
         m('SilphCo_Elevator', ['secondary/silph_co']),
         m('PowerPlant', ['secondary/power_plant']),
         m('SixIsland_House', ['secondary/generic_building_2']),
+        m('TrainerTower_1F', ['secondary/trainer_tower']),
+        m('TrainerTower_Roof', ['secondary/trainer_tower']),
         dict(source='OneIsland_Harbor', indoor=True, tilesets=['primary/general', 'secondary/island_harbor']),
         m('Route1', [], indoor=False),
     ]
     rows = {r['map']: r for r in M.generate(maps, {}, RULES)}
-    assert set(rows) == {'CeladonCity_Gym', 'ViridianCity_PokemonCenter_1F', 'ThreeIsland_PokemonCenter_1F', 'SilphCo_Elevator', 'PowerPlant', 'SixIsland_House'}
+    assert set(rows) == {'CeladonCity_Gym', 'ViridianCity_PokemonCenter_1F', 'ThreeIsland_PokemonCenter_1F', 'SilphCo_Elevator', 'PowerPlant', 'SixIsland_House',
+                         'TrainerTower_1F', 'TrainerTower_Roof'}
     assert rows['CeladonCity_Gym']['letsgo'] == 't007gym/t007gym01_00' and rows['CeladonCity_Gym']['rule'] == 'gym'
     assert rows['ViridianCity_PokemonCenter_1F']['letsgo'] == 't002pc01/t002pc01_00'
     assert rows['ThreeIsland_PokemonCenter_1F']['letsgo'] == 't009pc01/t009pc01_00' and rows['ThreeIsland_PokemonCenter_1F']['rule'].startswith('tileset')
     assert rows['SilphCo_Elevator']['letsgo'] == 't011r04/t011r0401_00'
     assert rows['PowerPlant']['letsgo'] == 'r010r01/r010r0101_00' and 'names' in rows['PowerPlant']['status']
     assert rows['SixIsland_House']['building'] == 'house' and 'status' not in rows['SixIsland_House']
+    # rooms-sevii-by-rule (design SEVII-look-by-rule.md SR-3): the Trainer Tower's floors keep Silph Co's room by their tileset, now built
+    # (its metatiles have kinds); its roof takes the Celadon Dept. Store's roof by name.
+    assert rows['TrainerTower_1F']['letsgo'] == 't011r04/t011r0401_00' and rows['TrainerTower_1F']['rule'] == 'tileset:secondary/trainer_tower' and 'status' not in rows['TrainerTower_1F']
+    assert rows['TrainerTower_Roof']['letsgo'] == 't007r05/t007r0506_00' and rows['TrainerTower_Roof']['rule'] == 'named' and 'status' not in rows['TrainerTower_Roof']
 
 
 def test_a_center_up_takes_its_ground_floors_room_and_a_hand_row_is_never_touched():
