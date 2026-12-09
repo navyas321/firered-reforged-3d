@@ -172,9 +172,12 @@ def classes(files, w, h, res):
     return layers, rates
 
 
-def plan_walk(fm, files, grid, holes, res):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell whose samples (more than half) have no Let's Go ground or have water over it,
-    with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass."""
+    with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
+    D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
+    distance (a cave's floor is one model's, there is no 'too far'), and the cells of `keep` (a ladder's opening and its rim, which the game fills
+    on purpose) are not filled."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
@@ -184,14 +187,14 @@ def plan_walk(fm, files, grid, holes, res):  # `holes`: the height map's holes (
             continue
         cell = (i // res, j // res)
         short = top[2].split('|')[0]
-        if is_walk_surface(short):
+        if is_walk_surface(short) or cave:
             surface.setdefault(cell, top[2])
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
     for z in range(h):
         for x in range(w):
-            if not area_rules.walkable(fm, x, z) or fm['tiles'][z][x] == 'L':
+            if not area_rules.walkable(fm, x, z) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
                 continue
             n = 0
             for dj in range(res):
@@ -211,7 +214,7 @@ def plan_walk(fm, files, grid, holes, res):  # `holes`: the height map's holes (
         best = None
         for (sx, sz), mat in surface.items():
             d = math.hypot(sx - x, sz - z)
-            if d <= REACH and (best is None or d < best[0]):
+            if (cave or d <= REACH) and (best is None or d < best[0]):
                 best = (d, mat)
         if best is None or best[1] is None:
             grass.append((x, z))
