@@ -24,6 +24,8 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROTO = ROOT / 'rust-prototype'
+sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
+import game_data  # noqa: E402
 INST = ROOT / 'installer'
 CACHE = INST / '.cache'
 STAGE = CACHE / 'stage'
@@ -222,9 +224,9 @@ def stage_import_tools():
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
-    shutil.copy2(PROTO / 'data' / 'world.json', data / 'world.json')
+    shutil.copy2(game_data.data_file('world.json', PROTO), data / 'world.json')
     # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
-    shutil.copy2(PROTO / 'data' / 'core.json', data / 'core.json')
+    shutil.copy2(game_data.data_file('core.json', PROTO), data / 'core.json')
     # The project's own symbol tables (BL-2990), made from pret's public symbol map by tools/make_symbols.py.
     symbols = data / 'symbols'
     symbols.mkdir(parents=True)

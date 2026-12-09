@@ -9,6 +9,8 @@ import importlib.util, json, re, struct, sys, tempfile, zlib
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.insert(0, str(HERE / 'letsgo'))
+import game_data  # noqa: E402
 spec = importlib.util.spec_from_file_location('import_battle_art', HERE / 'import_battle_art.py')
 iba = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(iba)
@@ -52,7 +54,7 @@ def reference_icon_rows():
     return rows, {k: int(v) for k, v in re.findall(r'\[SPECIES_(\w+)\]\s*=\s*(\d)', idx)}
 
 def main():
-    ids = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))['ids']
+    ids = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['ids']
     kinds = iba.kinds_of(ids)
     assert len(kinds) == 386 and kinds[0] == ('bulbasaur', 1) and kinds[250] == ('celebi', 251) and kinds[251] == ('treecko', 277) and kinds[-1] == ('chimecho', 411), (kinds[0], kinds[250], kinds[251], kinds[-1])
     assert not [k for k, n in kinds if 252 <= n <= 276], 'the old UNOWN stand-ins are not kinds'

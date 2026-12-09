@@ -4,6 +4,8 @@ them; and the town map."""
 import hashlib, json, os, struct, sys, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 try:
     import numpy as np
 except ImportError:   # the pictures are then made pixel by pixel, as before (the files are the same)
@@ -455,7 +457,7 @@ def main():
     out=ROOT/'assets/battle';out.mkdir(parents=True,exist_ok=True)
     records=[]
     # BL-3026 and 0.21.0 (PIC-152-386, ICON-1-386): every kind's front and back picture in its normal and shiny colours, and its party icon.
-    records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'])))
+    records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(json.loads(Path(game_data.data_file('core.json',ROOT)).read_text(encoding='utf-8'))['ids'])))
     # Recipe 4: FireRed's own picture of the Pokemon Tower's unidentified GHOST (the ghost case of the opponent's picture load,
     # DecompressGhostFrontPic): a 64 by 64 picture and its palette, each one compressed block of the file, named by its symbol.
     records.append(picture(rom,out,'ghost_front',0,'gGhostFrontPic',symbols['gGhostFrontPic'],symbols['gGhostPalette']))

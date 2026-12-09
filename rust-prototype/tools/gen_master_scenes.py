@@ -12,6 +12,8 @@ import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'letsgo'))
+import game_data  # noqa: E402
 import place_masters as pm
 
 FILE = os.path.join(ROOT, 'own-scenes.json')
@@ -146,8 +148,8 @@ def main():
         scripts.append({'label': f'OwnScene_ShowMe_{k:03d}', 'commands': ['lock', 'faceplayer', f'setvar VAR_0x8004, {k}', f'bufferspeciesname STR_VAR_1, {k}',
                                                                          f'msgbox OwnScene_Text_ShowMeHello{k % 3}, MSGBOX_DEFAULT', 'goto OwnScene_ShowMe_Check']})
     # the title woman of the Celadon Condominiums: the first good cell near the middle of the 3F
-    world = {m['id']: m for m in json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))['maps']}
-    actors = json.load(open(os.path.join(ROOT, 'data', 'actors.json'), encoding='utf-8'))['maps']
+    world = {m['id']: m for m in json.load(open(game_data.data_file('world.json', ROOT), encoding='utf-8'))['maps']}
+    actors = json.load(open(game_data.data_file('actors.json', ROOT), encoding='utf-8'))['maps']
     own = [p for p in people if p['map'] == 'celadon_condo_3f']
     objects = list(actors.get('celadon_condo_3f', {}).get('objects', [])) + [{'at': p['at'], 'local_id': p['local_id']} for p in own]
     m = pm.Map(world['celadon_condo_3f'], objects)

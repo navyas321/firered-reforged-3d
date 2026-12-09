@@ -12,10 +12,10 @@ import register_areas  # noqa: E402
 
 TOOLS = os.path.dirname(HERE)
 PROTO = os.path.dirname(TOOLS)
-# The importers that WRITE data/ in make_data.ps1's private copy of the tree, or read the tree they are run in (Setup's own importers
-# take the folder given them), keep their own data/ folder.
-OWN_DATA = {'import_world.py', 'import_actors.py', 'import_art.py', 'import_intro.py', 'gen_master_scenes.py', 'place_masters.py',
-            'import_letsgo_rooms.py'}
+# make_data.ps1's own steps read and write the data/ of the private copy of the tree they run in (an old FR3D_GAME_DATA in the
+# environment must never reach them), and tools/letsgo_released is the importer exactly as a release shipped it (it is not edited).
+OWN_DATA = {('tools', 'import_world.py'), ('tools', 'import_actors.py'), ('tools', 'import_art.py'), ('tools', 'import_core.py'),
+            ('tools', 'import_field.py'), ('tools', 'import_trainer_tower.py'), ('letsgo_released', 'import_letsgo_field.py')}
 
 
 def with_setting(value, call):
@@ -42,23 +42,25 @@ def test_with_nothing_set_or_an_empty_setting_it_is_the_trees_data_folder():
     for value in (None, ''):
         assert with_setting(value, lambda: game_data.data_file('world.json', PROTO)) == want
         assert os.path.normpath(with_setting(value, register_areas.world_path)) == os.path.normpath(want)
+        assert os.path.normpath(with_setting(value, make_room_rows.world_path)) == os.path.normpath(want)
 
 
-def test_no_python_tool_reads_the_trees_world_json_by_hand():
-    by_hand = re.compile(r"""['"]data['"]\s*,\s*['"](world|world-report)\.json['"]|['"]data/(world|world-report)\.json['"]""")
+def test_no_python_tool_reads_the_trees_made_data_by_hand():
+    names = r'(world|world-report|actors|core|field|trainer_tower)'
+    by_hand = re.compile(r"""['"]data['"]\s*[,/]\s*['"]""" + names + r"""\.json['"]|['"]data/""" + names + r"""\.json['"]""")
     found = []
-    for folder in (TOOLS, HERE):
+    for folder in (TOOLS, HERE, os.path.join(TOOLS, 'letsgo_released'), os.path.join(os.path.dirname(PROTO), 'installer')):
         for name in sorted(os.listdir(folder)):
-            if not name.endswith('.py') or name in OWN_DATA or name == 'test_game_data.py':
+            if not name.endswith('.py') or (os.path.basename(folder), name) in OWN_DATA or name == 'test_game_data.py':
                 continue
             for n, line in enumerate(open(os.path.join(folder, name), encoding='utf-8'), 1):
                 if by_hand.search(line) and not line.lstrip().startswith('#'):
-                    found.append('%s:%d: %s' % (name, n, line.strip()[:100]))
+                    found.append('%s/%s:%d: %s' % (os.path.basename(folder), name, n, line.strip()[:100]))
     assert not found, 'read the made data through game_data.data_file: ' + '; '.join(found)
 
 
 if __name__ == '__main__':
     for f in (test_the_folder_fr3d_game_data_names_is_the_one_read, test_with_nothing_set_or_an_empty_setting_it_is_the_trees_data_folder,
-              test_no_python_tool_reads_the_trees_world_json_by_hand):
+              test_no_python_tool_reads_the_trees_made_data_by_hand):
         f()
     print('ok')
