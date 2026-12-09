@@ -209,10 +209,10 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
         return;
     }
     let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
-    // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) outside a room he is on foot;
+    // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) on a map whose type is not MAP_TYPE_INDOOR (overworld.c 880: the map's type, not the drawn-indoor flag the scenery option flips) he is on foot;
     // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
-    // foot, and only a fall onto it puts him on the water (FieldCB_FallWarpExit, field_effect.c 1283-1287: field_screen.rs).
-    let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && !world.map(&game.map).indoor)
+    // foot, and only a fall onto it puts him on the water (FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): field_screen.rs).
+    let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && world.map(&game.map).map_type != "MAP_TYPE_INDOOR")
         || matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f");
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
@@ -357,6 +357,32 @@ mod tests {
             let mut g = Game::new(&w, "route19");
             keep(&mut g, &w, &d, &cruise, &|_| true);
             assert_eq!(g.surf, None, "in cruise mode he comes in on foot");
+        }
+    }
+
+    /// GetAdjustedInitialTransitionFlags (overworld.c 880): cruise mode puts him on foot when the map's TYPE is not MAP_TYPE_INDOOR. The
+    /// map's `indoor` flag is only how it is drawn (the scenery option flips it), so it does not decide.
+    #[test]
+    fn cruise_mode_reads_the_map_type_and_not_the_drawn_indoor_flag() {
+        let (mut w, d) = (world(), Data::source());
+        let mut cruise = holding(&d, Rules::modern());
+        cruise.events.flag_set(FLAG_SYS_CRUISE_MODE);
+        let at = w.maps.iter().position(|m| m.id == "route19").unwrap();
+        let water = {
+            let m = &w.maps[at];
+            (0..m.tiles.len() as i32)
+                .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+                .find(|c| crate::surfable_behavior(m.behavior(*c)))
+                .expect("Route 19 has water")
+        };
+        for (map_type, indoor, on_foot) in [("MAP_TYPE_OCEAN_ROUTE", true, true), ("MAP_TYPE_INDOOR", false, false)] {
+            w.maps[at].map_type = map_type.into();
+            w.maps[at].indoor = indoor;
+            let mut g = Game::new(&w, "route19");
+            g.position = water;
+            g.elevation = w.map("route19").elevation(water);
+            keep(&mut g, &w, &d, &cruise, &|_| true);
+            assert_eq!(g.surf.is_none(), on_foot, "{map_type} drawn indoor {indoor}: on foot {on_foot}");
         }
     }
 

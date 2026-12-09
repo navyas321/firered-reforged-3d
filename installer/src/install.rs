@@ -70,6 +70,11 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
+    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
+    /// touches the player's own entry.
+    pub register: bool,
+    /// The key it is written to when `register` is true: always `Registry::real()` outside tests.
+    pub registry: system::Registry,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
     pub bdsp: Option<Bdsp>,
@@ -1224,8 +1229,12 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
-    system::register_uninstall(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
-    cx.log("shortcuts and uninstall entry added");
+    if plan.register {
+        plan.registry.register(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+        cx.log("shortcuts and uninstall entry added");
+    } else {
+        cx.log("shortcuts added; no uninstall entry (--no-register)");
+    }
     Ok(())
 }
 
@@ -1475,7 +1484,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -1487,6 +1496,45 @@ mod tests {
         assert!(s.parts[0].message.starts_with("Setup stopped unexpectedly."), "{}", s.parts[0].message);
         assert!(s.parts[1..].iter().all(|p| p.state == State::Failed && p.message.starts_with("Skipped")));
         assert!(!std::env::temp_dir().join("fr3d-setup-test").join("panic-test").join(system::UPDATING).exists(), "BL-3107: no marker after a panic");
+    }
+
+    /// Deletes the throwaway key when the test ends, pass or fail.
+    struct TestKey(system::Registry);
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            self.0.delete();
+        }
+    }
+
+    /// `--no-register`: Setup's own last step (`finish_install`) writes the Add/Remove Programs entry only when the plan registers.
+    /// The key is a throwaway one of this test (`Registry::for_test`, under Software\FR3DSetupTest-), never the player's Uninstall key.
+    #[test]
+    fn a_run_with_no_register_writes_no_uninstall_entry_and_one_without_the_flag_writes_it() {
+        use std::io::Write;
+        let guard = crate::testdir::TestDir::new("register");
+        let dir = guard.path().join("game");
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path = guard.path().join("payload.zip");
+        {
+            let mut w = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+            for (name, text) in [("version.txt", "9.9.9"), ("made.txt", "1234")] {
+                w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                w.write_all(text.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
+        assert!(!key.0.exists(), "the throwaway key starts absent");
+        let source = Source::locate(Some(zip_path)).unwrap();
+        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let st: Shared = Default::default();
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        finish_install(&plan(false), &mut cx).unwrap();
+        assert!(!key.0.exists(), "--no-register: nothing is written");
+        finish_install(&plan(true), &mut cx).unwrap();
+        assert!(key.0.exists(), "without the flag the entry is written");
     }
 
     #[test]
