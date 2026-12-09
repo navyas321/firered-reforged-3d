@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn the_scenery_signal_is_true_only_once_the_scenery_is_drawn_outdoors_in_caves_and_in_rooms() {
         let dir = std::env::temp_dir().join("fr3d-scenery-loaded-signal-test");
-        for f in ["letsgo/kit/tree.glb", "letsgo/kit/grass.glb", "letsgo/kit/flower.glb", "fx/route1_0.glb", "fx/mt_moon_1f_0.glb", "fx/mt_moon_1f_fills.glb"] {
+        for f in ["letsgo/kit/tree.glb", "letsgo/kit/tree3.glb", "letsgo/kit/grass.glb", "letsgo/kit/flower.glb", "fx/route1_0.glb", "fx/mt_moon_1f_0.glb", "fx/mt_moon_1f_fills.glb"] {
             std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
             std::fs::write(dir.join(f), b"fixture").unwrap();
         }
