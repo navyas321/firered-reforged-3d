@@ -271,7 +271,7 @@ pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// MA-W point 1: every added move has a number above FireRed's 354 that no FireRed move or other added move has,
@@ -476,7 +476,7 @@ mod tests {
     /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through
     /// the gate), and never an added move under FireRed's rules.
     #[test]
-    fn wild_moves_follow_the_rules_list() {
+    pub(crate) fn wild_moves_follow_the_rules_list() {
         engine(true);
         let mut d = Data::source();
         d.use_modern_numbers(true);
