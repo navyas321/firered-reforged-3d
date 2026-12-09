@@ -50,7 +50,7 @@ def decide(names, readme_same):
     package = bool(workflow or beside or 'VERSION' in names or [n for n in code if n.startswith('installer/') and n not in own])
     setup = bool(package or own or readme)
     tools = workflow or any(
-        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|test-run-smoke|test-pc-lock|test-playtest)\.ps1|smoke-map\.json)$', n) for n in names)
+        re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|tour-plan|run-slow-tests|test-run-smoke|test-pc-lock|test-playtest|test-tour-plan|test-run-slow-tests)\.ps1|smoke-map\.json)$', n) for n in names)
     build = bool(code or readme)
     game = package or readme or any(n not in own for n in code)
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools}
@@ -75,6 +75,8 @@ CASES = [
     (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0)),
     (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1)),  # the smoke runner or the machine lock
     (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1)),  # the play test runner
+    (['rust-prototype/tools/tour-plan.ps1'], True, (1, 1, 1, 1, 1)),  # the tour's plan, its own test
+    (['rust-prototype/tools/run-slow-tests.ps1'], True, (1, 1, 1, 1, 1)),  # the slow tests' runner: its own test
     (['rust-prototype/playtest-route.json'], True, (1, 1, 0, 0, 0)),  # the play test's route: Setup does not ship it
     (['rust-prototype/playtest-results.json'], True, (1, 1, 0, 0, 0)),  # the play test's result: the README test reads it
     (['VERSION', '.github/release/NOTES.md', 'README.md'], True, (1, 1, 1, 1, 0)),

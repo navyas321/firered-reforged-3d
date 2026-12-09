@@ -691,53 +691,6 @@ def census(m, mats, heights=None, sub=CENSUS_SUB):
     return out
 
 
-class Areas:
-    """The glb triangles of Let's Go areas, loaded on first use; at most KEEP areas are held at once (their building boxes stay: they are small)."""
-    KEEP = 2
-
-    def __init__(self, assets, scenery, names):
-        self.assets, self.scenery, self.names = assets, scenery, names
-        self.held = {}
-        self.order = []
-        self.boxes = {}
-
-    def load(self, i):
-        if i not in self.held:
-            per_scene = [world_fit.glb_triangles(os.path.join(self.assets, s['path']), materials=True) for s in self.scenery[i]['scenes']]
-            mats = [t for scene in per_scene for t in scene]
-            self.held[i] = ([(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene], [(p, t) for p, _, t in mats])
-            self.boxes.setdefault(i, world_fit.building_boxes(mats))
-            self.order.append(i)
-            while len(self.order) > self.KEEP:
-                del self.held[self.order.pop(0)]
-        elif self.order[-1] != i:
-            self.order.remove(i)
-            self.order.append(i)
-        return self.held[i]
-
-    def view(self, which):
-        return AreaView(self, which)
-
-
-class AreaView:
-    """tris_of / mats_of / boxes_of as the code below reads them: a mapping by map id."""
-
-    def __init__(self, areas, which):
-        self.areas, self.which = areas, which
-
-    def __getitem__(self, i):
-        if i not in self.areas.names:
-            raise KeyError(i)
-        self.areas.load(i)
-        return self.areas.boxes[i] if self.which == 2 else self.areas.held[i][self.which]
-
-    def get(self, i, default=None):
-        return self[i] if i in self.areas.names else default
-
-    def __contains__(self, i):
-        return i in self.areas.names
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--world', required=True)
@@ -761,19 +714,28 @@ def main(argv=None):
         order = [i for i in order if i in a.maps.split(',')]
     lg = [i for i in order if i in scenery]
     report = dict(letsgo_areas=lg, kit_maps=[i for i in order if i not in scenery], maps={})
-    heights_of = {}
+    # A map's triangles are read when it is measured and let go after it (pc-memory-spikes-1207: every map's were held to the end, for
+    # the seams, which take only the gaps at their edge cells: those are measured while the map's triangles are read).
+    heights_of, gaps = {}, {}
     for i in lg:
         heights_of[i] = Heights(json.load(open(os.path.join(a.assets, scenery[i]['heights']), encoding='utf-8'))) if scenery[i].get('heights') else None
-    # The glb triangles of an area are the bulk of this tool's memory (the whole world at once peaked near 5 GB and died with a MemoryError
-    # on a busy PC): they are loaded one area at a time, on first use, and only the last two (a seam reads two) are kept.
-    areas = Areas(a.assets, scenery, set(lg))
-    tris_of, mats_of, boxes_of = areas.view(1), areas.view(0), areas.view(2)
     bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None}) if not a.maps else {}
     for i in order:
         if heights_of.get(i) is None:
             heights_of[i] = Flat(bases.get(i, 0.0))
+    plan = seam_plan([] if a.maps else order, maps)
+    asked = seam_queries(plan, maps)
     for i in order:
         m = maps[i]
+        tris_of, boxes_of, mats_of = {}, {}, {}
+        if i in lg:
+            per_scene = [world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True) for s in scenery[i]['scenes']]
+            mats = [t for scene in per_scene for t in scene]
+            mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
+            tris_of[i] = [(p, t) for p, _, t in mats]
+            boxes_of[i] = world_fit.building_boxes(mats)
+            del per_scene, mats
+        gaps.update(edge_gaps(m, asked.get(i, ()), tris_of, scenery, heights_of.get(i)))
         trees = heights_of[i].trees if i in lg else ()
         # SF-6: an import that fills the bare blocking cells with the area's own things (the map's fills scene) leaves the
         # kit nothing to stand there: no kit tree, stone or filler (presentation.rs).
@@ -895,14 +857,8 @@ def main(argv=None):
                                  ledges=ledges(m, heights_of[i], True,
                                                ridge=i not in lg))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
-    seams = []
-    for i in ([] if a.maps else order):
-        for c in maps[i]['connections']:
-            j = c['map']
-            if j not in maps or maps[j]['indoor'] or (j, i) in [(s['a'], s['b']) for s in seams]:
-                continue
-            seams.append(seam(maps[i], maps[j], c, heights_of, tris_of, scenery))
-    report['seams'] = seams
+    report['seams'] = [seam(maps[i], maps[j], c, heights_of, lambda m, cell, direction: gaps[(m['id'], cell, direction)], scenery)
+                       for i, j, c in plan]
     if a.json:
         json.dump(report, open(a.json, 'w', encoding='utf-8'), indent=1)
     write_markdown(report, a.out)
@@ -956,25 +912,65 @@ def ground_edge(m, mid, heights, tris, overlay):
     return (heights.at(*mid) if heights else 0.0)
 
 
-def seam(a, b, c, heights_of, tris_of, scenery):
-    """A connection a -> b in direction c['direction'] with offset c['offset'] (FireRed's map connection)."""
+def seam_cells(a, b, c):
+    """The cells along a connection a -> b (FireRed's map connection: direction c['direction'], offset c['offset']): [((x, z) in a,
+    (bx, bz) in b)], the edge cells of a whose cell across the edge lies in b."""
     d = c['direction']
-    opposite = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}[d]
-    rows = []
+    out = []
     for (x, z) in edge_cells(a, d):
         if d in ('up', 'down'):
             bx, bz = x - c['offset'], (len(b['tiles']) - 1 if d == 'up' else 0)
         else:
             bx, bz = (len(b['tiles'][0]) - 1 if d == 'left' else 0), z - c['offset']
-        if not (0 <= bx < len(b['tiles'][0]) and 0 <= bz < len(b['tiles'])):
-            continue
+        if 0 <= bx < len(b['tiles'][0]) and 0 <= bz < len(b['tiles']):
+            out.append(((x, z), (bx, bz)))
+    return out
+
+
+def seam_plan(order, maps):
+    """The seams the report measures, in its order: [(a, b, connection)], one for each pair of outdoor maps a connection joins."""
+    plan = []
+    for i in order:
+        for c in maps[i]['connections']:
+            j = c['map']
+            if j not in maps or maps[j]['indoor'] or (j, i) in [(a, b) for a, b, _ in plan]:
+                continue
+            plan.append((i, j, c))
+    return plan
+
+
+def seam_queries(plan, maps):
+    """{map: {(edge cell, direction)}}: the own_ground_gap each seam of `plan` asks of each of its two maps."""
+    out = {}
+    for i, j, c in plan:
+        d = c['direction']
+        opposite = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}[d]
+        for cell, bcell in seam_cells(maps[i], maps[j], c):
+            out.setdefault(i, set()).add((cell, d))
+            out.setdefault(j, set()).add((bcell, opposite))
+    return out
+
+
+def edge_gaps(m, asked, tris_of, scenery, heights):
+    """{(map, edge cell, direction): own_ground_gap} for the edge cells the seams ask of map m (`asked`, from seam_queries), measured
+    while m's own triangles are read (tris_of holds m's only)."""
+    return {(m['id'], cell, d): own_ground_gap(m, cell, d, tris_of, scenery, heights) for cell, d in sorted(asked)}
+
+
+def seam(a, b, c, heights_of, gap, scenery):
+    """A connection a -> b in direction c['direction'] with offset c['offset'] (FireRed's map connection). `gap(map, cell, direction)` is
+    own_ground_gap of that map at that edge cell."""
+    d = c['direction']
+    opposite = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}[d]
+    rows = []
+    for (x, z), (bx, bz) in seam_cells(a, b, c):
         # The heights at the shared edge itself, as the game stands on them (just inside each map).
         ea, eb = world_fit.edge_point(a, (x, z), d), world_fit.edge_point(b, (bx, bz), opposite)
         ins = {'up': (0, 0.01), 'down': (0, -0.01), 'left': (0.01, 0), 'right': (-0.01, 0)}
         ha = heights_of[a['id']].sample(ea[0] + ins[d][0], ea[1] + ins[d][1]) if heights_of.get(a['id']) else 0.0
         hb = heights_of[b['id']].sample(eb[0] + ins[opposite][0], eb[1] + ins[opposite][1]) if heights_of.get(b['id']) else 0.0
-        ga = own_ground_gap(a, (x, z), d, tris_of, scenery, heights_of.get(a['id']))
-        gb = own_ground_gap(b, (bx, bz), opposite, tris_of, scenery, heights_of.get(b['id']))
+        ga = gap(a, (x, z), d)
+        gb = gap(b, (bx, bz), opposite)
         wa, wb = len(a['tiles'][0]), len(b['tiles'][0])
         both = a['tiles'][z][x] not in 'XW' and b['tiles'][bz][bx] not in 'XW'
         rows.append(dict(a_tile=[x, z], b_tile=[bx, bz], open=both, gap=round(ga + gb, 2), step=round(hb - ha, 2),

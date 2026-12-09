@@ -2262,7 +2262,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
                         sx_, sz_, _ = squeeze(e_, q_, want)
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
-                        found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
+                        found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept: the game leaves it out, its cells show blocks, the rest of the room is built (RC-19; a released room keeps it)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
                         if stairs and whole_s >= STAIRS_BOUND:
                             # RC-19 (ii): a way up must reach the height it leads to: a staircase scaled whole would not (Red's
@@ -2376,7 +2376,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     item["tops"] = piece_tops.tops(surface)
             item["side"] = sides.get(kind, "south")
             if (name, kind) in unbound:
-                item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
+                item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the game leaves it out (its cells show blocks) unless the room is released
             if info["class"] == "piece" and not stairs:
                 # RC-17: the piece stands against its wall by what touches the floor, not by the box round all of it: how
                 # far the lowest third's back lies in front of the box's back (a plant's pot, behind its leaves).
@@ -2443,7 +2443,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
         # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
-        for k in sorted({k for c, (k, share) in bare.items()}):
+        # 0.19.0 (the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"): so does a counter FireRed draws round a corner (an L
+        # or a U, laid by the game as one row of pieces per rectangle, rooms.rs `rectangles`) and not as one whole piece: the game closes each
+        # corner with that bar, from the end of one rectangle's row to the side of the next one's.
+        cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")}
+        for k in sorted({k for c, (k, share) in bare.items()} | cornered):
             art = entry["pieces"].get(k, {})
             if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
                 src = os.path.join(dest, os.path.basename(art["path"]))
@@ -2451,8 +2455,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                 size = room_cover.straight_run(src, os.path.join(dest, run_file))
                 if size:
                     art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
-                elif os.path.exists(os.path.join(dest, run_file)):
-                    os.remove(os.path.join(dest, run_file))
+                else:
+                    if os.path.exists(os.path.join(dest, run_file)):
+                        os.remove(os.path.join(dest, run_file))
+                    if k in cornered:
+                        # The corner would stay open (the owner's 12-05 find): the import stops, naming the room and the piece.
+                        raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
@@ -2529,7 +2537,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: rooms left: {len(left)} {left}")
     manifest["left"] = [{"map": n, "why": w} for n, w in left]
     manifest["unbound"] = [{"map": n, "kind": k, "scale": round(s, 3)} for (n, k), s in sorted(unbound.items())]
-    log(f"rooms: pieces below the squeeze bound (RC-19; their rooms are not built): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
+    log(f"rooms: pieces below the squeeze bound (RC-19; the game leaves each out, its cells show blocks, and builds the rest of its room; a released room keeps it): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and

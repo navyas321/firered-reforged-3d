@@ -231,7 +231,7 @@ mod tests {
         }
     }
 
-    /// The scenery signal, through the real path: the game's own systems together (`keep_scenes`, `rebuild`, `keep_instances`,
+    /// The scenery signal, through the real path: the game's own systems together (`keep_scenes`, `rebuild`,
     /// `release_pieces`, `scenery_fit::fit` and `track`, on the real asset server and scene spawner, no window), on an outdoor map, a cave
     /// with Let's Go scenery, a cave with none and a room. On each the signal is false in the frame the player arrives, true ONLY once the
     /// scenery entities of the place exist (its scenes made, fitted and shown, its pieces there, every scene instanced), and does turn true.
@@ -242,7 +242,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
             std::fs::write(dir.join(f), b"fixture").unwrap();
         }
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route1");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut prefs = Preferences::load(Default::default());
@@ -300,7 +300,7 @@ mod tests {
             .init_resource::<models::SceneResidency>()
             .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
-            .init_resource::<presentation::RingScenes>()
+            .init_resource::<presentation::SettledMeshes>()
             .init_resource::<presentation::BorderTrees>()
             .init_resource::<presentation::TerrainAhead>()
             .init_resource::<presentation::SceneAhead>()
@@ -313,7 +313,6 @@ mod tests {
                 (
                     presentation::keep_scenes,
                     presentation::rebuild,
-                    presentation::keep_instances,
                     presentation::release_pieces,
                     scenery_fit::fit,
                     track,

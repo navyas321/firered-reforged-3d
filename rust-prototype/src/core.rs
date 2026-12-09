@@ -1698,6 +1698,18 @@ pub struct State {
     /// 50). Absent in a save made before 0.21.0 (the game could not be cleared): empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hall_of_fame: Vec<HofRecord>,
+    /// The field's weather a script has put in force on this map (`setweather` then `doweather`, scrcmd.c 685-703), until the player leaves it:
+    /// weather.rs reads it. Saved, as FireRed saves it (gSaveBlock1Ptr->weather, which ResumePausedWeather puts back in force when the save is
+    /// loaded, field_weather_util.c 47-52). Absent in an older save: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<u16>,
+    /// The map `weather` was put in force on: leaving it ends the script's weather (the next map's header is the saved weather again,
+    /// SetSavedWeatherFromCurrMapHeader), and a save loaded on it keeps it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub weather_map: String,
+    /// What `setweather` has told the game (SetSavedWeather) and `doweather` has not yet put into force (SetNextWeather(GetSavedWeather())). Not saved.
+    #[serde(skip)]
+    pub weather_next: Option<u16>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1746,12 @@ pub struct State {
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
     pub pp_modern: bool,
+    /// The team's stats were worked out from Modern's base stats (true) or FireRed's (false: every save made before this field, whatever its rules; a Modern
+    /// one is worked out again, which changes nothing it already had). Session::follow_rules brings them to the rules' on loading, even when the data's
+    /// numbers already are the rules' (CalculateMonStats, as FireRed does when a Pokemon is loaded). A save made before this field has None: its team is worked
+    /// out once, whichever numbers it was made under.
+    #[serde(default)]
+    pub stats_modern: Option<bool>,
     /// CH-5, CH-6: the ball the battle's ball button throws, the one last chosen by stepping left and right on the
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
@@ -1759,6 +1777,15 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gSaveBlock1Ptr->easyChatProfile (easy_chat.c): the four words of the profile the Mystery Event Club's woman asks for, as FireRed saves them
+    /// (`group << 9 | index`). Empty while none was made: FireRed's default words then (I AM A POKéMON FRIEND). Absent in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_profile: Vec<u16>,
+    /// gSaveBlock1Ptr->mysteryGift.questionnaireWords (mystery_gift.c 82-85): the four words of the Viridian Mart's questionnaire, written by
+    /// OK (CommitECWords) and shown again on the next visit. Empty while none was given: four empty places (InitQuestionnaireWords). Absent
+    /// in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_questionnaire: Vec<u16>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -2554,6 +2581,11 @@ impl State {
         }
         Ok(())
     }
+    /// POISON IN THE FIELD (BL-3217): whether a step the player walks is counted for field poison at all: only under the rule (FireRed original), and never
+    /// on a forced-movement tile (the field asks this before `field_poison_step`).
+    pub fn field_poison_on(&self, forced: bool) -> bool {
+        self.rules().poison_in_field() && !forced
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
@@ -2683,12 +2715,16 @@ impl State {
             met_here: Default::default(),
             stood_on: Default::default(),
             hall_of_fame: Vec::new(),
+            weather: None,
+            weather_next: None,
+            weather_map: String::new(),
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,
             player_name: None,
             rival_name: None,
             pp_modern: data.modern_numbers,
+            stats_modern: Some(data.modern_numbers),
             selected_ball: default_poke_ball(),
             pc_items: starting_pc_items(),
             saved_music: 0,
@@ -2696,6 +2732,8 @@ impl State {
             registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
+            easy_chat_profile: Vec::new(),
+            easy_chat_questionnaire: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
@@ -3096,12 +3134,16 @@ impl State {
         {
             return Err("Unsupported or malformed native save".into());
         }
+        // The script's weather in the save (gSaveBlock1Ptr->weather) is one this game draws, or the save is refused, naming it.
+        if let Some(kind) = self.weather {
+            crate::weather::translate(kind).map_err(|e| format!("the save's weather: {e}"))?;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod repel_tests {
+pub(crate) mod repel_tests {
     use super::{
         BoxPokemon, DEX_FLAG_BYTES, DEX_MAX_BYTES, Data, Events, GiveMonResult, IN_BOX_COUNT, OtId, Pokemon, State,
         TOTAL_BOXES_COUNT, species_to_national_dex,
@@ -3282,7 +3324,7 @@ mod repel_tests {
     /// FireRed original; a save from before them follows MODERN BATTLES; one moved shows CUSTOM and back shows the preset. NO BAG LIMIT through
     /// the real bag: a full pocket takes one more kind of item with the rule on and refuses it with FireRed's, and a save with a longer pocket loads.
     #[test]
-    fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
+    pub(crate) fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
         use crate::core::{Preset, Rules};
         let (m, f) = (Rules::modern(), Rules::firered());
         assert_eq!((m.tms_kept(), m.bag_unlimited(), m.repel_again()), (true, true, true));

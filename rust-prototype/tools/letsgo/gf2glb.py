@@ -5,11 +5,13 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import array
 import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
+import mips
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -79,6 +81,26 @@ def decode_vertices(mesh):
         at = end
     return n, cols
 
+def decode_positions(mesh):
+    """(n, cols[0] of decode_vertices(mesh)): the same position tuples, read alone. The other attributes of each vertex are skipped in
+    the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every vertex at once."""
+    attrs = mesh['attrs']
+    stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
+    data = mesh['data']
+    n = len(data) // stride
+    fmt, found = '<', False
+    for a in attrs:
+        ch, size = FS[a['fmt']]
+        if a['type'] == 0 and not found:
+            fmt += ch * a['count']
+            found = True
+        else:
+            fmt += 'x' * (size * a['count'])
+    if not found:
+        raise ValueError('the mesh has no position attribute (type 0)')
+    return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
+
+
 def tex_name(m, mat, sampler):
     for s, i in mat['maps']:
         if s == sampler and 0 <= i < len(m['textures']):
@@ -86,35 +108,68 @@ def tex_name(m, mat, sampler):
     return None
 
 class GLB:
+    """A .glb being made. Its binary chunk is kept as the list of its pieces (each view's bytes and the zero bytes that pad the next
+    view to 4), never joined into one buffer: a piece is held once, as it was given or packed, and save writes the pieces one after
+    another into the file (a big scene's buffer was held three times over: grown in place, then copied twice into the file's bytes)."""
     def __init__(self):
-        self.bin = bytearray()
+        self.pieces, self.size = [], 0
         self.j = dict(asset=dict(version='2.0', generator='FireRedRemaster gf2glb'), scene=0, scenes=[dict(nodes=[])],
                       nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[dict(wrapS=10497, wrapT=10497, magFilter=9729, minFilter=9987)],
                       accessors=[], bufferViews=[], buffers=[])
         self.img_index, self.mat_index = {}, {}
+    def _pad(self):
+        if self.size % 4:
+            k = 4 - self.size % 4
+            self.pieces.append(bytes(k))
+            self.size += k
     def view(self, b, target=None):
-        while len(self.bin) % 4: self.bin.append(0)
-        v = dict(buffer=0, byteOffset=len(self.bin), byteLength=len(b))
+        """A buffer view of `b` (any object with the buffer interface: bytes, an array). `b` is held as it is, so it is never changed
+        after: a bytearray is copied once."""
+        self._pad()
+        if isinstance(b, bytearray):
+            b = bytes(b)
+        n = memoryview(b).nbytes
+        v = dict(buffer=0, byteOffset=self.size, byteLength=n)
         if target: v['target'] = target
-        self.bin += b
+        self.pieces.append(b)
+        self.size += n
         self.j['bufferViews'].append(v)
         return len(self.j['bufferViews']) - 1
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
+        """An accessor of `vals` (a list of numbers, or of tuples of `kind`'s width), packed straight into a typed array: 4 bytes
+        a value, with no list of the values or tuple of call arguments made on the way (struct.pack(*flat) held both)."""
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
-        ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
-        a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
-                 componentType=comp, count=len(vals), type=kind)
+        packed = array.array({5126: 'f', 5125: 'I'}[comp])
+        assert packed.itemsize == 4
+        packed.extend(itertools.chain.from_iterable(vals) if width > 1 else vals)
+        if comp == 5126 and not all(map(math.isfinite, packed)):
+            # array('f') stores a value past float32's range as inf, and an inf or nan as it is, without a word; struct.pack('<f'), which
+            # this replaced, raised OverflowError for the first. Every value written must be a finite float32 (glTF 2.0, 3.6.2): the
+            # first that is not is named, with what it was before packing.
+            src = itertools.chain.from_iterable(vals) if width > 1 else vals
+            for i, (p, v) in enumerate(zip(packed, src)):
+                if not math.isfinite(p):
+                    raise OverflowError('value %d of a %s accessor (%r) is not a finite float32' % (i, kind, v))
+        if sys.byteorder != 'little':
+            packed.byteswap()             # glTF is little-endian
+        a = dict(bufferView=self.view(packed, target), componentType=comp, count=len(vals), type=kind)
         if minmax:
-            rows = vals if width > 1 else [(v,) for v in vals]
-            a['min'] = [min(c) for c in zip(*rows)] if rows else []
-            a['max'] = [max(c) for c in zip(*rows)] if rows else []
+            # each column's smallest and largest of the values as given (not of their 4-byte copies), in their order
+            if not len(vals):
+                a['min'], a['max'] = [], []
+            elif width > 1:
+                a['min'] = [min(v[c] for v in vals) for c in range(width)]
+                a['max'] = [max(v[c] for v in vals) for c in range(width)]
+            else:
+                a['min'], a['max'] = [min(vals)], [max(vals)]
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
+        """The texture index of the picture at `path`, written once per file as a KTX2 file with its whole mip chain (mips.py)."""
         if path not in self.img_index:
-            iv = self.view(read_file(path))
-            self.j['images'].append(dict(bufferView=iv, mimeType='image/png', name=os.path.basename(path)[:-4]))
+            name = os.path.splitext(os.path.basename(path))[0]
+            iv = self.view(mips.picture(read_file(path), name))
+            self.j['images'].append(dict(bufferView=iv, mimeType=mips.MIME, name=name))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
         return self.img_index[path]
@@ -150,14 +205,63 @@ class GLB:
             self.j['materials'].append(mat)
             self.mat_index[key] = len(self.j['materials']) - 1
         return self.mat_index[key]
+    def keep_used_textures(self):
+        """Only the textures a material samples are written, each (picture, sampler) once. Bevy's glTF loader makes and decodes
+        one image for EVERY texture of a file, sampled or not (bevy_gltf 0.17.3 loader/mod.rs:597-640). image() gives each picture a
+        repeat texture and wrapped() a second one of the same picture when the material wraps it otherwise, so the repeat one was
+        decoded for nothing: 4916 of the 9579 textures of the v0.18.6 install's models, 4.78 GB decoded (12-08). A material names a
+        texture in a glTF textureInfo ('index') and in its Let's Go extras ('tex' slots and 'cloud', -1 for none: the game's
+        letsgo_material reads those numbers), and every one of them is renumbered here; a number past the end stops the save."""
+        tex = self.j.get('textures', [])
+        def refs(mat):
+            """Each place in `mat` that holds a texture number, as (holder, key)."""
+            out = []
+            def walk(o):
+                if isinstance(o, dict):
+                    for k, v in o.items():
+                        if isinstance(v, dict) and k.endswith('Texture') and isinstance(v.get('index'), int):
+                            out.append((v, 'index'))
+                        walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        walk(v)
+            # The material itself holds textureInfos too (emissiveTexture, normalTexture, occlusionTexture), not only its pbr block.
+            walk({k: v for k, v in mat.items() if k != 'extras'})
+            lg = (mat.get('extras') or {}).get('lg') or {}
+            out += [(lg['tex'], i) for i, t in enumerate(lg.get('tex', [])) if t >= 0]
+            if lg.get('cloud', -1) >= 0:
+                out.append((lg, 'cloud'))
+            return out
+        # A holder named twice is one place, renumbered once: the flame's emissiveTexture IS its baseColorTexture (char2glb.py:1120).
+        places = list({(id(h), k): (h, k) for m in self.j['materials'] for h, k in refs(m)}.values())
+        for holder, key in places:
+            if not 0 <= holder[key] < len(tex):
+                raise ValueError('a material names texture %d of %d' % (holder[key], len(tex)))
+        if not tex:
+            return
+        # The kept ones stay in their order (a file with nothing to drop is written as before); a twin goes to its first.
+        first = {}
+        for old in sorted({holder[key] for holder, key in places}):
+            first.setdefault(json.dumps(tex[old], sort_keys=True), old)
+        kept = sorted(set(first.values()))
+        new = {old: kept.index(first[json.dumps(tex[old], sort_keys=True)]) for old in {holder[key] for holder, key in places}}
+        for holder, key in places:
+            holder[key] = new[holder[key]]
+        self.j['textures'] = [tex[old] for old in kept]
     def save(self, path):
-        while len(self.bin) % 4: self.bin.append(0)
-        self.j['buffers'] = [dict(byteLength=len(self.bin))]
+        self.keep_used_textures()
+        mips.clamp_ramps(self.j)
+        self._pad()
+        self.j['buffers'] = [dict(byteLength=self.size)]
         js = json.dumps(self.j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
-        out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
-        out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + self.size))
+            f.write(struct.pack('<II', len(js), 0x4E4F534A))
+            f.write(js)
+            f.write(struct.pack('<II', self.size, 0x004E4942))
+            for piece in self.pieces:
+                f.write(piece)
 
 # D-505 (Route 3's pale dirt patches): the ground's grass and soil pictures are blended by the soil weight at each vertex, as Let's Go's
 # terrain does, not picked one per face (S-24's cut line left whole faces of the paler grass picture inside a dirt path). The grass picture
