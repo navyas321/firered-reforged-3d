@@ -4440,9 +4440,10 @@ mod tests {
         }
     }
 
-    /// The old man's lesson menu, through the real `setup` and `fit_command_bar` (as the command bar's grid test above): with the lesson running the bar shows only BAG,
-    /// POKeMON and RUN as FireRed's old man menu has them: no move buttons (the player's TACKLE and the rest) and no ball button, though the player's Pokemon knows four moves
-    /// and carries balls in a wild battle; the same screen outside the lesson shows its four moves and the ball's cell.
+    /// The old man's lesson menu, through the real `setup` and `fit_command_bar` (as the command bar's grid test above): with the lesson running the bar shows FIGHT, BAG,
+    /// POKeMON and RUN, the buttons of FireRed's old man menu (gText_BattleMenu), in our bar's one-row order (FIGHT, RUN, BAG, POKeMON): no move buttons (the player's TACKLE
+    /// and the rest) and no ball button, though the player's Pokemon knows four moves and carries balls in a wild battle; the same screen outside the lesson shows its
+    /// four moves and the ball's cell, and no FIGHT.
     #[test]
     fn the_lessons_command_bar_has_no_moves_and_no_ball() {
         use super::{BallCell, BarRow, Screen};
