@@ -45,7 +45,6 @@ pub struct EasyChat {
     pub widths: BTreeMap<char, u32>,
     /// The alphabetical mode's lists (easy_chat_words_by_letter.h): index 0 the others, 1 to 26 A to Z; each a list of lines, each line the word values
     /// that share it (one, or the species written in both Pokemon groups: the line shows the first of them the player may use).
-    #[serde(default)]
     pub by_letter: Vec<Vec<Vec<u16>>>,
 }
 

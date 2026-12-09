@@ -632,7 +632,7 @@ impl Field {
     }
     /// The Easy Chat screen as it is drawn now (easy_chat_draw.rs), None while it is not up.
     pub(super) fn easy_chat_view(&self, session: &Session) -> Option<firered_native_prototype::easy_chat_flow::View> {
-        self.easy_chat.as_ref().map(|f| f.view(&session.data, &session.state))
+        self.easy_chat.as_ref().map(|f| f.view())
     }
     /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
     pub(super) fn vm_place(&self) -> u32 {
@@ -2958,7 +2958,8 @@ fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCo
 /// screen has been left, with what it leaves for the script set (easy_chat_2.c 187-197).
 fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<KeyCode>, sound: &mut super::sound_device::SoundPlayer, delta: f64) -> Result<bool, String> {
     use firered_native_prototype::easy_chat_flow::{FLAG_PROFILE_SET, TYPE_PROFILE};
-    let Some(mut flow) = field.easy_chat.take() else { return Ok(true) };
+    // Called only while the script waits on ShowEasyChatScreen, which opened the screen: none open is a fault, named.
+    let mut flow = field.easy_chat.take().ok_or_else(|| "ShowEasyChatScreen: the script waits on an Easy Chat screen that is not open".to_string())?;
     let Session { data, state, .. } = &mut *session;
     field.easy_chat_taps |= easy_chat_input(keys, |k, c| k.just_pressed(c));
     field.easy_chat_time += delta;
@@ -4990,7 +4991,7 @@ pub(super) fn update(
                                     field.waiting = Some(Host::Special { name, destination });
                                     return Ok(());
                                 }
-                                1..=4 => return Err(format!("ShowEasyChatScreen: Easy Chat type {kind} (a battle phrase or a mail, easy_chat_2.c 264-279) is not built")),
+                                1..=4 => return Err(format!("ShowEasyChatScreen: Easy Chat type {kind} (a battle phrase or a mail, easy_chat_2.c 264-272 and 276-278) is not built")),
                                 _ => {}
                             }
                         }
@@ -5001,11 +5002,11 @@ pub(super) fn update(
                         "ShowEasyChatMessage" => match session.state.events.var_get(0x8004)? {
                             firered_native_prototype::easy_chat_flow::TYPE_PROFILE => {
                                 let table = firered_native_prototype::easy_chat::EasyChat::source();
-                                let words = if session.state.easy_chat_profile.len() == 4 { session.state.easy_chat_profile.clone() } else { firered_native_prototype::easy_chat_flow::default_profile(&table) };
+                                let words = firered_native_prototype::easy_chat_flow::saved_profile(&session.state, &table);
                                 simulation.game.dialogue = Some((String::new(), vec![table.phrase(&words, 2, 2)], 0));
                                 field.message_ack = false;
                             }
-                            kind @ 1..=3 => return Err(format!("ShowEasyChatMessage: the battle phrase of Easy Chat type {kind} (easy_chat.c 285-308) is not built")),
+                            kind @ 1..=3 => return Err(format!("ShowEasyChatMessage: the battle phrase of Easy Chat type {kind} (easy_chat.c 287-309) is not built")),
                             _ => {}
                         },
                         // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
@@ -9113,9 +9114,11 @@ mod chooser_tests {
         keys.extend([KeyCode::Space, KeyCode::Space, KeyCode::Tab, KeyCode::Space]);
         let (said, app) = go(keys, &[0, 0]);
         let session = app.world().resource::<Session>();
-        assert_eq!(session.state.easy_chat_profile.len(), 4);
-        assert_eq!(session.state.easy_chat_profile[0], table.groups["15"].words[0].value);
-        assert!(said.contains(&table.text_of(session.state.easy_chat_profile[0])) && said.contains("POKéMON FRIEND"), "{said}");
+        // The first place is MISC.'s first word, the other three FireRed's default (A POKeMON FRIEND); she says the profile as
+        // ShowEasyChatMessage writes it (two words a line).
+        let profile = vec![table.groups["15"].words[0].value, table.value("EC_WORD_A"), table.value("EC_WORD_POKEMON"), table.value("EC_WORD_FRIEND")];
+        assert_eq!(session.state.easy_chat_profile, profile);
+        assert!(said.contains(&table.phrase(&profile, 2, 2)), "{said}");
         assert!(session.state.events.flag_get(0x82d), "FLAG_SYS_SET_TRAINER_CARD_PROFILE");
         // B, then UP to YES (the quit question starts on NO) and A: nothing is kept.
         let (said, app) = go(vec![KeyCode::Escape, KeyCode::ArrowUp, KeyCode::Space], &[0, 0]);
@@ -9125,7 +9128,9 @@ mod chooser_tests {
         let mut keys = easy_chat_keys(["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"]);
         keys.extend([KeyCode::Tab, KeyCode::Space]);
         let (said, app) = go(keys, &[0, 0]);
-        assert!(said.contains("MYSTERY EVENT") && said.contains("EXCITING"), "{said}");
+        let passphrase: Vec<u16> = ["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"].iter().map(|n| table.value(n)).collect();
+        assert_eq!(app.world().resource::<Session>().state.easy_chat_profile, passphrase);
+        assert!(said.contains(&table.phrase(&passphrase, 2, 2)), "{said}");
         assert_eq!(app.world().resource::<Session>().state.events.var_get(0x8004).unwrap(), 0, "the passphrase");
     }
 
