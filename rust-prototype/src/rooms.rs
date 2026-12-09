@@ -786,6 +786,28 @@ pub fn level_of(id: &str) -> Option<i32> {
     let n: i32 = part.trim_start_matches('b').trim_end_matches('f').parse().ok()?;
     Some(if part.starts_with('b') { -n } else { n })
 }
+/// The cells a FireRed stairs warp at `at` with behaviour `b` leads onto (pokefirered include/constants/metatile_behaviors.h 82-87).
+/// A stair warp is directional: src/field_control_avatar.c IsDirectionalStairWarpMetatileBehavior takes MB_UP_LEFT_STAIR_WARP (0x6D) and
+/// MB_DOWN_LEFT_STAIR_WARP (0x6F) only while the player walks west, MB_UP_RIGHT_STAIR_WARP (0x6C) and MB_DOWN_RIGHT_STAIR_WARP (0x6E) only while
+/// he walks east, so its flight is the cell west (x - 1) or east (x + 1) of the warp (src/field_fadetransition.c 866-890 moves him that way
+/// onto it). An escalator warp (MB_UP_ESCALATOR 0x6A, MB_DOWN_ESCALATOR 0x6B; src/field_effect.c StartEscalatorWarp) is taken by stepping on it
+/// from any side: its escalator is the cell beside it. Any other behaviour: none.
+pub fn stairs_warp_leads_onto(at: Cell, b: u16) -> Vec<Cell> {
+    match b {
+        0x6C | 0x6E => vec![Cell(at.0 + 1, at.1)],
+        0x6D | 0x6F => vec![Cell(at.0 - 1, at.1)],
+        0x6A | 0x6B => vec![Cell(at.0, at.1 - 1), Cell(at.0 + 1, at.1), Cell(at.0, at.1 + 1), Cell(at.0 - 1, at.1)],
+        _ => Vec::new(),
+    }
+}
+/// The FireRed stairs warps that decide a stairs piece standing on `cells`: each warp whose own way (`stairs_warp_leads_onto`) leads onto
+/// one of them. The one rule `plan` and `stair_steps` share (both on the piece's own cells).
+pub fn stairs_warps_of<'a>(map: &'a Map, cells: &[Cell]) -> Vec<&'a Warp> {
+    map.warps.iter().filter(|w| w.source_index != LANE && stairs_warp_leads_onto(w.at, map.behavior(w.at)).iter().any(|c| cells.contains(c))).collect()
+}
+
+/// `plan` stops with a named error only for a stairs whose FireRed warps say both up and down (no room of FireRed's has one: the census test
+/// runs `plan` over every indoor map); a stairs with no such warp is set dressing.
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -1073,7 +1095,8 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 front
             };
-            let stairs = stairs.then(|| {
+            // The stairs' way between floors and the side one steps on from. Set dressing has none.
+            let way: Option<(bool, Side)> = if stairs {
                 // A side stairs' landing is its directional warp (above); else the open cell of the stairs beside the steps (its warp says up
                 // or down). S5: the stair's foot is its warp: with no open cell of its own kind, the warp cell beside it is the landing.
                 let side = side_stairs.iter().find(|(g, _, _)| feet.iter().any(|c| g.contains(c))).map(|(_, at, dx)| (*at, *dx));
@@ -1085,21 +1108,28 @@ pub fn plan(map: &Map) -> Plan {
                         .find(|w| feet.iter().any(|c| (c.0 - w.at.0).abs() + (c.1 - w.at.1).abs() == 1))
                         .map(|w| w.at)
                 });
-                let by_name = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
-                // Stairs point the way they go: where the stairs' own warp leads to a floor above or below this one, that decides.
-                let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
-                let up = group.iter().copied().filter_map(leads).find_map(|w| level_of(&w.map).zip(level_of(&map.id)).filter(|(a, b)| a != b).map(|(a, b)| a > b)).unwrap_or(by_name);
+                // Stairs go the way FireRed's own stairs warps that lead onto them go (`stairs_warps_of`): up for 0x6A, 0x6C and 0x6D, down for 0x6B,
+                // 0x6E and 0x6F. Never the piece's name or the floor numbers of the map ids. With no such warp it is set dressing (the census test
+                // names which).
+                let ups: Vec<bool> = stairs_warps_of(map, &feet).iter().map(|w| matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D)).collect();
                 // A side stairs is stepped on from its warp's side: east of the steps for a LEFT warp, west for a RIGHT one (above).
                 let by_warp = side.map(|(_, dx)| if dx < 0 { Side::East } else { Side::West });
                 let entry = by_warp
                     .or_else(|| landing.and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite)))
                     .unwrap_or(front);
-                (up, entry)
-            });
+                match ups.first() {
+                    None => None,
+                    Some(&up) if ups.iter().all(|&u| u == up) => Some((up, entry)),
+                    Some(_) => panic!("{}: the stairs at {:?}: FireRed's stairs warps leading onto it say both up and down", map.source, feet),
+                }
+            } else {
+                None
+            };
             let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
-            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
+            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs: way });
         }
     }
+    // The floor is open under a stairwell.
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
@@ -1450,6 +1480,15 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
 /// drawn as the stairs' step, never as a mat beside the stairwell.
 pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
     let mut out: Vec<(Cell, bool)> = Vec::new();
+    // A warp that decides a stairs piece (`stairs_warps_of`: it leads onto the piece's cells) is that piece's step.
+    for p in &plan.pieces {
+        let Some((way, _)) = p.stairs else { continue };
+        for w in stairs_warps_of(map, &p.cells) {
+            if !out.iter().any(|(c, _)| *c == w.at) {
+                out.push((w.at, way));
+            }
+        }
+    }
     for w in &map.warps {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
@@ -3269,51 +3308,134 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
-    /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."): over every
-    /// built room, each drawn stairs whose own warp leads to a floor the map ids put above or below it is drawn going that way. The ones whose
-    /// target is on the same floor or no floor (a stairs into a cave or another building's ground floor) are counted apart: the pairs test
-    /// above is what holds them. The count is printed (`--nocapture`).
-    /// The stairs census's one rule, for one room and its plan: (stairs that lead to a floor above or below, stairs that lead to the same floor
-    /// or none, the ones drawn the wrong way as lines).
-    fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, usize, Vec<String>) {
-        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
-        for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
-            let up = q.stairs.unwrap().0;
-            let leads = |c: &Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| m.warps.iter().find(|x| x.at == c.offset(*d)));
-            let Some(warp) = q.cells.iter().find_map(leads) else {
-                undecided += 1;
+    /// The stairs census (owner 12-07, "way too many places have stairs that go upstairs and warp into places that have..."), for one room and
+    /// its plan, read from FireRed's warps, one by one (not from `plan`'s own walk over its pieces): every stairs warp (behaviour 0x6A to 0x6F)
+    /// leads onto the cells `stairs_warp_leads_onto` names (pokefirered src/field_control_avatar.c IsDirectionalStairWarpMetatileBehavior: 0x6D/0x6F
+    /// west, 0x6C/0x6E east; an escalator 0x6A/0x6B from any side), and the stairs piece of the plan on those cells must go the warp's way: up for
+    /// 0x6A, 0x6C, 0x6D, down for 0x6B, 0x6E, 0x6F (include/constants/metatile_behaviors.h 82-87; src/field_fadetransition.c 866-890
+    /// GetStairsMovementDirection; src/field_effect.c StartEscalatorWarp). It checks the PLAN, not the drawing: the art laid for a stairs piece
+    /// (presentation.rs) is the kind's own model whatever the direction (finds underground-entrance-stairs-draw-up, hideout-b1f-17-2-stairs-draw-up).
+    /// Returns (the number of planned stairs with a way, the lines of what it cannot judge: a stairs piece no warp leads onto, a stairs warp that
+    /// leads onto no stairs piece; the lines of the ones planned against their warp).
+    fn stairs_by_their_warps(m: &Map, p: &Plan) -> (usize, Vec<String>, Vec<String>) {
+        let (mut undecided, mut bad) = (Vec::<String>::new(), Vec::<String>::new());
+        let stairs: Vec<&Piece> = p.pieces.iter().filter(|q| STAIRS.contains(&q.kind.as_str())).collect();
+        let decided = stairs.iter().filter(|q| q.stairs.is_some()).count();
+        for w in m.warps.iter().filter(|w| w.source_index != LANE) {
+            let b = m.behavior(w.at);
+            let onto = stairs_warp_leads_onto(w.at, b);
+            if onto.is_empty() {
                 continue;
-            };
-            match level_of(&warp.map).zip(level_of(&m.id)).filter(|(a, b)| a != b) {
-                Some((to, here)) => {
-                    decided += 1;
-                    if (to > here) != up {
-                        bad.push(format!("{} draws its {} stairs {} but the warp leads to {}", m.id, q.kind, if up { "up" } else { "down" }, warp.map));
-                    }
+            }
+            let up = matches!(b, 0x6A | 0x6C | 0x6D);
+            let on: Vec<&&Piece> = stairs.iter().filter(|q| q.cells.iter().any(|c| onto.contains(c))).collect();
+            if on.is_empty() {
+                undecided.push(format!("{} warp at {:?} behaviour {:#04X} to {}: leads onto {:?}, no stairs piece there", m.source, w.at, b, w.map, onto));
+            }
+            for q in on {
+                if q.stairs.map(|(u, _)| u) != Some(up) {
+                    bad.push(format!(
+                        "{} ({}) plans its {} at {:?} as {:?} (true is up), but FireRed's warp at {:?} (behaviour {:#04X}, to {}) leading onto it goes {}",
+                        m.id,
+                        m.source,
+                        q.kind,
+                        q.cells,
+                        q.stairs.map(|(u, _)| u),
+                        w.at,
+                        b,
+                        w.map,
+                        if up { "up" } else { "down" }
+                    ));
                 }
-                None => undecided += 1,
             }
         }
+        for q in stairs.iter().filter(|q| q.stairs.is_none()) {
+            undecided.push(format!("{} {} at {:?}: no FireRed stairs warp leads onto it", m.source, q.kind, q.cells));
+        }
         (decided, undecided, bad)
+    }
+
+    /// Silph Co 2F (pokefirered data/maps/SilphCo_2F): the warp to 3F at (28, 2) is MB_UP_LEFT_STAIR_WARP (0x6D, taken walking west) and leads onto
+    /// the flight at x 26-27; the warp to 1F at (30, 2) is MB_DOWN_RIGHT_STAIR_WARP (0x6E, taken walking east) and leads onto the flight at x 31-32.
+    /// The one-wide column between them, (29, 1), has no warp leading onto it: it is set dressing. Each warp is its flight's step.
+    #[test]
+    fn silph_co_2f_has_its_up_flight_west_and_its_down_flight_east_by_its_warps() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_2F").expect("SilphCo_2F");
+        assert_eq!((m.behavior(Cell(28, 2)), m.behavior(Cell(30, 2))), (0x6D, 0x6E));
+        let p = plan(m);
+        let way_of = |c: Cell| p.pieces.iter().find(|q| q.cells.contains(&c) && STAIRS.contains(&q.kind.as_str())).map(|q| q.stairs.map(|(up, _)| up));
+        assert_eq!(way_of(Cell(27, 2)), Some(Some(true)), "the flight west of the 0x6D warp goes up");
+        assert_eq!(way_of(Cell(31, 2)), Some(Some(false)), "the flight east of the 0x6E warp goes down");
+        assert_eq!(way_of(Cell(29, 1)), Some(None), "the column between them is set dressing");
+        let steps = stair_steps(m, &p);
+        assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "each warp is its flight's step: {steps:?}");
+    }
+
+    /// A stair warp leads onto the cell on the side it names, never the other: a warp made on Silph Co 2F's (28, 2) with each of the four stair
+    /// behaviours decides the flight it points at and leaves the other side's alone.
+    #[test]
+    fn a_stair_warp_decides_only_the_flight_on_its_own_side() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_2F").expect("SilphCo_2F");
+        assert_eq!(stairs_warp_leads_onto(Cell(28, 2), 0x6D), vec![Cell(27, 2)]);
+        assert_eq!(stairs_warp_leads_onto(Cell(28, 2), 0x6C), vec![Cell(29, 2)]);
+        assert_eq!(stairs_warp_leads_onto(Cell(30, 2), 0x6E), vec![Cell(31, 2)]);
+        assert_eq!(stairs_warp_leads_onto(Cell(30, 2), 0x6F), vec![Cell(29, 2)]);
+        assert_eq!(stairs_warp_leads_onto(Cell(1, 6), 0x6A), vec![Cell(1, 5), Cell(2, 6), Cell(1, 7), Cell(0, 6)]);
+        assert!(stairs_warp_leads_onto(Cell(1, 6), 0x00).is_empty());
+        // The west flight with its warp turned to 0x6F (down-left): it goes down.
+        let mut other = m.clone();
+        let n = other.width() * 2 + 28;
+        other.behaviors[n] = 0x6F;
+        let p = plan(&other);
+        let west = p.pieces.iter().find(|q| q.cells.contains(&Cell(27, 2))).expect("the west flight");
+        assert_eq!(west.stairs.map(|(up, _)| up), Some(false));
     }
 
     #[test]
     fn a_stairs_goes_the_way_its_warp_leads() {
         let w = world();
-        let (mut decided, mut undecided, mut bad) = (0usize, 0usize, Vec::<String>::new());
+        let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
         for m in w.maps.iter().filter(|m| m.indoor) {
             let (d, u, b) = stairs_by_their_warps(m, &plan(m));
-            (decided, undecided) = (decided + d, undecided + u);
+            decided += d;
+            undecided.extend(u);
             bad.extend(b);
         }
-        eprintln!("stairs census: {decided} drawn stairs lead to a floor above or below, {undecided} to the same floor or none, {} disagree", bad.len());
-        assert!(decided > 20, "the stairs were found ({decided})");
+        eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
+        // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
+        // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
+        // - SilphCo_1F..11F, the one cell of metatile 0x271 (behaviour 0x00, blocked) beside its stair warps: every Silph stair warp is 0x6C-0x6F and leads
+        //   onto the flight beside it, never onto this cell; it is the stairwell's back, not a way between floors.
+        // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
+        let expected: Vec<&str> = vec![
+            "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
+            "SilphCo_1F stairs at [Cell(30, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_2F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_3F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_4F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_5F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_6F stairs at [Cell(25, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_7F stairs at [Cell(20, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_8F stairs at [Cell(27, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_9F stairs at [Cell(17, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_10F stairs at [Cell(7, 1)]: no FireRed stairs warp leads onto it",
+            "SilphCo_11F stairs at [Cell(8, 1)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(11, 26)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(5, 31)]: no FireRed stairs warp leads onto it",
+            "PokemonMansion_1F stairs at [Cell(11, 31)]: no FireRed stairs warp leads onto it",
+        ];
+        assert_eq!(undecided, expected, "the stairs the census cannot judge ({decided} have a FireRed stairs warp)");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
-    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs lead to another floor (the first of the named ones that draws such
-    /// a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) draws them the way the warps lead, so the
-    /// census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
+    /// W10 (the stairs census's two cases): a room of FireRed's whose stairs carry a FireRed stairs-warp behaviour (the first of the named ones
+    /// with such a stairs: Red's house, a Celadon department store floor, the Pokemon Tower, Silph Co) is planned the way those behaviours go,
+    /// so the census's rule says 0 disagreeing; the same plan with every stairs turned the other way says more than 0.
     #[test]
     fn the_stairs_census_says_zero_for_a_good_room_and_more_for_a_bad_one() {
         let w = world();
@@ -3323,7 +3445,7 @@ mod tests {
             .filter_map(|n| w.maps.iter().find(|m| m.source == *n))
             .map(|m| (m, plan(m)))
             .find(|(m, p)| stairs_by_their_warps(m, p).0 > 0)
-            .expect("one of the named rooms draws a stairs that leads to another floor");
+            .expect("one of the named rooms plans a stairs with a FireRed stairs-warp behaviour");
         let bad = stairs_by_their_warps(m, &good).2;
         assert!(bad.is_empty(), "a room known good ({}): {bad:?}", m.source);
         let mut turned = good.clone();
