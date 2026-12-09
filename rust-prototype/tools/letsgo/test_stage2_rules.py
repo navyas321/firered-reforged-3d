@@ -314,7 +314,8 @@ def test_an_accessor_is_written_as_the_same_bytes_struct_would_pack_without_the_
     vals = [(0.5, -1.25, 3.0), (7.0, 0.0, 1e-3)]
     g.acc(vals, 'VEC3', minmax=True)
     flat = [c for v in vals for c in v]
-    assert bytes(g.bin[:24]) == struct.pack('<6f', *flat)
+    joined = lambda: b''.join(bytes(p) for p in g.pieces)      # the binary chunk is kept as its pieces (gf2glb.GLB)
+    assert joined()[:24] == struct.pack('<6f', *flat)
     g.acc([0, 1, 2, 4000000000], 'SCALAR', comp=5125, target=34963)
-    assert bytes(g.bin[24:40]) == struct.pack('<4I', 0, 1, 2, 4000000000)
+    assert joined()[24:40] == struct.pack('<4I', 0, 1, 2, 4000000000)
     assert g.j['accessors'][0]['min'] == [0.5, -1.25, 1e-3] and g.j['accessors'][0]['max'] == [7.0, 0.0, 3.0]
