@@ -103,9 +103,9 @@ pub(super) struct Art {
     /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
     kit_fence: Option<(Handle<Scene>, f32)>,
     kit_grass_piece: Handle<Scene>,
-    /// Undergrowth for a blocked cell nothing else shows (world_fill, WR-3): Let's Go's small tree, when the
-    /// import has it.
-    kit_bush: Option<Handle<Scene>>,
+    /// Undergrowth for a blocked cell nothing else shows and FireRed's round bush (world_fill, WR-3, D-716): Let's Go's small tree,
+    /// which Setup's kit import always writes (import_letsgo_kit.py `tree3`), loaded like every other kit piece.
+    kit_bush: Handle<Scene>,
     /// A ledge's lip (WR-5): the light rounded rim along its upper edge.
     kit_lip: Handle<StandardMaterial>,
     kit_flower: Handle<Scene>,
@@ -523,11 +523,7 @@ pub(super) fn setup(
                 .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
         },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
-        kit_bush: {
-            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
-            file.exists().then(|| scene("letsgo/kit/tree3.glb"))
-        },
+        kit_bush: scene("letsgo/kit/tree3.glb"),
         // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
             base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
@@ -676,6 +672,23 @@ pub(super) fn setup(
                 BorderRadius::all(px(super::ui_tokens::SPEAKER_H / 2.)),
             ))
             .with_child((SpeakerText, Text::new(""), TextFont { font_size: 17., ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
+        // A braille sign's window (braille_window.rs): FireRed's braille font drawn from its picture, and the text cursor after it.
+        // The cursor is the window's child: its place is measured from the text's own origin (braille::cursor_in_window).
+        // BRAILLE READING's words sit under the dots, in small letters (the window's child too).
+        panel.spawn((super::braille_window::BrailleWindow, ImageNode::default(), Node { display: Display::None, ..default() })).with_children(|w| {
+            w.spawn((
+                super::braille_window::BrailleCursor,
+                ImageNode::default(),
+                Node { position_type: PositionType::Absolute, width: px(16. * super::braille_window::SCALE), height: px(16. * super::braille_window::SCALE), display: Display::None, ..default() },
+            ));
+            w.spawn((
+                super::braille_window::BrailleReading,
+                Text::new(""),
+                TextFont { font_size: 13., ..default() },
+                TextColor(super::ui_tokens::INK_SOFT),
+                Node { position_type: PositionType::Absolute, top: Val::Percent(100.), left: px(0.), display: Display::None, ..default() },
+            ));
+        });
         panel
             .spawn((
                 Hud,
@@ -1963,20 +1976,26 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
+            Filler::Stone => {
+                c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                    Transform::from_translation(at + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2.) + origin())
+                        .with_scale(Vec3::new(0.98, super::world_fill::KIT_BLOCK_HIGH, 0.98))));
+            }
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
                 let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match (cave, &a.kit_bush) {
-                    // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE).
-                    (true, Some(bush)) => piece(c, bush, at, seed, super::world_fill::CAVE_BUSH_SCALE * size, 0.01),
-                    (true, None) => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
-                    // Let's Go's small tree at 0.48: about a tile across, so neighbours meet and none leaves its cell.
-                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
-                    (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
-                }
+                // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
+                // across, so neighbours meet and none leaves its cell.
+                let scale = if cave { super::world_fill::CAVE_BUSH_SCALE } else { super::world_fill::BUSH_SCALE };
+                piece(c, &a.kit_bush, at, seed, scale * size, 0.01);
+            }
+            // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
+            Filler::RoundBush => {
+                let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
+                piece(c, &a.kit_bush, at, seed, super::world_fill::BUSH_SCALE, 0.01);
             }
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {
@@ -4790,10 +4809,12 @@ pub(super) fn animate(
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
-    view: Res<super::world_shots::ViewOverride>,
+    mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
     catalog: Res<models::Catalog>,
 ) {
+    // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
+    let cut = std::mem::take(&mut view.cut);
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
     // on foot they are the game's own.
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
@@ -4911,7 +4932,7 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
-        let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
+        let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
         let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);

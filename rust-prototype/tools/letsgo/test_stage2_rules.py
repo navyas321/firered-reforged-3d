@@ -38,6 +38,36 @@ def test_s2_a_ledge_cell_steps_half_a_tile_across_its_jump_edge():
     assert abs(drop - 0.5) < 1e-6, drop              # FireRed's ledge: one step of half a tile
 
 
+def test_s2_the_model_steps_at_a_ledge_by_firered_s_own_drop_and_no_number_of_its_own():
+    """R24: a ledge cell (its jump behaviour) is stepped by the model when the ground falls across its whole jump; no number for it, on every map
+    (no released-maps branch with a drop of its own, no rounding margin)."""
+    assert not hasattr(imp, 'LEDGE_SEEN') and not hasattr(imp, 'LEDGE_MIN') and not hasattr(imp, 'FLOAT_NOISE')
+    res = 4
+    d = imp.LEDGE_DROPS[0x3b]                       # jumped south
+    def grid_with(drop):
+        g = [[0.0] * (3 * res) for _ in range(3 * res)]
+        for j in range(len(g)):
+            if (j + 0.5) / res - 0.5 > 1.5:         # south of the ledge cell's far edge
+                g[j] = [-drop] * (3 * res)
+        return g
+    assert imp.ledge_stepped(res, grid_with(imp.LEDGE_STEP), 1, 1, d)
+    assert imp.ledge_stepped(res, grid_with(2.0 ** -20), 1, 1, d)      # any fall at all is the model's own step
+    assert not imp.ledge_stepped(res, grid_with(0.0), 1, 1, d)
+    assert not imp.ledge_stepped(res, grid_with(-0.25), 1, 1, d)        # ground that rises across the jump is no step
+
+
+def test_r24_every_map_takes_the_jump_rule_a_gentle_fall_is_kept_and_a_flat_ledge_gets_firered_s_drop():
+    """R24 on a map with no `north` flag: the model's ground that falls a little across a jump cell is kept (it was forced to FireRed's drop under
+    the old 0.45 rule), and a flat one gets FireRed's drop."""
+    res = 4
+    for fall, changed in ((0.125, 0), (0.0, 1)):
+        fm = rows_map('m', ['...', '.L.', '...'])
+        fm['behaviors'][4] = 0x3b
+        grid = [[0.0 if (j + 0.5) / res - 0.5 <= 1.5 else -fall] * (3 * res) for j in range(3 * res)]
+        assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == changed, fall
+        assert imp.ledges_unstepped(fm, res, grid) == (0, 1), fall      # after the rule the ground falls across it
+
+
 def test_d740_a_town_s_ledge_is_the_kit_s_raised_ledge_and_leaves_no_pit():
     # Cerulean's two ledges by the gym (MB_JUMP_SOUTH, a run of three cells): on a town's flat ground the ledge stands up from the
     # ground, half a tile above the ground beyond at its jump edge, and no cell but the ledge's own moves (the old drop left a pit).
@@ -60,16 +90,17 @@ def test_d740_a_town_s_ledge_is_the_kit_s_raised_ledge_and_leaves_no_pit():
     assert at(2.0625, 0.5625) == round(1.0 + 0.5 * (0.0625 / 0.8), 3)
     # The run's open ends slope to the ground: the west cell's first sample along the run (0.0625 from its open end) rises 0.0625 / 0.35 of it.
     assert at(0.5625, 1.4375) == round(1.0 + 0.5 * (0.0625 / 0.35), 3)
-    # Read as the game, the importer and world_gaps_report read a ledge (top at 0.3, foot at 0.7 toward the drop), every cell is a ledge,
-    # so the importer's own check passes it and a second pass changes nothing.
+    # Every cell is a ledge by the importer's own rule (the ground falls across its jump, R24) and the game draws its lip over it (top at 0.3
+    # over ground at 0.8 by LIP_MIN_DROP), so a second pass changes nothing.
     for x in (1, 2, 3):
-        assert terrain.sample(res, grid, x, 1 + 0.3) - terrain.sample(res, grid, x, 1 + 0.7) >= imp.LEDGE_MIN
+        assert imp.ledge_stepped(res, grid, x, 1, (0, 1))
+        assert terrain.sample(res, grid, x, 1.3) - terrain.sample(res, grid, x, 1.8) >= imp.LIP_MIN_DROP
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
 
 
 def test_755_a_town_s_ledge_the_model_already_steps_at_is_left_as_it_is_and_has_no_trench():
     # Cerulean's model (review-755.md: the gym ledge 35..37,20 is 0.5 at z 19.12 and 0 at z 19.38): the ground steps down a quarter cell inside
-    # the upper cell, before the points the game reads a ledge at (0.3 / 0.7 toward the drop find no drop). The ledge is the model's own:
+    # the upper cell, before the ledge cell's middle (the ground does not fall across the jump itself). The ledge is the model's own:
     # nothing is built (a ridge there stood a second ledge past a trench 0.5 deep), and the trench check finds none.
     rows = ['.....', '.....', '.LLL.', '.....', '.....']
     fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
@@ -77,7 +108,7 @@ def test_755_a_town_s_ledge_the_model_already_steps_at_is_left_as_it_is_and_has_
         fm['behaviors'][10 + x] = 0x3b
     res = 4
     grid = [[0.5 if (j + 0.5) / res - 0.5 < 1.25 else 0.0 for _ in range(5 * res)] for j in range(5 * res)]
-    assert all(terrain.sample(res, grid, x, 2 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, x, 2 + imp.LEDGE_FOOT_AT) < imp.LEDGE_MIN for x in (1, 2, 3))
+    assert not any(imp.ledge_stepped(res, grid, x, 2, (0, 1)) for x in (1, 2, 3)) and all(imp.model_steps(grid, res, x, 2, (0, 1)) for x in (1, 2, 3))
     before = [row[:] for row in grid]
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
     assert grid == before
@@ -98,18 +129,21 @@ def test_755_the_trench_check_sees_a_second_ledge_stood_past_the_model_s_step():
 
 
 def test_755_a_ridge_rises_from_no_lower_than_the_upper_cell():
-    # A model with a small fall of its own (0.2, under LEDGE_MIN) just inside the upper cell: the ridge is built, and its back stands at the
-    # upper cell's ground, not at the low ground past the fall, so no trench.
+    # A model with a dip of its own (0.2 deep) in the front half of the upper cell, its ground back at the upper cell's height where one
+    # lands: no fall from where one stands to where one lands, so the ridge is built; the dip is filled up to the upper cell's ground and the
+    # ridge's back stands there, so no trench.
     rows = ['...', '.L.', '...', '...']
     fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
     fm['behaviors'][4] = 0x3b
     res = 4
-    grid = [[0.2 if (j + 0.5) / res - 0.5 < 0.25 else 0.0 for _ in range(3 * res)] for j in range(4 * res)]
+    grid = [[-0.2 if 0.25 <= (j + 0.5) / res - 0.5 < 0.5 else 0.0 for _ in range(3 * res)] for j in range(4 * res)]
+    assert not imp.model_steps(grid, res, 1, 1, (0, 1))
+    assert imp.ledge_trenches(fm, grid, res) != []
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
-    assert terrain.sample(res, grid, 1, 1 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, 1, 1 + imp.LEDGE_FOOT_AT) >= imp.LEDGE_MIN
+    assert imp.ledge_stepped(res, grid, 1, 1, (0, 1))
     # (away from the run's open ends, which slope down to the ground over RIDGE_END)
     mid = [i for i in range(res, 2 * res) if abs((i + 0.5) / res - 1.5) < 0.5 - imp.RIDGE_END]
-    assert mid and min(grid[j][i] for j in range(res, 2 * res) for i in mid) >= 0.2
+    assert mid and min(grid[j][i] for j in range(res // 2, 2 * res) for i in mid) >= 0.0
     assert imp.ledge_trenches(fm, grid, res) == []
 
 
@@ -122,7 +156,7 @@ def test_755_the_kit_s_raised_ledge_on_flat_ground_is_no_trench():
     res = 4
     grid = [[0.0 for _ in range(3 * res)] for _ in range(4 * res)]
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
-    assert max(max(row) for row in grid) >= imp.LEDGE_MIN
+    assert max(max(row) for row in grid) == imp.LEDGE_STEP
     assert imp.ledge_trenches(fm, grid, res) == []
 
 
@@ -145,24 +179,18 @@ def test_755_no_town_s_imported_ledge_has_a_trench():
     assert not found, found
 
 
-def test_755_a_plain_slope_is_no_step_of_the_model_s_own():
-    # A town's ground that falls LEDGE_MIN evenly from where one stands (the upper cell's centre) to where one lands (the foot cell's centre)
-    # has no step: the importer's ledge reading (LEDGE_MIN over 0.4 of a tile) finds none along it, so the ledge cell is built and reads as
-    # a ledge. (Measured over the two whole cells, the slope's fall is LEDGE_MIN: that is no step the game sees.)
+def test_755_a_town_s_plain_slope_is_the_model_s_own_ledge():
+    # R24 in a town: ground that falls evenly from where one stands to where one lands falls across the jump, so it is the model's ledge
+    # (no number for how far): nothing is built on it and the ground is left as it is.
     rows = ['...', '.L.', '...', '...']
     fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
     fm['behaviors'][4] = 0x3b
     res = 4
-    grid = [[imp.LEDGE_MIN * (1.0 - ((j + 0.5) / res - 0.5) / 2.0) for _ in range(3 * res)] for j in range(4 * res)]
-    assert terrain.sample(res, grid, 1, 0) - terrain.sample(res, grid, 1, 2) >= imp.LEDGE_MIN - 1e-9
-    assert not imp.model_steps(grid, res, 1, 1, (0, 1))
-    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
-    # Built on the slope, it reads as a ledge (the ridge's top stands LEDGE_STEP above the ground at the reading's foot, not at the foot
-    # cell's centre, which on a slope is lower), the game draws its lip (top at 0.3 over ground at 0.8 by LIP_MIN_DROP), and a second pass
-    # changes nothing.
-    assert terrain.sample(res, grid, 1, 1 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, 1, 1 + imp.LEDGE_FOOT_AT) >= imp.LEDGE_MIN
-    assert terrain.sample(res, grid, 1, 1.3) - terrain.sample(res, grid, 1, 1.8) >= imp.LIP_MIN_DROP
+    grid = [[imp.LEDGE_STEP * (1.0 - ((j + 0.5) / res - 0.5) / 2.0) for _ in range(3 * res)] for j in range(4 * res)]
+    before = [row[:] for row in grid]
+    assert imp.ledge_stepped(res, grid, 1, 1, (0, 1))
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
+    assert grid == before
 
 
 def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
@@ -277,3 +305,48 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
         assert got is not None and got['cells'] == []
     finally:
         world_fit.door_face, world_fit.tile_face, area_rules.placed_cells = saved
+
+
+def test_an_accessor_is_written_as_the_same_bytes_struct_would_pack_without_the_copies():
+    import struct
+    import gf2glb
+    g = gf2glb.GLB()
+    vals = [(0.5, -1.25, 3.0), (7.0, 0.0, 1e-3)]
+    g.acc(vals, 'VEC3', minmax=True)
+    flat = [c for v in vals for c in v]
+    joined = lambda: b''.join(bytes(p) for p in g.pieces)      # the binary chunk is kept as its pieces (gf2glb.GLB)
+    assert joined()[:24] == struct.pack('<6f', *flat)
+    g.acc([0, 1, 2, 4000000000], 'SCALAR', comp=5125, target=34963)
+    assert joined()[24:40] == struct.pack('<4I', 0, 1, 2, 4000000000)
+    assert g.j['accessors'][0]['min'] == [0.5, -1.25, 1e-3] and g.j['accessors'][0]['max'] == [7.0, 0.0, 3.0]
+
+
+def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
+    import ledge_rule
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        import world_gaps_report
+    finally:
+        sys.path.pop(0)
+    assert imp.ledge_stepped is ledge_rule.ledge_stepped and imp.model_steps is ledge_rule.model_steps
+    assert imp.town is ledge_rule.town and imp.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
+    assert world_gaps_report.ledge_rule is ledge_rule and world_gaps_report.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
+
+
+def test_a_building_is_the_parts_under_its_own_node_not_whatever_its_box_touches():
+    # Saffron (town011_00): the dojo (town011_00_obj/bldg_kakutou) stands against the gym (town011_00_obj/bldg_gym): the gym's building takes the
+    # gym's parts only. A part directly under the object node names no building of its own: touching decides for it, as before.
+    def part(key, x0, x1, path, kind='building'):
+        return dict(key=key, kind=kind, bbox=(x0, x1, 0.0, 3.0), path=path, tris=[], centre=((x0 + x1) / 2, 1.5))
+    gym = [part((1, 0), 4.0, 7.0, 'town011_00_obj/bldg_gym/gym_wall'), part((1, 1), 4.0, 7.0, 'town011_00_obj/bldg_gym/gym_roof'),
+           part((2, 0), 4.0, 5.0, 'town011_00_obj/bldg_gym/gym_door', 'door')]
+    dojo = [part((3, 0), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_body'), part((3, 1), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_roof')]
+    shed = [part((4, 0), 7.0, 8.0, 'town011_00_obj/shed')]
+    parts = gym + dojo + shed
+    models = type('M', (), {'aparts': staticmethod(lambda r: parts), 'boxes': staticmethod(lambda r: parts)})()
+    door = dict(node='gym_door', centre=(4.5, 3.0), bbox=(4.0, 5.0, 2.9, 3.0), parts=[(2, 0)], opening='down')
+    imp._BUILDINGS.clear()
+    keep = imp.building_of(models, dict(doors=[]), door)
+    imp._BUILDINGS.clear()
+    assert keep == {(1, 0), (1, 1), (2, 0), (4, 0)}, keep
+    assert imp.building_node(dojo[0]) == 'town011_00_obj/bldg_kakutou' and imp.building_node(shed[0]) is None

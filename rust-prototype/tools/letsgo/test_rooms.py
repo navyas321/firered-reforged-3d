@@ -349,8 +349,13 @@ class Rules(unittest.TestCase):
         self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
                          ["center", "mart", "gym", "gate", "house"])
 
+    def columns(self, points):
+        """A model's vertex columns as Model.mesh gives them (import_letsgo_rooms.Columns), of a mesh of these positions alone."""
+        mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=b"".join(struct.pack("<3f", *p) for p in points))
+        return self.R.Columns(mesh)
+
     def test_a_quarter_turn_makes_east_face_south(self):
-        cols = {0: [(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)])
         tris = [(0, (0, 1, 1), cols, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])]
         out = self.R.turned(tris, 1, (0.0, 0.0))
         p = out[0][2][0][0]
@@ -451,7 +456,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(squeeze_mismatches(rooms), ([], 1))
 
     def test_mirrored_keeps_faces_out(self):
-        cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)])
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
         self.assertEqual(out[0][1], (0, 2, 1))
         self.assertEqual(out[0][2][0][1][0], -2.0)

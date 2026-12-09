@@ -7,8 +7,11 @@ ran on the owner's files; THIS file has never run in the repository: every line 
 check list (section 4). It reads the skeleton, every renderer's mesh and skin, each material's colour picture, its eye layer and
 resting material animation (bdsp_eyes.py), its shading pictures (bdsp_shading.py) and the nine clips.
 """
+import importlib.util
 import io
 import os
+import sys
+import types
 
 import bdsp_clips as bc
 import bdsp_reader as br
@@ -19,7 +22,18 @@ POKEMON_DIR = ('Data', 'StreamingAssets', 'AssetAssistant', 'Pokemon Database', 
 MASTERDATAS = ('Data', 'StreamingAssets', 'AssetAssistant', 'Dpr', 'masterdatas')
 
 
+class _NoSound(types.ModuleType):
+    """What `import fmod_toolkit` gives when it is not installed: UnityPy.export imports its audio converter (AudioClipConverter.py:5) with
+    the picture converter, and fmod_toolkit carries FMOD's own libraries, which Setup does not ship (installer/requirements.txt). The
+    importer reads no sound; any use of this module raises, named."""
+
+    def __getattr__(self, name):
+        raise ImportError('fmod_toolkit.%s: the Brilliant Diamond importer reads no sound, and FMOD is not installed' % name)
+
+
 def _unitypy():
+    if importlib.util.find_spec('fmod_toolkit') is None:
+        sys.modules.setdefault('fmod_toolkit', _NoSound('fmod_toolkit'))
     try:
         import UnityPy
         from UnityPy.helpers.MeshHelper import MeshHandler
@@ -316,6 +330,10 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     col = _tex_env(mt, '_Col0Tex')
     masks = [s for s in ('_Blend0Tex', '_Blend1Tex', '_LerpTex', '_Mask0Tex', '_Mask1Tex') if (_tex_env(mt, s) or {}).get('m_Texture', {}).get('m_PathID')]
     name = mt['m_Name'].split('-', 1)[-1]
+    if col is None and _tex_env(mt, '_MainTex') is not None:
+        shader = shader_of(ctx['shaders'], mo, mt)
+        if shader.name == DELPHIS_STANDARD:
+            return _delphis_material(B, mo, mt, shader, name, cache, report, renderer, raw_uv)
     if masks or not col or not col['m_Texture']['m_PathID']:
         report.append(dict(renderer=renderer, material=name, written='left out (flame, smoke, depth or no colour picture)'))
         return None
@@ -395,6 +413,57 @@ def _material(B, owner, ref, cache, report, renderer, ctx, raw_uv, raw_uv1, raw_
     return cache[key]
 
 
+DELPHIS_STANDARD = 'Delphis/Character/Standard'
+# What a Delphis/Character/Standard material (the balls ob0205-ob0211) must hold to be written as its base picture alone; anything else raises,
+# named. Read from the shader (shared `shaders` bundle, 12-08): pass 0 "Standard" blends [_SrcBlend] [_DstBlend], writes depth by [_ZWrite],
+# culls back faces (culling 2); pass 1 is its ShadowCaster. With no keyword (no _ALPHATEST_ON, _ENVMAP_ON, _LIGHTING_ANISOTROPIC or
+# _LIGHTING_HAIR) its fragment programs have no discard (bdsp_shader_facts.py "Delphis/Character/Standard": fragments 24 and 25, KIL 0).
+DELPHIS_OPAQUE = {'_SrcBlend': 1.0, '_DstBlend': 0.0, '_ZWrite': 1.0, '_Mode': 0.0, '_AlphaClip': 0.0, '_Lighting': 0.0, '_ColorIntensity': 1.0,
+                  '_EmissionColorIntensity': 0.0, '_EnvironmentMapEnable': 0.0, '_AnisotropicLightingEnable': 0.0}
+DELPHIS_UNBOUND = ('_BumpTex', '_MaskTex')
+
+
+def _delphis_material(B, mo, mt, shader, name, cache, report, renderer, raw_uv):
+    """A glTF material and this primitive's glTF UVs from a Delphis/Character/Standard material (the balls): the base picture (_MainTex, times
+    _Color, which must be white) through its scale and offset, opaque, back faces culled. Not carried, and recorded as such: _ComplexTex's
+    specular (G) and ambient occlusion (B), whose emission (R) is off (_EmissionColorIntensity 0), and the rim (_RimColor black adds nothing).
+    The shaded side has no tint of its own (the shader lights the picture, with no shadow colour), so the written shadow colour is white."""
+    key = (cab_of(mo.assets_file.name), mo.path_id, renderer)
+    if key in cache:
+        return cache[key]
+    own = {k: v for k, v in mt['m_SavedProperties']['m_Floats']}
+    flo = dict(shader.floats, **own)
+    colours = dict(shader.colours, **{k: (v['r'], v['g'], v['b'], v['a']) for k, v in mt['m_SavedProperties']['m_Colors']})
+    keywords = (mt.get('m_ShaderKeywords') or '').split()
+    if keywords:
+        raise ValueError('%s: keywords %s: only the plain Standard pass (no keyword) is read' % (name, keywords))
+    wrong = {k: flo.get(k) for k, want in DELPHIS_OPAQUE.items() if flo.get(k) != want}
+    if wrong:
+        raise ValueError('%s: %s: only an opaque, plainly lit material with no emission is read' % (name, wrong))
+    for prop in DELPHIS_UNBOUND:
+        if (_tex_env(mt, prop) or {}).get('m_Texture', {}).get('m_PathID'):
+            raise ValueError('%s: it binds a %s picture, which is not read' % (name, prop))
+    if tuple(colours['_Color']) != (1.0, 1.0, 1.0, 1.0):
+        raise ValueError('%s: _Color %r: only white (the picture as it is) is read' % (name, colours['_Color']))
+    if tuple(colours['_RimColor'][:3]) != (0.0, 0.0, 0.0):
+        raise ValueError('%s: _RimColor %r: only black (no rim) is read' % (name, colours['_RimColor']))
+    got = _read_tex(B, mo, mt, '_MainTex')
+    if got is None:
+        raise ValueError('%s: it binds no _MainTex picture' % name)
+    tex, img, te = got
+    cs, ct = (te['m_Scale']['x'], te['m_Scale']['y']), (te['m_Offset']['x'], te['m_Offset']['y'])
+    uvs = [(u * cs[0] + ct[0], 1.0 - (v * cs[1] + ct[1])) for u, v in raw_uv]
+    complex_bound = bool((_tex_env(mt, '_ComplexTex') or {}).get('m_Texture', {}).get('m_PathID'))
+    report.append(dict(renderer=renderer, material=name, shader=shader.name, picture=tex.m_Name, size=list(img.size), uv_scale=list(cs),
+                       uv_offset=list(ct), animated=[], written='OPAQUE', shading=[], unity_render_queue=mt['m_CustomRenderQueue'], double_sided=False,
+                       not_carried=['_ComplexTex specular (G) and ambient occlusion (B)'] if complex_bound else []))
+    lg_colours = dict(colours, _ConstantColorSd0=(1.0, 1.0, 1.0, 1.0))
+    out = dict(name=name, png=_png(img), wrap=_gl_wrap(tex), double=False, alpha='OPAQUE', blend=None, alpha_factor=1.0, shader=shader.name,
+               colours=lg_colours, shade_pngs={})
+    cache[key] = (out, uvs)
+    return cache[key]
+
+
 KIND_FOLDERS = ('common', 'battle', 'field', os.path.join('battle', 'animations'), os.path.join('field', 'animations'))
 
 
@@ -431,8 +500,11 @@ def submesh_draws(renderer, submeshes, materials):
 
 
 def visibility_nodes(trs, idle0):
-    """{renderer name: x of its CusAnimVis_<renderer> node at the idle's first frame (its own Transform's when the idle does not key it)}. Every
-    such node of the game hangs straight under the prefab's root (a survey of kinds 152-386, 12-08); one anywhere else raises."""
+    """{renderer name: x of its CusAnimVis_<renderer> node at the idle's first frame}, for the nodes the idle clip keys. A node the idle does
+    not key does not hide its renderer: GARDEVOIR (282) and ROSELIA (315) have every renderer's node at x -0.01 in its own Transform and none
+    keyed by their idles, and the game draws them whole; read as hidden, they were written with nothing shown (0.20.0, the switch-on's
+    measure found no shown mesh). Every such node of the game hangs straight under the prefab's root (a survey of kinds 152-386, 12-08); one
+    anywhere else raises."""
     vis = {}
     for pid, t in trs.items():
         if not t['name'].startswith('CusAnimVis_'):
@@ -440,8 +512,101 @@ def visibility_nodes(trs, idle0):
         parent = t['parent']
         if parent is None or trs[parent]['parent'] is not None:
             raise ValueError('%s: a visibility node that is not a child of the prefab\'s root' % br.tpath(trs, pid))
-        vis[t['name'][len('CusAnimVis_'):]] = idle0.get(bc.crc_path(t['name']), {}).get('pos', t['t'])[0]
+        keyed = idle0.get(bc.crc_path(t['name']), {}).get('pos')
+        if keyed is not None:
+            vis[t['name'][len('CusAnimVis_'):]] = keyed[0]
     return vis
+
+
+def prefab_context(romfs, B, cab, trs, idle0):
+    """What the materials and meshes of the prefab in bundle `cab` are read with (read_meshes' ctx), at the first frame of its resting clip
+    `idle0`: cn (its material animation nodes), idle0, shaders (shader_table) and hidden (the renderers its visibility nodes hide)."""
+    # The material animation at the idle's first frame (BD-21): each property's CusAnimMat node, named by its GameObject in the prefab's
+    # mCustomNodeMaterials.
+    tr_of_go = {t['go']: pid for pid, t in trs.items()}
+    cn = {}
+    for o in B.of_type('MonoBehaviour'):
+        if cab_of(o.assets_file.name) != cab:
+            continue
+        for e in B.typetree(o).get('mCustomNodeMaterials') or []:
+            mo_ = B.ref(o, e['mp']['mat'])
+            if mo_ is None:
+                raise ValueError('mCustomNodeMaterials names a material in a bundle that is not loaded')
+            mname = B.typetree(mo_)['m_Name']
+            for prop in e.get('cnProperties') or []:
+                go = B.ref(o, prop['bone'])
+                if go is None or go.type.name != 'GameObject' or cab_of(go.assets_file.name) != cab or go.path_id not in tr_of_go:
+                    raise ValueError('%s: the node of its animated %s is not a GameObject of the prefab' % (mname, prop['propertyName']))
+                pid = tr_of_go[go.path_id]
+                cn.setdefault((cab_of(mo_.assets_file.name), mo_.path_id), {})[prop['propertyName']] = (
+                    bc.crc_path(br.tpath(trs, pid)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[pid]['t'], prop['pType'])
+    hidden = ey.hidden_renderers(visibility_nodes(trs, idle0))
+    return dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
+
+
+def read_meshes(B, cab, sk, ctx, report):
+    """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
+    A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
+    frame), shaders (shader_table), hidden (the renderers the idle hides). report: materials and undrawn_submeshes lists, added to."""
+    _, MeshHandler = _unitypy()
+    cache, materials, mat_index = {}, [], {}
+    meshes = []
+    for ro in [o for o in B.of_type('SkinnedMeshRenderer') if cab_of(o.assets_file.name) == cab]:
+        r = B.typetree(ro)
+        rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
+        mo = B.ref(ro, r['m_Mesh'])
+        if mo is None:
+            raise ValueError('%s: its mesh is in a bundle that is not loaded' % rname)
+        mesh = mo.read()
+        mtt = B.typetree(mo)
+        h = MeshHandler(mesh)
+        h.process()
+        bones = [b['m_PathID'] for b in r['m_Bones']]
+        if any(b not in sk.node_of for b in bones):
+            raise ValueError('%s: a bone outside the Origin tree' % rname)
+        n = h.m_VertexCount
+        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0)) if n and not have]
+        if lacking:
+            raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
+        if n and not h.m_BoneIndices:
+            raise ValueError('%s: the mesh holds no bone indices' % rname)
+        if n and not h.m_BoneWeights:
+            # one bone index a vertex and no weight channel (HERACROSS's wings, the balls' halves): each vertex follows its bone in full
+            bi, bw = one_bone_skin(rname, h.m_BoneIndices, len(bones))
+        else:
+            bi, bw = h.m_BoneIndices, h.m_BoneWeights
+        pos = [br.convert_vertex(v) for v in h.m_Vertices]
+        nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
+        raw_uv = list(h.m_UV0)
+        raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
+        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
+        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
+        ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
+        step = 2 if h.m_Use16BitIndices else 4
+        prims = []
+        refs = r['m_Materials']
+        drawn, undrawn = submesh_draws(rname, len(mesh.m_SubMeshes), len(refs))
+        report['undrawn_submeshes'] += undrawn
+        for si in drawn:
+            sm = mesh.m_SubMeshes[si]
+            if sm.indexCount % 3:
+                raise ValueError('%s: submesh %d holds %d indices, not whole triangles' % (rname, si, sm.indexCount))
+            first = sm.firstByte // step
+            idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+            raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
+            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
+            if got is None:
+                continue
+            m, own = got
+            if id(m) not in mat_index:
+                mat_index[id(m)] = len(materials)
+                materials.append(m)
+            prims.append((br.convert_triangles(raw_tris), mat_index[id(m)], own))
+        if not prims:
+            continue
+        meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
+                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=rname in ctx['hidden']))
+    return meshes, materials
 
 
 def one_bone_skin(rname, indices, nbones):
@@ -464,7 +629,6 @@ def one_bone_skin(rname, indices, nbones):
 
 def read_kind(romfs, row):
     """Reads one kind (a catalog row) into (skeleton, meshes, materials, clips, report). See bdsp_reader.write_model."""
-    _, MeshHandler = _unitypy()
     names = br.bundle_names(row['AssetBundleName'])
     base = pokemons_dir(romfs)
     paths = {k: os.path.join(base, *v.split('/')) for k, v in names.items()}
@@ -508,82 +672,7 @@ def read_kind(romfs, row):
     idle = chosen['Idle'][1]
     idle0 = idle.sample(idle.start)
     sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
-    # The material animation at the idle's first frame (BD-21): each property's CusAnimMat node, named by its GameObject in the prefab's
-    # mCustomNodeMaterials.
-    tr_of_go = {t['go']: pid for pid, t in trs.items()}
-    cn = {}
-    for o in B.of_type('MonoBehaviour'):
-        if cab_of(o.assets_file.name) != battle_cab:
-            continue
-        for e in B.typetree(o).get('mCustomNodeMaterials') or []:
-            mo_ = B.ref(o, e['mp']['mat'])
-            if mo_ is None:
-                raise ValueError('mCustomNodeMaterials names a material in a bundle that is not loaded')
-            mname = B.typetree(mo_)['m_Name']
-            for prop in e.get('cnProperties') or []:
-                go = B.ref(o, prop['bone'])
-                if go is None or go.type.name != 'GameObject' or cab_of(go.assets_file.name) != battle_cab or go.path_id not in tr_of_go:
-                    raise ValueError('%s: the node of its animated %s is not a GameObject of the battle prefab' % (mname, prop['propertyName']))
-                pid = tr_of_go[go.path_id]
-                cn.setdefault((cab_of(mo_.assets_file.name), mo_.path_id), {})[prop['propertyName']] = (
-                    bc.crc_path(br.tpath(trs, pid)), (prop['baseUV']['x'], prop['baseUV']['y']), trs[pid]['t'], prop['pType'])
-    hidden = ey.hidden_renderers(visibility_nodes(trs, idle0))
-    ctx = dict(cn=cn, idle0=idle0, shaders=shader_table(romfs))
+    ctx = prefab_context(romfs, B, battle_cab, trs, idle0)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
-    cache, materials, mat_index = {}, [], {}
-    meshes = []
-    for ro in [o for o in B.of_type('SkinnedMeshRenderer') if cab_of(o.assets_file.name) == battle_cab]:
-        r = B.typetree(ro)
-        rname = B.typetree(B.ref(ro, r['m_GameObject']))['m_Name']
-        mo = B.ref(ro, r['m_Mesh'])
-        if mo is None:
-            raise ValueError('%s: its mesh is in a bundle that is not loaded' % rname)
-        mesh = mo.read()
-        mtt = B.typetree(mo)
-        h = MeshHandler(mesh)
-        h.process()
-        bones = [b['m_PathID'] for b in r['m_Bones']]
-        if any(b not in sk.node_of for b in bones):
-            raise ValueError('%s: a bone outside the Origin tree' % rname)
-        n = h.m_VertexCount
-        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0)) if n and not have]
-        if lacking:
-            raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
-        if n and not h.m_BoneIndices:
-            raise ValueError('%s: the mesh holds no bone indices' % rname)
-        if n and not h.m_BoneWeights:
-            bi, bw = one_bone_skin(rname, h.m_BoneIndices, len(bones))
-        else:
-            bi, bw = h.m_BoneIndices, h.m_BoneWeights
-        pos = [br.convert_vertex(v) for v in h.m_Vertices]
-        nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
-        raw_uv = list(h.m_UV0)
-        raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
-        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
-        ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
-        step = 2 if h.m_Use16BitIndices else 4
-        prims = []
-        refs = r['m_Materials']
-        drawn, undrawn = submesh_draws(rname, len(mesh.m_SubMeshes), len(refs))
-        report['undrawn_submeshes'] += undrawn
-        for si in drawn:
-            sm = mesh.m_SubMeshes[si]
-            if sm.indexCount % 3:
-                raise ValueError('%s: submesh %d holds %d indices, not whole triangles' % (rname, si, sm.indexCount))
-            first = sm.firstByte // step
-            idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
-            raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
-            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
-            if got is None:
-                continue
-            m, own = got
-            if id(m) not in mat_index:
-                mat_index[id(m)] = len(materials)
-                materials.append(m)
-            prims.append((br.convert_triangles(raw_tris), mat_index[id(m)], own))
-        if not prims:
-            continue
-        meshes.append(dict(name=rname, pos=pos, nrm=nrm, uv=uv, joints=list(joints), weights=list(weights),
-                           skin_nodes=[sk.node_of[b] for b in bones], ibm=ib, prims=prims, hidden=rname in hidden))
+    meshes, materials = read_meshes(B, battle_cab, sk, ctx, report)
     return sk, meshes, materials, chosen, report
