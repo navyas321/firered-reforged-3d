@@ -2811,11 +2811,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // piece keeps its height and may be squeezed along its depth or width alone.
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
         // BL-3291: and so is one that would leave a thing FireRed lays on its cells in the air (rooms::laid_whole).
-        let repeat_lay = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none()
-            && (art.repeat || firered_native_prototype::rooms::laid_whole(m, p, [art.size.x, art.size.z])))
-            .then(|| firered_native_prototype::rooms::repeat_layout(want_w, want_d, [art.size.x, art.size.z]));
-        let repeat = repeat_lay.map(|(n, _)| n);
-        let mut scale = if let Some((_, [sx, sz])) = repeat_lay {
+        // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
+        // room tests lay it with too.
+        let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art.size.x, art.size.z], art.base_back, art.repeat));
+        let repeat = laid.and_then(|(_, _, r)| r);
+        let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
@@ -2829,13 +2830,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
+        if let Some(([x, z], _, _)) = laid {
+            (at.x, at.z) = (x, z);
+        }
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
             at += front * art.size.z * s / 2.;
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
-        } else if p.against_wall && p.stairs.is_none() {
+        } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
             let rows = repeat.map_or(1, |(_, nd)| nd);
@@ -2851,7 +2855,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor
         // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
         // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
-        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() {
+        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() && laid.is_none() {
             let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art.size.x, art.size.z], [scale.x, scale.z], [w, d]);
             (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
         }

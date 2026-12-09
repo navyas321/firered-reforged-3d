@@ -481,6 +481,23 @@ pub fn laid_row(piece: usize, at: [f32; 2], side: Side, size: [f32; 2], scale: [
     LaidRow { piece, outline, long: usize::from(d > w) }
 }
 
+/// spawn_room's laying of a piece of class Piece standing on the floor on its own cells (not over a whole group, not joined to another kind,
+/// not stairs): RC-19 (i) and BL-3291 laid as whole pieces side by side when its kind repeats or one piece would leave a thing in the air
+/// (`laid_whole`), else squeezed on each floor axis (RC-11j); RC-17 its back against the wall it stands at; RC-27 clear of FireRed's open
+/// cells (`keep_clear`, a single piece). `size` the piece's own width and depth, `base_back` how far its base stands in front of its back,
+/// `repeats` its kind's own repeat. Returns where it stands, its scale on width and depth, and the repeat (pieces across, rows).
+pub fn lay_piece(map: &Map, plan: &Plan, p: &Piece, side: Side, size: [f32; 2], base_back: f32, repeats: bool) -> ([f32; 2], [f32; 2], Option<(usize, usize)>) {
+    let [w, d] = p.rect.size();
+    let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+    let repeat_lay = (repeats || laid_whole(map, p, size)).then(|| repeat_layout(want_w, want_d, size));
+    let repeat = repeat_lay.map(|(n, _)| n);
+    let scale = repeat_lay.map_or_else(|| squeeze(want_w, want_d, size[0], size[1]), |(_, s)| s);
+    let centre = p.rect.centre();
+    let at = if p.against_wall { against_wall_at(centre, side, want_d, repeat.map_or(1, |(_, nd)| nd), size[1] * scale[1], base_back * scale[1]) } else { centre };
+    let (at, scale) = if repeat.is_none() && !p.stand { keep_clear(map, plan, at, centre, side, size, scale, [w, d]) } else { (at, scale) };
+    (at, scale, repeat)
+}
+
 /// 0.19.0 (the Cerulean Mart, owner 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): a counter FireRed draws round
 /// a corner (every Mart's L round the clerk) is planned as one piece per rectangle (`rectangles`) and laid as a row of whole pieces in each,
 /// so where one rectangle's row ends at the next, the row stops short of it by what its pieces' length and the next row's width leave (the
@@ -2219,18 +2236,15 @@ mod tests {
 
     /// The rows of a room's counters laid as the game lays them (spawn_room, with the same functions): `size` the piece's own width and
     /// depth, `back` its base_back, `repeats` whether the room lays it repeated (RC-19 (i)) or as one piece per rectangle (a released room).
+    /// Each counter of the plan laid as spawn_room lays it (`lay_piece`, the one function both call) and taken as its row.
     fn counter_rows(m: &Map, p: &Plan, size: [f32; 2], back: f32, repeats: bool) -> Vec<LaidRow> {
         (0..p.pieces.len())
             .filter(|&i| p.pieces[i].kind == "counter")
             .map(|i| {
                 let q = &p.pieces[i];
                 let [w, d] = q.rect.size();
-                let (want_w, want_d) = if matches!(q.front, Side::South | Side::North) { (w, d) } else { (d, w) };
-                let (repeat, scale) = if repeats { let (n, s) = repeat_layout(want_w, want_d, size); (Some(n), s) } else { (None, squeeze(want_w, want_d, size[0], size[1])) };
-                let centre = q.rect.centre();
-                let rows = repeat.map_or(1, |(_, nd)| nd);
-                let at = if q.against_wall { against_wall_at(centre, q.front, want_d, rows, size[1] * scale[1], back * scale[1]) } else { centre };
-                let (at, scale) = if repeat.is_none() && !q.stand { keep_clear(m, p, at, centre, q.front, size, scale, [w, d]) } else { (at, scale) };
+                let want_w = if matches!(q.front, Side::South | Side::North) { w } else { d };
+                let (at, scale, repeat) = lay_piece(m, p, q, q.front, size, back, repeats);
                 laid_row(i, at, q.front, size, scale, repeat, want_w)
             })
             .collect()
@@ -2250,7 +2264,10 @@ mod tests {
         let cells = |i: usize| { let mut c = p.pieces[i].cells.clone(); c.sort_by_key(|c| (c.0, c.1)); c };
         assert_eq!(counters.iter().map(|&i| cells(i)).collect::<Vec<_>>(), vec![vec![Cell(3, 2), Cell(3, 3), Cell(3, 4)], vec![Cell(0, 4), Cell(1, 4), Cell(2, 4)]], "FireRed's L, in two rectangles");
         assert!(counters.iter().all(|&i| p.pieces[i].group.is_some()), "both are of one cut group");
-        let rows = counter_rows(m, &p, [0.801, 2.8], 0., false);
+        // The counter piece as the release shipped it (room-plans-released.json: width x, depth z); its pin names no base offset and no repeat.
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        let size = &shipped["rooms"]["CeruleanCity_Mart"]["pieces"]["counter"]["size"];
+        let rows = counter_rows(m, &p, [size[0].as_f64().unwrap() as f32, size[2].as_f64().unwrap() as f32], 0., false);
         let bars = corner_bars(&p, &rows);
         assert_eq!(bars.len(), 1, "one corner, one bar: {bars:?} of {rows:?}");
         let (i, bar) = bars[0];
