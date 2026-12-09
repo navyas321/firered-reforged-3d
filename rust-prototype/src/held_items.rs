@@ -56,6 +56,10 @@ pub fn took_line(mon: &str, item: &str) -> String {
 pub fn bag_full_line(pocket: &str) -> String {
     format!("The {pocket} is full. The POK\u{e9}MON's\nitem could not be removed.")
 }
+/// gText_PlacedItemInBag (strings.c 628): the PC's line when a Pokemon's item goes into the BAG (Task_ItemToBag, MSG_PLACED_IN_BAG).
+pub const PLACED_IN_BAG_LINE: &str = "Placed item in the BAG.";
+/// gText_BagIsFull2 (strings.c 629): the PC's line when the BAG has no room for it (Task_ItemToBag, MSG_BAG_FULL).
+pub const PC_BAG_FULL_LINE: &str = "The BAG is full.";
 
 /// An item's name as FireRed writes it.
 pub fn item_name(data: &Data, id: u16) -> String {
@@ -146,6 +150,63 @@ pub fn give(data: &Data, state: &mut State, slot: usize, item: u16) -> bool {
     }
     state.bag.remove(data, item, 1);
     state.party[slot].held_item = item;
+    true
+}
+
+/// Where a Pokemon stands for ITEM in the boxes: a party slot, or a place (box, slot) of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Party(usize),
+    Box(usize, usize),
+}
+
+/// The item the Pokemon at `at` holds, if any (a boxed Pokemon keeps its held item: BoxMon's heldItem).
+pub fn held_at(state: &State, at: At) -> Option<u16> {
+    match at {
+        At::Party(slot) => held(state, slot),
+        At::Box(b, k) => state.storage.boxes.get(b).and_then(|row| row.get(k)).and_then(Option::as_ref).map(|m| m.held_item).filter(|i| *i != 0),
+    }
+}
+
+/// Whether there is a Pokemon at `at`, and whether it is an EGG (SetMenuTextsForItem, pokemon_storage_system_data.c 1811: an EGG gets no
+/// item menu at all).
+pub fn mon_at(state: &State, at: At) -> Option<bool> {
+    match at {
+        At::Party(slot) => state.party.get(slot).map(|m| m.is_egg),
+        At::Box(b, k) => state.storage.boxes.get(b).and_then(|row| row.get(k)).and_then(Option::as_ref).map(|m| m.is_egg),
+    }
+}
+
+/// TAKE for a Pokemon in the boxes: FireRed's BAG word (MENU_TEXT_BAG, Task_ItemToBag, pokemon_storage_system_tasks.c 1480-1497): the held
+/// item goes into the BAG; with no room it stays held.
+pub fn take_at(data: &Data, state: &mut State, at: At) -> Take {
+    let (b, k) = match at {
+        At::Party(slot) => return take(data, state, slot),
+        At::Box(b, k) => (b, k),
+    };
+    let State { bag, events, storage, .. } = state;
+    let Some(m) = storage.boxes.get_mut(b).and_then(|row| row.get_mut(k)).and_then(Option::as_mut).filter(|m| m.held_item != 0) else { return Take::NotHolding };
+    let item = m.held_item;
+    if !bag.add(data, events, item, 1) {
+        return Take::BagFull(item);
+    }
+    m.held_item = 0;
+    Take::Took(item)
+}
+
+/// GIVE for a Pokemon in the boxes (the PC's MENU_TEXT_GIVE2: the BAG picks, the item goes on a Pokemon that holds nothing). False
+/// (nothing changed) for an EGG, a Pokemon that holds something already, or an item the BAG does not have.
+pub fn give_at(data: &Data, state: &mut State, at: At, item: u16) -> bool {
+    let (b, k) = match at {
+        At::Party(slot) => return give(data, state, slot, item),
+        At::Box(b, k) => (b, k),
+    };
+    let State { bag, storage, .. } = state;
+    let Some(m) = storage.boxes.get_mut(b).and_then(|row| row.get_mut(k)).and_then(Option::as_mut).filter(|m| !m.is_egg && m.held_item == 0) else { return false };
+    if !bag.remove(data, item, 1) {
+        return false;
+    }
+    m.held_item = item;
     true
 }
 

@@ -40,3 +40,8 @@ opt-level = 3
 opt-level = 2
 debug = 0
 
+# bevy_gltf 0.17.3 with one change (vendor/bevy_gltf/src/loader/mod.rs, "FireRed Reforged 3D"; upstream's open PR bevyengine/bevy#26589,
+# fixes bevyengine/bevy#15271): a glTF's textures load one after another in the load itself, never in an IoTaskPool::scope, whose nested
+# runs overflowed an IO thread's stack (C13, BUG-5f634f36). Goes when a bevy_gltf release carries that change.
+[patch.crates-io]
+bevy_gltf = { path = "vendor/bevy_gltf" }

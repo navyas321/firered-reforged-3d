@@ -36,6 +36,8 @@ use super::flat_check::flat_pictures;
 #[derive(Clone, Debug)]
 enum Step {
     Wait(u32),
+    /// The map's weather is up on the screen (weather_screen::Weather::shown_on): its shade, and a fog's layer with its picture loaded.
+    Weather,
     /// A party and a bag, Story, Route 1.
     Setup,
     Press(KeyCode),
@@ -264,6 +266,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("weather") {
+            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: 0, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
@@ -582,6 +587,17 @@ fn tour_script() -> Vec<Step> {
 /// (ride-look8-*.png): Route 22's west part with the League gate, Route 23 at four places along it, Victory Road's three floors, the Indigo
 /// Plateau and its Pokemon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame. The cells are open cells
 /// of the middle of each map; a place is a warp, so it is built as the game builds it.
+/// The field's weather (weather_screen.rs), pictures only: Viridian Forest in its shade (the kit's ground and the Let's Go world alike), the
+/// Pokemon Tower's third floor and the Lost Cave's first room in the fog, each met at its map's spawn as a player arrives there.
+fn weather_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
+    for (map, x, y, shot) in [("viridian_forest", 29, 61, "weather-1-forest-shade"), ("pokemon_tower_3f", 5, 10, "weather-2-tower-fog"), ("lost_cave_room1", 8, 3, "weather-3-lost-cave-fog")] {
+        v.extend([Step::Place(map, x, y, Cell(0, 1)), Step::Scenery, Step::Weather, Step::Shot(shot)]);
+    }
+    v.push(Step::Wait(20));
+    v
+}
+
 fn look8_script() -> Vec<Step> {
     const PLACES: [(&str, i32, i32, &str); 19] = [
         ("route22", 9, 8, "ride-look8-01-route-22-gate"),
@@ -766,7 +782,7 @@ pub(super) fn drive(
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
-    fame: Res<super::fame_screen::FameScreen>,
+    (fame, weather, server): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>),
 ) {
@@ -1784,6 +1800,15 @@ pub(super) fn drive(
             }
             sm.next();
         }
+        // No time decides it: the weather's own state, a fog picture that failed is a failed check with its name.
+        Step::Weather => match weather.shown_on(&s.game.map, &server) {
+            Ok(true) => sm.next(),
+            Ok(false) => {}
+            Err(e) => {
+                sm.check(&format!("the weather of {} is on the screen", s.game.map), false, e);
+                sm.next();
+            }
+        },
         Step::Scenery => {
             // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (and the game has built the place the script just made: not dirty, not mid-way-through, taken in by the field, so a verdict of the place before is never read). No time decides it: a file that failed
             // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
