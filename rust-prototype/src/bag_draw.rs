@@ -32,6 +32,22 @@ pub(super) struct BagDraw {
     pub shown: Shown,
 }
 
+/// The picture an item shows (D-592: the ball the game draws from its Let's Go model, Let's Go's icon, then FireRed's, as Setup's listings
+/// name them, item_picture::pick), loaded; None when no listing names the item and the drawn family picture is used. A picture the install
+/// does not have is blank (a clear image, or a listed file that is gone, which loads to nothing), never another in its place
+/// (item_balls names it).
+pub(super) fn item_image(server: &AssetServer, pictures: Option<&super::item_balls::ItemPictures>, data: &Data, id: u16) -> Option<Handle<Image>> {
+    use firered_native_prototype::item_picture::{pick, Pick};
+    let pictures = pictures?;
+    let constant = data.items.get(&id)?.fields.get("itemId")?.as_str()?;
+    match pick(constant, &pictures.listings) {
+        Pick::Model(k) => Some(pictures.of(&k).expect("every ball the listing draws from a model has its picture from the start (ItemPictures::new)")),
+        Pick::File(f) => Some(server.load(f)),
+        Pick::Blank => Some(bevy::image::TRANSPARENT_IMAGE_HANDLE),
+        Pick::Drawn => None,
+    }
+}
+
 /// The drawn icon for an item: its family (D-61 note: one drawn picture per family until E1).
 fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
     match pocket {
@@ -106,10 +122,11 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     shops: Res<super::shop_screen::ShopScreen>,
-    server: Res<AssetServer>,
+    (server, balls): (Res<AssetServer>, Option<Res<super::item_balls::ItemPictures>>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
+    let balls = balls.as_deref();
     if !bag.open || bag.hidden {
         if let Some(root) = draw.root.take() {
             c.entity(root).despawn();
@@ -195,7 +212,7 @@ pub(super) fn draw(
                     }
                     for (i, (id, q)) in list.iter().enumerate().skip(top).take(rows_at_once) {
                         let count = if bag.pocket == 1 || (bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, *id)) { String::new() } else { format!("×{q}") };
-                        parts::list_row(col, &kit, icon_for(data, *id, bag.pocket), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
+                        parts::list_row_item(col, &kit, icon_for(data, *id, bag.pocket), item_image(&server, balls, data, *id), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
                     }
                     if let Some(h) = below {
                         col.spawn(kit.text(t::BODY_SMALL, h, t::INK_SOFT));
@@ -217,7 +234,7 @@ pub(super) fn draw(
                     |p| {
                         let Some((id, q)) = current else { return };
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, flex_shrink: 0., ..default() }).with_children(|top| {
-                            parts::big_disc_sized(top, &kit, Some(Portrait::Item(kit.icons.get(icon_for(data, id, bag.pocket)))), panel_at.disc);
+                            parts::big_disc_sized(top, &kit, Some(Portrait::Item(item_image(&server, balls, data, id).unwrap_or_else(|| kit.icons.get(icon_for(data, id, bag.pocket))))), panel_at.disc);
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
                                 n.spawn(kit.text(t::DETAIL_NAME, name_of(id), t::INK));
                                 if bag.pocket != 1 && !(bag.pocket == tm_case::TM_POCKET && tm_case::is_hm_item(data, id)) {
