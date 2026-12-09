@@ -1104,7 +1104,6 @@ class Models:
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
-        self.live = []
 
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
@@ -1606,7 +1605,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
-        rec = models.get(r['area'], r['model'], root)
+        rec = models.get(r['area'], r['model'], root)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
@@ -1618,10 +1617,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         shift = MAPS.get(mid, {}).get('bridge_shift')
         if shift:
             md['bridge_move'] = (shift[0] / SCALE, shift[1] / SCALE)
-            md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], (md['root'][0] + shift[0], md['root'][1] + shift[1], SCALE))
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
-            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
