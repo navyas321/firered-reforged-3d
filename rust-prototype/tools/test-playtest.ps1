@@ -215,6 +215,15 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+    # -Rerun -Leg sets a reached leg back to not-run, keeps its start, clears its beats, and says so in the note and the log.
+    $k2before = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    $rr = Run-Playtest @('-Rerun', '-Leg', 'K02', '-Reason', 'a newer build')
+    $k2after = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2before.state -eq 'reached' -and $k2after.state -eq 'not-run') "-Rerun -Leg sets a reached leg back to not-run ($($k2before.state) -> $($k2after.state))"
+    Check (@($k2after.reached_beats).Count -eq 0 -and "$($k2after.start_state)" -eq "$($k2before.start_state)" -and "$($k2after.note)" -match 'was reached' -and "$($k2after.note)" -match 'a newer build') '-Rerun clears the beats, keeps the start, and says why in the note'
+    Check ((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'playtest.log')) -match 'K02 set back to not-run \(was reached') '-Rerun writes playtest.log'
+    $rx = Run-Playtest @('-Rerun', '-Leg', 'K99')
+    Check ($rx -match 'no row K99') '-Rerun of an unknown leg is refused by name'
 
     # A leg whose start leg has no beats yet (K18 starts from S03) starts from the nearest written leg's end state and beat (K05 from K03's).
     $r3 = Run-Playtest @('-Round', '-Only', 'K03')
