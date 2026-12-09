@@ -181,7 +181,7 @@ def rewrite_glb(path):
         v = views[im['bufferView']]
         old = binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]
         if not is_ktx2(old):
-            new[im['bufferView']] = picture(old, im.get('name', ''))
+            new[im['bufferView']] = picture(old, '%s (in %s)' % (im.get('name', ''), path))
             im['mimeType'] = MIME
     before = json.dumps(j.get('samplers', []), sort_keys=True), json.dumps(j.get('textures', []), sort_keys=True)
     clamp_ramps(j)

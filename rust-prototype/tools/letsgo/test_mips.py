@@ -203,6 +203,12 @@ def _png(px, mode='RGBA'):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] != '--write':
-        raise SystemExit('usage: python -I tools/letsgo/test_mips.py --write <file.glb>')
+    # --write: the tree file as the importers write it now (letsgo_material.rs chain_tests); --write-old: as they wrote it before this
+    # row (PNG pictures, one level, no ramp clamp in the file), the same writer with mips' three steps left out, as the test above.
+    if len(sys.argv) != 3 or sys.argv[1] not in ('--write', '--write-old'):
+        raise SystemExit('usage: python -I tools/letsgo/test_mips.py --write|--write-old <file.glb>')
+    if sys.argv[1] == '--write-old':
+        mips.picture = lambda data, name='': data
+        mips.MIME = 'image/png'
+        mips.clamp_ramps = lambda j: None
     write_glb(sys.argv[2])
