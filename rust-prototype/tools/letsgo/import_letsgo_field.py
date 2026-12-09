@@ -44,7 +44,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
@@ -85,7 +85,9 @@ MAPS = {
     'route7': dict(north=True),
     'celadon': dict(north=True),
     'route16': dict(north=True),
-    'route17': dict(north=True, own_ground=True),   # the Cycling Road keeps Let's Go's own long downhill (its 8 ledge cells are one small step at the south end)
+    # R17: the model is flat (its road has no downhill): `own_ground` keeps the model's ground although its 8 ledge cells (row 158) get FireRed's drop.
+    # `lane`: the model's two fence lines are fitted onto FireRed's two rails and its length onto the map's own rows (lane_fit).
+    'route17': dict(north=True, own_ground=True, lane=True),
     'route18': dict(north=True),
     'fuchsia': dict(north=True),
     'route15': dict(north=True),
@@ -1162,10 +1164,13 @@ class Models:
                     bntx.export(data, d)
         return d
 
-    def get(self, area, name, root):
-        key = (area, name, root)
+    def get(self, area, name, root, lane=None, log=print):
+        """`lane` (R17): the FireRed map a lane map's model is fitted to (lane_fit): the model is loaded as always, then moved onto that map's
+        rails and rows (in `load`, so a model read again after it was lightened is fitted the same), and every reader of its positions sees the moved ones."""
+        key = (area, name, root, lane['id'] if lane else None)
         if key not in self.cache:
-            rec = ModelRecord(area=area, name=name, root=root, tmp=os.path.join(self.work, name + '.gfbmdl'))
+            rec = ModelRecord(area=area, name=name, root=root, lane_map=lane, lane_log=log, lane=None,
+                              tmp=os.path.join(self.work, name + ('.lane-%s' % lane['id'] if lane else '') + '.gfbmdl'))
             rec.models = self
             mdl = self.load(rec)
             open(rec['tmp'], 'wb').write(mdl)
@@ -1181,6 +1186,14 @@ class Models:
         files = gfpak.read(os.path.join(self.field, rec['area'], rec['name'] + '.gfpak'))
         mdl = max(files, key=lambda f: len(f[1]))[1]
         m = gfbmdl.load(mdl)
+        if rec['lane_map']:
+            # R17: a lane map's model is moved onto FireRed's rails and rows (lane_fit); gf2glb keeps the moved model for its file.
+            lane_map, first = rec['lane_map'], rec['lane'] is None
+            aparts = area_rules.model_parts(m, rec['root'], False, gf2glb.decode_vertices)
+            moved, fit_info = lane_fit.fit(m, rec['root'], gf2glb.decode_vertices, lane_map, aparts, area_rules.walkable, rec['lane_log'] if first else (lambda *_: None))
+            m = dict(m, meshes=[dict(mesh, _pos=moved[i]) if i in moved else mesh for i, mesh in enumerate(m['meshes'])])
+            gf2glb._FITTED[rec['tmp']] = m
+            rec['lane'] = fit_info
         placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
         rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
         return mdl
@@ -1568,7 +1581,7 @@ def area_things(models, row):
     from the game's file and the table alone, so it is the same whichever maps a run makes. Read once per process and model."""
     key = (row['area'], row['model'], (row['root'][0], row['root'][1]))
     if key not in _AREA_THINGS:
-        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE), None)   # the cache key's last place is the lane (none here)
         fresh = ckey not in models.cache
         light = not fresh and models.light(models.cache[ckey])
         parts = models.aparts(models.get(*ckey))
@@ -1580,6 +1593,33 @@ def area_things(models, row):
         elif light:
             models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
     return _AREA_THINGS[key]
+
+
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
+    """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
+    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a kept fence piece on it, and every lane cell
+    (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
+    The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
+    {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
+    row = MAPS.get(mid, {})
+    let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
+    rails = fm['rails']
+    lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
+    bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
+    no_fence = sorted(set(rails) - set(rail_fenced) - set(let_fence))
+    no_ground = sorted(bare - set(let_ground))
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & set(rail_fenced)) | (set(let_ground) - bare))
+    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & set(rail_fenced))}, let off by name {len(let_fence)}; "
+        f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
+    faults = []
+    if no_fence:
+        faults.append(f"rail cells with no fence {[list(c) for c in no_fence]}")
+    if no_ground:
+        faults.append(f"lane cells with no Let's Go ground {[list(c) for c in no_ground]}")
+    if stale:
+        faults.append(f"cells let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
+    if faults:
+        raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(faults))
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
@@ -1594,12 +1634,29 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seams = area_rules.band_seams([r['band'] for r in rows], w, h)
+    # R17: no model draws across the end of a lane map (Route 16's road ran 22 rows over Route 17's): its things and ground stop at the edge.
+    # And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's rows, and past them the neighbours' models draw.
+    for c in fm['connections']:
+        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
+            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
+            for sm in seams:
+                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
-        rec = models.get(r['area'], r['model'], root)
+        lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
+        rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
+    lane = None
+    if MAPS.get(mid, {}).get('lane'):
+        lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
+        # R17: a rail is a cell FireRed blocks by its collision ('X', never water) beside a cell one rides on (lane_fit.rides: water by its
+        # behaviour is neither lane nor rail), and not a tree or a sign
+        rails = lane_fit.rail_cells(fm, lane_fit.rides, keep_out=lambda x, z: fm['tiles'][z][x] != 'X' or area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
+        fm = dict(fm, rails=rails)
+        log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, the road's ground {lane['ends'][0]} to {lane['ends'][1]} laid on rows -0.5 to "
+            f"{len(fm['tiles']) - 0.5}, rails of {lane['beyond'][0]} row(s) of the map north and {lane['beyond'][1]} south, {len(rails)} rail cells")
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
     # one and the carried one are 1.5 cells apart): the second model's bridge pieces take the first model's root, so the halves are one bridge.
     frame_of = MAPS.get(mid, {}).get('bridge_frame')
@@ -1776,6 +1833,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                    standins=[])
     kept_trees, things_by_model, rocks_by_model, kept_models = [], [], [], []
     culled_total = 0
+    rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -1956,6 +2014,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
+        if fm.get('rails'):
+            rail_fenced |= {area_rules.cell_of(*t['centre']) for t in kept if t['kind'] == 'fence'} & fm['rails']
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
         fountain_boxes = []
         for t in area_rules.things(aparts):
@@ -1977,7 +2037,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         kept = kept + [dict(kind='building', parts=ps, centre=ps[0]['centre']) for ps in houses.values()]
         things_by_model.append((md['row']['model'], kept))
         rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
-        if not md['cave']:        # MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
+        if not md['cave'] and not md['rec'].get('lane'):        # R17: a fitted model's things stand at fitted places: another map's fill would convert them from the unfitted file. MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
             # Only the kinds a fill takes (area_rules.fill: trees, signs, fences; rocks come from the boulders): a building's or a prop's
             # parts and triangles were most of what the whole run kept (5 GB by Mt. Moon, 6 GB by Cerulean).
             kept_models.append(dict(model=md['row']['model'], area=md['area'], root=md['root'],
@@ -2250,6 +2310,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
+        if lane:
+            lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log)
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock

@@ -414,13 +414,19 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
     rest = []
+    spared = set()      # the census: the things a cell FireRed blocks keeps that the cull took before this rule
     for t in all_things:
         x, z = cell_of(*t['centre'])
-        if t['kind'] == 'fence':
+        if t['kind'] == 'fence' and (x, z) in (fm.get('rails') or ()):
+            rest.append(t)      # R17: a lane map's fence on its rail is Let's Go's fence on FireRed's rail (its pieces are too thin for the run test)
+        elif t['kind'] == 'fence':
             x0, x1, z0, z1 = t['bbox']
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
-            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
+            no_run = world_fit.best_run(line, runs) is None and inside(fm, t)
+            if no_run and not walkable(fm, x, z):
+                spared.add(id(t))
+            (gone if no_run and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
@@ -443,6 +449,12 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
+                taken = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                if max(by, key=by.get) not in taken:
+                    spared.add(id(rest[max(by, key=by.get)]))      # (the census: the cull's first choice here was a thing on a cell FireRed blocks)
+                by = taken
+                if not by:
+                    continue
                 k = max(by, key=by.get)
                 if worst is None or by[k] > worst[1]:
                     worst = (k, by[k])
@@ -456,6 +468,16 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     off = [t for t in kept if t['kind'] == 'prop' and prop_off_ground(t, ground, lift)]
     gone += off
     kept = [t for t in kept if t not in off]
+    # The census (the run stops if it fails): a fence or tree is taken only where FireRed's cell is walkable, so none of those taken has its middle on a
+    # cell FireRed blocks. The line says how many of each kind went, all of them on walkable cells.
+    cell_rule = [t for t in gone if t['kind'] in ('fence', 'tree')]
+    on_blocked = [t for t in cell_rule if not walkable(fm, *cell_of(*t['centre']))]
+    kinds = {}
+    for t in cell_rule:
+        kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
+    log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks; {len(spared)} thing(s) on cells FireRed blocks kept that the cull took before")
+    if on_blocked:
+        raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 
@@ -778,8 +800,8 @@ def fill_kind(fm, x, z):
     if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES:
-        return 'fence'
+    if metatile in world_fit.FENCES or (x, z) in (fm.get('rails') or ()):
+        return 'fence'      # R17: and a lane map's rail
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a

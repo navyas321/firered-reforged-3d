@@ -539,8 +539,9 @@ def fence_runs(fm):
     """FireRed's fence runs (scenery_fit::runs): rows first; a lone cell is a row unless fence goes on above or
     below it. Each run: (along_x, line, from, to)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    rails = fm.get('rails') or ()      # R17: a lane map's rails (lane_fit.rail_cells) are fence, whatever their metatile
     def fence(x, z):
-        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (fm['cells'][z * w + x] & 0x3ff) in FENCES
+        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and ((fm['cells'][z * w + x] & 0x3ff) in FENCES or (x, z) in rails)
     out = []
     for z in range(h):
         x = 0

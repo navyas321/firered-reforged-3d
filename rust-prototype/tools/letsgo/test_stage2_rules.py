@@ -307,6 +307,20 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
         world_fit.door_face, world_fit.tile_face, area_rules.placed_cells = saved
 
 
+def test_an_accessor_is_written_as_the_same_bytes_struct_would_pack_without_the_copies():
+    import struct
+    import gf2glb
+    g = gf2glb.GLB()
+    vals = [(0.5, -1.25, 3.0), (7.0, 0.0, 1e-3)]
+    g.acc(vals, 'VEC3', minmax=True)
+    flat = [c for v in vals for c in v]
+    joined = lambda: b''.join(bytes(p) for p in g.pieces)      # the binary chunk is kept as its pieces (gf2glb.GLB)
+    assert joined()[:24] == struct.pack('<6f', *flat)
+    g.acc([0, 1, 2, 4000000000], 'SCALAR', comp=5125, target=34963)
+    assert joined()[24:40] == struct.pack('<4I', 0, 1, 2, 4000000000)
+    assert g.j['accessors'][0]['min'] == [0.5, -1.25, 1e-3] and g.j['accessors'][0]['max'] == [7.0, 0.0, 3.0]
+
+
 def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
     import ledge_rule
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
