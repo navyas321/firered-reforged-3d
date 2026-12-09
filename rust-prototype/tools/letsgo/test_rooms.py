@@ -819,5 +819,37 @@ class DrawnFirst(unittest.TestCase):
             self.assertNotIn(name, pinned, name)
 
 
+class RoomWater(unittest.TestCase):
+    """stills10-cerulean-gym-no-pool: the room's own water is the largest part named water whose triangles are of a water material (Misty's pool:
+    t004gym01_00's water_01 of water_com); a part named water of another material, or none, gives none."""
+
+    class Stub:
+        """A model as the importer reads one: bones, materials (a water one has FieldWaterShader01 and its own maps, as t004gym01_00's water_com)."""
+        def __init__(self, bones, mats, tris):
+            water = {"shader": "FieldWaterShader01", "maps": [("WaterNetTex02", 0), ("NormalMap", 1), ("WaterNetTex01", 2)]}
+            self.m = {"bones": [{"name": b} for b in bones], "textures": ["sea04_com", "sea01_com_n", "sea02_com"],
+                      "materials": [{"name": n, **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
+            self._tris = tris
+
+        def surface(self, word):
+            return next((i for i, b in enumerate(self.m["bones"]) if word in b["name"]), None)
+
+        def triangles(self, bones):
+            return [(mi, (0, 1, 2), {}, None) for b, mi in self._tris if b in bones]
+
+    def test_the_water_part_of_a_water_material_is_the_rooms_water(self):
+        import tempfile
+        import import_letsgo_rooms as r
+        with tempfile.TemporaryDirectory() as tex:
+            for n in ("sea04_com", "sea02_com"):
+                open(os.path.join(tex, n + ".png"), "wb").close()
+            pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(pool, tex)[0], "sea02_com", "the water shader's first slot (WaterNetTex01), not the first map listed")
+            dry = self.Stub(["gym_floor", "water_bottle"], ["floor01_01_t004gym", "bottle01"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(dry, tex), (None, None), "a part named water of no water material is no water")
+            none = self.Stub(["gym_floor"], ["floor01_01_t004gym"], [(0, 0)])
+            self.assertEqual(r.water_texture(none, tex), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()
