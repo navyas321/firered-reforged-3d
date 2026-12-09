@@ -1734,6 +1734,12 @@ pub struct State {
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
     pub pp_modern: bool,
+    /// The team's stats were worked out from Modern's base stats (true) or FireRed's (false: every save made before this field, whatever its rules; a Modern
+    /// one is worked out again, which changes nothing it already had). Session::follow_rules brings them to the rules' on loading, even when the data's
+    /// numbers already are the rules' (CalculateMonStats, as FireRed does when a Pokemon is loaded). A save made before this field has None: its team is worked
+    /// out once, whichever numbers it was made under.
+    #[serde(default)]
+    pub stats_modern: Option<bool>,
     /// CH-5, CH-6: the ball the battle's ball button throws, the one last chosen by stepping left and right on the
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
@@ -2563,6 +2569,11 @@ impl State {
         }
         Ok(())
     }
+    /// POISON IN THE FIELD (BL-3217): whether a step the player walks is counted for field poison at all: only under the rule (FireRed original), and never
+    /// on a forced-movement tile (the field asks this before `field_poison_step`).
+    pub fn field_poison_on(&self, forced: bool) -> bool {
+        self.rules().poison_in_field() && !forced
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
@@ -2698,6 +2709,7 @@ impl State {
             player_name: None,
             rival_name: None,
             pp_modern: data.modern_numbers,
+            stats_modern: Some(data.modern_numbers),
             selected_ball: default_poke_ball(),
             pc_items: starting_pc_items(),
             saved_music: 0,
@@ -3110,7 +3122,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod repel_tests {
+pub(crate) mod repel_tests {
     use super::{
         BoxPokemon, DEX_FLAG_BYTES, DEX_MAX_BYTES, Data, Events, GiveMonResult, IN_BOX_COUNT, OtId, Pokemon, State,
         TOTAL_BOXES_COUNT, species_to_national_dex,
@@ -3291,7 +3303,7 @@ mod repel_tests {
     /// FireRed original; a save from before them follows MODERN BATTLES; one moved shows CUSTOM and back shows the preset. NO BAG LIMIT through
     /// the real bag: a full pocket takes one more kind of item with the rule on and refuses it with FireRed's, and a save with a longer pocket loads.
     #[test]
-    fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
+    pub(crate) fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
         use crate::core::{Preset, Rules};
         let (m, f) = (Rules::modern(), Rules::firered());
         assert_eq!((m.tms_kept(), m.bag_unlimited(), m.repel_again()), (true, true, true));
