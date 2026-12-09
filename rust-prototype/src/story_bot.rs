@@ -505,7 +505,11 @@ mod tests {
         assert_eq!(face_step(&g, SOUTH, from.as_ref(), false), FaceStep::Done);
         assert!(matches!(face_step(&g, EAST, from.as_ref(), true), FaceStep::Fail(_)), "a line or script holding the keys fails, named");
         // A step east (completes_without_renderer: east of Pallet's start is open): turn east, then hold the key until he lands on the next
-        // cell. Landing with the key held leaves him in continuous movement, where a new direction is a step, not a turn.
+        // cell. Landing with the key held leaves him in continuous movement, where a new direction is a step, not a turn. (The turn south's
+        // seven ticks run out first: a key during them is not read.)
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
         tick(&mut g, &w, Some(EAST));
         while g.busy() {
             tick(&mut g, &w, None);
