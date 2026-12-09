@@ -67,9 +67,13 @@ def camera(root_dir, stem):
     """One camera's frames from its animation file: {fps, frames, fov, near, far, position: [[x, y, z]] (metres), rotation: [[x, y, z, w]]}.
     Group 1 of the file holds the lens (near, far, field of view in radians, aspect, each a fixed track), group 2 the transform tracks
     (slot 0 the rotation, slot 2 the position, each a track of the kinds gfbanm.py reads)."""
+    return camera_of(open(os.path.join(root_dir, stem + '.gfbcama'), 'rb').read(), stem)
+
+
+def camera_of(d, stem):
+    """`camera` of a .gfbcama file's bytes (`stem` names it in a fault)."""
     import gfbanm
     from gfbmdl import T
-    d = open(os.path.join(root_dir, stem + '.gfbcama'), 'rb').read()
     root = T(d, struct.unpack_from('<I', d, 0)[0])
     cfg = root.table(0)
     frames, fps = cfg.scalar(1, 'I'), cfg.scalar(2, 'I')

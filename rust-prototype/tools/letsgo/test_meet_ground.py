@@ -4,6 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules  # noqa: E402
+import terrain  # noqa: E402
 
 
 def box_building(x0, x1, z0, z1, y1=1.0):
@@ -20,11 +21,13 @@ def test_the_ground_meets_a_building_and_nothing_stays_sunk():
     res, w, h = 2, 12, 12
     grid = [[0.5] * (w * res) for _ in range(h * res)]            # the ground stands half a cell above the building's floor
     part = box_building(4.0, 8.0, 3.0, 6.0)
-    ground = lambda x, z: grid[min(h * res - 1, max(0, int(round((z + 0.5) * res - 0.5))))][min(w * res - 1, max(0, int(round((x + 0.5) * res - 0.5))))]
+    ground = lambda x, z: terrain.sample_lerp(res, grid, x, z)
     # Before: the building's foundation is under the ground by 0.5: sunk parts, the whole of it.
-    assert area_rules.sunk_parts([part], (0, 0), (0, 0), 1.0, 0.0, ground)
+    assert area_rules.sunk_parts([part], (0, 0), (0, 0), 1.0, 0.0, ground) == [('bm_comwall01', 0.5)]
     changed = area_rules.meet_ground(grid, res, w, h, [part], (0, 0), (0, 0), 1.0, 0.0, [(5, 6), (6, 6)])
-    assert changed
+    # The samples set down: the foundation (x 4..8, z 3..6 cells: samples 9..17 by 7..12), the apron cells (5, 6) and (6, 6) (samples 10..13 by
+    # 12..13), and the ring of samples round them (the ground at a point is read between four samples).
+    assert changed == {(i, j) for i in range(8, 19) for j in range(6, 15)}
     # Under the foundation and on the apron the ground is at the floor; far away it is as it was.
     assert grid[int((4.5 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # inside the plan
     assert grid[int((6.0 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # the apron cell in front of the door
@@ -54,7 +57,8 @@ def gate_and_house(rows, wall_front):
     wall = box_building(0.0, 8.0, 1.0, wall_front)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='m')
-    models = type('M', (), {'aparts': staticmethod(lambda r: [wall])})()
+    parts = staticmethod(lambda r: [wall])
+    models = type('M', (), {'aparts': parts, 'boxes': parts})()      # (Models.boxes: building_of reads the boxes of the parts)
     entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
     return f.place_building(models, [(rec, door, 'own')], entry, fm, lambda x, z: 0.0), door, entry
 

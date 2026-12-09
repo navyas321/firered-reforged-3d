@@ -108,10 +108,20 @@ pub(super) fn gate(
 pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Option<Res<super::models::Scenery>>, mut indoors: ResMut<Indoors>) {
     let map = s.world.map(&s.game.map);
     let cave = p.letsgo_scenery && scenery.is_some_and(|sc| sc.caves.contains(s.game.map.as_str()));
-    let now = map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND" || cave;
+    let now = map.closed_over() || cave;      // SV-7: under the ground on an outdoor tileset (Mt. Ember's summit) has the day's light
     if indoors.0 != now {
         indoors.0 = now;
     }
+}
+
+/// The map is in the shade now (weather.rs).
+pub(super) fn weather_shade(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::shaded(&s.world.map(&s.game.map).weather, session.state.weather)
+}
+
+/// A fog drifts over the map now (weather.rs).
+pub(super) fn weather_fog(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::foggy(&s.world.map(&s.game.map).weather, session.state.weather)
 }
 
 /// Moves the game's clock while the player can walk (GAME TIME only: PC CLOCK follows the PC and ALWAYS DAY stands at noon) and works
