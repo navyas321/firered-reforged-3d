@@ -23,7 +23,8 @@
 #   -Release -Id BUG-x           a record goes back from taken to open
 #   -Release -Leg K01            frees a row held by the same fault outside the game twice in a row
 #   -Close -Id BUG-x -Reason t   a record moves to closed
-#   -Prove -Id BUG-x -Exe <the pull request's build> [-Wt <its worktree>] [-Queue] [-NoLegs] [-Pr n]
+#   -Prove -Id BUG-x -Exe <the pull request's build> [-Wt <its worktree>] [-Queue] [-NoLegs] [-Pr n] [-Assets <import>]
+#                                [-BaseCi <dir> -BaseWt <worktree>] (a record of a paired check, C13, needs the base as -Check does)
 #                                plays the record's leg from its state_before in a place of the next hold; -Queue only
 #                                writes the waiting file. Fixed = the leg reaches the beat after the record's beat and
 #                                no fault of that signature is written; the same signature again adds a seen row.
@@ -32,6 +33,9 @@
 #                                smoke (run-smoke takes the heavy slot itself) or the whole test set (C10); a failing check writes the same
 #                                bug record as a leg (leg = the check's id, signature check|<id>|<first failing check>), a pass makes the
 #                                row reached. A check with no smoke yet (written false) says what it owes and is not played.
+#                                A check whose route row says "paired" (C13, D-824) also needs -BaseCi <the CI exe folder of the build
+#                                players have> -BaseWt <its worktree>: the base walks the same smoke first, then the build, and the
+#                                verdict is tools\stutter_paired.py's (the after at or below the base), not the smoke's own rule.
 #   -Skip -Leg K08 [-Id BUG-x] -Exe <exe>   makes the state after the leg (piece 4's --make-state) from its start state
 #                                and the route's makes row, and gives it to the legs that start from it (start_made)
 #   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (the four seeds)
@@ -54,6 +58,7 @@
 #                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
 #                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
 #                                picture waits for the scenery to report loaded, with no cap.
+#                                -TourMaps route2,route3 tours only those maps (a plan of its own beside the whole tour's; a name the game lacks stops it).
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
 #   -Publish [-Out file]         the play test's result as a fact in the repo: <wt>\rust-prototype\playtest-results.json (or -Out), one row per
 #                                leg and check of the table: id, kind, state (reached, bug, owes, not-run), the commit of the exe and the date
@@ -78,11 +83,12 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Rerun, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [string[]]$TourMaps, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
-    [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = ''
+    [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = '',
+    [string]$BaseCi = '', [string]$BaseWt = ''
 )
 $ErrorActionPreference = 'Stop'
 $Tools = $PSScriptRoot
@@ -107,6 +113,7 @@ if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
 . (Join-Path $Tools 'tour-plan.ps1')
+$TourMapsGiven = $PSBoundParameters.ContainsKey('TourMaps')   # -TourMaps given with no name in it is an error, never the whole tour
 
 # ---------------------------------------------------------------- small helpers
 
@@ -1636,6 +1643,8 @@ function Invoke-ProveCheck($Found, $Rr) {
     if ($o.env_fault) { Say "PROVE $($rec.id): NOT DECIDED, $($o.verdict)"; return }
     $again = @("$($o.record)" -split ',') -contains "$($rec.id)"
     if ($again) { Say "PROVE $($rec.id): NOT FIXED, the same signature came back; a seen row was added"; return }
+    # A check that failed with another fault has not shown this one gone (its first failure may stop it before this one's point).
+    if (-not $o.passed) { Say "PROVE $($rec.id): NOT FIXED, the check failed with another fault: $($o.verdict)"; return }
     $fix = [ordered]@{ pr = $Pr; commit = $build.commit; run_dir = (Join-Path (Join-Path $RunsDir $build.commit.Substring(0, [Math]::Min(12, $build.commit.Length))) "check-$($Rr.id)"); at = (Get-NowIso); run = "check-$($Rr.id)" }
     Set-Prop $rec 'fix' ([pscustomobject]$fix); Save-Json $Found.Path $rec; [void](Move-Record $Found 'fixed')
     Use-Table { param($t); $r = Get-Row $t "$($Rr.id)"; if ($r -and $r.state -eq 'bug' -and $r.bug -eq "$($rec.id)") { Set-Prop $r 'state' $(if ($o.passed) { $(if ("$(Pick $Rr.raw @('owed') '')") { 'owes' } else { 'reached' }) } else { 'bug' }); if ($o.passed) { Set-Prop $r 'bug' $null } else { Set-Prop $r 'bug' "$($o.record)" } } }
@@ -1870,23 +1879,7 @@ function Get-ReachableMaps {
         $world = Read-Json $file
         if (-not $world) { throw "the map data is missing or unreadable: $file" }
     }
-    $byId = @{}
-    foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
-    $seen = New-Object System.Collections.Generic.List[string]
-    $has = @{}
-    $roots = @('bedroom')
-    foreach ($r in @($world.respawns)) { $roots += "$($r.map)"; $roots += "$($r.fly_map)" }
-    $roots += @($byId.Keys | Where-Object { $_ -like '*_harbor' })
-    foreach ($r in $roots) { if ($r -and $byId.ContainsKey($r) -and -not $has.ContainsKey($r)) { $has[$r] = $true; $seen.Add($r) } }
-    for ($i = 0; $i -lt $seen.Count; $i++) {
-        $m = $byId[$seen[$i]]
-        $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
-        foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
-    }
-    # The game cuts its own list (ride_smoke.rs: seen.sort(), byte order) by index: the plan must hold the same order, not the culture's.
-    $sorted = [string[]]$seen.ToArray()
-    [Array]::Sort($sorted, [StringComparer]::Ordinal)
-    return $sorted
+    return Get-TourMapsOf $world
 }
 # One contact sheet of a map's five pictures (n, e, s, w, top) and its name: three columns, two rows (the sixth tile names the map).
 function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
@@ -1939,12 +1932,25 @@ function Invoke-TourCommand {
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
+    # -TourMaps route2,route3: only those maps, one batch each at its index in the game's own list (New-TourPlanOf), in a plan folder of its own
+    # beside the whole tour's, which keeps its results.
+    if ($script:TourMapsGiven) {
+        $TourMaps = @($TourMaps | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ })
+        if (-not $TourMaps.Count) { throw '-TourMaps names no map' }
+        $planDir = $planDir + '-maps-' + ((@($TourMaps) | Sort-Object) -join '+')
+    }
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
-    $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    if ($TourMaps) {
+        $plan = New-TourPlanOf $planDir $reachable $TourMaps $stamp
+        Say "tour: -TourMaps $(@($plan.batches | ForEach-Object { "$($_.maps[0])@$($_.from)" }) -join ', ') of the $($reachable.Count) maps the game reaches"
+        $reachable = @($plan.batches | ForEach-Object { "$($_.maps[0])" })
+    } else {
+        $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    }
     $todo = @(Get-MissingTourBatches $planDir $plan)
-    Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
+    Say "tour: $($reachable.Count) maps to picture; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
     $self = $PSCommandPath
     # A tour that ends says why (it stopped at batch 13 of 33 on 12-07 and said nothing: the line's 20-minute job limit of that day killed the process,
     # and nothing wrote a line). The line below is written however this function is left; a kill of the whole process leaves "tour: started" with no
@@ -2229,6 +2235,52 @@ function Save-CheckMedia([string]$CheckId, [string]$Dir, [string]$RecId) {
     $oc = [pscustomobject]@{ job = [pscustomobject]@{ dir = $Dir; leg = $CheckId; run_id = "check-$CheckId" }; beats = @(); ending = $null; progress = $null }
     try { Save-RunMedia $oc $RecId } catch { Say "media of check-$CheckId not kept: $($_.Exception.Message)" }
 }
+# A paired check's verdict (D-824): each run must have written its own result in this run (the smoke's own pass or fail is not
+# the verdict: the stutter smoke's 4 ms rule failed on every run, the base's included); then tools\stutter_paired.py compares
+# them and its last line names the rules the after broke. A run with no fresh result is a fault outside the game when its
+# message says so, else the game died; a fresh result without its fresh frame and render logs (the game writes them beside it) is
+# the game's fault too: the comparison never reads a file of an older run.
+function Get-PairedVerdict([string]$Cid, [string]$Title, [string]$Mode, [string]$Dir, $Base, [string]$Message, [datetime]$AfterStarted, $Ctx) {
+    $outside = '(?i)OUT OF MEMORY|device was lost|could not start the game|setting up .* failed|another run held|is not in the run|has uncommitted changes|free disk|the run''s files are not there|pc-lock|the result is from build|older than this run|World data error'
+    $fresh = { param([string]$Path, [datetime]$Since) (Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).LastWriteTime -ge $Since }
+    foreach ($run in @(@('base', $Base.dir, $Base.started, $Base.message), @('after', $Dir, $AfterStarted, $Message))) {
+        $f = Join-Path $run[1] "$Mode-result.json"
+        if (& $fresh $f $run[2]) {
+            $stale = @('stutter-frames.csv', 'stutter-render.csv' | Where-Object { -not (& $fresh (Join-Path $run[1] $_) $run[2]) })
+            if (-not $stale.Count) { continue }
+            $said = "the $($run[0]) run wrote its result but not $($stale -join ' and ') in this run"
+            $fault = New-CheckFault $Cid $Title $run[1] $said $null @($said) 'failed'
+            $r = Add-Fault $fault $Ctx
+            return @{ verdict = "${Cid}: BUG $($r.id) ($($fault.signature))$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+        }
+        $said = "the $($run[0]) run wrote no result: $(Get-Oneline "$($run[3])" 200)"
+        if ("$($run[3])" -match $outside) { return @{ verdict = "${Cid}: NOT A RESULT, a fault outside the game: $said"; record = ''; passed = $false; env_fault = $true } }
+        $fault = New-CheckFault $Cid $Title $run[1] $said $null @() 'game-died'
+        $r = Add-Fault $fault $Ctx
+        return @{ verdict = "${Cid}: BUG $($r.id) ($($fault.signature))$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+    }
+    $tool = Join-Path $Wt 'rust-prototype\tools\stutter_paired.py'
+    $python = Get-Command python.exe -ErrorAction SilentlyContinue
+    if (-not $python -or -not (Test-Path -LiteralPath $tool)) { return @{ verdict = "${Cid}: NOT A RESULT, the comparison cannot run: $(if (-not $python) { 'no python.exe on PATH' } else { "no $tool" })"; record = ''; passed = $false; env_fault = $true } }
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = $null
+    $out = @(& $python.Source -I $tool $Base.dir $Dir 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $ea
+    [IO.File]::WriteAllLines((Join-Path $Dir 'paired.txt'), [string[]]$out)
+    if ($code -eq 0 -and ($out -contains 'paired check: PASS')) {
+        Save-CheckMedia $Cid $Dir ''
+        return @{ verdict = "${Cid}: reached ($Mode, paired with the base $($Base.exe): at or below it on every rule)"; record = ''; passed = $true; env_fault = $false }
+    }
+    $last = @($out | Where-Object { $_ -like 'failed: *' } | Select-Object -Last 1)
+    if ($code -ne 1 -or -not $last.Count) { return @{ verdict = "${Cid}: NOT A RESULT, stutter_paired.py ended $code without a verdict: $(Get-Oneline ($out -join ' ') 200)"; record = ''; passed = $false; env_fault = $true } }
+    $failed = @($last[0].Substring('failed: '.Length) -split '; ')
+    $fault = New-CheckFault $Cid $Title $Dir "paired with the base: $($failed -join '; ')" $null $failed 'failed'
+    $fault.log_tail = @($out)
+    $r = Add-Fault $fault $Ctx
+    Save-CheckMedia $Cid $Dir "$($r.id)"
+    return @{ verdict = "${Cid}: BUG $($r.id) ($($fault.signature))$(if (-not $r.is_new) { ', seen again' })"; record = $r.id; passed = $false; env_fault = $false }
+}
 # Plays ONE check. Returns @{ verdict; record; passed; env_fault }.
 function Invoke-OneCheck($Rr, $Build) {
     $raw = $Rr.raw
@@ -2306,22 +2358,50 @@ function Invoke-OneCheck($Rr, $Build) {
         }
     }
     $assetsForRun = "$($Build.assets)"
-    $copyOf = "$(Pick $raw @('assets_copy_of') '')"
-    if ($copyOf) {
-        # A COPY of the owner's installed assets (the install itself is never run or written): the run's own folder, removed after.
-        $copyRoot = Join-Path $dir 'assets-copy'
-        if (-not (Test-Path -LiteralPath (Join-Path $copyRoot 'assets'))) { & robocopy.exe (Join-Path $copyOf 'assets') (Join-Path $copyRoot 'assets') /E /NFL /NDL /NJH /NJS /NP | Out-Null }
-        $assetsForRun = $copyRoot
+    # A check that is about an install's own files (C18: the owner's bicycle) runs only on the assets it is given (-Assets, an install copy
+    # made from a published Setup), never on the builders' import the runner takes by default.
+    if ([bool](Pick $raw @('needs_assets') $false) -and -not $Assets) {
+        foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
+        return @{ verdict = "${cid}: NOT A RESULT, this check runs only on an install copy: give -Assets <the copy's folder holding assets>"; record = ''; passed = $false; env_fault = $true }
     }
+    # A paired check (D-824, C13): the build players have (-BaseCi, its worktree -BaseWt) walks the same smoke first, on the same assets,
+    # with its own data and its own run-smoke (its shaders); the verdict is the pair's (tools\stutter_paired.py), not the smoke's own rule.
+    $paired = [bool](Pick $raw @('paired') $false)
+    $base = $null
+    if ($paired) {
+        if (-not $BaseCi -or -not $BaseWt) {
+            foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
+            return @{ verdict = "${cid}: NOT A RESULT, a paired check (D-824) needs -BaseCi <the CI exe folder of the build players have> and -BaseWt <its worktree>"; record = ''; passed = $false; env_fault = $true }
+        }
+        $base = @{ exe = (Join-Path $BaseCi 'firered-native-prototype.exe'); data = (Join-Path $BaseCi 'data'); runsmoke = (Join-Path $BaseWt 'rust-prototype\tools\run-smoke.ps1'); name = "$name-base"; message = '' }
+        $base.dir = Join-Path $buildDir $base.name
+        foreach ($p in @($base.exe, $base.data, $base.runsmoke)) {
+            if (-not (Test-Path -LiteralPath $p)) {
+                foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
+                return @{ verdict = "${cid}: NOT A RESULT, the base build has no $p"; record = ''; passed = $false; env_fault = $true }
+            }
+        }
+        $base.started = Get-Date
+        $dataNow = [Environment]::GetEnvironmentVariable('FR3D_GAME_DATA')
+        $env:FR3D_GAME_DATA = $base.data
+        try {
+            & $base.runsmoke -Mode $mode -Arguments $argList -Exe $base.exe -Assets $assetsForRun -RunDir $buildDir -Name $base.name -TimeoutSeconds $RunTimeout | Out-Null
+        } catch {
+            $base.message = "$($_.Exception.Message)"
+        } finally {
+            if ($null -eq $dataNow) { Remove-Item -Path 'Env:FR3D_GAME_DATA' -ErrorAction SilentlyContinue } else { $env:FR3D_GAME_DATA = $dataNow }
+        }
+    }
+    $afterStarted = Get-Date
     try {
         & $Build.runsmoke -Mode $mode -Arguments $argList -Exe $Build.exe -Assets $assetsForRun -RunDir $buildDir -Name $name -TimeoutSeconds $RunTimeout | Out-Null
     } catch {
         $passed = $false
         $message = "$($_.Exception.Message)"
     } finally {
-        if ($copyOf -and (Test-Path -LiteralPath (Join-Path $dir 'assets-copy'))) { Remove-Item -LiteralPath (Join-Path $dir 'assets-copy') -Recurse -Force -ErrorAction SilentlyContinue }
         foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
     }
+    if ($paired) { return (Get-PairedVerdict $cid $title $mode $dir $base $message $afterStarted $ctx) }
     $res = Get-CheckResult $dir $mode
     if ($passed) { Save-CheckMedia $cid $dir ''; return @{ verdict = "${cid}: reached ($mode)"; record = ''; passed = $true; env_fault = $false } }
     # A reason outside the game: no record (the leg rule).

@@ -647,8 +647,6 @@ dependencies = [
 [[package]]
 name = "bevy_gltf"
 version = "0.17.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3479fbaf897320a3ee30c1626b4a1bee0be874ca27699c3b2f3494891d103d9b"
 dependencies = [
  "base64 0.22.1",
  "bevy_animation",
@@ -2057,7 +2055,7 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "firered-native-prototype"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "bevy",
  "bevy_hanabi",

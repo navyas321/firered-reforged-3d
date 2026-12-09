@@ -16,7 +16,7 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod task_stack;
+mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -63,6 +63,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -168,6 +169,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -593,8 +595,6 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
     gpu_watch::mark_start(test_run(&args));
@@ -759,6 +759,14 @@ fn main() {
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // `--promo <folder>`, the bill smoke's take (bill_smoke::promo_dir): asked for wrongly, the run stops here, named.
+    let promo = match bill_smoke::promo_dir(&args) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("--promo: {e}");
+            std::process::exit(1)
+        }
+    };
     // The Center's PC, see pc_smoke.
     let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
@@ -1295,7 +1303,6 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
-        .init_resource::<presentation::RingScenes>()
         .init_resource::<presentation::SettledMeshes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
@@ -1318,8 +1325,15 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "FireRed Reforged 3D".into(),
-                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540).
-                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else { (1280, 720) }.into(),
+                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540); `--promo` (bill_smoke's
+                        // take for the showcase reel): PROMO_SIZE in pixels whatever the desktop's scaling (its scale factor held at 1).
+                        resolution: if std::env::args().any(|a| a == "--narrow") {
+                            (960, 540).into()
+                        } else if promo.is_some() {
+                            bevy::window::WindowResolution::new(bill_smoke::PROMO_SIZE.0, bill_smoke::PROMO_SIZE.1).with_scale_factor_override(1.)
+                        } else {
+                            (1280, 720).into()
+                        },
                         mode: start_mode,
                         // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
                         // measurement sees the real cost (the look sheet's `--crowd`).
@@ -1558,6 +1572,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
@@ -1618,6 +1637,7 @@ fn main() {
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1632,7 +1652,7 @@ fn main() {
         .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
-        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), promo.clone()))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
@@ -1656,6 +1676,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1686,7 +1708,7 @@ fn main() {
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, field_move_use::drive.after(advance).before(surf_field::drive))
-        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
+        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
         .insert_resource(report::game_log().clone())
@@ -1696,7 +1718,9 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
-        .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
+        .init_resource::<models::MeshHandover>()
+        .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
+        .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
@@ -1704,7 +1728,7 @@ fn main() {
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
-        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))
+        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
@@ -1847,8 +1871,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

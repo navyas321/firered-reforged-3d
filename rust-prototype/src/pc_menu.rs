@@ -4,7 +4,7 @@
 //! LOG OFF. This file is the rows and the PC screen's flicker; the lists and the specials are the field's.
 //!
 //! The rows (CreatePCMenuWindow): SOMEONE'S PC, or BILL'S PC once FLAG_SYS_NOT_SOMEONES_PC is set (the S.S. TICKET's gift sets it);
-//! "{PLAYER}'s PC"; PROF. OAK's PC with the POKeDEX (FLAG_SYS_POKEDEX_GET); HALL OF FAME once the game is cleared
+//! "{PLAYER}'s PC"; PROF. OAK's PC with the POKeDEX (FLAG_SYS_POKEDEX_GET) or once the game is cleared; HALL OF FAME once the game is cleared
 //! (FLAG_SYS_GAME_CLEAR); LOG OFF last. A row answers its index; the script's cases 0 to 4 do the rest, so a list without
 //! OAK's row answers 2 for LOG OFF and the script lands on the same end (`EventScript_AccessProfOaksPC` turns the PC off when
 //! the POKeDEX is not had).
@@ -18,12 +18,13 @@ pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
 /// The list's window: CreateWindowFromRect(0, 0, ...) and a multichoice's one tile of border.
 pub const MENU_AT: (u8, u8) = (1, 1);
 
-/// The PC's rows for the flags `state` holds (strings.c 473-478).
+/// The PC's rows for the flags `state` holds (strings.c 473-478). CreatePCMenuWindow (script_menu.c 986-1032): once the game is cleared
+/// the list is always five rows, PROF. OAK's included whatever FLAG_SYS_POKEDEX_GET says; before that OAK's row needs the POKeDEX.
 pub fn rows(state: &State) -> Vec<Row> {
     let row = |s: String| Row { left: s, right: String::new() };
     let flag = |f: u16| state.events.flag_get(f);
     let mut rows = vec![row(if flag(FLAG_SYS_NOT_SOMEONES_PC) { "BILL'S PC" } else { "SOMEONE'S PC" }.into()), row(format!("{}'s PC", state.player_name()))];
-    if flag(FLAG_SYS_POKEDEX_GET) {
+    if flag(FLAG_SYS_POKEDEX_GET) || flag(FLAG_SYS_GAME_CLEAR) {
         rows.push(row("PROF. OAK's PC".into()));
     }
     if flag(FLAG_SYS_GAME_CLEAR) {
@@ -119,6 +120,10 @@ mod tests {
         let mut state = State::new(&core, 42, 1234);
         let me = state.player_name().to_string();
         assert_eq!(names(&rows(&state)), ["SOMEONE'S PC".to_string(), format!("{me}'s PC"), "LOG OFF".to_string()]);
+        // The game cleared without the POKeDEX's flag: still five rows, OAK's among them (script_menu.c 1006-1012).
+        let mut cleared = State::new(&core, 42, 1234);
+        cleared.events.flag_set(FLAG_SYS_GAME_CLEAR);
+        assert_eq!(names(&rows(&cleared)), ["SOMEONE'S PC".to_string(), format!("{me}'s PC"), "PROF. OAK's PC".to_string(), "HALL OF FAME".to_string(), "LOG OFF".to_string()]);
         state.events.flag_set(FLAG_SYS_NOT_SOMEONES_PC);
         assert_eq!(rows(&state)[0].left, "BILL'S PC");
         state.events.flag_set(FLAG_SYS_POKEDEX_GET);
@@ -166,7 +171,7 @@ mod tests {
                     }
                     match name.as_str() {
                         "CreatePCMenu" => state.events.var_set(0x800d, *answers.next().expect("an answer")).map(drop).unwrap(),
-                        // The field's stand-in: the HALL OF FAME's own exit answers 4 (LOG OFF).
+                        // The HALL OF FAME's screen is the field's; the test stands for the list asked again after it and answers LOG OFF (4).
                         "HallOfFamePCBeginFade" => state.events.var_set(0x800d, 4).map(drop).unwrap(),
                         _ => {
                             if let Some(dest) = destination {

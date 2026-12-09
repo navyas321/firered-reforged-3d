@@ -25,7 +25,7 @@ pub(super) fn moved(before: &str, now: &str, same_windows: bool, covered: bool) 
 }
 
 /// What every screen has selected, as one text: the start menu, the bag (pocket, cursors, mode), the team (cursor, mode),
-/// the Pokedex (cursor, tab), the boxes, OPTION's row and the launcher.
+/// the Pokedex (cursor, tab), the boxes (with ITEM's small menu), OPTION's row and the launcher.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selection(
     menu: &super::start_menu::StartMenu,
@@ -38,7 +38,7 @@ pub(super) fn selection(
     launcher: &super::launcher::Launcher,
 ) -> String {
     format!(
-        "{}|{}/{:?}/{:?}|{}/{:?}/{:?}|{}/{}|{}/{:?}/{:?}|{}/{:?}/{}/{}/{:?}|{}|{}",
+        "{}|{}/{:?}/{:?}|{}/{:?}/{:?}|{}/{}|{}/{:?}/{:?}/{:?}|{}/{:?}/{}/{}/{:?}|{}|{}",
         menu.selection(),
         bag.pocket,
         bag.cursors,
@@ -51,6 +51,7 @@ pub(super) fn selection(
         boxes.box_id,
         boxes.cursor,
         boxes.actions,
+        boxes.item_menu,
         shop.menu_cursor,
         shop.mode,
         shop.buy_cursor,
@@ -117,8 +118,13 @@ pub(super) fn update(
                 if choice && !windows && hook == "menu.back" && !list.is_some_and(|l| l.b_answers()) {
                     continue;
                 }
-                sound.sounds.hook(hook);
                 pressed = true;
+                // A press the screen answers with its own sound, or with none as FireRed does (the boxes' ITEM menu and its lines, a
+                // refusal in the BAG while it picks for a GIVE): no SE_SELECT here, and the next frame's change is still that press's.
+                if boxes.answers_itself(hook) || bag.answers_itself(hook) {
+                    continue;
+                }
+                sound.sounds.hook(hook);
             }
         }
         // A two-row list's direct keys answer at once: the confirm's sound.
