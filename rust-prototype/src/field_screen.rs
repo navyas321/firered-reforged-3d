@@ -3822,7 +3822,7 @@ pub(super) fn update(
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             let forced = firered_native_prototype::encounter::forced_movement(behavior);
             let mut poison_script = false;
-            if session.state.rules().poison_in_field() && !forced {
+            if session.state.field_poison_on(forced) {
                 let poison = match {
                     let Session { data, state, .. } = &mut *session;
                     state.field_poison_step(data, secret_base)
@@ -7104,7 +7104,7 @@ mod sighting_turn_tests {
 }
 
 #[cfg(test)]
-mod trainer_battle_tests {
+pub(crate) mod trainer_battle_tests {
     use super::*;
 
     /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
@@ -7625,7 +7625,7 @@ mod trainer_battle_tests {
     /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
     /// Key Stone (MG-13a: the first Mega the player sees).
     #[test]
-    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+    pub(crate) fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
             std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
@@ -8130,7 +8130,7 @@ mod trainer_battle_tests {
     /// below level 100 half of a battler's EXP. and the EVs, with one line; a fainted one and a level 100 one get
     /// nothing; a held EXP. SHARE does nothing. OFF and no item held: only the one that battled gains.
     #[test]
-    fn the_exp_share_row_shares_with_the_whole_team() {
+    pub(crate) fn the_exp_share_row_shares_with_the_whole_team() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let run = |on: bool| {
             let mut game = firered_native_prototype::Game::new(&world, "route1");
@@ -8278,7 +8278,7 @@ fainted!", None);
     /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
     /// seeds and the same foe.
     #[test]
-    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+    pub(crate) fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
         use firered_native_prototype::battle::{Battle, Mon};
         use firered_native_prototype::core::Rules;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -8338,7 +8338,7 @@ mod button_wait_tests {
 /// ones the player's presses reach (`Team::press`, `Evolution::advance_trade`). No window: the game's parts without the part that
 /// draws them.
 #[cfg(test)]
-mod chooser_tests {
+pub(crate) mod chooser_tests {
     use super::*;
     use super::super::evolution_screen::{self, Evolution};
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
@@ -9009,7 +9009,7 @@ mod chooser_tests {
     /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
     /// kind that is not the one asked for is refused too, and nothing changes.
     #[test]
-    fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
+    pub(crate) fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
         use firered_native_prototype::{core::Rules, forms};
         const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
         let mut app = app_in("CeruleanCity_House1", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
@@ -11739,10 +11739,10 @@ mod seeker_tests {
 /// The BADGE STAT BOOSTS row reaches the battle: with a badge held, a Modern game tells the battle of none and FireRed original of it
 /// (the flags the TRAINER CARD reads); the row turned ON in Modern gives them.
 #[cfg(test)]
-mod badge_row_tests {
+pub(crate) mod badge_row_tests {
     use super::*;
     #[test]
-    fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
+    pub(crate) fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
         let data = firered_native_prototype::core::Data::source();
         let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
         state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);

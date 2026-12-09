@@ -9066,7 +9066,7 @@ fn mon(data: &battle::Data, species: &str, level: u16, moves: &[&str], all: &Bat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn data() -> (battle::Data, BattleData) {
@@ -17449,7 +17449,7 @@ mod tests {
     /// the target's last move used, landed or not (a foe's SPLASH, NORMAL: the user takes a type that resists it);
     /// ENDEAVOR against a target with no more HP is "It doesn't affect ...".
     #[test]
-    fn modern_details_for_follow_me_conversion_2_and_endeavor() {
+    pub(crate) fn modern_details_for_follow_me_conversion_2_and_endeavor() {
         let (d, all) = data();
         let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
         let fresh = |m: &str| {
@@ -18719,7 +18719,7 @@ mod tests {
     /// FIRE so special by type in FireRed) is physical there and the engine's; BITE likewise. A move the table
     /// lacks is not the engine's, and the engine's own path stops on it by name rather than play it as special.
     #[test]
-    fn under_the_split_the_category_is_modern_s() {
+    pub(crate) fn under_the_split_the_category_is_modern_s() {
         let (d, all) = data();
         for m in ["MOVE_FIRE_PUNCH", "MOVE_BITE", "MOVE_TACKLE"] {
             assert_eq!(battle::category(m), Some(battle::Category::Physical), "{m}");
@@ -18747,7 +18747,7 @@ mod tests {
     /// and FIGHTING half; DARK and GHOST no longer halved by STEEL; NORMAL and FIGHTING against GHOST still after the
     /// FORESIGHT separator.
     #[test]
-    fn fairy_is_modern_s_alone() {
+    pub(crate) fn fairy_is_modern_s_alone() {
         let (d, all) = data();
         let fire = type_table(&all).unwrap();
         assert!(fire.iter().all(|&(a, t, _)| a != 18 && t != 18), "FireRed's chart");
@@ -18773,7 +18773,7 @@ mod tests {
     /// MB-6 (D-303): sleep's count. FireRed's (Random() & 3) + 2 starts it at 2 to 5; with Modern's status rules 2 to
     /// 4 (Showdown random(2, 5): 1 to 3 turns asleep). SLEEP POWDER over 300 seeds each way.
     #[test]
-    fn modern_sleep_lasts_one_to_three_turns() {
+    pub(crate) fn modern_sleep_lasts_one_to_three_turns() {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
         for modern in [false, true] {
@@ -18797,7 +18797,7 @@ mod tests {
     /// 115 -> 29, where FireRed's rounding down gives 19, 16, 28; DOUBLE-EDGE 33/100; STRUGGLE a quarter of the most HP
     /// (105 -> 26, harness mb2-struggle); half of what was drained, a half up; at least 1.
     #[test]
-    fn modern_recoil_and_drain_round_to_the_nearest() {
+    pub(crate) fn modern_recoil_and_drain_round_to_the_nearest() {
         for (dealt, want, firered) in [(78, 20, 19), (66, 17, 16), (115, 29, 28)] {
             assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, dealt, 105), want);
             assert_eq!(i64::from(dealt / 4), firered);
@@ -18998,7 +18998,7 @@ mod tests {
     /// player's TACKLE stronger, SOULBADGE what the player takes weaker, THUNDERBADGE the player's speed 1.1 times; a
     /// foe gets none; the badges are the ones the field gives the battle (BADGE STAT BOOSTS: none given in today's games' rules).
     #[test]
-    fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
+    pub(crate) fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
         let (d, fire) = data();
         let hit = |actor: usize, badges: u8, modern: bool| {
             let mut b = Battle::new(&d, 7);
@@ -20270,7 +20270,7 @@ and found its ORAN BERRY!"), "{:?}", go(true));
     /// battle: FIRE PUNCH hits about a fifth harder, a move that is no punch (EMBER) is as it was, and under FireRed's rules the
     /// ability does nothing. The three abilities of this piece stand on the whole-built list.
     #[test]
-    fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
+    pub(crate) fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
         let (d, all) = data();
         for modern in [false, true] {
             let rules = if modern { all.with_modern_numbers().unwrap() } else { all.clone() };

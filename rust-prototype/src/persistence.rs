@@ -930,7 +930,7 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn world() -> World {
@@ -1362,10 +1362,59 @@ mod tests {
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
     }
 
+    /// RULES-modern-mechanics section 6, test 4 (battle-rules-preset-parity): a save made under one preset loads under the other and changing the rules
+    /// never changes what the game stores of a Pokemon (its kind, personality, experience, IVs, EVs, moves, friendship, ability, item and the rest of its
+    /// box form), in the team or in the boxes, both ways. The PP a Pokemon holds follows the rules' own numbers (MP-1: what it spent is kept), so it is the one
+    /// stored value left out; the stats are worked out again from the rules' base stats and are not stored.
+    pub(crate) fn a_save_made_under_one_preset_loads_under_the_other_with_every_pokemon_unchanged() {
+        use firered_native_prototype::core::{BoxPokemon, OtId, Pokemon, Rules, State};
+        let world = world();
+        let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let stored = |state: &State| -> serde_json::Value {
+            let party: Vec<serde_json::Value> = state
+                .party
+                .iter()
+                .cloned()
+                .map(|p| {
+                    let mut v = serde_json::to_value(BoxPokemon::from(p)).unwrap();
+                    v.as_object_mut().unwrap().remove("pp");
+                    v
+                })
+                .collect();
+            serde_json::json!({ "party": party, "boxes": serde_json::to_value(&state.storage).unwrap() })
+        };
+        for (made, loaded) in [(Rules::firered(), Rules::modern()), (Rules::modern(), Rules::firered())] {
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+            session.state.rules = Some(made);
+            session.follow_rules();
+            session.state.party.clear();
+            for (n, kind) in ["PIDGEY", "RATTATA", "BULBASAUR"].into_iter().enumerate() {
+                let species = session.data.ids[&format!("SPECIES_{kind}")];
+                let mut mon = Pokemon::create(&session.data, &mut session.state.rng, species, 12 + n as u8, 31 - 5 * n as u8, Some(0x1234_0000 + n as u32), OtId::Player, session.state.trainer_id).unwrap();
+                mon.evs = [1 + n as u8, 2, 3, 4, 5, 6];
+                mon.friendship = 70 + n as u8;
+                session.state.party.push(mon);
+            }
+            session.save_now(&game).unwrap();
+            let before = stored(&session.state);
+            let mut game = Game::new(&world, "pallet");
+            let mut again = Session::open(path.clone(), true, &mut game, &world);
+            assert_eq!(again.state.rules().preset(), made.preset(), "the save holds the rules it was made under");
+            assert_eq!(stored(&again.state), before, "{made:?}: the save loads as it was made");
+            again.state.rules = Some(loaded);
+            again.follow_rules();
+            assert_eq!(again.state.rules().preset(), loaded.preset());
+            assert_eq!(stored(&again.state), before, "made under {:?}, played under {:?}: every Pokemon's stored values are the same", made.preset(), loaded.preset());
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// H-16: AUTOSAVE is a rule. A new game (Modern) autosaves; FireRed original writes nothing; a save from
     /// 0.6.0 takes its preset's value and says so once when it is on.
     #[test]
-    fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
+    pub(crate) fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
         use firered_native_prototype::core::Rules;
         let world = world();
         let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
@@ -1569,7 +1618,7 @@ mod tests {
     /// Modern to Original keeps them; a save made before the split (`running_shoes` on, no flag) under FireRed original keeps running. A new
     /// FireRed original game's save (shoes off, no flag) loads still without them.
     #[test]
-    fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
+    pub(crate) fn the_shoes_are_given_by_the_switch_and_never_taken_with_it_or_from_an_old_save() {
         use firered_native_prototype::core::Rules;
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();

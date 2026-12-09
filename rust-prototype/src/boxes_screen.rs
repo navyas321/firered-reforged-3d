@@ -640,6 +640,17 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// BOXES FROM THE MENU (N-4, the rules' row): the boxes the PC opens keep a Pokemon's condition under Modern's rule and heal as FireRed's PC does under
+    /// FireRed original's; `pc` opens them with the row's own value.
+    pub(crate) fn the_pc_boxes_keep_a_condition_only_under_the_boxes_from_the_menu_row() {
+        use firered_native_prototype::core::Rules;
+        for (rules, keep) in [(Rules::modern(), true), (Rules::firered(), false)] {
+            let mut screen = BoxesScreen::default();
+            screen.open_keeping(rules.boxes_from_menu);
+            assert!(screen.open && screen.keep == keep, "{rules:?}");
+        }
+    }
+
     /// The navigation table: every edge of the party and the grid.
     #[test]
     fn the_cursor_moves_through_party_and_grid_as_one_field() {

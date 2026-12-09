@@ -1350,6 +1350,21 @@ mod tests {
         assert_eq!(seen, want);
     }
 
+    /// MOVE MEMORY (BL-3012, the rules' row): the MOVES page's bar names A as MOVE MEMORY under Modern's rule and has no A prompt under FireRed original's, for a
+    /// Pokemon that knows one move and for one that knows several.
+    pub(crate) fn the_moves_page_names_move_memory_only_under_the_move_memory_row() {
+        use firered_native_prototype::core::Rules;
+        let team = Team { mode: super::super::team_screen::Mode::Summary(2), ..Team::default() };
+        let pad = super::super::gamepad::Pad::default();
+        for known in [1, 4] {
+            for pad_ui in [true, false] {
+                let has_memory = |rules: Rules| prompts(&team, pad_ui, &pad, rules, false, true, known).iter().any(|(_, what)| what == "MOVE MEMORY");
+                assert!(has_memory(Rules::modern()), "Modern: MOVE MEMORY is on offer (known {known}, pad {pad_ui})");
+                assert!(!has_memory(Rules::firered()), "FireRed original: no MOVE MEMORY (known {known}, pad {pad_ui})");
+            }
+        }
+    }
+
     /// NICKNAME has its own button (RT, F on the keyboard) on the list, named in the bar for the device in use, and the bar names it only
     /// for a Pokemon that is not an egg; the button's key is the one the team screen reads.
     #[test]

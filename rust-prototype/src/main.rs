@@ -117,6 +117,8 @@ mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
 mod persistence;
+#[cfg(test)]
+mod rules_parity_bin;
 mod presentation;
 mod slice_start;
 mod setup_marker;
