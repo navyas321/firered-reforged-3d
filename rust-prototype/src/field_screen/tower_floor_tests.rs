@@ -252,8 +252,9 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
 /// trigger cell (the floor's entry script, with its `setobjectxyperm`s, ran for THIS run); the battle begins from his steps alone, and each
 /// trainer who walks up ends on the cell FireRed's movement gives (data/scripts/trainer_tower.inc: the singles trainer from (15,13) left
 /// four to (11,13); the doubles trainers stand on (10,12) and (10,13); the knockout trainers: from (10,16) up two to (10,14), from (10,10)
-/// down two to (10,12), from (14,13) left three to (11,13)). He wins, walks to the floor's warp up and goes on to the next floor. Grid and
-/// free movement, in each of the 4 modes (which give every kind: single, double, knockout, mixed).
+/// down two to (10,12), from (14,13) left three to (11,13)). He wins, walks to the floor's warp up and goes on to the next floor; after the
+/// 8th he goes on to the roof, whose ON_FRAME script ends on its own (BUG-1adb5f44). Grid and free movement, in each of the 4 modes (which
+/// give every kind: single, double, knockout, mixed).
 #[test]
 fn walking_the_tower_floor_by_floor_starts_every_floors_battle_and_ends_each_trainer_on_firereds_cell() {
     const MODES: [&str; 4] = ["Single", "Double", "Knockout", "Mixed"];
@@ -358,14 +359,19 @@ fn walking_the_tower_floor_by_floor_starts_every_floors_battle_and_ends_each_tra
                 failures.push(format!("{what}: {e}"));
                 continue 'runs;
             }
-            // The warp up to the next floor (the roof after the 8th is not walked).
-            if floor < 8 {
-                let up = app.world().resource::<Simulation>().world.map(&map).warps.iter().find(|w| w.map == format!("trainer_tower_{}f", floor + 1)).map(|w| w.at).expect("the floor's warp up");
-                if let Err(e) = walk_to(&mut app, up, free) {
-                    failures.push(format!("{what}: {e}"));
-                    continue 'runs;
-                }
+            // The warp up to the next floor, after the 8th to the roof.
+            let next = if floor < 8 { format!("trainer_tower_{}f", floor + 1) } else { "trainer_tower_roof".to_string() };
+            let up = app.world().resource::<Simulation>().world.map(&map).warps.iter().find(|w| w.map == next).map(|w| w.at).expect("the floor's warp up");
+            if let Err(e) = walk_to(&mut app, up, free) {
+                failures.push(format!("{what}: {e}"));
+                continue 'runs;
             }
+        }
+        // The roof (BUG-1adb5f44): its ON_FRAME table runs TrainerTower_EventScript_EnterFloor as the floors' does (ttower_isfloorcleared,
+        // then ttower_shouldexit) and ends on its own; the roof is taken in with nothing running and nothing ended early.
+        if let Err(e) = run_until(&mut app, &mut said, &mut none, "arrival on the roof", &|a| a.world().resource::<Simulation>().game.map == "trainer_tower_roof" && quiet(a)) {
+            failures.push(format!("{run} the roof: {e}"));
+            continue 'runs;
         }
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
