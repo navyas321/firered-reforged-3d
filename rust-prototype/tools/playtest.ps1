@@ -77,7 +77,7 @@
 # record and no result: the row goes back and the reason is said. No folder is ever removed by this tool.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
-    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
+    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Rerun, [switch]$Close,
     [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
@@ -1567,6 +1567,32 @@ function Invoke-Release {
     [void](Move-Record $f 'open')
     Say "$Id back in open"
 }
+# -Rerun -Leg Kxx [-Reason text] (find playtest-rerun-verb, 12-09): a leg reached (or partial, bug, held) on an older build is played
+# again: its row goes back to not-run with its start kept, its reached beats, resume point, bug and outside count cleared, and the
+# change said in the row's note and playtest.log. Refused for a row that is running now.
+function Invoke-Rerun {
+    if (-not $Leg) { throw '-Rerun needs -Leg <leg or check id>' }
+    $said = ''
+    Use-Table {
+        param($t)
+        $r = Get-Row $t $Leg
+        if (-not $r) { throw "no row $Leg" }
+        if ($r.state -eq 'running') { throw "$Leg is running now; it can be set to play again once it ends" }
+        $commit = "$($r.commit)"
+        $was = "$($r.state) on $($commit.Substring(0, [Math]::Min(8, $commit.Length))), runs $($r.runs)"
+        Set-Prop $r 'state' 'not-run'
+        Set-Prop $r 'reached_beats' @()
+        Set-Prop $r 'resume_state' $null
+        Set-Prop $r 'resume_after' $null
+        Set-Prop $r 'bug' $null
+        Set-Prop $r 'owner_pid' 0
+        Set-Prop $r 'outside_count' 0
+        $why = if ($Reason) { ": $Reason" } else { '' }
+        Set-Prop $r 'note' "set back to not-run $(Get-NowIso) (was $was)$why"
+        $script:said = "$Leg set back to not-run (was $was)$why"
+    }
+    Say $script:said
+}
 # A leg or check that passes on a build closes the open records of the same leg or check that were filed on an OLDER build of the
 # same line (the record's commit is an ancestor of the passing commit), naming the passing commit. A record that this very pass saw
 # again (a seen row at the passing commit) is live and stays; so does one with no commit (found by reading) or one on another line.
@@ -2352,9 +2378,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Rerun, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Rerun -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
 }
 # The checks of each build this command plays a game on run before anything is written: a miss exits 3 with its cause and touches nothing.
@@ -2377,6 +2403,7 @@ elseif ($Round) { Invoke-Round }
 elseif ($Brief) { Invoke-Brief }
 elseif ($Take) { Invoke-Take }
 elseif ($Release) { Invoke-Release }
+elseif ($Rerun) { Invoke-Rerun }
 elseif ($Close) { Invoke-Close }
 elseif ($Prove) { Invoke-Prove }
 elseif ($Skip) { Invoke-SkipCommand }
