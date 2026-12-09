@@ -213,11 +213,11 @@ def top_colour(path):
     """0.17.2: the colour of a piece's own top surface, as linear-free sRGB 0..1 (the average of the picture its highest big up-facing
     triangles carry, times the material's colour factor): the game draws the block it stands on a bare cell of that piece in it, so
     the block matches the counter or desk it belongs to. None when the file has no such surface."""
-    import io
     try:
         from PIL import Image
     except ImportError:
         return None
+    import mips
     with open(path, "rb") as f:
         data = f.read()
     n = struct.unpack("<I", data[12:16])[0]
@@ -260,7 +260,7 @@ def top_colour(path):
         img = j["images"][j["textures"][tex["index"]]["source"]]
         bv = j["bufferViews"][img["bufferView"]]
         raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
-        small = Image.open(io.BytesIO(raw)).convert("RGB").resize((1, 1), Image.BOX)
+        small = Image.fromarray(mips.rgba(raw)).convert("RGB").resize((1, 1), Image.BOX)
         rgb = [c / 255.0 for c in small.getpixel((0, 0))]
     return [round(rgb[i] * factor[i], 3) for i in range(3)]
 
