@@ -224,7 +224,7 @@ fn spiky_hurt(b: &Battle, r: &mut Run) -> Option<&'static str> {
 }
 
 /// A hazard newly laid on `side`'s side goes last in the order they run when one is sent in (moves.ts: the side condition's onSwitchIn, run in
-/// the order the conditions were added; sim/battle.ts comparePriority breaks the tie by effectOrder, a file the checkout does not hold).
+/// the order the conditions were added; sim/battle.ts 1001-1006 gives the SwitchIn handlers their effectOrder and comparePriority, 409-416, breaks the tie on it).
 fn lay_hazard(b: &mut Battle, side: usize, name: &str) {
     let order = &mut b.hazard_order[battle::side_of(side)];
     order.retain(|h| h != name);
@@ -11467,7 +11467,7 @@ mod tests {
 
     /// The hazards run in the order they were laid (moves.ts onSwitchIn of stickyweb 17956 and toxicspikes 19777, run by effectOrder): a foe that
     /// laid TOXIC SPIKES then STICKY WEB sees the poison line before the web's (sim/battle.ts 1001-1006 effectOrder, comparePriority 409-416), and the reverse order the web's first; SPIKES before them hurts
-    /// first, and a hazard laid again after it went runs last.
+    /// first.
     #[test]
     fn hazards_run_in_the_order_they_were_laid() {
         let lines = |laid: &[&str]| {
