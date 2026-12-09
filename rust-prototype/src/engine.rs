@@ -12705,6 +12705,32 @@ mod tests {
         assert_eq!(b.play(&d2, 0), Err("BULBASAUR can't use SPLASH because of gravity!".to_string()));
     }
 
+    /// GRAVITY's onDisableMove (moves.ts 7817-7823) at the chooser: with GRAVITY up, a foe that knows SPLASH, JUMP KICK and TACKLE chooses TACKLE on every
+    /// seed (never a refusal, never the banned moves), and a foe that knows only banned moves struggles; the player's menu says no to a banned one.
+    #[test]
+    fn a_foe_never_chooses_a_move_gravity_disables() {
+        let (d, all) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), all.with_modern_numbers().unwrap());
+        set_modern(true);
+        for seed in 1..40 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_GROWL"], &["MOVE_SPLASH", "MOVE_JUMP_KICK", "MOVE_TACKLE"]);
+            b.split = true;
+            b.gravity_turns = 5;
+            assert!(b.is_limited(1, 0) && b.is_limited(1, 1) && !b.is_limited(1, 2));
+            b.play(&d2, 0).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            let said = said_since(&b, 0);
+            assert!(said.iter().any(|l| l.starts_with("Foe ") && l.ends_with(" used TACKLE!")), "seed {seed}: {said:?}");
+            assert!(!said.iter().any(|l| l.contains("SPLASH") || l.contains("JUMP KICK") || l.contains("gravity")), "seed {seed}: {said:?}");
+        }
+        let (mut b, d2) = engine_battle(&d, &all, 4, &["MOVE_GROWL"], &["MOVE_SPLASH", "MOVE_JUMP_KICK"]);
+        b.split = true;
+        b.gravity_turns = 5;
+        b.play(&d2, 0).unwrap();
+        let said = said_since(&b, 0);
+        assert!(said.iter().any(|l| l.starts_with("Foe ") && l.ends_with(" used STRUGGLE!")), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains("because of gravity")), "{said:?}");
+    }
+
     /// GRAVITY's onModifyMove (moves.ts 7832-7837): a move METRONOME calls is stopped as the user's own would be. METRONOME draws FLY:
     /// with no GRAVITY BULBASAUR flies up; under GRAVITY it can't use FLY, stays down and the foe is untouched.
     #[test]
