@@ -83,7 +83,8 @@ function New-TourPlanOf([string]$PlanDir, [string[]]$All, [string[]]$Named, [str
     $batches = @()
     $n = 0
     foreach ($m in $picked) {
-        $batches += [pscustomobject]@{ n = $n; name = ('tour-{0:D3}' -f $n); from = [Array]::IndexOf([string[]]$All, "$m"); maps = @("$m") }
+        # Its own name (maps-<map>), never the whole tour's tour-NNN: a batch's run folder is named by it, so the two tours never share one.
+        $batches += [pscustomobject]@{ n = $n; name = "maps-$m"; from = [Array]::IndexOf([string[]]$All, "$m"); maps = @("$m") }
         $n++
     }
     $plan = [pscustomobject]@{ plan_id = $id; build = $Build; batch_size = 1; maps_total = $picked.Count; batches = $batches }

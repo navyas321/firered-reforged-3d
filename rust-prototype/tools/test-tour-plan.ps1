@@ -54,6 +54,8 @@ try {
     $named = New-TourPlanOf $dir3 $all @('route3', 'route2') 'stamp-maps'
     $froms = @($named.batches | ForEach-Object { "$($_.maps -join ',')@$($_.from)" }) -join ';'
     Check ($froms -eq "route2@$i2;route3@$i3") "each named map is one batch starting at its own index in the game's list, in the list's order ($froms)"
+    $names = @($named.batches | ForEach-Object { $_.name }) -join ';'
+    Check ($names -eq 'maps-route2;maps-route3') "a named map's batch has its own name, never the whole tour's tour-NNN run folder ($names)"
     $cuts = @($named.batches | ForEach-Object { (@($all | Select-Object -Skip ([int]$_.from) -First ([int]$named.batch_size)) -join ',') + '=' + ($_.maps -join ',') })
     Check (($cuts -join ';') -eq 'route2=route2;route3=route3') "the list cut at each batch's from, one map long, is that batch's map ($($cuts -join ';'))"
     $planTime = (Get-Item (Join-Path $dir3 'plan.json')).LastWriteTimeUtc
