@@ -9,8 +9,10 @@
       {"id": "firered_battle-5", "was": 5, "areas": "all", "changes": "The twelve MAILs' cards, shown when you USE a MAIL in the BAG", "gains": "the pictures of the MAILs"},
       {"id": "firered_battle-6", "was": 6, "areas": "all", "changes": "The town map, drawn as FireRed draws it", "gains": "the town map as FireRed draws it"},
       {"id": "firered_battle-7", "was": 7, "areas": "all", "changes": "The egg's picture on the summary and its icon in the team, drawn as FireRed draws them", "gains": "the egg's picture and icon"},
+
       {"id": "field-weather-census", "areas": "all", "changes": "The fog of Pokémon Tower and the Lost Cave, drawn as FireRed draws it", "gains": "the fog of Pokémon Tower and the Lost Cave"},
-      {"id": "pokedex-area-page", "areas": "all", "changes": "The POKéDEX's AREA map, its markers and its AREA UNKNOWN ellipse, as FireRed draws them", "gains": "the POKéDEX's AREA map"}
+      {"id": "pokedex-area-page", "areas": "all", "changes": "The POKéDEX's AREA map, its markers and its AREA UNKNOWN ellipse, as FireRed draws them", "gains": "the POKéDEX's AREA map"},
+      {"id": "battle-152-plus-pictures-census", "areas": "all", "changes": "UNOWN's letters, CASTFORM's weather looks and DEOXYS's ATTACK Forme, each drawn as FireRed draws it", "gains": "the pictures of UNOWN's letters, CASTFORM's looks and DEOXYS's ATTACK Forme"}
     ]},
     {"group": "firered_music", "folder": "assets/music", "from": "FireRed", "stages": ["import_music.py", "import_sound.py"], "recipe": 14, "rows": [
       {"id": "firered_music-1", "was": 1, "areas": "all"},
