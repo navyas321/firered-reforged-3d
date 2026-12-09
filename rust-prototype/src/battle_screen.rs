@@ -1104,6 +1104,8 @@ impl Screen {
                     self.error = e;
                 }
             }
+            // The lesson's FIGHT is shown, never pressed: the lesson plays itself.
+            Action::Fight => {}
             Action::Reset => {
                 if self.integrated {
                     self.error = "A world battle cannot be restarted.".into();
@@ -1299,6 +1301,9 @@ pub(super) enum Action {
     /// MG-4: the MEGA EVOLUTION button, there while the Pokemon in battle can Mega Evolve (`Battle::mega_offer`). Pressing it lights it
     /// (again, puts it out); the move chosen next confirms it.
     Mega,
+    /// The old man's lesson menu's FIGHT (FIGHT, BAG, POKeMON and RUN, battle_controller_oak_old_man.c 1818, gText_BattleMenu): shown there as FireRed shows it, never pressed
+    /// (the lesson plays itself), and in no other battle.
+    Fight,
 }
 /// The height of the row the cards stand in on the flat panel (a double battle keeps it: the stage's camera rules read the room the
 /// cards leave).
@@ -2106,6 +2111,8 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         Action::Run => is_wild,
         // MG-4: only while a Mega Evolution is on offer.
         Action::Mega => mega,
+        // The old man's lesson menu alone has FIGHT (`lesson_button_exists`).
+        Action::Fight => false,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
         // The chooser always has its six cards; the ones with no Pokémon are drawn empty, so the grid stays even.
@@ -2139,6 +2146,7 @@ impl std::fmt::Debug for Action {
             Action::Team => f.write_str("Team"),
             Action::Bag => f.write_str("Bag"),
             Action::Mega => f.write_str("Mega"),
+            Action::Fight => f.write_str("Fight"),
             Action::Reset => f.write_str("Reset"),
             Action::Close => f.write_str("Close"),
             _ => f.write_str("Action"),
@@ -2150,7 +2158,7 @@ impl std::fmt::Debug for Action {
 /// these and `command_cells` picks the ones a battle has: one table, one rule (`button_exists`).
 pub(super) const BAR_CELLS: [&[Cell]; 2] = [
     &[Cell::Button(Action::Move(0)), Cell::Button(Action::Move(1)), Cell::Button(Action::Move(2)), Cell::Button(Action::Move(3))],
-    &[Cell::Button(Action::Mega), Cell::Button(Action::Run), Cell::Button(Action::Bag), Cell::Button(Action::Team), Cell::Ball, Cell::Button(Action::Reset), Cell::Button(Action::Close)],
+    &[Cell::Button(Action::Fight), Cell::Button(Action::Mega), Cell::Button(Action::Run), Cell::Button(Action::Bag), Cell::Button(Action::Team), Cell::Ball, Cell::Button(Action::Reset), Cell::Button(Action::Close)],
 ];
 /// The grid never has fewer columns than this: a trainer's two buttons sit under the first two moves, never stretched.
 pub(super) const MIN_COLUMNS: usize = 4;
@@ -2166,14 +2174,15 @@ fn cell_label(action: Action) -> &'static str {
         Action::Team => "6 POKéMON",
         Action::Bag => "7 BAG",
         Action::Mega => "M MEGA EVOLUTION",
+        Action::Fight => "FIGHT",
         Action::Reset => "R RESTART",
         _ => "Esc RETURN",
     }
 }
-/// The old man's menu (the scripted lesson): FIGHT, BAG, POKeMON and RUN as FireRed draws them, so here the BAG, POKeMON and RUN buttons (his moves are not the
+/// The old man's menu (the scripted lesson): FIGHT, BAG, POKeMON and RUN as FireRed draws them (battle_controller_oak_old_man.c 1818, gText_BattleMenu): the FIGHT, BAG, POKeMON and RUN buttons (his moves are not the
 /// player's and his ball is thrown by the script), and while his BAG is open its items and its back button. `draw` and `fit_command_bar` both read this.
 pub(super) fn lesson_button_exists(action: Action, bagging: bool) -> bool {
-    matches!(action, Action::Bag | Action::Team | Action::Run) || (bagging && matches!(action, Action::BagItem(_) | Action::BagBack))
+    matches!(action, Action::Fight | Action::Bag | Action::Team | Action::Run) || (bagging && matches!(action, Action::BagItem(_) | Action::BagBack))
 }
 /// A cell exists only when something in it does (the same `button_exists` that shows and hides every button).
 pub(super) fn command_cells(own_moves: usize, is_wild: bool, integrated: bool, party: usize, mega: bool, safari: bool) -> [Vec<Cell>; 2] {
@@ -2866,6 +2875,8 @@ pub(super) fn draw(
                 }
                 if screen.integrated { ((if ui { n(Gb::LeftTrigger2) } else { "7" }).to_string(), "BAG".into()) } else { none() }
             }
+            // The old man's lesson menu's FIGHT: its words, and no key (it is not pressed).
+            Action::Fight => (String::new(), "FIGHT".into()),
             // MG-4: lit (the accent) once pressed, until a move confirms it.
             Action::Mega => {
                 if screen.battle.mega.choice[0] {
@@ -4483,7 +4494,8 @@ mod tests {
         app.update();
         let lesson = shown(&mut app);
         assert!(lesson[0].is_empty(), "the lesson: no move buttons: {lesson:?}");
-        assert_eq!(lesson[1], vec![m(Action::Run), m(Action::Bag), m(Action::Team)], "the lesson: RUN, BAG and POKeMON, no ball: {lesson:?}");
+        assert!(outside[1].iter().all(|c| *c != m(Action::Fight)), "outside the lesson: no FIGHT button");
+        assert_eq!(lesson[1], vec![m(Action::Fight), m(Action::Run), m(Action::Bag), m(Action::Team)], "the lesson: FIGHT, RUN, BAG and POKeMON, no ball: {lesson:?}");
     }
 
     /// CH-4, CH-5, CH-6: the ball button throws the selected ball at one press, with one kind or several; left and right
