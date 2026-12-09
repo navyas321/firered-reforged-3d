@@ -200,8 +200,10 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     // Modern: the technique is on. FireRed original: boulders move once FireRed's own script has set FLAG_SYS_USE_STRENGTH (TryPushBoulder
     // reads only that flag; the map's entry clears it, core.rs clear_temp).
     game.strength = field_move::is_on(data, state, field_move::STRENGTH) || (!state.rules().no_hms() && state.events.flag_get(field_move::FLAG_SYS_USE_STRENGTH));
-    // FH-14: under FireRed original nothing of this is on: the HMs keep the field, and the avatar is as it always was.
-    if !state.rules().no_hms() || game.motion.is_some() {
+    // GetAdjustedInitialTransitionFlags (overworld.c) is FireRed's own rule, under both presets: a player who comes into a map standing on
+    // surfable water is surfing (a way in that ends on the water, a save made on it, the map tour's spawn on Routes 19 and 21). Under FireRed
+    // original FireRed draws the surf blob; here the party's knower of SURF carries him, else the technique's lent Pokemon (field_move::pick).
+    if game.motion.is_some() {
         return;
     }
     let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
@@ -295,17 +297,27 @@ mod tests {
         assert_eq!(g.surf, None);
     }
 
-    /// FH-14: under FireRed original nothing changes: no surfing avatar on the water, no STRENGTH, whatever is held.
+    /// FH-14: under FireRed original the techniques stay the HMs' (no STRENGTH, SURF not on); but FireRed's own arrival rule
+    /// (GetAdjustedInitialTransitionFlags) holds there too: on the water he is surfing, on land he is not (stills-13: the tour's spawn on
+    /// Route 19's sea, MB_OCEAN_WATER at elevation 1, stood him upright on the water).
     #[test]
-    fn under_firered_original_nothing_changes() {
+    fn under_firered_original_the_techniques_stay_off_and_he_surfs_where_he_arrives_on_water() {
         let (w, d) = (world(), Data::source());
         let state = holding(&d, Rules::firered());
         let mut g = Game::new(&w, "pallet");
         g.position = Cell(8, 18);
         g.elevation = w.map("pallet").elevation(Cell(8, 18));
         keep(&mut g, &w, &d, &state, &|_| true);
-        assert!(g.surf.is_none() && !g.strength);
+        assert!(g.surf.is_some_and(|s| s.is_lent() && s.species == d.ids["SPECIES_LAPRAS"]) && !g.strength, "{:?}", g.surf);
         assert!(!field_move::is_on(&d, &state, SURF) && !field_move::is_on(&d, &state, field_move::STRENGTH));
+        g.position = Cell(8, 16);
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert_eq!(g.surf, None, "on land he is not");
+        // Route 19's spawn, as the tour places him (Game::new on the map stands him at its spawn, with its elevation).
+        let mut g = Game::new(&w, "route19");
+        assert!(crate::surfable_behavior(w.map("route19").behavior(g.position)), "Route 19's spawn is sea");
+        keep(&mut g, &w, &d, &state, &|_| true);
+        assert!(g.surf.is_some(), "he arrives on Route 19's sea surfing");
     }
 
     /// ForcedMovement_PushedEastByCurrent: a surfer who comes onto an eastward current is carried on at four frames a tile with no key

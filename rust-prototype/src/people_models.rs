@@ -373,9 +373,33 @@ pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'stat
     Some(was.unwrap_or(key))
 }
 
+/// Why the field draws a person of `graphics` as the stand-in block (models.rs `Load`: a kind with no row here, a model not imported, or one
+/// that failed to load), or None when its model draws it. `has`: the catalog holds the key (Catalog::has); `failed`: the key's model failed
+/// to load (Character::failed). The key is `model_key_in`'s, the one the field draws with.
+pub fn stand_in_reason(graphics: &str, has: impl Fn(&str) -> bool, failed: impl Fn(&str) -> bool) -> Option<String> {
+    if model_key(graphics).is_none() {
+        return Some("no row in people-models.json".to_string());
+    }
+    let key = model_key_in(graphics, &has)?;
+    if !has(key) {
+        return Some(format!("{key} not imported"));
+    }
+    failed(key).then(|| format!("{key} failed to load"))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The map tour's stand-in reasons (stills-13), through this table: a swimmer on the water has a row (SWIMMER_M_WATER), so it is drawn
+    /// by its model when the catalog holds the key, is "not imported" when it does not, and "failed to load" when its model failed; a picture
+    /// with no row is named so.
+    #[test]
+    fn a_stand_in_is_named_with_why() {
+        let key = model_key("OBJ_EVENT_GFX_SWIMMER_M_WATER").expect("the swimmer has a row");
+        assert_eq!(stand_in_reason("OBJ_EVENT_GFX_SWIMMER_M_WATER", |_| true, |_| false), None);
+        assert_eq!(stand_in_reason("OBJ_EVENT_GFX_SWIMMER_M_WATER", |_| false, |_| false), Some(format!("{key} not imported")));
+        assert_eq!(stand_in_reason("OBJ_EVENT_GFX_SWIMMER_M_WATER", |_| true, |k| k == key), Some(format!("{key} failed to load")));
+        assert_eq!(stand_in_reason("OBJ_EVENT_GFX_NO_SUCH_PERSON", |_| true, |_| false), Some("no row in people-models.json".to_string()));
+    }
     use crate::actors::Data as Actors;
     use crate::field::Data as Scripts;
     use crate::Cell;

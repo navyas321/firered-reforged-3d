@@ -806,7 +806,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
-    (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
+    (marks, camera, scenery, catalog): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>, Res<super::models::Catalog>),
     (fame, weather, server): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
@@ -1666,6 +1666,26 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
+                    // stills-13 (Routes 19 to 21: RED upright on the sea, far people as stand-in boxes): what the pictures of this map are
+                    // taken with, named, so the release candidate's tour says the cause if it shows again.
+                    let failed: Vec<String> = drawn.0.iter().filter(|(_, ch, _, _)| ch.failed).map(|(_, ch, _, _)| ch.key.clone()).collect();
+                    let stand_ins: Vec<String> = field
+                        .actors
+                        .actors
+                        .iter()
+                        .filter(|a| a.present && a.visible)
+                        .filter_map(|a| {
+                            firered_native_prototype::people_models::stand_in_reason(&a.object.graphics, |k| catalog.has(k), |k| failed.iter().any(|f| f == k))
+                                .map(|r| format!("{} at {:?}: {r}", a.object.graphics, a.at))
+                        })
+                        .collect();
+                    println!(
+                        "[tour-map] {map}: preset {:?}, surf {:?}, carrier model {:?}, stand-ins {}: {stand_ins:?}",
+                        session.state.rules().preset(),
+                        s.game.surf.map(|x| (x.species, x.slot)),
+                        catalog.carrier(&s.game).map(|(_, m)| m.key),
+                        stand_ins.len()
+                    );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
                     // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
                     // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
