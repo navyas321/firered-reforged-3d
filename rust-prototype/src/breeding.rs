@@ -621,7 +621,7 @@ pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mon(data: &Data, state: &mut State, kind: &str, low_byte: u32, ot: u32) -> BoxPokemon {
@@ -1029,7 +1029,7 @@ mod tests {
     /// BR-5, BR-6: an EVERSTONE passes its holder's nature under EGG NATURE (one holder always, two a coin), and is only an item under
     /// FireRed's rules, where the nature is random.
     #[test]
-    fn an_everstone_passes_its_nature_only_under_the_egg_nature_row() {
+    pub(crate) fn an_everstone_passes_its_nature_only_under_the_egg_nature_row() {
         use crate::core::Rules;
         let data = Data::source();
         let everstone = data.ids["ITEM_EVERSTONE"];
@@ -1054,7 +1054,7 @@ mod tests {
 
     /// BR-6: a DESTINY KNOT passes five IVs under EGG IVS; FireRed's rules pass three whoever holds it.
     #[test]
-    fn a_destiny_knot_passes_five_ivs_only_under_the_egg_ivs_row() {
+    pub(crate) fn a_destiny_knot_passes_five_ivs_only_under_the_egg_ivs_row() {
         use crate::core::Rules;
         let mut data = Data::source();
         let knot = 60_000;
@@ -1073,7 +1073,7 @@ mod tests {
     /// BR-6: the mother's ball under EGG BALL (the other parent's when she is a DITTO; a MASTER BALL is a POKe BALL); always a POKe BALL under
     /// FireRed's rules.
     #[test]
-    fn the_egg_is_in_the_mothers_ball_only_under_the_egg_ball_row() {
+    pub(crate) fn the_egg_is_in_the_mothers_ball_only_under_the_egg_ball_row() {
         use crate::core::Rules;
         let data = Data::source();
         let (poke, great, master) = (data.ids["ITEM_POKE_BALL"], data.ids["ITEM_GREAT_BALL"], data.ids["ITEM_MASTER_BALL"]);
@@ -1102,7 +1102,7 @@ mod tests {
     /// BR-6: a FLAME BODY or MAGMA ARMOR in the team halves the steps an egg needs under EGG CYCLES (the counter ticks twice a step); an
     /// egg in the team with it does not count; FireRed's rules give no such help.
     #[test]
-    fn a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row() {
+    pub(crate) fn a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row() {
         use crate::core::Rules;
         let data = Data::source();
         let run = |rules: Rules, steps: usize| {
@@ -1132,6 +1132,50 @@ mod tests {
             walk_step(&data, &mut state);
         }
         assert_eq!(state.party[0].friendship, 3);
+    }
+
+    /// BR-6, the rules' EGG MOVES FROM THE MOTHER row: the egg's moves are made by `build_egg_moveset` with the row's own value for each preset; the mother's
+    /// egg move (SKULL BASH, CHARM) passes only under Modern's.
+    pub(crate) fn the_mothers_egg_moves_pass_only_under_the_egg_moves_from_the_mother_row() {
+        use crate::core::Rules;
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 2);
+        let bulbasaur = species(&data, "BULBASAUR");
+        let moves = |names: [&str; 4]| names.map(|n| if n.is_empty() { 0 } else { mv(&data, n) });
+        let mut father = mon(&data, &mut state, "BULBASAUR", MALE, 7);
+        let mut mother = mon(&data, &mut state, "BULBASAUR", FEMALE, 7);
+        father.moves = moves(["SCRATCH", "", "", ""]);
+        mother.moves = moves(["SKULL_BASH", "CHARM", "", ""]);
+        for (rules, want) in [(Rules::firered(), ["TACKLE", "GROWL", "", ""]), (Rules::modern(), ["TACKLE", "GROWL", "SKULL_BASH", "CHARM"])] {
+            let mut egg = Pokemon::create(&data, &mut state.rng, bulbasaur, EGG_HATCH_LEVEL, 32, None, OtId::Player, state.trainer_id).unwrap();
+            build_egg_moveset(&data, &mut egg, &father, &mother, rules.egg_mother_moves()).unwrap();
+            assert_eq!(egg.moves, moves(want), "egg_mother_moves {}", rules.egg_mother_moves());
+        }
+    }
+
+    /// BR-6, the rules' EGG ABILITY row: a mother with a hidden ability passes it on 60 times in 100 under Modern's rules and never under FireRed's; with
+    /// no hidden ability in the Day Care it is never passed under either.
+    pub(crate) fn a_hidden_ability_passes_only_under_the_egg_ability_row() {
+        use crate::core::Rules;
+        let data = Data::source();
+        let make = |rules: Rules, mother_hidden: bool| {
+            eggs(&data, rules, 200, |s| {
+                if mother_hidden {
+                    s.day_care.mons[0].as_mut().unwrap().mon.ability_num = HIDDEN_ABILITY;
+                }
+            })
+        };
+        let firered = make(Rules::firered(), true);
+        assert!(firered.iter().all(|(e, _)| e.ability_num != HIDDEN_ABILITY), "FireRed: never");
+        let plain = make(Rules::modern(), false);
+        assert!(plain.iter().all(|(e, _)| e.ability_num != HIDDEN_ABILITY), "no hidden ability in the Day Care: never");
+        // Modern draws once more than FireRed's at the end of the egg (breeding.rs: `next16() % 100 < 60`), so the draw an egg's seed gave Modern is the next one of
+        // FireRed's rng after the same egg: each of the 200 eggs holds the hidden ability exactly when that draw is under 60.
+        for (i, ((modern, _), (_, fr_state))) in make(Rules::modern(), true).iter().zip(&firered).enumerate() {
+            let mut rng = fr_state.rng.clone();
+            let draw = rng.next16() % 100;
+            assert_eq!(modern.ability_num == HIDDEN_ABILITY, draw < 60, "egg {i}: the draw was {draw}");
+        }
     }
 
     /// BR-9: FireRed's four lines by cycles left (the egg summary's whole text: the lines are the egg's vigor).
