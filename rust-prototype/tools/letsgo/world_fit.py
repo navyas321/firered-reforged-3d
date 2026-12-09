@@ -539,8 +539,9 @@ def fence_runs(fm):
     """FireRed's fence runs (scenery_fit::runs): rows first; a lone cell is a row unless fence goes on above or
     below it. Each run: (along_x, line, from, to)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    rails = fm.get('rails') or ()      # R17: a lane map's rails (lane_fit.rail_cells) are fence, whatever their metatile
     def fence(x, z):
-        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (fm['cells'][z * w + x] & 0x3ff) in FENCES
+        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and ((fm['cells'][z * w + x] & 0x3ff) in FENCES or (x, z) in rails)
     out = []
     for z in range(h):
         x = 0
@@ -819,6 +820,13 @@ def building_boxes(mat_tris):
             b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
         boxes.append(b)
     return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
+
+
+def body_boxes(mats_by_scene):
+    """CM-1: the ground footprints of the buildings' bodies: `building_boxes` of every scene but a cave mouth's (`mouth` in its
+    manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
+    material, triangle)])]."""
+    return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
 
 
 def building_cells(fm, boxes):
