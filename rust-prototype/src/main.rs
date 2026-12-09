@@ -169,6 +169,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -1414,7 +1415,7 @@ fn main() {
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
-        .add_systems(Update, gpu_watch::force)
+        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
         .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
             let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
             move || on
@@ -1636,6 +1637,7 @@ fn main() {
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1674,6 +1676,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1867,8 +1871,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
