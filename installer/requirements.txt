@@ -4,3 +4,12 @@ numpy==2.2.6 --hash=sha256:c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334
 pillow==12.1.0 --hash=sha256:d70534cea9e7966169ad29a903b99fc507e932069a881d0965a1a84bb57f6c6d
 lz4==4.4.5 --hash=sha256:713a777de88a73425cf08eb11f742cd2c98628e79a8673d6a52e3c5f0c116f33
 texture2ddecoder==1.0.6 --hash=sha256:1bad8209d9dfbfc7daf13ea2e545236ea2bbc1e423b2992b6e7563909975a47b
+# Brilliant Diamond's import (0.20.0, tools/letsgo/bdsp_unity.py): UnityPy and what it imports when it opens the game's bundles and
+# reads their pictures (brotli, fsspec, attrs; astc-encoder-py for Texture2DConverter, and archspec, which it picks its encoder by). Installed with --no-deps (make_payload.py): its
+# audio converters' fmod_toolkit is not installed and never imported (the importer reads no sound).
+UnityPy==1.24.2 --hash=sha256:c5bf4a2fb47f7061d0b02f7471efbd33dea92b420cc588fa4e88a4874cd9d89a
+astc-encoder-py==0.1.12 --hash=sha256:a45d375fc6b0ff2cd3d772aab3eef19a6b7f3e067306e11fab37820ea9576121
+brotli==1.2.1 --hash=sha256:f5342b8256476554b4045db8b7bf4dc4044d0405485f220f0cd80764bc0d7faf
+attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+fsspec==2026.9.0 --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
+archspec==0.2.8 --hash=sha256:86bddef275d9660fe4dee2cee969b946eccfbece19aab77341e6c1d674960d5c

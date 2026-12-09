@@ -2637,7 +2637,9 @@ pub(super) fn update(
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
                 let shown = roamers.shown(id);
-                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
+                // ... at its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's, made at their size).
+                let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)) * own);
                 p.pokemon_models && shown >= 0.02
             }
             Role::Follower => {
@@ -2755,13 +2757,15 @@ pub(super) fn update(
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
                     // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
                     let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
+                    // and its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's).
+                    let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size * own) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
                     transform.translation = preview_origin(i);
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
-                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
+                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.) * catalog.0.get(&root.key).map_or(1., |m| m.scale);
                 }
                 battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
             }
@@ -3298,7 +3302,7 @@ pub(super) fn follower_ball(
     use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
     use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
     let drawn = follow.drawn.filter(|_| p.pokemon_models);
-    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    let key = drawn.map(|d| ball_key(d.item, |k| catalog.has(k))).filter(|k| catalog.has(k));
     // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
     for (e, ball, _, _) in &balls {
         if Some(ball.key) != key {

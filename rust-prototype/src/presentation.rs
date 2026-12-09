@@ -676,6 +676,23 @@ pub(super) fn setup(
                 BorderRadius::all(px(super::ui_tokens::SPEAKER_H / 2.)),
             ))
             .with_child((SpeakerText, Text::new(""), TextFont { font_size: 17., ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
+        // A braille sign's window (braille_window.rs): FireRed's braille font drawn from its picture, and the text cursor after it.
+        // The cursor is the window's child: its place is measured from the text's own origin (braille::cursor_in_window).
+        // BRAILLE READING's words sit under the dots, in small letters (the window's child too).
+        panel.spawn((super::braille_window::BrailleWindow, ImageNode::default(), Node { display: Display::None, ..default() })).with_children(|w| {
+            w.spawn((
+                super::braille_window::BrailleCursor,
+                ImageNode::default(),
+                Node { position_type: PositionType::Absolute, width: px(16. * super::braille_window::SCALE), height: px(16. * super::braille_window::SCALE), display: Display::None, ..default() },
+            ));
+            w.spawn((
+                super::braille_window::BrailleReading,
+                Text::new(""),
+                TextFont { font_size: 13., ..default() },
+                TextColor(super::ui_tokens::INK_SOFT),
+                Node { position_type: PositionType::Absolute, top: Val::Percent(100.), left: px(0.), display: Display::None, ..default() },
+            ));
+        });
         panel
             .spawn((
                 Hud,

@@ -1056,7 +1056,7 @@ pub(super) fn choose_follower(party: &mut [Pokemon], data: &firered_native_proto
 /// A field move chosen in the card (CursorCB_FieldMove, party_menu.c): the badge, then what the world allows. CUT in front of a
 /// tree closes the screen and runs the tree's own script from its field-effect entry (EventScript_FldEffCut) with this Pokemon's
 /// slot; facing nothing, FireRed's "There's nothing to CUT."; a field move not built yet answers one line of ours.
-fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
+pub(super) fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
     use firered_native_prototype::field_move as fm;
     let line = |text: &str| Some(text.replace("\n", " "));
     // Who does it (FH-17): the Pokemon of this card when it knows the move, else the first team Pokemon on FireRed's learner list,
@@ -1077,6 +1077,27 @@ fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simu
     } else if modern && fm::technique(k).is_some_and(|t| t.wired) && who.is_none() {
         // D-583: under Modern a technique is used only when it is on: the badge AND its HM in the bag.
         line(fm::CANT_USE_HERE)
+    } else if k == fm::CUT && fm::cuts_the_dotted_hole_door(&session.state, &s.world.map(&s.game.map).source, s.game.position, s.game.facing) {
+        // SetUpFieldMove_Cut (fldeff_cut.c 118-126) asks CutMoveRuinValleyCheck first: before the Dotted Hole's door the Pokemon's CUT scene
+        // plays and the door opens (CutMoveOpenDottedHoleDoor, field_screen.rs `dotted_door`).
+        match (who, species) {
+            (Some(who), _) if modern => match begin(field, s, session, k, who, Then::DottedHoleDoor) {
+                true => {
+                    team.close();
+                    None
+                }
+                false => line(fm::CANT_USE_HERE),
+            },
+            (_, Some(species)) => {
+                let target = s.game.position.offset(s.game.facing);
+                field.fx = Some(field_screen::FieldMoveFx::new(slot, species, fm::move_id(&session.data, k), target));
+                field.dotted_door = true;
+                s.game.script_locked = true;
+                team.close();
+                None
+            }
+            _ => line(fm::CANT_USE_HERE),
+        }
     } else if k == fm::CUT {
         let ahead = s.game.position.offset(s.game.facing);
         match field.actors.actors.iter().find(|a| a.present && a.at == ahead && a.object.graphics == "OBJ_EVENT_GFX_CUT_TREE") {
