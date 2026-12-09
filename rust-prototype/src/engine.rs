@@ -20070,6 +20070,36 @@ pub(crate) mod tests {
         assert_eq!([hit(None, false, true, 3, 32), hit(None, false, true, 3, 33)], [true, false], "COMPOUND EYES and -3 alone: 32");
     }
 
+    /// The accuracy stages by the simulator's formula today (sim/battle-actions.ts 779-793: above 0 trunc(accuracy x (3 + boost) / 3), below 0 trunc(accuracy x 3 / (3 - boost)))
+    /// and by FireRed's table in its own form (133 in 100 at +1, 36 in 100 at -5 and so on), on HYPNOSIS (accuracy 60), each by the exact roll that hits or misses:
+    /// +1 gives 80 today (60 x 4 / 3) and 79 in FireRed's form (60 x 133 / 100); -5 gives 22 today (60 x 3 / 8) and 21 in FireRed's (60 x 36 / 100); -6 gives 20 today
+    /// (60 x 3 / 9) and 19 in FireRed's (60 x 33 / 100).
+    #[test]
+    fn the_accuracy_stages_follow_the_simulator_today_and_firereds_table_in_its_own_form() {
+        let (d, all) = data();
+        let hit = |modern: bool, stage: u8, roll: u64| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Gastly", 20, &["MOVE_HYPNOSIS"], &all);
+            b.mons[0].ability = 0;
+            b.mons[0].stages[5] = stage;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 0;
+            told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
+            b.mons[1].status & 7 != 0
+        };
+        // +1 (the stage 7): 80 today, 79 in FireRed's form.
+        assert_eq!([hit(true, 7, 79), hit(true, 7, 80), hit(true, 7, 81)], [true, true, false], "today: 80");
+        assert_eq!([hit(false, 7, 79), hit(false, 7, 80)], [true, false], "FireRed's form: 79");
+        // -5 (the stage 1): 22 today, 21 in FireRed's form.
+        assert_eq!([hit(true, 1, 22), hit(true, 1, 23)], [true, false], "today: 22");
+        assert_eq!([hit(false, 1, 21), hit(false, 1, 22)], [true, false], "FireRed's form: 21");
+        // -6 (the stage 0): 20 today, 19 in FireRed's form.
+        assert_eq!([hit(true, 0, 20), hit(true, 0, 21)], [true, false], "today: 20");
+        assert_eq!([hit(false, 0, 19), hit(false, 0, 20)], [true, false], "FireRed's form: 19");
+    }
+
     /// AB-1, AB-5, AB-9: SHED SKIN cures at one time in three in FireRed's form (Random() % 3, battle_util.c 1835) and at 33 in 100 today
     /// (data/abilities.ts 4186-4198, `randomChance(33, 100)`): today the roll 32 cures and 33 does not.
     #[test]
