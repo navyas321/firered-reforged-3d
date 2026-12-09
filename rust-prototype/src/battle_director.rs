@@ -4716,9 +4716,10 @@ RATTATA") } else { name.to_string() };
                 p.step(frame, false, true);
             }
             p.step(frame, true, true);
+            // The press ended the page's beat (no beat is current until the next step); each step after it has the next line up.
             while p.box_shown().chars().count() < 1 || p.line() != Some(next) {
-                assert!(p.line().is_some(), "a line is on the box");
                 p.step(frame, false, true);
+                assert!(p.line().is_some(), "a line is on the box");
             }
             let mut frames = 0;
             while p.box_shown().chars().count() < 2 {

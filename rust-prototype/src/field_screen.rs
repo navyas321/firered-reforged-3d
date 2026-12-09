@@ -7582,9 +7582,9 @@ pub(crate) mod trainer_battle_tests {
         // answer, so it speeds nothing up (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow took it). Held alone, his second page's
         // letters come at MID's 4 frames each.
         let mut printer = app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>();
-        let mut new_press = true;
+        printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, true, true);
         while printer.progress().0 < 1 {
-            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, std::mem::take(&mut new_press), true);
+            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, false, true);
         }
         let mut frames = 0;
         while printer.progress().0 < 2 {
@@ -9794,6 +9794,7 @@ mod trainer_music_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -9963,6 +9964,7 @@ mod no_save_tests {
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -10360,6 +10362,7 @@ mod exhibit_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .init_resource::<super::super::exhibit::View>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -10511,6 +10514,7 @@ mod script_music_tests {
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::evolution_screen::Evolution>()
         .init_resource::<crate::script_music::ScriptMusic>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -10664,6 +10668,7 @@ mod songs_reach_the_music_tests {
         .init_resource::<crate::team_screen::Team>()
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::script_music::ScriptMusic>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -10892,6 +10897,7 @@ mod pc_back_out_tests {
         .insert_resource(Field::new(0))
         .insert_resource(Replay::new(false, Default::default(), false))
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::battle_screen::Screen::new(false))
         .insert_resource(super::super::roaming::Roamers::new(1))
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
@@ -11065,6 +11071,7 @@ mod gym_leader_text_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
@@ -11384,6 +11391,7 @@ mod vermilion_gym_tests {
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -11612,6 +11620,7 @@ mod twins_battle_tests {
         .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .init_resource::<super::super::team_screen::Team>()
         .init_resource::<super::super::script_music::ScriptMusic>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .insert_resource(ButtonInput::<KeyCode>::default())
