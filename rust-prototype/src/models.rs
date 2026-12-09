@@ -1336,26 +1336,6 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
 pub(super) struct Kit {
     pub ready: bool,
 }
-/// How many ring maps (the ones beyond what is drawn) may be loading at once (BL-3287). A map's decode holds its meshes
-/// and textures before upload, so the maps in flight bound the commit peak. Measured on this game over nine teleports,
-/// hidden, on this PC: every map at once peaked at 18.6 GiB of commit, first picture 22 s, longest wait between pictures
-/// 9 s; one at a time at 8.6 GiB but first picture 43 s and a 58 s wait; three at once at 8.3 GiB, first picture 14.3 s,
-/// longest wait 6.4 s.
-pub(super) const RING_LOADS_IN_FLIGHT: usize = 3;
-/// How near a map's edge (tiles) the player has to be for the maps beyond it to be loaded ahead of the crossing
-/// (`SceneResidency::preload`, rule: `presentation::preload_near`), and how far he has to be again for them to be let go. One
-/// rule for every edge of every map. A crossing used to ask for the files of the maps newly in its ring only when it was made, and
-/// their meshes and textures went to the GPU (`RENDER_ASSET_BYTES_PER_FRAME`) in the frames after it.
-pub(super) const PRELOAD_TILES: i32 = 20;
-pub(super) const PRELOAD_DROP_TILES: i32 = 28;
-/// Seconds the loads ahead rest after a map's files have landed before the next map's are asked for: the files' meshes and
-/// textures go to the GPU 4 MiB a frame, so the next map's would queue behind them. (Seconds, not frames: the same at any frame rate.)
-const PRELOAD_SETTLE_SECS: f64 = 0.5;
-/// Seconds after which a map loaded ahead that has not finished no longer holds up the next (a file that never lands).
-const PRELOAD_GIVE_UP_SECS: f64 = 30.;
-/// Seconds the loads ahead wait for the ring's own loads (held scenes still loading, or queued) before they go on regardless, with a
-/// line in the log: a ring file that hangs (neither lands nor fails) must not switch the loads ahead off for good, and not silently.
-const PRELOAD_RING_WAIT_SECS: f64 = 60.;
 /// Whether a scene's load is over, one way or the other: it has loaded with everything it needs, or it (or something it
 /// needs) failed. Nothing waits for a file that is not coming.
 pub(super) fn load_over(server: &AssetServer, h: &Handle<Scene>) -> bool {
@@ -1366,52 +1346,27 @@ pub(super) fn load_failed(server: &AssetServer, h: &Handle<Scene>) -> bool {
     use bevy::asset::{LoadState, RecursiveDependencyLoadState};
     matches!(server.load_state(h), LoadState::Failed(_)) || matches!(server.recursive_dependency_load_state(h), RecursiveDependencyLoadState::Failed(_))
 }
-/// The Let's Go scenes held loaded now, by map (BL-3287): the maps in view and the ring beyond them, so a map is
-/// loaded before its edge is reached and a map left behind is dropped, with its meshes and textures. Before this every
-/// map's scenes were loaded at startup and held for the whole run.
+/// The Let's Go scenes held loaded now, by map (BL-3287, held-map-set): the maps drawn, FireRed's set (the player's map and its
+/// connections, `presentation::in_view`), asked for all at once the frame the map changes; a map that leaves the set is let go the
+/// same frame (its handles dropped: its meshes and pictures go with the last entity of its scenes, which `rebuild` despawns that
+/// frame). Before BL-3287 every map's scenes were loaded at startup; before held-map-set the ring two and three connections out, the
+/// warps' maps and the maps beyond a near border were held too (16 to 24 maps, the 12-08 out-of-memory runs).
 #[derive(Resource, Default)]
 pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
-    /// The maps drawn: loaded first, all at once.
+    /// The maps drawn.
     pub now: Vec<String>,
     /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
     pub for_map: String,
-    /// The ring maps still to load, nearest first: once every drawn map has loaded, at most `RING_LOADS_IN_FLIGHT` at a
-    /// time (BL-3287: the peak was every map's decode at once).
-    pub queue: Vec<String>,
-    /// The maps held only because `preload` asked for them ahead of a border, with the frame each was asked for. Their
-    /// scenes are in `handles` like the ring's; `keep` takes them over (the crossing finds them loaded, and asks for no read).
-    pub ahead: Vec<(String, f64)>,
-    /// The time (seconds) `preload` was last called, the time since which nothing has been loading (None while something is), the time
-    /// since which the ring has been loading, and whether the wait for it has been logged.
-    pub clock: f64,
-    pub quiet_since: Option<f64>,
-    pub ring_busy_since: Option<f64>,
-    pub hang_logged: bool,
 }
 impl SceneResidency {
-    /// Holds exactly the `now` maps' scenes and the `ring` maps' (those that have any) and lets go of the rest. The `now`
-    /// maps (drawn) are loaded at once; the ring maps wait in the queue for `step`.
-    pub fn keep(&mut self, now: &[String], ring: &[String], ahead: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        // The maps wanted ahead of the new map's borders (`ahead`) that are held stay held, marked as loaded ahead (a crossing does not
-        // let go of what the next border needs and ask for it again a moment later); a drawn or ring map is kept as one.
-        self.handles.retain(|id, _| now.contains(id) || ring.contains(id) || ahead.contains(id));
-        let clock = self.clock;
-        self.ahead = ahead.iter().filter(|id| self.handles.contains_key(*id) && !now.contains(id) && !ring.contains(id)).map(|id| (id.clone(), clock)).collect();
+    /// Holds exactly the `now` maps' scenes (those that have any) and lets go of the rest. A map already held is not asked for again.
+    pub fn keep(&mut self, now: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| now.contains(id));
         self.now = now.to_vec();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
-            }
-        }
-        self.queue = ring.iter().filter(|id| !self.handles.contains_key(*id) && paths.contains_key(*id)).cloned().collect();
-    }
-    /// Queues maps (the exits of the building the player is in) behind what is queued, unless held or queued already or
-    /// without Let's Go scenery. Nothing held is let go.
-    pub fn also(&mut self, extra: &[String], paths: &HashMap<String, Vec<String>>) {
-        for id in extra {
-            if paths.contains_key(id) && !self.handles.contains_key(id) && !self.queue.contains(id) {
-                self.queue.push(id.clone());
             }
         }
     }
@@ -1422,80 +1377,6 @@ impl SceneResidency {
             return 1;
         }
         self.now.iter().filter(|id| self.handles.get(*id).is_some_and(|hs| !hs.iter().all(|h| loaded(h)))).count()
-    }
-    /// Loads queued ring maps, nearest first, while fewer than `limit` maps are still loading (`loaded` says whether a
-    /// scene has) and every drawn map has loaded. Returns how many were started.
-    pub fn step(&mut self, limit: usize, paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> usize {
-        let done = |hs: &Vec<Handle<Scene>>| hs.iter().all(|h| loaded(h));
-        if self.queue.is_empty() || !self.now.iter().all(|id| self.handles.get(id).is_none_or(&done)) {
-            return 0;
-        }
-        let mut flying = self.handles.values().filter(|hs| !done(*hs)).count();
-        let mut started = 0;
-        while flying < limit && !self.queue.is_empty() {
-            let id = self.queue.remove(0);
-            if let Some(files) = paths.get(&id) {
-                self.handles.insert(id, files.iter().map(|f| load(f)).collect());
-                flying += 1;
-                started += 1;
-            }
-        }
-        started
-    }
-    /// Loads ahead of a border: the maps in `wanted` (nearest border first) that are not held, one map at a time, only while
-    /// nothing else is loading and the ring has nothing queued, and `PRELOAD_SETTLE_SECS` after the last map's files landed.
-    /// A map loaded ahead that is no longer wanted is let go (its handles dropped, so its meshes and textures go). Nothing is
-    /// spawned: the crossing's `keep` finds the scenes held and loaded. `over` says whether a scene's load is over (loaded or
-    /// failed); a map still loading after `PRELOAD_GIVE_UP_SECS` no longer holds up the next, and the ring's loads are waited for at
-    /// most `PRELOAD_RING_WAIT_SECS` (logged). `now` is the time in seconds. Returns how many maps were started.
-    pub fn preload(&mut self, wanted: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, over: &dyn Fn(&Handle<Scene>) -> bool, now: f64) -> usize {
-        self.clock = now;
-        let handles = &mut self.handles;
-        self.ahead.retain(|(id, _)| {
-            let keep = wanted.contains(id);
-            if !keep {
-                handles.remove(id);
-            }
-            keep
-        });
-        if wanted.is_empty() && self.ahead.is_empty() {
-            self.quiet_since = None;
-            self.ring_busy_since = None;
-            return 0;
-        }
-        let loading = |hs: &Vec<Handle<Scene>>| !hs.iter().all(|h| over(h));
-        let ahead_flying = self.ahead.iter().any(|(id, at)| now - at < PRELOAD_GIVE_UP_SECS && self.handles.get(id).is_some_and(|hs| loading(hs)));
-        let ring_busy = !self.queue.is_empty() || self.handles.iter().any(|(id, hs)| !self.ahead.iter().any(|(a, _)| a == id) && loading(hs));
-        if ring_busy {
-            let since = *self.ring_busy_since.get_or_insert(now);
-            if now - since < PRELOAD_RING_WAIT_SECS {
-                self.quiet_since = None;
-                return 0;
-            }
-            if !self.hang_logged {
-                self.hang_logged = true;
-                eprintln!("[preload] t={now:.1} the ring has been loading for {PRELOAD_RING_WAIT_SECS} s: loads ahead go on regardless");
-            }
-        } else {
-            self.ring_busy_since = None;
-            self.hang_logged = false;
-        }
-        if ahead_flying {
-            self.quiet_since = None;
-            return 0;
-        }
-        let since = *self.quiet_since.get_or_insert(now);
-        if now - since < PRELOAD_SETTLE_SECS {
-            return 0;
-        }
-        let Some(id) = wanted.iter().find(|id| !self.handles.contains_key(*id) && paths.get(*id).is_some_and(|f| !f.is_empty())) else {
-            return 0;
-        };
-        let id = id.clone();
-        self.handles.insert(id.clone(), paths[&id].iter().map(|f| load(f)).collect());
-        self.ahead.push((id, now));
-        self.quiet_since = None;
-        1
     }
 }
 fn load_scenery() -> Scenery {
@@ -3406,8 +3287,8 @@ mod tests {
         let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
     }
-    /// BL-3287: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped, so its meshes and
-    /// textures go), a map that stays is not loaded again, and a map without scenery is never asked for.
+    /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
+    /// is not loaded again, a map without scenery is never asked for, and the fade waits for a drawn map still loading.
     #[test]
     fn the_scenes_held_are_the_wanted_maps_only() {
         use super::SceneResidency;
@@ -3419,19 +3300,16 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &[], &[], &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &[], &[], &paths, &load);
+        held.keep(&ids(&["b", "c"]), &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &[], &[], &paths, &load);
+        held.keep(&[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
-        // The ring loads up to `limit` maps at a time, nearest first, once the drawn maps have loaded.
-        asked.set(0);
-        held.keep(&ids(&["a"]), &ids(&["b", "c", "d", "x"]), &[], &paths, &load);
-        assert_eq!((held.handles.len(), held.queue.len(), asked.get()), (1, 3, 2), "a now; b, c and d wait (x has no entry)");
+        held.keep(&ids(&["a"]), &paths, &load);
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
         held.for_map = "a".into();
@@ -3439,116 +3317,31 @@ mod tests {
         assert_eq!(held.pending("b", &loaded), 1, "scenes not chosen for the map yet are waited for");
         done.set(true);
         assert_eq!(held.pending("a", &loaded), 0);
-        done.set(false);
-        assert_eq!(held.step(2, &paths, &load, &loaded), 0, "while a drawn scene is still loading, no ring map starts");
-        assert_eq!(asked.get(), 2);
-        done.set(true);
-        assert_eq!(held.step(2, &paths, &load, &loaded), 2, "a budget of two starts the two nearest ring maps");
-        assert_eq!((held.queue.clone(), asked.get()), (ids(&["d"]), 6), "b and c started, d waits");
-        done.set(false);
-        assert_eq!(held.step(2, &paths, &load, &loaded), 0, "drawn maps not loaded: nothing more starts");
-        done.set(true);
-        assert_eq!(held.step(1, &paths, &load, &loaded), 1);
-        assert!(held.queue.is_empty());
-        held.keep(&ids(&["b"]), &ids(&["c"]), &[], &paths, &load);
-        let mut kept: Vec<&String> = held.handles.keys().collect();
-        kept.sort();
-        assert_eq!(kept, ["b", "c"], "c, a ring map already loaded, is kept; a is let go");
     }
-    /// Loads ahead of a border: one map at a time, nearest border first, only while nothing else loads and after a rest; a map no
-    /// longer wanted is let go; a map still loading for ever does not hold up the next, nor a hung ring file the loads for ever; and a
-    /// crossing, or a way into a building and out again, keeps the maps loaded ahead that the next border wants (no second read).
+    /// held-map-set: a map that leaves the held set is freed in the frame after: its scenes leave `Assets<Scene>` (the count falls) once
+    /// `keep` drops their handles, and the scenes of the maps that stay are untouched.
     #[test]
-    fn maps_are_loaded_ahead_one_at_a_time_and_a_crossing_or_a_building_does_not_let_them_go() {
-        use super::{SceneResidency, PRELOAD_GIVE_UP_SECS, PRELOAD_RING_WAIT_SECS, PRELOAD_SETTLE_SECS};
-        use bevy::prelude::{Handle, Scene};
-        use std::cell::Cell;
-        let paths: std::collections::HashMap<String, Vec<String>> = [("a", 2), ("b", 1), ("c", 1), ("d", 1), ("e", 0)]
-            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
-        let asked = Cell::new(0);
-        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
-        let over = Cell::new(true);
-        let is_over = |_: &Handle<Scene>| over.get();
+    fn the_scenes_of_a_map_let_go_leave_the_assets() {
+        use super::SceneResidency;
+        use bevy::prelude::{App, AssetApp, AssetPlugin, Assets, Handle, MinimalPlugins, Scene};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Scene>();
+        let paths: std::collections::HashMap<String, Vec<String>> =
+            [("a", 2), ("b", 3)].into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // a quarter of a second a call: exact in binary, so the rests are exact
-        const DT: f64 = 0.25;
-        assert!(PRELOAD_SETTLE_SECS == 2. * DT);
-        let time = Cell::new(0.);
-        let tick = |held: &mut SceneResidency, wanted: &[String]| { time.set(time.get() + DT); held.preload(wanted, &paths, &load, &is_over, time.get()) };
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
-        assert_eq!(asked.get(), 2);
-        let wanted = ids(&["e", "b", "c", "d"]);
-        // a rest first, then the nearest map with files (e has none), and only one
-        assert_eq!((tick(&mut held, &wanted), tick(&mut held, &wanted), asked.get()), (0, 0, 2), "nothing starts before the rest is over");
-        assert_eq!(tick(&mut held, &wanted), 1);
-        assert_eq!((held.ahead.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), asked.get()), (ids(&["b"]), 3));
-        // while it loads nothing else starts, until the give-up; then the next map follows after a rest
-        over.set(false);
-        let mut slow = SceneResidency::default();
-        tick(&mut slow, &wanted);
-        tick(&mut slow, &wanted);
-        let base = asked.get();
-        assert_eq!(tick(&mut slow, &wanted), 1);
-        let started_at = time.get();
-        while time.get() - started_at < PRELOAD_GIVE_UP_SECS {
-            assert_eq!(tick(&mut slow, &wanted), 0);
-        }
-        assert_eq!((asked.get(), slow.ahead.len()), (base + 1, 1), "one map is loading and nothing else is asked for");
-        assert_eq!(tick(&mut slow, &wanted), 0, "the give-up starts the rest");
-        assert_eq!((tick(&mut slow, &wanted), slow.ahead.len()), (1, 2), "a file that never lands holds nothing up for ever");
-        // the ring's own loads come first: while one is queued, nothing is asked for ahead
-        over.set(true);
-        let mut held = SceneResidency::default();
-        held.keep(&ids(&["a"]), &ids(&["d"]), &[], &paths, &load);
-        for _ in 0..10 {
-            assert_eq!(tick(&mut held, &wanted), 0, "the ring's d is still queued");
-        }
-        assert_eq!(held.step(3, &paths, &load, &is_over), 1);
-        tick(&mut held, &wanted);
-        tick(&mut held, &wanted);
-        assert_eq!(tick(&mut held, &wanted), 1);
-        assert_eq!(held.ahead.len(), 1, "once the ring has loaded and rested, one map is asked for ahead");
-        let ahead_map = held.ahead[0].0.clone();
-        // turning away lets it go
-        tick(&mut held, &[]);
-        assert!(held.ahead.is_empty() && !held.handles.contains_key(&ahead_map));
-        // a ring file that hangs holds the loads ahead up for PRELOAD_RING_WAIT_SECS, not for ever
-        over.set(false);
-        let mut hung = SceneResidency::default();
-        hung.keep(&ids(&["a"]), &[], &[], &paths, &load);
-        let began = time.get() + DT;
-        let mut started = 0.;
-        while started == 0. && time.get() - began < 4. * PRELOAD_RING_WAIT_SECS {
-            if tick(&mut hung, &wanted) == 1 {
-                started = time.get() - began;
-            }
-        }
-        assert!(started >= PRELOAD_RING_WAIT_SECS && started < PRELOAD_RING_WAIT_SECS + 2., "the loads ahead go on after {started} s");
-        assert!(hung.hang_logged);
-        over.set(true);
-        // a crossing keeps the maps loaded ahead that the new map's borders want, as loaded ahead; a map nothing wants goes
-        let mut held = SceneResidency::default();
-        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
-        tick(&mut held, &ids(&["b"]));
-        tick(&mut held, &ids(&["b"]));
-        assert_eq!(tick(&mut held, &ids(&["b"])), 1);
-        let before = asked.get();
-        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
-        assert_eq!((held.handles.contains_key("b"), held.ahead.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), asked.get()), (true, ids(&["b"]), before), "kept, still loaded ahead, not read again");
-        assert_eq!(tick(&mut held, &ids(&["b"])), 0, "and not asked for again");
-        // a building: its own way out is queued (`also`) and nothing is let go; out again, the same maps are kept
-        held.also(&ids(&["c"]), &paths);
-        assert!(held.handles.contains_key("b") && held.queue == ids(&["c"]));
-        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
-        assert_eq!((held.handles.contains_key("b"), asked.get()), (true, before), "a way out of a building reads nothing again");
-        // a map loaded ahead that the ring then holds is a ring map's, read once
-        held.keep(&ids(&["a"]), &ids(&["b"]), &[], &paths, &load);
-        assert_eq!((held.handles.contains_key("b"), held.ahead.is_empty(), held.queue.is_empty(), asked.get()), (true, true, true, before));
-        // and a crossing that does not want a map loaded ahead lets it go
-        held.keep(&ids(&["a"]), &[], &ids(&["b"]), &paths, &load);
-        held.keep(&ids(&["a"]), &[], &[], &paths, &load);
-        assert!(!held.handles.contains_key("b") && held.ahead.is_empty());
+        let made: std::cell::RefCell<Vec<Handle<Scene>>> = std::cell::RefCell::new(
+            (0..5).map(|_| app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()))).collect(),
+        );
+        let load = |_: &str| made.borrow_mut().pop().expect("one scene made for each file");
+        held.keep(&ids(&["a", "b"]), &paths, &load);
+        assert!(made.borrow().is_empty(), "every file of a and b was asked for");
+        app.update();
+        assert_eq!(app.world().resource::<Assets<Scene>>().len(), 5, "a's 2 scenes and b's 3 are held");
+        held.keep(&ids(&["b"]), &paths, &load);
+        app.update();
+        assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
+        assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
     }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at

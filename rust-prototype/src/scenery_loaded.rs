@@ -231,7 +231,7 @@ mod tests {
         }
     }
 
-    /// The scenery signal, through the real path: the game's own systems together (`keep_scenes`, `rebuild`, `keep_instances`,
+    /// The scenery signal, through the real path: the game's own systems together (`keep_scenes`, `rebuild`,
     /// `release_pieces`, `scenery_fit::fit` and `track`, on the real asset server and scene spawner, no window), on an outdoor map, a cave
     /// with Let's Go scenery, a cave with none and a room. On each the signal is false in the frame the player arrives, true ONLY once the
     /// scenery entities of the place exist (its scenes made, fitted and shown, its pieces there, every scene instanced), and does turn true.
@@ -300,7 +300,6 @@ mod tests {
             .init_resource::<models::SceneResidency>()
             .init_resource::<models::RoomArt>()
             .init_resource::<presentation::WorldShift>()
-            .init_resource::<presentation::RingScenes>()
             .init_resource::<presentation::BorderTrees>()
             .init_resource::<presentation::TerrainAhead>()
             .init_resource::<presentation::SceneAhead>()
@@ -313,7 +312,6 @@ mod tests {
                 (
                     presentation::keep_scenes,
                     presentation::rebuild,
-                    presentation::keep_instances,
                     presentation::release_pieces,
                     scenery_fit::fit,
                     track,
