@@ -339,6 +339,13 @@ impl Session {
         }
         self.data.use_modern_numbers(modern);
         let Session { data, state, .. } = self;
+        let shedinja = match data.id("SPECIES_SHEDINJA") {
+            Ok(id) => id,
+            Err(e) => {
+                eprintln!("[rules] the team's stats could not be worked out again: {e}");
+                return;
+            }
+        };
         let mut worked_out = true;
         for p in &mut state.party {
             // The hit points keep what they were by the change of the most HP, never below 1 for one that stood and never above the new most
@@ -347,7 +354,7 @@ impl Session {
             if let Err(e) = p.recalculate(data) {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
                 worked_out = false;
-            } else if hp != 0 && p.species != data.ids["SPECIES_SHEDINJA"] {
+            } else if hp != 0 && p.species != shedinja {
                 p.hp = (hp + i32::from(p.stats[0]) - old_max).clamp(1, i32::from(p.stats[0])) as u16;
             }
         }
@@ -1452,6 +1459,45 @@ pub(crate) mod tests {
                     made.preset(), loaded.preset(), p.species, p.form, level, p.level, p.personality, p.ivs, p.evs, info.base,
                     again.data.modern_numbers, again.state.rules().split, again.state.pp_modern, again.data.natures[(p.personality % 25) as usize]
                 );
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The hit points follow a change of the most HP when the rules change (Session::follow_rules): a MAGCARGO's base HP is 50 under FireRed's numbers and 60 under
+    /// Modern's, so at level 20 its most HP changes with the preset; its HP changes by the same amount, never below 1 for one that stood and never above the new
+    /// most (full stays full, 1 stays 1), both ways. The most HP is worked out here from the preset's own base HP, the IVs, the EVs and the level, not read back.
+    #[test]
+    pub(crate) fn the_hit_points_keep_in_step_with_the_most_hp_when_the_rules_change() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rules};
+        let world = world();
+        let path = std::env::temp_dir().join(format!("fr3d-hp-swap-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+        for (from, to) in [(Rules::modern(), Rules::firered()), (Rules::firered(), Rules::modern())] {
+            for start in [Some(1u16), Some(20), None] {
+                let _ = std::fs::remove_file(&path);
+                let mut game = Game::new(&world, "pallet");
+                let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+                session.state.rules = Some(from);
+                session.follow_rules();
+                session.state.party.clear();
+                let species = session.data.ids["SPECIES_MAGCARGO"];
+                let mut mon = Pokemon::create(&session.data, &mut session.state.rng, species, 20, 31, Some(0x1234_0000), OtId::Player, session.state.trainer_id).unwrap();
+                let max_hp = |data: &firered_native_prototype::core::Data, mon: &Pokemon| {
+                    let base = u32::from(data.kind_row(mon.species, mon.form).unwrap().base[0]);
+                    ((2 * base + u32::from(mon.ivs[0]) + u32::from(mon.evs[0]) / 4) * u32::from(mon.level) / 100 + u32::from(mon.level) + 10) as i32
+                };
+                let (old_max, base_from) = (max_hp(&session.data, &mon), session.data.kind_row(mon.species, mon.form).unwrap().base[0]);
+                assert_eq!(i32::from(mon.stats[0]), old_max, "its most HP under {:?}", from.preset());
+                mon.hp = start.unwrap_or(mon.stats[0]);
+                let hp = i32::from(mon.hp);
+                session.state.party.push(mon);
+                session.state.rules = Some(to);
+                session.follow_rules();
+                let held = &session.state.party[0];
+                let new_max = max_hp(&session.data, held);
+                assert_ne!(base_from, session.data.kind_row(held.species, held.form).unwrap().base[0], "the base HP differs between the presets");
+                assert_eq!(i32::from(held.stats[0]), new_max, "its most HP under {:?}", to.preset());
+                assert_eq!(i32::from(held.hp), (hp + new_max - old_max).clamp(1, new_max), "{:?} to {:?} from {hp} of {old_max}", from.preset(), to.preset());
             }
         }
         let _ = std::fs::remove_file(&path);
