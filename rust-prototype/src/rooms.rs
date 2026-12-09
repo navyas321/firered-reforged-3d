@@ -629,13 +629,7 @@ pub fn level_of(id: &str) -> Option<i32> {
     let n: i32 = part.trim_start_matches('b').trim_end_matches('f').parse().ok()?;
     Some(if part.starts_with('b') { -n } else { n })
 }
-/// A room's plan for a map that `try_plan` has passed (the importer's check: `plans_json` and the census test run it over every indoor map).
 pub fn plan(map: &Map) -> Plan {
-    try_plan(map).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// A room's plan, or the named reason the import must stop: a stairs piece whose FireRed stairs warps point both up and down.
-pub fn try_plan(map: &Map) -> Result<Plan, String> {
     let k = kinds();
     let w = map.width() as i32;
     let h = map.height() as i32;
@@ -870,7 +864,8 @@ pub fn try_plan(map: &Map) -> Result<Plan, String> {
             } else {
                 front
             };
-            let stairs = if stairs { (|| -> Result<Option<(bool, Side)>, String> {
+            // One way between floors per FireRed stairs warp direction: (the stairs' way and its entry side, the warp it goes by). Set dressing has none.
+            let ways: Vec<(Option<(bool, Side)>, Cell)> = if stairs {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
                 // S5: the stair's foot is its warp: with no open cell of its own kind, the warp cell beside it is the landing.
                 let landing = group.iter().copied().find(|&c| !blocked(c)).or_else(|| {
@@ -883,46 +878,56 @@ pub fn try_plan(map: &Map) -> Result<Plan, String> {
                 });
                 // Stairs go the way FireRed's own stairs warp goes: the warp on the stairs' cells or beside them (diagonals too: Silph Co's
                 // stairs have theirs on the diagonal) has a stairs behaviour that says up (0x6A, 0x6C, 0x6D) or down (0x6B, 0x6E, 0x6F). Never the piece's name.
-                // The warps with a stairs behaviour on the stairs' own cells decide first: they are the flight's own way on and off, while a warp
-                // beside it may belong to the flight next to it (an up and a down flight side by side). With none on its own cells, the ones
-                // in the eight cells around decide. Warps of both directions at the same distance cannot be judged: the import stops, naming them.
+                // The warps on the stairs' own cells decide first: they are the flight's own way on and off, while a warp beside it may belong to
+                // the flight next to it. With none on its own cells, the ones in the eight cells around decide.
                 let stairs_warp = |w: &&Warp| w.source_index != LANE && matches!(map.behavior(w.at), 0x6A..=0x6F);
                 let own: Vec<&Warp> = map.warps.iter().filter(stairs_warp).filter(|w| group.contains(&w.at)).collect();
-                let around: Vec<&Warp> = map
-                    .warps
-                    .iter()
-                    .filter(stairs_warp)
-                    .filter(|w| !group.contains(&w.at) && group.iter().any(|c| (c.0 - w.at.0).abs() <= 1 && (c.1 - w.at.1).abs() <= 1))
-                    .collect();
-                let (which, warps) = if own.is_empty() { ("beside", around) } else { ("on", own) };
-                let Some(&warp) = warps.first() else {
-                    // No FireRed stairs warp on or beside it: set dressing, not a way between floors (the census test lists which).
-                    return Ok(None);
+                let warps: Vec<&Warp> = if own.is_empty() {
+                    map.warps.iter().filter(stairs_warp).filter(|w| group.iter().any(|c| (c.0 - w.at.0).abs() <= 1 && (c.1 - w.at.1).abs() <= 1)).collect()
+                } else {
+                    own
                 };
                 let goes_up = |w: &Warp| matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D);
-                if let Some(other) = warps.iter().find(|w| goes_up(w) != goes_up(warp)) {
-                    return Err(format!(
-                        "{}: the {n} at {group:?} has FireRed stairs warps of both directions {which} its cells: {:?} (behaviour {:#04X}, to {}) and {:?} (behaviour {:#04X}, to {})",
-                        map.source,
-                        warp.at,
-                        map.behavior(warp.at),
-                        warp.map,
-                        other.at,
-                        map.behavior(other.at),
-                        other.map
-                    ));
-                }
-                let up = matches!(map.behavior(warp.at), 0x6A | 0x6C | 0x6D);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                     .unwrap_or(front);
-                Ok(Some((up, entry)))
-            })()? } else { None };
-            let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
-            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
+                // FireRed draws a stairwell with an up flight and a down flight side by side (Silph Co's: metatiles 12916, 13109 and 12917) as one
+                // stairs piece with a warp on each side of it: that is two ways, one piece for each, below. With no warp at all it is set dressing
+                // (the census test names which).
+                let mut ways: Vec<(Option<(bool, Side)>, Cell)> = Vec::new();
+                for w in &warps {
+                    if !ways.iter().any(|(way, _)| way.is_some_and(|(up, _)| up == goes_up(w))) {
+                        ways.push((Some((goes_up(w), entry)), w.at));
+                    }
+                }
+                if ways.is_empty() {
+                    ways.push((None, group[0]));
+                }
+                ways
+            } else {
+                vec![(None, group[0])]
+            };
+            for (way, by) in &ways {
+                // Two flights share the piece's cells; each takes the half of its rect on the side of its own warp.
+                let mut rect = rect.clone();
+                if let [(_, a), (_, b)] = ways.as_slice() {
+                    let axis = usize::from(a.0 == b.0);
+                    let at = |c: &Cell| if axis == 0 { c.0 } else { c.1 };
+                    let mid = (rect.lo[axis] + rect.hi[axis]) / 2.;
+                    if at(by) == at(a).min(at(b)) {
+                        rect.hi[axis] = mid;
+                    } else {
+                        rect.lo[axis] = mid;
+                    }
+                }
+                let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
+                out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet.clone(), rect, front, stand: info.stand, against_wall, group: whole.as_ref().map(|g| (g.clone(), k == 0)), stairs: *way });
+            }
         }
     }
-    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
+    // The floor is open under a stairwell, except where an up flight stands on the same cells.
+    let up_cells: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| up)).flat_map(|p| p.cells.clone()).collect();
+    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).filter(|c| !up_cells.contains(c)).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
@@ -988,7 +993,7 @@ pub fn try_plan(map: &Map) -> Result<Plan, String> {
             out.doors.push(Door { row: vec![c], mat: vec![mat], toward, framed: false });
         }
     }
-    Ok(out)
+    out
 }
 
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
@@ -1181,15 +1186,11 @@ impl Side {
 /// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
 /// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
 /// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
-pub fn plans_json(world: &crate::World) -> Result<String, String> {
-    // The importer's check: every indoor map must plan, or the import stops with the named reason.
-    for m in world.maps.iter().filter(|m| m.indoor) {
-        try_plan(m)?;
-    }
+pub fn plans_json(world: &crate::World) -> String {
     let mut rooms_out = serde_json::Map::new();
     for r in &rooms().rooms {
         let Some(m) = world.maps.iter().find(|m| m.source == r.map) else { continue };
-        let plan = try_plan(m)?;
+        let plan = plan(m);
         let pieces: Vec<serde_json::Value> = plan
             .pieces
             .iter()
@@ -1224,7 +1225,7 @@ pub fn plans_json(world: &crate::World) -> Result<String, String> {
     }))
     .unwrap_or_default();
     text.push('\n');
-    Ok(text)
+    text
 }
 
 fn opposite(s: Side) -> Side {
@@ -2472,7 +2473,7 @@ mod tests {
     #[test]
     fn a_released_rooms_plan_is_the_one_that_shipped() {
         let w = world();
-        let now: serde_json::Value = serde_json::from_str(&plans_json(&w).unwrap()).unwrap();
+        let now: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
         let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
         let mut pinned: Vec<&str> = shipped["rooms"].as_object().unwrap().keys().map(String::as_str).collect();
         let mut flagged: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
@@ -2677,7 +2678,7 @@ mod tests {
     #[test]
     fn room_plans_file_is_current() {
         let w = world();
-        let made = plans_json(&w).unwrap();
+        let made = plans_json(&w);
         if std::env::var("FR3D_WRITE_ROOM_PLANS").is_ok() {
             std::fs::write("room-plans.json", &made).unwrap();
         }
@@ -2960,12 +2961,13 @@ mod tests {
             _ => None,
         };
         for q in p.pieces.iter().filter(|q| STAIRS.contains(&q.kind.as_str())) {
-            let leads = |c: &Cell| {
-                AROUND
-                    .iter()
-                    .find_map(|d| m.warps.iter().filter(|x| x.source_index != LANE).find(|x| x.at == c.offset(*d) && way(m.behavior(x.at)).is_some()))
+            // FireRed's warps of this stairs: those on its own cells, else those in the cells around it.
+            let stairs_warps = |near: &dyn Fn(&Cell) -> bool| -> Vec<&Warp> {
+                m.warps.iter().filter(|x| x.source_index != LANE && way(m.behavior(x.at)).is_some() && near(&x.at)).collect()
             };
-            let Some(warp) = q.cells.iter().find_map(leads) else {
+            let own = stairs_warps(&|at| q.cells.contains(at));
+            let warps = if own.is_empty() { stairs_warps(&|at| q.cells.iter().any(|c| AROUND.iter().any(|d| c.offset(*d) == *at))) } else { own };
+            let Some(warp) = warps.first() else {
                 let beside: Vec<String> = q
                     .cells
                     .iter()
@@ -2980,75 +2982,74 @@ mod tests {
                 continue;
             };
             decided += 1;
-            let firered_up = way(m.behavior(warp.at)) == Some(true);
-            let up = q.stairs.map(|(up, _)| up);
-            if up != Some(firered_up) {
+            // The directions FireRed's warps give this stairs, and the ones the plan gives the pieces on its cells: the same set, one piece per way.
+            let mut firered: Vec<bool> = warps.iter().map(|x| way(m.behavior(x.at)) == Some(true)).collect();
+            firered.sort();
+            firered.dedup();
+            let mut planned: Vec<bool> = p.pieces.iter().filter(|r| r.cells == q.cells && STAIRS.contains(&r.kind.as_str())).filter_map(|r| r.stairs.map(|(up, _)| up)).collect();
+            planned.sort();
+            if firered != planned && p.pieces.iter().find(|r| r.cells == q.cells && STAIRS.contains(&r.kind.as_str())).is_some_and(|r| std::ptr::eq(r, q)) {
                 bad.push(format!(
-                    "{} ({}) draws its {} stairs at {:?} {} but FireRed's warp at {:?} (behaviour {:#04X}, to {}) goes {}",
+                    "{} ({}) plans its {} stairs at {:?} as {:?} (true is up) but FireRed's warps (first at {:?}, behaviour {:#04X}, to {}) go {:?}",
                     m.id,
                     m.source,
                     q.kind,
                     q.cells,
-                    match up {
-                        Some(true) => "up",
-                        Some(false) => "down",
-                        None => "as scenery (no direction)",
-                    },
+                    planned,
                     warp.at,
                     m.behavior(warp.at),
                     warp.map,
-                    if firered_up { "up" } else { "down" }
+                    firered
                 ));
             }
         }
         (decided, undecided, bad)
     }
 
-    /// Two FireRed stairs warps of opposite directions at the same distance from one stairs piece cannot be judged: `try_plan` stops with a named
-    /// error. A warp on the piece's own cells decides over one beside it (an up and a down flight side by side), so that case plans.
+    /// FireRed draws Silph Co 2F's stairwell as an up flight on the left and a down flight on the right (metatiles 12916, 13109 and 12917), with
+    /// the warps to 3F (behaviour 0x6D at (28, 2)) and to 1F (0x6E at (30, 2)) on the diagonals of the one stairs cell (29, 1): the plan has two
+    /// stairs pieces there, each on its own half, the up one over the left half and the down one over the right.
     #[test]
-    fn a_stairs_with_warps_both_ways_stops_the_import_unless_its_own_cells_decide() {
+    fn silph_co_2f_has_an_up_flight_and_a_down_flight_each_on_its_own_half() {
         let w = world();
-        let (mut tried, mut stopped, mut decided_by_own) = (0, 0, 0);
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_2F").expect("SilphCo_2F");
+        assert_eq!((m.behavior(Cell(28, 2)), m.behavior(Cell(30, 2))), (0x6D, 0x6E));
+        let p = plan(m);
+        let flights: Vec<&Piece> = p.pieces.iter().filter(|q| q.cells == vec![Cell(29, 1)]).collect();
+        assert_eq!(flights.len(), 2, "{flights:?}");
+        let up = flights.iter().find(|q| q.stairs.is_some_and(|(up, _)| up)).expect("an up flight");
+        let down = flights.iter().find(|q| q.stairs.is_some_and(|(up, _)| !up)).expect("a down flight");
+        assert_eq!((up.rect.lo[0], up.rect.hi[0]), (28.5, 29.0), "the up flight is the left half, over its warp at (28, 2)");
+        assert_eq!((down.rect.lo[0], down.rect.hi[0]), (29.0, 29.5), "the down flight is the right half, over its warp at (30, 2)");
+    }
+
+    /// The warps on a stairs' own cells decide over one beside it going the other way (an up and a down flight side by side).
+    #[test]
+    fn a_warp_on_the_stairs_own_cells_decides_over_one_beside_it() {
+        let w = world();
+        let mut decided = 0;
         for m in w.maps.iter().filter(|m| m.indoor) {
             let p = plan(m);
             for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
-                let (up, _) = q.stairs.unwrap();
                 let own = q.cells.iter().any(|c| m.warps.iter().any(|x| x.source_index != LANE && x.at == *c && matches!(m.behavior(x.at), 0x6A..=0x6F)));
-                let free = |m: &Map, among: Vec<Cell>| {
-                    among.into_iter().find(|c| m.in_bounds(*c) && !q.cells.contains(c) && !m.warps.iter().any(|x| x.at == *c))
-                };
                 let beside: Vec<Cell> = q.cells.iter().flat_map(|c| [(0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)].map(|d| c.offset(Cell(d.0, d.1)))).collect();
-                let opposite_behaviour = if up { 0x6E } else { 0x6C };
-                let add = |m: &mut Map, at: Cell| {
-                    let n = m.width() * at.1 as usize + at.0 as usize;
-                    m.behaviors[n] = opposite_behaviour;
-                    let mut warp = m.warps[0].clone();
-                    warp.at = at;
-                    warp.source_index = 9999;
-                    m.warps.push(warp);
-                };
-                if own {
-                    // The same distance: a second warp on the piece's own cells, the other way, is an error naming both.
-                    let mut other = m.clone();
-                    let Some(at) = q.cells.iter().copied().find(|c| !m.warps.iter().any(|x| x.at == *c)) else { continue };
-                    add(&mut other, at);
-                    let e = try_plan(&other).err().unwrap_or_else(|| panic!("{}: two opposite stairs warps on its own cells planned", m.source));
-                    assert!(e.contains(&m.source) && e.contains("both directions on its cells"), "{e}");
-                    stopped += 1;
-                    // The own cells decide over a warp beside them going the other way.
-                    let mut beside_it = m.clone();
-                    if let Some(at) = free(m, beside.clone()) {
-                        add(&mut beside_it, at);
-                        let again = try_plan(&beside_it).expect("a warp beside the stairs does not overrule the ones on it");
-                        assert_eq!(again.pieces.iter().find(|r| r.cells == q.cells).and_then(|r| r.stairs), q.stairs, "{}", m.source);
-                        decided_by_own += 1;
-                    }
+                let Some(at) = beside.into_iter().find(|c| m.in_bounds(*c) && !q.cells.contains(c) && !m.warps.iter().any(|x| x.at == *c)) else { continue };
+                if !own {
+                    continue;
                 }
-                tried += 1;
+                let mut other = m.clone();
+                let n = other.width() * at.1 as usize + at.0 as usize;
+                other.behaviors[n] = if q.stairs.is_some_and(|(up, _)| up) { 0x6E } else { 0x6C };
+                let mut warp = other.warps[0].clone();
+                warp.at = at;
+                warp.source_index = 9999;
+                other.warps.push(warp);
+                let again = plan(&other);
+                assert_eq!(again.pieces.iter().find(|r| r.cells == q.cells).and_then(|r| r.stairs), q.stairs, "{}", m.source);
+                decided += 1;
             }
         }
-        assert!(stopped > 0 && decided_by_own > 0, "{tried} stairs tried: {stopped} stopped, {decided_by_own} decided by their own cells");
+        assert!(decided > 0, "no room has a stairs with a warp on its own cells");
     }
 
     #[test]
@@ -3056,7 +3057,7 @@ mod tests {
         let w = world();
         let (mut decided, mut undecided, mut bad) = (0usize, Vec::<String>::new(), Vec::<String>::new());
         for m in w.maps.iter().filter(|m| m.indoor) {
-            let (d, u, b) = stairs_by_their_warps(m, &try_plan(m).unwrap_or_else(|e| panic!("the import stops: {e}")));
+            let (d, u, b) = stairs_by_their_warps(m, &plan(m));
             decided += d;
             undecided.extend(u);
             bad.extend(b);
