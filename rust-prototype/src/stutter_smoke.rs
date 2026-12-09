@@ -497,8 +497,11 @@ pub(super) fn drive(
             // A player who walks to Viridian City and Route 2 has a partner (Oak stops one who has none at Route 1). With no
             // party the quick start's own prompt ("Choose your partner", slice_start::needs_starter) stayed in the box of every
             // picture of the walk (C13, 12-06). The partner is given as the quick start gives it: EventScript_ChoseStarter.
+            // A partner that cannot be given ends the run here, by name: the walk is not taken without one.
             if let Err(e) = super::slice_start::give(&mut session, 0) {
                 sm.check("the walk's player has a partner", false, e);
+                finish(sm, &mut exit, &session);
+                return;
             }
             p.wild_encounters = false;
             sm.settle_until = Some(now + std::time::Duration::from_millis(6000));
@@ -639,5 +642,56 @@ mod tests {
         let a = attributed(10., &r);
         assert!((a[0] - 6.).abs() < 1e-4 && (a[1] - 3.).abs() < 1e-4 && (a[2] - 1.).abs() < 1e-4 && a[3] == 0.);
         assert!((a.iter().sum::<f32>() - 10.).abs() < 1e-4, "every millisecond is somebody's");
+    }
+
+    /// C13 (12-06): the quick start's "Choose your partner" prompt stood in every picture of the walk, because the smoke's
+    /// Story game had no party while quick start was on. The smoke's own Setup step, run by `drive` on the game's real data
+    /// and with the smoke's own preferences, now leaves the player with the partner the quick start gives
+    /// (EventScript_ChoseStarter: BULBASAUR at level 5), so `needs_starter` no longer holds and the hud has no prompt to draw.
+    #[test]
+    fn the_walks_player_has_a_partner_so_the_quick_starts_prompt_is_not_up() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let session = persistence::Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let bulbasaur = *session.data.ids.get("SPECIES_BULBASAUR").expect("SPECIES_BULBASAUR");
+        // The smoke's preferences (main.rs, `stutter_smoke`): quick start on.
+        let mut prefs = Preferences::load(Default::default());
+        prefs.quick_start = true;
+        assert!(super::super::slice_start::needs_starter(&prefs, &session), "before Setup the empty party asks for a partner");
+        let mut app = App::new();
+        app.add_message::<AppExit>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            })
+            .insert_resource(session)
+            .insert_resource(prefs)
+            // The walk's own first steps; the Wait after Setup keeps `drive` from reaching the end of the script.
+            .insert_resource(StutterSmoke { result: Some(PathBuf::from("stutter-smoke-result.json")), script: vec![Step::Setup, Step::Wait(u32::MAX)], ..default() })
+            .add_systems(Update, drive);
+        app.update();
+        let sm = app.world().resource::<StutterSmoke>();
+        assert_eq!(sm.at, 1, "Setup ran and the walk went on to its next step");
+        assert!(sm.checks.is_empty(), "no check failed: {:?}", sm.checks);
+        assert!(!sm.done, "the run did not end");
+        let session = app.world().resource::<persistence::Session>();
+        let prefs = app.world().resource::<Preferences>();
+        assert_eq!(session.state.play, Some(Play::Story));
+        assert_eq!(session.state.party.len(), 1, "one partner");
+        assert_eq!((session.state.party[0].species, session.state.party[0].level), (bulbasaur, 5), "BULBASAUR at level 5, as EventScript_ChoseStarter gives it");
+        assert!(!super::super::slice_start::needs_starter(prefs, session), "with a partner the quick start's prompt is not up");
     }
 }
