@@ -2349,6 +2349,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                     }
                 } else if tile == b'X' && !covered && kit && a.kit_fence.is_some() && super::scenery_fit::FENCES.contains(&mid) {
                     // A fence cell: Let's Go's fence is laid along the whole run below.
+                } else if tile == b'X' && !covered && kit && a.kit_signpost.is_some() && super::world_fill::is_signpost(m, cell) {
+                    // The game's signpost stands on the ground here (spawn_fillers, Filler::Sign): the post is what blocks the cell, so
+                    // no kit stone is stood under it (stills-8: signs on a raised dirt block).
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2. + lift(p.x, p.z)) + origin())

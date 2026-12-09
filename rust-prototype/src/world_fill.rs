@@ -179,12 +179,19 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// A FireRed signpost: a cell whose behaviour is MB_SIGNPOST (metatile_behaviors.h) and that holds a sign event (the post the player
+/// reads). Its cell is blocked, but what blocks it is the post itself, standing on the ground (the metatile is the post drawn on the
+/// grass): no block is stood under it (stills-8: signs on a raised dirt block).
+pub fn is_signpost(m: &Map, c: Cell) -> bool {
+    m.behavior(c) == firered_native_prototype::MB_SIGNPOST && m.signs.iter().any(|s| s.at == c)
+}
+
 /// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
 /// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
 /// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
 pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
     m.signs.iter().map(|s| s.at)
-        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|&c| is_signpost(m, c) && !model_signs.contains(&c))
         .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
         .collect()
 }
@@ -1126,6 +1133,28 @@ mod tests {
         assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
         assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
         assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
+    }
+
+    /// stills-8 (Fable read): signs stood on a raised dirt block. On the game's own maps the signposts the read named are blocked cells
+    /// (tile X) with MB_SIGNPOST and a sign event: `is_signpost` says so, so the kit stands no stone there (presentation.rs
+    /// spawn_map_blocks) and the post alone stands on the ground; a blocked cell beside it is no signpost, and a sign event on a plain
+    /// tile (a statue) or MB_SIGNPOST with no sign event is none either. On Six Island, which the kit dresses, the post is the game's
+    /// (bare_signposts) and stands on that cell.
+    #[test]
+    fn a_signpost_is_its_own_post_on_the_ground_not_a_block() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, at) in [("six_island", (9, 17)), ("seven_island_trainer_tower", (56, 8)), ("seven_island_trainer_tower", (50, 30)), ("route4", (18, 7)), ("route4", (34, 7)), ("route6", (21, 15)), ("route8", (16, 5))] {
+            let m = world.map(id);
+            let c = Cell(at.0, at.1);
+            assert_eq!(m.tiles[c.1 as usize].as_bytes()[c.0 as usize], b'X', "{id} {c:?} is blocked");
+            assert!(is_signpost(m, c), "{id} {c:?} is a signpost");
+        }
+        let six = world.map("six_island");
+        assert_eq!(bare_signposts(six, &[], true, &[]), vec![Cell(9, 17)], "Six Island's post is the game's");
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = vec![firered_native_prototype::Sign { at: Cell(0, 0), lines: vec![], script: String::new(), facing: None }, firered_native_prototype::Sign { at: Cell(2, 0), lines: vec![], script: String::new(), facing: None }];
+        assert_eq!((0..3).map(|x| is_signpost(&m, Cell(x, 0))).collect::<Vec<_>>(), [true, false, false], "a post, MB_SIGNPOST with no sign, a sign on a plain tile");
     }
 
     #[test]
