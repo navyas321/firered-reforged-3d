@@ -69,15 +69,36 @@ def _components(n, polys):
     return sorted(out.values(), key=min)
 
 
-def parts(m, root, decode):
+class Placed:
+    """A model's vertices placed at `root` (tx, tz, scale): each mesh's [(x, y, z) tiles], made once from its positions alone
+    (`decode_positions(mesh)` -> (n, positions), gf2glb.decode_positions) and shared by parts() and area_rules.model_parts(), which
+    otherwise each make their own from a decode of every attribute. The lists are never changed by their users."""
+
+    def __init__(self, m, root, decode_positions):
+        self.m, self.root, self.decode_positions, self.meshes = m, root, decode_positions, {}
+
+    def __call__(self, mi):
+        """(n, the placed vertices) of mesh `mi`."""
+        if mi not in self.meshes:
+            tx, tz, s = self.root
+            n, ps = self.decode_positions(self.m['meshes'][mi])
+            self.meshes[mi] = (n, [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in ps])
+        return self.meshes[mi]
+
+
+def parts(m, root, decode, placed=None):
     """Every connected part of the model: dict(group, first (its lowest vertex), path, mats, verts [(x, y, z) tiles],
-    centre (x, z)). Parts are named (group, first) as gf2glb.convert(shift=...) names them."""
+    centre (x, z)). Parts are named (group, first) as gf2glb.convert(shift=...) names them. `placed`: a Placed of the model at
+    `root`, whose vertices are used (and shared) instead of decoding each mesh here."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
-        n, cols = decode(mesh)
-        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        if placed is not None:
+            n, pos = placed(grp['mesh'])
+        else:
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
         mats = sorted({m['materials'][p['material']]['name'] or '' for p in mesh['polys']})
         path = bone_path(m, grp['bone'])
         for comp in _components(n, [p['faces'] for p in mesh['polys']]):
