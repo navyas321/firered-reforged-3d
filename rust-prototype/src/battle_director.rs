@@ -2871,7 +2871,7 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a fill asks SE_EXP as it starts and stops it as it ends; a level gained ends at the full bar with
@@ -4923,6 +4923,42 @@ RATTATA") } else { name.to_string() };
         assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
     }
 
+    /// BATTLE SCENES (MO-26), each preset's own value through the director: the same turn (a hit that faints its target) is played with the scenes the
+    /// rules give, and the camera takes its shots (the faint's moment, wide and a little low) under FULL (Modern's) and never under PLAIN (FireRed's).
+    pub(crate) fn the_camera_shots_play_only_under_the_full_battle_scenes_row() {
+        use firered_native_prototype::{big_moments::Scenes, core::Rules};
+        let shots = |rules: Rules| {
+            let mut p = Player::default();
+            p.battle_scenes = Scenes::from_index(rules.battle_scenes());
+            p.boxes = four([mon(0, "Pidgey", 20, 20, 0), mon(1, "Kakuna", 20, 20, 0)]);
+            let ev = vec![
+                ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_FLAMETHROWER".into(), class: AttackClass::Special, at_self: false, plays: true, charging: false, turn: 0 },
+                ShowEvent::WaitAnimation,
+                ShowEvent::HitAnimation { side: 1, plays: true },
+                ShowEvent::WaitState,
+                ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 0, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: 1, from: 20, to: 0, max: 20, substitute: false },
+                ShowEvent::FaintAnimation { side: 1 },
+            ];
+            p.chosen(turn_beats(&ev, false, "", true));
+            let mut first = None;
+            for _ in 0..1800 {
+                p.step(1. / 60., false, false);
+                if first.is_none() {
+                    first = p.shot.as_ref().map(|s| (s.side, s.target, s.weights, matches!(s.mods[1].pick, firered_native_prototype::big_moments::Pick::Wide), s.mods[1].up));
+                }
+            }
+            (p.battle_scenes, first)
+        };
+        let (modern_scenes, modern_first) = shots(Rules::modern());
+        let (firered_scenes, firered_first) = shots(Rules::firered());
+        assert_eq!((modern_scenes, firered_scenes), (Scenes::Full, Scenes::Plain));
+        assert_eq!(firered_first, None, "PLAIN plays none of the added camera");
+        // The faint's moment (MomentKind::Faint, update_shot): taken from the other side (0) at the one that fainted (1), the middle shot only (weights 0, 1, 0), wide
+        // and a little low (the middle shot's pick Wide, up -0.3).
+        assert_eq!(modern_first, Some((0, 1, [0., 1., 0.], true, -0.3)), "FULL's first shot is the faint's");
+    }
+
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
     /// release, with no look of that side, shows it where the engine said). A hit on a Pokemon that is away shows no hit animation.
     #[test]
@@ -5250,6 +5286,17 @@ added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY 
         }
         assert!(cleared, "the question was up");
         assert_eq!(after, "PIDGEY was added to your team.", "the next line shows again");
+    }
+
+    /// NICKNAME AFTER A CATCH (CT-3, the rules' row): `gotcha_beats` is given the row's own value (the field passes `nickname_after_catch`): FireRed original
+    /// asks after "Gotcha!" (the question replaces the line that the Pokemon joined the team), Modern asks nothing and keeps the line.
+    pub(crate) fn the_nickname_question_follows_a_catch_only_under_the_nickname_after_a_catch_row() {
+        use firered_native_prototype::core::Rules;
+        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
+        let firered = gotcha_beats(base(), "Pidgey", false, Rules::firered().nickname_after_catch());
+        assert!(firered.contains(&Beat::Flow(FlowStage::Ask)) && !firered.contains(&Beat::Line("Pidgey was added to your team.".into())), "{firered:?}");
+        let modern = gotcha_beats(base(), "Pidgey", false, Rules::modern().nickname_after_catch());
+        assert_eq!(modern, base(), "Modern: no question, the line stays");
     }
 
     /// CT-2, CT-3 (BattleScript_SuccessBallThrow): after "Gotcha!" come, for a kind never caught, its data line and its Pokedex page, then the
