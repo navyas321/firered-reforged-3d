@@ -10,6 +10,7 @@ macro_rules! eprintln {
     }};
 }
 mod bag_draw;
+mod item_balls;
 mod boxes_screen;
 mod ride_field;
 mod field_fx_draw;
@@ -63,6 +64,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -168,6 +170,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -950,6 +953,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
         }
     }
+    // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_items(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
@@ -1413,7 +1422,7 @@ fn main() {
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
-        .add_systems(Update, gpu_watch::force)
+        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
         .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
             let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
             move || on
@@ -1570,6 +1579,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
@@ -1609,6 +1623,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
+        .init_resource::<item_balls::ItemPictures>()
+        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
@@ -1630,6 +1646,7 @@ fn main() {
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1668,6 +1685,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1861,8 +1880,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

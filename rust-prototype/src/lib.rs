@@ -27,11 +27,17 @@ pub mod swim;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod pokedex_area;
+pub mod pokedex_area_tables;
 pub mod legend;
 pub mod mew_truck;
 pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
+pub mod easy_chat_flow;
+pub mod easy_chat_gfx;
+pub mod joypad;
+pub mod palette_fade;
 pub mod link_answers;
 pub mod tower_sets;
 pub mod trainer_tower;
@@ -87,6 +93,7 @@ pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
+pub mod item_picture;
 pub mod intro;
 pub mod item_use;
 pub mod itemfinder;
@@ -136,6 +143,7 @@ pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
+pub mod weather;
 pub mod card_stars;
 pub mod safari;
 #[cfg(test)]
@@ -462,6 +470,9 @@ pub struct Map {
     /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
     #[serde(default)]
     pub map_type: String,
+    /// FireRed's map header weather (WEATHER_NONE, SUNNY, SHADE, FOG_HORIZONTAL...): weather.rs reads it. Empty in an import from before it.
+    #[serde(default)]
+    pub weather: String,
     pub allow_running: bool,
     /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
     /// here. Read from each map's own data by the import; an import from before it has false everywhere.
@@ -920,6 +931,7 @@ impl Map {
             allow_escaping: false,
             allow_cycling: false,
             requires_flash: false,
+            weather: String::new(),
             region_section: String::new(),
             music: 0,
             props: vec![],
@@ -1251,6 +1263,11 @@ impl Game {
     }
     pub fn busy(&self) -> bool {
         self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
+    }
+    /// He is in continuous movement (CheckMovementInputNotOnBike): a new direction now moves him at once instead of turning him in place.
+    /// It ends on the first tick that reads no direction (`tick`).
+    pub fn continuous(&self) -> bool {
+        self.continuous
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.

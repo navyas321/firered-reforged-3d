@@ -4,7 +4,7 @@
 //!
 //! Commands (one per line, `#` comments):
 //!   walk <up|down|left|right> <steps>   grid steps; stops early if a script takes over
-//!   face <dir>                         tap a direction
+//!   face <dir>                         turn to a direction without a step (no press when already facing it)
 //!   a                                  press interact once
 //!   talk [seconds]                     keep advancing text until nothing is open
 //!   yes | no                           answer a yes/no (or pick choice 1 / 2)
@@ -12,7 +12,8 @@
 //!   wait <frames>
 //!   until <map>                        advance text until the player is on that map
 //!   battle                             wait for a battle, use move 1 until it ends
-//!   capture <name>                     screenshot to ../captures/bot_<name>.png (no exit)
+//!   capture <name>                     wait for the scenery to be drawn and uploaded, screenshot to ../captures/bot_<name>.png, wait for the file (no exit)
+//!   camera <radians>                   turn the follow camera around the player (0 south of him, 3.14159 north of him looking south)
 //!   log                                print map / cell / party / flags summary
 //!   setflag <hex>                      set an event flag (a precondition: the story before the proof's own start)
 //!   mega                               print the KEY STONE count and the Mega Stones in the bag
@@ -36,6 +37,8 @@ pub(super) struct Bot {
     errors: Vec<String>,
     log: Vec<String>,
     frame: u32,
+    /// The captures of the current `capture`'s file name before it asked for its picture (`flat_check::captures`).
+    shots_before: usize,
 }
 
 impl Bot {
@@ -60,6 +63,65 @@ fn dir_key(d: &str) -> Option<KeyCode> {
         "right" => KeyCode::ArrowRight,
         _ => return None,
     })
+}
+
+/// The way a direction name faces, as the game's `facing` holds it.
+fn dir_cell(d: &str) -> Option<firered_native_prototype::Cell> {
+    Some(match d {
+        "up" => firered_native_prototype::NORTH,
+        "down" => firered_native_prototype::SOUTH,
+        "left" => firered_native_prototype::WEST,
+        "right" => firered_native_prototype::EAST,
+        _ => return None,
+    })
+}
+
+/// The arrow key that moves the player `want`, read as main.rs reads the arrows (`camera_direction` at the follow camera's turn in third
+/// person and at 0 in the classic view, diagonals only in third person with them on): after `camera <radians>` the down arrow is not south.
+/// An error, named, when no arrow gives that way.
+fn arrow_for(want: firered_native_prototype::Cell, p: &Preferences) -> Result<KeyCode, String> {
+    arrow_at(want, if p.third_person { p.angle } else { 0. }, p.third_person && p.diagonal)
+}
+
+fn arrow_at(want: firered_native_prototype::Cell, angle: f32, diagonal: bool) -> Result<KeyCode, String> {
+    [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
+        .into_iter()
+        .find(|(_, x, z)| firered_native_prototype::camera_direction(*x, *z, angle, diagonal) == Some(want))
+        .map(|(k, _, _)| k)
+        .ok_or_else(|| format!("no arrow moves the player {want:?} at the camera's turn {angle}"))
+}
+
+/// One frame of `face <dir>`.
+#[derive(Debug, PartialEq)]
+enum FaceStep {
+    /// Press the arrow: he faces another way and the game reads a direction now.
+    Press,
+    /// Press nothing this frame: he is in continuous movement, where a new direction is a step, not a turn (CheckMovementInputNotOnBike);
+    /// the first tick with no direction ends it.
+    Wait,
+    /// He faces the way asked for.
+    Done,
+    /// Named: he stepped, or the game takes no direction now (a line, a script or a battle holds the keys).
+    Fail(String),
+}
+
+/// What `face` does this frame, from the game's own state: `from` is where he stood when the command began, `locked` whether a line, a
+/// field script or a battle holds the keys (a press then turns nothing, and waiting would never end).
+fn face_step(game: &firered_native_prototype::Game, want: firered_native_prototype::Cell, from: Option<&(String, firered_native_prototype::Cell)>, locked: bool) -> FaceStep {
+    let at = (game.map.clone(), game.position);
+    if from != Some(&at) || game.motion.is_some() {
+        return FaceStep::Fail(format!("the player stepped from {from:?} to {at:?}"));
+    }
+    if game.facing == want {
+        return FaceStep::Done;
+    }
+    if locked {
+        return FaceStep::Fail(format!("the game takes no direction now (a line, a script or a battle), facing {:?}", game.facing));
+    }
+    if game.continuous() {
+        return FaceStep::Wait;
+    }
+    FaceStep::Press
 }
 
 fn key_named(n: &str) -> Option<KeyCode> {
@@ -92,6 +154,9 @@ pub(super) fn run(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    loaded: Res<super::scenery_loaded::SceneryLoaded>,
+    asked: Query<(), With<super::flat_check::PendingShot>>,
+    mut prefs: ResMut<super::Preferences>,
 ) {
     if !bot.enabled {
         return;
@@ -157,12 +222,46 @@ pub(super) fn run(
             } else if bot.stuck > 150 {
                 { let msg = format!("walk blocked at {:?} with {} steps left", s.game.position, bot.steps_left); bot.note(msg); }
                 done(&mut bot);
-            } else if let Some(k) = dir_key(arg) {
-                keys.press(k);
+            } else {
+                // The arrow that moves him that way at the camera's turn (after `camera <radians>` the down arrow is not south).
+                match dir_cell(arg).ok_or_else(|| format!("no way named {arg:?}")).and_then(|want| arrow_for(want, &prefs)) {
+                    Ok(k) => keys.press(k),
+                    Err(e) => {
+                        let msg = format!("walk {arg}: {e}");
+                        bot.note(msg.clone());
+                        bot.errors.push(msg);
+                        done(&mut bot);
+                    }
+                }
             }
         }
+        // A press turns a player who faces another way (seven ticks on foot before a step) but steps at once when the player already faces
+        // that way (12-09: `face down` at Cerulean (10, 7), already facing down, walked into the hole's warp). So the command presses only
+        // while the player faces another way and ends on the frame the game says it faces this one, before any step; a step taken is an error.
         "face" => {
-            if t < 4 { if let Some(k) = dir_key(arg) { keys.press(k); } } else { done(&mut bot); }
+            let way = dir_cell(arg).ok_or_else(|| format!("no way named {arg:?}")).and_then(|want| arrow_for(want, &prefs).map(|k| (want, k)));
+            let (want, k) = match way {
+                Ok(w) => w,
+                Err(e) => {
+                    let msg = format!("face {arg}: {e}");
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                    done(&mut bot);
+                    return;
+                }
+            };
+            let locked = s.game.dialogue.is_some() || s.game.script_locked || field.active() || battle.active;
+            match face_step(&s.game, want, bot.last_cell.as_ref(), locked) {
+                FaceStep::Press => keys.press(k),
+                FaceStep::Wait => {}
+                FaceStep::Done => done(&mut bot),
+                FaceStep::Fail(e) => {
+                    let msg = format!("face {arg}: {e}");
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                    done(&mut bot);
+                }
+            }
         }
         "a" => {
             if t == 1 { keys.press(KeyCode::Space); }
@@ -226,12 +325,102 @@ pub(super) fn run(
                 bot.quiet = 1;
             }
         }
+        // The picture is asked for once the game says the place is drawn and on the GPU (`SceneryLoaded::settled`), and the command ends
+        // when the file is on disk, so the script goes on (or `end` exits) only after the picture exists. A scene that failed to load
+        // is a named error, not a wait.
         "capture" => {
-            if t == 1 {
-                let path = format!("../captures/bot_{arg}.png");
-                crate::flat_check::shoot(&mut commands, path);
+            let path = format!("../captures/bot_{arg}.png");
+            if bot.quiet == 0 {
+                if t == 1 && !loaded.settled(&s.game.map) {
+                    // What it waits for, named, so a run stopped from outside says it.
+                    bot.note(format!("capture {arg}: waiting for the scenery of {} ({:?})", s.game.map, loaded.waiting));
+                }
+                if !loaded.failed.is_empty() {
+                    let msg = format!("capture {arg}: scenery failed to load: {:?}", loaded.failed);
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                    done(&mut bot);
+                } else if loaded.settled(&s.game.map) {
+                    if std::path::Path::new(&path).exists() {
+                        if let Err(e) = std::fs::remove_file(&path) {
+                            let msg = format!("capture {arg}: cannot remove the old {path}: {e}");
+                            bot.note(msg.clone());
+                            bot.errors.push(msg);
+                            done(&mut bot);
+                            return;
+                        }
+                    }
+                    // The captures of this name so far: this one is in once the count has grown (a second `capture` of a name is
+                    // not mistaken for the first).
+                    match crate::flat_check::captures(std::path::Path::new(&path)) {
+                        Ok(n) => {
+                            bot.shots_before = n;
+                            bot.note(format!("capture {arg}: scenery settled on {}", s.game.map));
+                            crate::flat_check::shoot(&mut commands, path);
+                            bot.quiet = 1;
+                        }
+                        Err(e) => {
+                            let msg = format!("capture {arg}: {e}");
+                            bot.note(msg.clone());
+                            bot.errors.push(msg);
+                            done(&mut bot);
+                        }
+                    }
+                }
+            } else if asked.is_empty() {
+                // The picture has left the queue (`PendingShot` is gone once it is taken): the file is on disk, or its capture was seen
+                // and the save failed (a named error), or the capture has not come back yet.
+                match std::fs::metadata(&path) {
+                    Ok(m) => {
+                        bot.note(format!("capture {arg}: {path} written, {} bytes", m.len()));
+                        done(&mut bot);
+                    }
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        let msg = format!("capture {arg}: {path} cannot be read: {e}");
+                        bot.note(msg.clone());
+                        bot.errors.push(msg);
+                        done(&mut bot);
+                    }
+                    Err(_) => match crate::flat_check::captures(std::path::Path::new(&path)) {
+                        Ok(n) if n > bot.shots_before => {
+                            let msg = format!("capture {arg}: the picture was captured but {path} was not written");
+                            bot.note(msg.clone());
+                            bot.errors.push(msg);
+                            done(&mut bot);
+                        }
+                        // Not on disk and not captured yet: its ScreenshotCaptured has not come back.
+                        Ok(_) => {}
+                        Err(e) => {
+                            let msg = format!("capture {arg}: {e}");
+                            bot.note(msg.clone());
+                            bot.errors.push(msg);
+                            done(&mut bot);
+                        }
+                    },
+                }
             }
-            if t > 20 { done(&mut bot); }
+        }
+        // `camera <radians>`: the follow camera's turn around the player (Preferences::angle; 0 stands it south of the player, pi north
+        // of him, looking south), as the player sets it with Q/E or the mouse.
+        "camera" => {
+            match arg.parse::<f32>() {
+                // --bot-classic: the classic camera has no turn (main.rs reads the arrows at angle 0), so the command would change nothing.
+                _ if !prefs.third_person => {
+                    let msg = "camera: the classic camera (--bot-classic) does not turn".to_string();
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                }
+                Ok(a) if a.is_finite() => {
+                    prefs.angle = a;
+                    bot.note(format!("camera angle {a}"));
+                }
+                _ => {
+                    let msg = format!("camera: {arg:?} is not an angle in radians");
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                }
+            }
+            done(&mut bot);
         }
         "log" => {
             let party: Vec<String> = session.state.party.iter().map(|m| format!("species{} Lv{} {}hp", m.species, m.level, m.hp)).collect();
@@ -280,4 +469,88 @@ fn finish(bot: &mut Bot, s: &Simulation, session: &persistence::Session, exit: &
     { let msg = format!("finished on {} {:?}, {} errors", s.game.map, s.game.position, bot.errors.len()); bot.note(msg); }
     bot.enabled = false;
     exit.write(if bot.errors.is_empty() { AppExit::Success } else { AppExit::error() });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firered_native_prototype::{Cell, Game, Input, World, EAST, SOUTH};
+
+    fn world() -> World {
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    fn tick(g: &mut Game, w: &World, d: Option<Cell>) {
+        g.tick(w, Input { direction: d, ..Default::default() });
+    }
+
+    /// `face` through the game's own tick: already facing the way asked is done with no press; facing another way one press turns him in
+    /// place (no step); in continuous movement it presses nothing until a tick with no direction ends it; a line, script or battle holding
+    /// the keys and a step taken are named failures.
+    #[test]
+    fn face_turns_him_in_place_and_never_steps() {
+        let w = world();
+        let mut g = Game::new(&w, "pallet");
+        let here = |g: &Game| Some((g.map.clone(), g.position));
+        // Turn east and let the turn's ticks run out (FireRed's seven on foot), as the field does with no key held.
+        tick(&mut g, &w, Some(EAST));
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
+        let from = here(&g);
+        assert_eq!(face_step(&g, EAST, from.as_ref(), false), FaceStep::Done, "already facing east: no press");
+        assert_eq!(face_step(&g, SOUTH, from.as_ref(), false), FaceStep::Press);
+        tick(&mut g, &w, Some(SOUTH));
+        assert_eq!((g.facing, g.position, g.motion.is_none()), (SOUTH, from.clone().unwrap().1, true), "one press turns him south in place");
+        assert_eq!(face_step(&g, SOUTH, from.as_ref(), false), FaceStep::Done);
+        assert!(matches!(face_step(&g, EAST, from.as_ref(), true), FaceStep::Fail(_)), "a line or script holding the keys fails, named");
+        // A step east (completes_without_renderer: east of Pallet's start is open): turn east, then hold the key until he lands on the next
+        // cell. Landing with the key held leaves him in continuous movement, where a new direction is a step, not a turn. (The turn south's
+        // seven ticks run out first: a key during them is not read.)
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
+        tick(&mut g, &w, Some(EAST));
+        while g.busy() {
+            tick(&mut g, &w, None);
+        }
+        tick(&mut g, &w, Some(EAST));
+        assert!(g.motion.is_some(), "facing east, the held key starts the step");
+        while g.busy() {
+            tick(&mut g, &w, Some(EAST));
+        }
+        let start = from.unwrap().1;
+        assert_eq!(g.position, start.offset(EAST));
+        let after = here(&g);
+        assert!(g.continuous(), "the key held across the step keeps him in continuous movement");
+        assert_eq!(face_step(&g, SOUTH, after.as_ref(), false), FaceStep::Wait, "in continuous movement face presses nothing");
+        tick(&mut g, &w, None);
+        assert!(!g.continuous(), "a tick with no direction ends it");
+        assert_eq!(face_step(&g, SOUTH, after.as_ref(), false), FaceStep::Press);
+        assert!(matches!(face_step(&g, SOUTH, Some(&(g.map.clone(), start)), false), FaceStep::Fail(_)), "a step taken since the command began fails, named");
+    }
+
+    /// The arrow for a way follows the camera's turn as main.rs reads the arrows: at 0 the down arrow is south, at pi (the camera north of
+    /// him looking south) the up arrow is.
+    #[test]
+    fn the_arrow_for_a_way_follows_the_camera_turn() {
+        assert_eq!(arrow_at(SOUTH, 0., false), Ok(KeyCode::ArrowDown));
+        assert_eq!(arrow_at(SOUTH, std::f32::consts::PI, false), Ok(KeyCode::ArrowUp));
+        assert_eq!(arrow_at(EAST, std::f32::consts::PI, false), Ok(KeyCode::ArrowLeft));
+        assert!(arrow_at(Cell(1, 1), 0., false).is_err(), "no arrow gives a diagonal with diagonals off");
+    }
+
+    /// A capture is told from an earlier one of the same name by the count of its rows in the pictures list (`flat_check::captures_in`, the
+    /// count `captures` reads from the game's own list): a second picture of a name is one more row, and other names do not count.
+    #[test]
+    fn a_second_capture_of_a_name_is_told_from_the_first() {
+        let file = std::path::Path::new("../captures/bot_a.png");
+        let row = |f: &str| (std::path::PathBuf::from(f), 50usize, crate::flat_check::FLAT_BELOW);
+        let mut list = vec![row("../captures/bot_b.png")];
+        assert_eq!(crate::flat_check::captures_in(&list, file), 0);
+        list.push(row("../captures/bot_a.png"));
+        assert_eq!(crate::flat_check::captures_in(&list, file), 1);
+        list.push(row("../captures/bot_a.png"));
+        assert_eq!(crate::flat_check::captures_in(&list, file), 2, "the second capture of the name is one more row");
+    }
 }

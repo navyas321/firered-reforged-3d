@@ -9,7 +9,7 @@
 # - GitHub drops an entry that nobody has read for seven days, and main's is read only at a release. So `read` reads
 #   it every day (reading is all it takes), and says loudly when there is none.
 # It builds nothing. A run started by hand does both.
-name: Keep the build cache warm
+name: Cache Warmer
 
 on:
   workflow_run:
