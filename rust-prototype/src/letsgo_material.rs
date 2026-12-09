@@ -324,6 +324,53 @@ impl Drop for Timed {
 #[derive(Resource, Default)]
 pub(super) struct GlbTextures {
     files: HashMap<String, HeldFile>,
+    /// What each file's JSON chunk says, kept for the session (held-map-set): a file held again reads nothing.
+    infos: GlbInfos,
+}
+
+/// The JSON facts of each glb file (`GlbInfo`), read off the main thread and kept for the session, by path and by the file's length and
+/// modified time (a file that changed is read again). held-map-set, 12-09: with the maps drawn held and the rest let go, a crossing
+/// holds a map's files anew, and `hold_textures` read and parsed each one's JSON chunk in `PreUpdate`: 52 to 78 ms on the main thread
+/// for 15 to 47 files (t0529-792-stutter's `[SLOW] hold_textures parts: counting` lines), and again whenever a map came back. Now the
+/// read is a task on the `IoTaskPool` started the first frame the file is wanted, and `hold_textures` takes the file in the frame
+/// after it is done; the main thread only polls it, and asks the file system for the length and time.
+#[derive(Default)]
+pub(super) struct GlbInfos {
+    known: HashMap<String, (GlbStamp, GlbInfo)>,
+    reading: HashMap<String, (GlbStamp, bevy::tasks::Task<GlbInfo>)>,
+    /// How many reads were started (each file once, unless it changed).
+    pub reads: usize,
+}
+/// A file's length and modified time; a missing file has none.
+type GlbStamp = Option<(u64, Option<std::time::SystemTime>)>;
+fn glb_stamp(path: &std::path::Path) -> GlbStamp {
+    std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
+}
+impl GlbInfos {
+    /// The facts of the file at `path` (kept under `key`) when they are known for the file as it is now. Else a read is started on the
+    /// `IoTaskPool`, or one under way is polled (never waited on), and None: the caller asks again next frame.
+    pub fn get(&mut self, key: &str, path: &std::path::Path) -> Option<GlbInfo> {
+        let now = glb_stamp(path);
+        if let Some((s, info)) = self.known.get(key) {
+            if *s == now {
+                return Some(info.clone());
+            }
+        }
+        if let Some((s, task)) = self.reading.get_mut(key) {
+            if *s == now {
+                let info = bevy::tasks::futures::check_ready(task)?;
+                self.reading.remove(key);
+                self.known.insert(key.to_string(), (now, info.clone()));
+                return Some(info);
+            }
+            // The file changed while it was read: read it again.
+            self.reading.remove(key);
+        }
+        let p = path.to_path_buf();
+        self.reads += 1;
+        self.reading.insert(key.to_string(), (now, bevy::tasks::IoTaskPool::get().spawn(async move { glb_info(&p) })));
+        None
+    }
 }
 
 #[derive(Default)]
@@ -411,12 +458,17 @@ pub(super) fn hold_textures(
     let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
     let t_count = std::time::Instant::now();
     let mut counted = 0usize;
-    for f in wanted {
-        held.files.entry(f).or_insert_with_key(|f| {
+    {
+        let GlbTextures { files, infos } = &mut *held;
+        for f in wanted {
+            if files.contains_key(&f) {
+                continue;
+            }
+            // Taken the frame its JSON facts are known (read off the main thread: `GlbInfos`).
+            let Some(info) = infos.get(&f, &super::models::asset_root().join(f.replace('\\', "/"))) else { continue };
             counted += 1;
-            let info = glb_info(&super::models::asset_root().join(f.replace('\\', "/")));
-            HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() }
-        });
+            files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
+        }
     }
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
@@ -462,13 +514,13 @@ pub(super) fn hold_textures(
 
 /// What a glb file's JSON chunk says about its textures: how many there are, which its Let's Go materials name, and which of those
 /// are light ramps (a tree's second, fourth and fifth, a character's fourth: the ones `swap` clamps).
-#[derive(Default)]
-struct GlbInfo {
+#[derive(Default, Clone, Debug, PartialEq)]
+pub(super) struct GlbInfo {
     count: usize,
     named: Vec<usize>,
     ramps: Vec<usize>,
 }
-fn glb_info(path: &std::path::Path) -> GlbInfo {
+pub(super) fn glb_info(path: &std::path::Path) -> GlbInfo {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else { return GlbInfo::default() };
     let mut head = [0u8; 20];
@@ -1385,6 +1437,47 @@ mod tests {
 }
 #[cfg(test)]
 mod texture_count_tests {
+    fn glb_with(json: &[u8], path: &std::path::Path) {
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        std::fs::write(path, &glb).unwrap();
+    }
+    /// The read `get` started for `key` has ended (the IoTaskPool's thread did it; this only waits for it, the game never does).
+    fn read_done(infos: &super::GlbInfos, key: &str) {
+        while infos.reading.get(key).is_some_and(|(_, task)| !task.is_finished()) {
+            std::thread::yield_now();
+        }
+    }
+    /// held-map-set (t0529-792-stutter's `[SLOW] hold_textures` lines): a glb file's JSON facts are read once, off the main thread, and
+    /// kept for the session. The first ask starts the read and answers None (nothing waits for it), the next after the read answers with
+    /// the file's facts; the file asked for again (its map held anew) is not read again; a file that changed (another length) is read
+    /// again and answers with its new facts.
+    #[test]
+    fn a_file_held_again_is_not_read_again_and_a_changed_file_is() {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let path = std::env::temp_dir().join(format!("fr3d_glb_infos_test_{}.glb", std::process::id()));
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
+        let mut infos = super::GlbInfos::default();
+        assert_eq!(infos.get("letsgo/a.glb", &path), None, "the first ask starts the read");
+        assert_eq!(infos.reads, 1);
+        read_done(&infos, "letsgo/a.glb");
+        let first = infos.get("letsgo/a.glb", &path).expect("the read is done");
+        assert_eq!(first.count, 2);
+        for _ in 0..3 {
+            assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "held again: the kept facts");
+        }
+        assert_eq!(infos.reads, 1, "a file held again is not read again");
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
+        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a changed file is read again");
+        assert_eq!(infos.reads, 2);
+        read_done(&infos, "letsgo/a.glb");
+        assert_eq!(infos.get("letsgo/a.glb", &path).expect("the second read is done").count, 5);
+        let _ = std::fs::remove_file(&path);
+    }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
         let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
