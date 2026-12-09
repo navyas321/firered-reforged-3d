@@ -1,0 +1,517 @@
+"""SV-1 to SV-7 (design/SEVII-look-by-rule.md): the Sevii Islands' outdoor and cave maps, which Let's Go has no model of, made
+from a Let's Go donor model chosen by FireRed's own data. This module decides, from a map of world.json alone: whether the
+Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how each of its warp cells is drawn (SV-6).
+Pure Python: no game file is read here.
+"""
+import math
+import re
+import statistics
+
+# SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
+# maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
+SEVII_MAPSECS = frozenset((
+    'MAPSEC_ONE_ISLAND', 'MAPSEC_TWO_ISLAND', 'MAPSEC_THREE_ISLAND', 'MAPSEC_KINDLE_ROAD', 'MAPSEC_TREASURE_BEACH',
+    'MAPSEC_CAPE_BRINK', 'MAPSEC_BOND_BRIDGE', 'MAPSEC_THREE_ISLE_PORT', 'MAPSEC_MT_EMBER', 'MAPSEC_BERRY_FOREST',
+    'MAPSEC_THREE_ISLE_PATH', 'MAPSEC_EMBER_SPA',
+    'MAPSEC_FOUR_ISLAND', 'MAPSEC_FIVE_ISLAND', 'MAPSEC_SEVII_ISLE_6', 'MAPSEC_SEVII_ISLE_7', 'MAPSEC_SEVII_ISLE_8',
+    'MAPSEC_SEVII_ISLE_9', 'MAPSEC_RESORT_GORGEOUS', 'MAPSEC_WATER_LABYRINTH', 'MAPSEC_FIVE_ISLE_MEADOW',
+    'MAPSEC_MEMORIAL_PILLAR', 'MAPSEC_NAVEL_ROCK', 'MAPSEC_ICEFALL_CAVE', 'MAPSEC_ROCKET_WAREHOUSE', 'MAPSEC_LOST_CAVE',
+    'MAPSEC_SEVEN_ISLAND', 'MAPSEC_SIX_ISLAND', 'MAPSEC_OUTCAST_ISLAND', 'MAPSEC_GREEN_PATH', 'MAPSEC_WATER_PATH',
+    'MAPSEC_RUIN_VALLEY', 'MAPSEC_TRAINER_TOWER', 'MAPSEC_CANYON_ENTRANCE', 'MAPSEC_SEVAULT_CANYON', 'MAPSEC_TANOBY_RUINS',
+    'MAPSEC_SEVII_ISLE_22', 'MAPSEC_SEVII_ISLE_23', 'MAPSEC_SEVII_ISLE_24', 'MAPSEC_TRAINER_TOWER_2', 'MAPSEC_DOTTED_HOLE',
+    'MAPSEC_PATTERN_BUSH', 'MAPSEC_ALTERING_CAVE', 'MAPSEC_TANOBY_CHAMBERS', 'MAPSEC_TANOBY_KEY', 'MAPSEC_BIRTH_ISLAND',
+    'MAPSEC_MONEAN_CHAMBER', 'MAPSEC_LIPTOO_CHAMBER', 'MAPSEC_WEEPTH_CHAMBER', 'MAPSEC_DILFORD_CHAMBER',
+    'MAPSEC_SCUFIB_CHAMBER', 'MAPSEC_RIXY_CHAMBER', 'MAPSEC_VIAPOIS_CHAMBER',
+))
+
+# SV-2: the donor of a map by its secondary tileset and map type, the first row that matches (`None` matches any type).
+# (area, model) in Let's Go's bin/archive/field.
+CAVE_TYPES = ('MAP_TYPE_UNDERGROUND',)
+DONORS = (
+    (('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67'), None, ('area02', 'town009_00')),
+    (('secondary/berry_forest', 'secondary/viridian_forest'), None, ('forest', 'forest001_00')),
+    (('secondary/mt_ember',), None, ('r023d01', 'r023d0101_00')),
+    (('secondary/cave', 'secondary/rock_tunnel', 'secondary/tanoby_ruins'), None, ('r010d01', 'r010d0101_00')),
+    (('secondary/navel_rock',), None, ('t004d01', 't004d0101_00')),
+    (('secondary/seafoam_islands',), CAVE_TYPES, ('r020d01', 'r020d0101_00')),
+    (('secondary/digletts_cave',), None, ('r011d01', 'r011d0101_00')),
+)
+
+# SV-2: a map whose tileset's donor lacks what the map needs is given its donor here, by the map's id (data, with the reason;
+# never searched). Every other map takes its DONORS row, and a donor that lacks a piece still stops the import (SV-6).
+DONORS_BY_MAP = {
+    # Tanoby Key (digletts_cave tileset) has a way out at [7, 14]. The tileset's donor, Diglett's Cave B1F r011d0101_00, has no
+    # light card; the entrance room r011d0102_00 has the same cave look and is lit at its way out.
+    'tanoby_key': ('r011d01', 'r011d0102_00'),
+}
+
+# SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never
+# searched: a map its sea covers nowhere stops the import). map id: (area, sea file), with the reason.
+SEAS = {
+    # area02's sea_00 (the islands' donor area) covers Kindle Road (24 x 140 cells, 1393 of them water) nowhere; the only seas that
+    # cover it are area05's and area08's sea_00; area05 picked. Its donor stays area02's town009_00: area05's models have no sand
+    # picture, and Kindle Road has 343 sand cells.
+    'kindle_road': ('area05', 'sea_00'),
+}
+
+# SV-7: the secondary tilesets drawn under the open sky (the map type does not decide: Mt. Ember's summit is UNDERGROUND on one).
+SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
+                'secondary/berry_forest', 'secondary/viridian_forest')
+# SV-B: the islands' own outdoor tilesets, in the design's order (One to Three, Four and Five, Six and Seven).
+ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
+
+# include/constants/metatile_behaviors.h:72-78 (MB_CAVE_DOOR 72, MB_LADDER 73, the arrow warps 74-77, MB_FALL_WARP 78)
+MB_CAVE_DOOR, MB_LADDER, MB_FALL_WARP = 0x60, 0x61, 0x66
+ARROW_SIDES = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}   # MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP: the side one walks out by
+
+
+class SeviiError(Exception):
+    """A map the rules cannot make: the import stops and names it (SV-2)."""
+
+
+def is_sevii(fm):
+    """SV-1: whether the Sevii rules make this map: a Sevii map section, not a room (rooms are `rooms-sevii-by-rule`'s)."""
+    return fm.get('region_section') in SEVII_MAPSECS and not fm.get('indoor')
+
+
+def secondary(fm):
+    t = fm.get('tilesets') or []
+    return t[1] if len(t) > 1 else None
+
+
+def donor(fm):
+    """SV-2: the (area, model) the map takes its look from: its DONORS_BY_MAP row, else the first DONORS row naming its secondary
+    tileset and map type. A map no row matches stops the import (SeviiError, naming the map and its tileset)."""
+    if fm.get('id') in DONORS_BY_MAP:
+        return DONORS_BY_MAP[fm['id']]
+    tileset, kind = secondary(fm), fm.get('map_type')
+    for tilesets, types, model in DONORS:
+        if tileset in tilesets and (types is None or kind in types):
+            return model
+    raise SeviiError(f"{fm.get('id')}: no Let's Go donor for tileset {tileset} ({kind}): add a row to stand_in.DONORS")
+
+
+def has_sky(fm):
+    """SV-7: an outdoor tileset has sky and the outdoor light; any other is a cave's (MC-7's light, no sky)."""
+    return secondary(fm) in SKY_TILESETS
+
+
+def warp_looks(fm):
+    """SV-6: how each warp cell is drawn, by its FireRed behaviour: {(x, z): (look, side)}.
+    'ladder' (MB_LADDER: the donor's ladder part on the cell, MC-3); 'arrow' (an arrow warp: the wall is left open on `side`,
+    the side one walks out by, with the exit glow facing out); 'hole' (MB_FALL_WARP: a hole in the floor, MC-2's look);
+    'mouth' (MB_CAVE_DOOR under the sky: a cave mouth placed as a building of kind cave); 'opening' (MB_CAVE_DOOR in a cave:
+    an opening in the wall run with the exit glow); 'entry' (any other warp: a way in placed by the Kanto entry rules,
+    `world_fit` entries and `place_building`). `side` is None but for an arrow."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * len(fm['tiles']):
+        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its warps cannot be read")
+    out = {}
+    for wp in fm.get('warps', []):
+        x, z = wp['at']
+        b = behaviours[z * w + x]
+        if b == MB_LADDER:
+            out[(x, z)] = ('ladder', None)
+        elif b in ARROW_SIDES:
+            out[(x, z)] = ('arrow', ARROW_SIDES[b])
+        elif b == MB_FALL_WARP:
+            out[(x, z)] = ('hole', None)
+        elif b == MB_CAVE_DOOR:
+            out[(x, z)] = ('mouth' if has_sky(fm) else 'opening', None)
+        else:
+            out[(x, z)] = ('entry', None)
+    return out
+
+
+def opened(fm, warps):
+    """SV-6: the blocked cells a warp leaves open, {cell: side}, `side` the way out (dx, dz): an arrow warp's neighbour on the
+    side one walks out by; a cave door's neighbour opposite the one side one walks in from (FireRed draws a cave's door as a
+    notch in its wall: blocked on three sides). Such a cell is drawn as floor with no wall, so the wall runs round it stand on
+    either side of the way out. A cave door that is not a notch (not exactly one side open) stops the import (SeviiError).
+    A neighbour off the map, or not blocked, is no wall to open."""
+    t = fm['tiles']
+    h, w = len(t), len(t[0])
+    blocked = lambda x, z: not (0 <= x < w and 0 <= z < h) or t[z][x] == 'X'
+    out = {}
+    for (x, z), (look, side) in sorted(warps.items()):
+        if look == 'opening':
+            ins = [(dx, dz) for dx, dz in ((0, -1), (1, 0), (0, 1), (-1, 0)) if not blocked(x + dx, z + dz)]
+            if len(ins) != 1:
+                raise SeviiError(f"{fm.get('id')}: the cave door at {[x, z]} is open on {len(ins)} sides, not a notch in a wall")
+            side = (-ins[0][0], -ins[0][1])
+        elif look != 'arrow':
+            continue
+        cx, cz = x + side[0], z + side[1]
+        if 0 <= cx < w and 0 <= cz < h and t[cz][cx] == 'X':
+            out[(cx, cz)] = side
+    return out
+
+
+def usual_thing(things):
+    """SV-6: the donor's usual piece among `things` (area_rules.things of one kind): the shape most of them share (their
+    triangle count, and their size rounded to a tenth of a tile), the first by its parts' keys among those. None for none."""
+    def shape(t):
+        x0, x1, z0, z1 = t['bbox']
+        ys = [v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri]
+        return (sum(len(p['tris']) for p in t['parts']), round(x1 - x0, 1), round(z1 - z0, 1), round(max(ys) - min(ys), 1))
+    if not things:
+        return None
+    count = {}
+    for t in things:
+        count[shape(t)] = count.get(shape(t), 0) + 1
+    best = max(count.values())
+    return min((t for t in things if count[shape(t)] == best), key=lambda t: sorted(p['key'] for p in t['parts']))
+
+
+def yaw_across(thing, side):
+    """SV-6: the turn (radians about the vertical) that stands a flat piece (a ladder, a light card) across `side` (dx, dz):
+    its wide run square to the way one goes. A piece whose run along x is the longer one is across a north or south side."""
+    x0, x1, z0, z1 = thing['bbox']
+    along_x = (x1 - x0) >= (z1 - z0)
+    across_x = side[0] == 0
+    return 0.0 if along_x == across_x else math.pi / 2
+
+
+def turned_root(thing, yaw):
+    """SV-6: the root (tx, tz) in tiles that, with gf2glb.convert's `place` turning the model by `yaw` inside it, stands the
+    middle of `thing` (its box's middle, in the model's tiles) at the origin: the turned middle, moved back."""
+    x0, x1, z0, z1 = thing['bbox']
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    c, s = math.cos(yaw), math.sin(yaw)
+    return -(cx * c + cz * s), -(-cx * s + cz * c)
+
+
+# SV-3 outdoors: the class of ground a cell one walks on shows, by FireRed's own data (import_world's tile letters and the
+# metatile behaviours of include/constants/metatile_behaviors.h: MB_TALL_GRASS 6, MB_MOUNTAIN_TOP 12, MB_SHALLOW_WATER 21, MB_SAND 28,
+# MB_ROCK_STAIRS 36), and the Let's Go picture each class wears: the picture of
+# the donor whose name the class's pattern takes and that lies on the most up-facing area of the donor's faces. A picture is
+# Let's Go's common one (_com) or its area's own (_area02: Cinnabar's cliff tops wear cliff02_area02, none a _com cliff).
+MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
+CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
+                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
+GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+# SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
+# model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
+CLASS_DONORS = {
+    # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
+    # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
+    'sand': ('area02', 'road021_00'),
+}
+
+
+def cell_class(fm, x, z):
+    """SV-3: 'water' (a water tile), 'blocked' (a blocked tile: SV-4, SV-5 draw it), else the ground it shows: 'sand' (MB_SAND,
+    and MB_SHALLOW_WATER, the wet sand of a beach), 'rock' (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS: a mountain's bare rock), 'path'
+    (the general tileset's path metatiles, import_world's 'p'), else 'grass' (FireRed's plain ground and its tall grass)."""
+    ch = fm['tiles'][z][x]
+    if ch == 'W':
+        return 'water'
+    if ch == 'X':
+        return 'blocked'
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * len(fm['tiles']):
+        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its ground cannot be classed")
+    b = behaviours[z * w + x]
+    if b in (MB_SAND, MB_SHALLOW_WATER):
+        return 'sand'
+    if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
+        return 'rock'
+    if ch == 'p':
+        return 'path'
+    return 'grass'
+
+
+def pictures_in(material, names):
+    """The donor's pictures (`names`, the stems of its picture files) a material's name is made of: Let's Go names a blended
+    material by its pictures one after the other (grass01_com_soil01_com). Longest first, none inside another found."""
+    out = []
+    for n in sorted(names, key=len, reverse=True):
+        if n in material and not any(n in o for o in out):
+            out.append(n)
+    return out
+
+
+def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
+    """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
+    pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
+    with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
+    (SeviiError, naming the map and the class)."""
+    area, by_material = {}, {}
+    for m, t in faces:
+        if _normal_y(t) < FLOOR_NORMAL:
+            continue
+        a = _area(t)
+        for pic in picture_of(m):
+            area[pic] = area.get(pic, 0.0) + a
+            by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
+    out = {}
+    for cls, pat in CLASS_PICTURES:
+        if cls not in wanted:
+            continue
+        got = [(a, p) for p, a in area.items() if re.match(pat, p)]
+        if not got:
+            raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
+        pic = max(got)[1]
+        out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
+    return out
+
+
+def sea_beds(mid, fm, ground, sea_levels):
+    """SV-8 with the harbour's rule R1b: a Sevii island on its donor's sea has that sea as the one water over FireRed's water cells, so
+    no pond is written and each group of water cells (area_rules.ponds) is a bed at least a rim (0.12) under the sea's level
+    (harbour_rules.one_water); the importer lowers the ground half a unit under each bed's level. `ground(x, z)`: FireRed's ground;
+    `sea_levels`: the flat planes of the sea file laid on the map. A sea with no flat plane stops the import, naming the map."""
+    import area_rules
+    import harbour_rules
+    if not sea_levels:
+        raise SeviiError(f'{mid}: its sea has no flat plane to lay its water cells under (SV-8)')
+    ponds, beds = harbour_rules.one_water(True, area_rules.ponds(fm, ground), sea_levels)
+    assert not ponds, ponds        # one_water with a sea writes no pond
+    return beds
+
+
+def sea_offset(wet, covered):
+    """SV-8: where the map lies on its donor's sea: the offset (dx, dz), in whole tiles, that puts every water cell of the map
+    (`wet`, (x, z) cells) on a tile the sea's own water faces cover (`covered`, the tiles of the donor's sea file at root 0 whose
+    middle is under its water). Of the offsets that cover them all, the one that puts the middle of the map's water nearest the
+    middle of the sea's, the first in z then x of those as near (no root is typed). None when none covers them all: the sea is too small or holed there (the import
+    stops, naming the map). A map with no water lies anywhere: (0, 0)."""
+    if not wet:
+        return (0, 0)
+    if not covered:
+        return None
+    cx0, cx1 = min(c[0] for c in covered), max(c[0] for c in covered)
+    cz0, cz1 = min(c[1] for c in covered), max(c[1] for c in covered)
+    wx0, wx1 = min(c[0] for c in wet), max(c[0] for c in wet)
+    wz0, wz1 = min(c[1] for c in wet), max(c[1] for c in wet)
+    want = ((cx0 + cx1) / 2 - (wx0 + wx1) / 2, (cz0 + cz1) / 2 - (wz0 + wz1) / 2)
+    best = None
+    for dz in range(cz0 - wz0, cz1 - wz1 + 1):
+        for dx in range(cx0 - wx0, cx1 - wx1 + 1):
+            far = (dx - want[0]) ** 2 + (dz - want[1]) ** 2
+            if best is not None and far >= best[0]:
+                continue
+            if all((x + dx, z + dz) in covered for x, z in wet):
+                best = (far, (dx, dz))
+    return best[1] if best else None
+
+
+def class_quads(fm, ground, holes=()):
+    """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
+    ground), every cell one walks on in the quad list of its class."""
+    out = {}
+    for z in range(len(fm['tiles'])):
+        for x in range(len(fm['tiles'][0])):
+            cls = cell_class(fm, x, z)
+            if cls in ('water', 'blocked') or (x, z) in holes:
+                continue
+            out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    return out
+
+
+# SV-3, SV-4: what the donor model draws, measured from its own triangles. A face is floor when its normal points up at least as much
+# as the importer calls a floor face (terrain/scenery_kinds FLOOR_NORMAL), and wall when it points up less than its complement.
+FLOOR_NORMAL = 0.65
+
+
+def _area(t):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    return 0.5 * math.sqrt((uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2)
+
+
+def _normal_y(t):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    n = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return abs(ny) / n if n else 0.0
+
+
+def donor_looks(mat_tris):
+    """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
+    up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
+    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed."""
+    floor, wall, cells = {}, {}, {}
+    for mat, t in mat_tris:
+        ny, a = _normal_y(t), _area(t)
+        if ny >= FLOOR_NORMAL:
+            floor[mat] = floor.get(mat, 0.0) + a
+        elif ny < 1.0 - FLOOR_NORMAL:
+            wall[mat] = wall.get(mat, 0.0) + a
+            c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
+            lo, hi = cells.get(c, (math.inf, -math.inf))
+            cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
+    if not floor or not wall:
+        raise SeviiError(f"the donor has no {'floor' if not floor else 'wall'} faces")
+    return dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
+                wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+
+
+def wall_runs(fm, is_wall):
+    """SV-4: the faces of FireRed's walls: for each cell `is_wall(x, z)` names, its top, and each side that meets a cell it does
+    not (a cell one stands on, water, or the map's edge): [(x, z, side)] with side None for the top, else (dx, dz)."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    out = []
+    for z in range(h):
+        for x in range(w):
+            if not is_wall(x, z):
+                continue
+            out.append((x, z, None))
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, nz = x + d[0], z + d[1]
+                if 0 <= nx < w and 0 <= nz < h and not is_wall(nx, nz):
+                    out.append((x, z, d))
+    return out
+
+
+def glb_faces(path):
+    """[(material, [(x, y, z) * 3], [(u, v) * 3])] of every textured triangle of a glb, in its world (the donor as the
+    importer converts it): the faces donor_looks and picture_rate read."""
+    import json as _json
+    import struct
+    import world_fit
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    start = 20 + n + 8
+
+    def acc(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
+        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+        size = struct.calcsize(fmt)
+        stride = v.get('byteStride', size * comp)
+        off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    out = []
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        for prim in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
+            if 'TEXCOORD_0' not in prim['attributes']:
+                continue
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(prim['attributes']['POSITION'])]
+            uv = acc(prim['attributes']['TEXCOORD_0'])
+            idx = [k[0] for k in acc(prim['indices'])] if 'indices' in prim else list(range(len(pos)))
+            mat = j['materials'][prim['material']].get('name', '').split('|')[0] if 'material' in prim else ''
+            for t in range(0, len(idx) - 2, 3):
+                k = idx[t:t + 3]
+                out.append((mat, [pos[q] for q in k], [uv[q] for q in k]))
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    return out
+
+
+def picture_rate(faces, material):
+    """SV-3, SV-4: how many picture units one tile is on the donor's own faces of `material`: the median, over the edges of those
+    faces, of the picture's length over the edge's length. A mesh the import makes in that material is mapped at this rate,
+    so its picture repeats as often as on the donor. `faces`: glb_faces."""
+    ratios = []
+    for mat, t, uv in faces:
+        if mat != material:
+            continue
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            d = math.dist(t[a], t[b])
+            if d > 0:
+                ratios.append(math.dist(uv[a], uv[b]) / d)
+    if not ratios:
+        raise SeviiError(f"the donor draws nothing in {material}")
+    return statistics.median(ratios)
+
+
+def material_picture(path, material, dest):
+    """The picture (png) a glb's material `material` wears, written to `dest`; the path, or None when it wears none."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    start = 20 + n + 8
+    for mat in j.get('materials', []):
+        if mat.get('name', '').split('|')[0] != material:
+            continue
+        tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if tex is None:
+            return None
+        view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
+        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        return dest
+    return None
+
+
+def made_faces(fm, ground, looks, is_wall, holes=()):
+    """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
+    order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
+    every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
+    names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    floor, wall = [], []
+    for z in range(h):
+        for x in range(w):
+            if is_wall(x, z) or fm['tiles'][z][x] == 'W' or (x, z) in holes:
+                continue
+            floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for x, z, side in wall_runs(fm, is_wall):
+        top = ground(x, z) + looks['wall_height']
+        if side is None:
+            wall.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+            continue
+        sx, sz = side
+        # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
+        a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+        b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+        wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    return dict(floor=floor, wall=wall)
+
+
+def write_faces(path, faces, pictures, rates):
+    """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
+    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
+    from gf2glb import GLB
+    g = GLB()
+    g.j['nodes'].append(dict(name='sevii', children=[]))
+    for kind, quads in sorted(faces.items()):
+        if not quads:
+            continue
+        pos, nrm, uv, idx = [], [], [], []
+        r = rates[kind]
+        for q in quads:
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = q[0], q[1], q[2]
+            ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+            if kind == 'wall' and ny / ln >= FLOOR_NORMAL:
+                n = (nx / ln, ny / ln, nz / ln)
+                tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
+            elif kind.startswith('floor'):
+                ny_up = -1.0 if ny / ln < 0 else 1.0          # a floor faces up
+                n = (nx / ln * ny_up, ny / ln * ny_up, nz / ln * ny_up)
+                tex = [(p[0] * r, p[2] * r) for p in q]
+            else:
+                n = (nx / ln, ny / ln, nz / ln)
+                tex = [((p[0] + p[2]) * r, -p[1] * r) for p in q]      # a side runs along x or z: x + z is the length along it
+            k = len(pos)
+            pos += q
+            nrm += [n] * 4
+            uv += tex
+            idx += [k, k + 2, k + 1, k, k + 3, k + 2] if kind.startswith('floor') else [k, k + 1, k + 2, k, k + 2, k + 3]
+        mid = g.material('sevii_' + kind, pictures[kind], False, False)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        g.j['meshes'].append(dict(name=kind, primitives=[prim]))
+        g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
+        g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
+    g.j['scenes'][0]['nodes'] = [0]
+    for k in ('textures', 'images'):
+        if not g.j[k]:
+            del g.j[k]
+    g.save(path)
+    return path
