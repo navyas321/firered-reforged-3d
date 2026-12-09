@@ -1260,6 +1260,11 @@ impl Game {
     pub fn busy(&self) -> bool {
         self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
     }
+    /// He is in continuous movement (CheckMovementInputNotOnBike): a new direction now moves him at once instead of turning him in place.
+    /// It ends on the first tick that reads no direction (`tick`).
+    pub fn continuous(&self) -> bool {
+        self.continuous
+    }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
     pub fn body_pos(&self) -> [f32; 2] {

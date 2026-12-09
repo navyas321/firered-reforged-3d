@@ -142,7 +142,7 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
 
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
-pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>, mounts: Query<(Entity, &models::Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) {
+pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>, mounts: Query<(Entity, &models::Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>) {
     // The boxes' Summary lends the party its copies (persistence::party_lent): nothing reads them as the player's team meanwhile.
     if session.party_lent {
         return;
