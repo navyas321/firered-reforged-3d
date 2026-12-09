@@ -12849,17 +12849,21 @@ mod tests {
     #[test]
     fn metronome_in_a_battle_calls_a_move_of_the_flagged_pool() {
         let (b0, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
-        let pool: Vec<String> = modern_metronome_pool(&b0, &all).iter().map(|id| all.move_names[id].clone()).collect();
+        let pool_ids = modern_metronome_pool(&b0, &all);
+        let pool: Vec<String> = pool_ids.iter().map(|id| all.move_names[id].clone()).collect();
         let banned: Vec<String> = ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"].iter().map(|id| all.move_names[*id].clone()).collect();
         assert!(banned.iter().all(|n| !pool.contains(n)), "{banned:?}");
         let mut called = std::collections::BTreeSet::new();
         for seed in 1..=300u32 {
             let (mut b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
             b.rng = battle::Rng { state: seed, calls: 0 };
+            // The move it called is the pool's entry at the draw's position (the one roll METRONOME makes, by name order), and the battle says it used that move.
+            let draw = battle::Rng { state: seed, calls: 0 }.next();
+            let expected = pool_ids[usize::from(draw) % pool_ids.len()].clone();
             run_move(&mut b, &all, 0, 0).unwrap();
-            let used: Vec<String> = said_since(&b, 0).into_iter().filter_map(|l| l.strip_prefix("BULBASAUR used ").and_then(|r| r.strip_suffix('!')).map(String::from)).collect();
-            assert_eq!(used.first().map(String::as_str), Some("METRONOME"), "seed {seed}: {used:?}");
-            assert!(used.len() >= 2, "seed {seed}: METRONOME and the move it called (and any it calls in turn): {used:?}");
+            let said = said_since(&b, 0);
+            let used: Vec<String> = said.iter().filter_map(|l| l.strip_prefix("BULBASAUR used ").and_then(|r| r.strip_suffix('!')).map(String::from)).collect();
+            assert_eq!(used.get(1), Some(&all.move_names[&expected]), "seed {seed}: the draw {draw} calls {expected}; said {said:?}");
             assert!(pool.contains(&used[1]) && !banned.contains(&used[1]), "seed {seed}: called {} which is not of the pool", used[1]);
             called.insert(used[1].clone());
         }
