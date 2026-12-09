@@ -304,6 +304,9 @@ def fit(e, quarter, want):
 # shipped before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
 # rooms-drawn-piece-first-changes-six-shipped-picks).
 DRAWN_FIRST = ("PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance")
+# RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
+# it the room draws it, even when it covers under half its cells (that is logged, not left out). One name for the bound the pick already used.
+LEFT_OUT_BELOW = 0.5
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
 
@@ -2411,9 +2414,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
-                            # draws (squeeze's own `fits`: the room shows it, or leaves it out and shows its cells as blocks) before one it leaves
+                            # draws (scaled to at least LEFT_OUT_BELOW: the bound the pick below already leaves a piece out by) before one it leaves
                             # out. Every other room keeps the plain nearest as shipped.
-                            drawn = info["class"] in ("wall", "cover", "cushion") or sq[2]
+                            drawn = scale >= LEFT_OUT_BELOW
                             if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if name in DRAWN_FIRST else (cost < nearest[0][0]))):
                                 nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
@@ -2431,13 +2434,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                 if not found and fallback is not None:
                     found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
-                if not found and nearest and info.get("near") and nearest[0][6] < 0.5:
+                if not found and nearest and info.get("near") and nearest[0][6] < LEFT_OUT_BELOW:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
                     break
                 if not found and nearest:
                     item, place = nearest
-                    if item[6] < 0.5:
+                    if item[6] < LEFT_OUT_BELOW:
                         _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
                         sx_, sz_, _ = squeeze(e_, q_, want)
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
