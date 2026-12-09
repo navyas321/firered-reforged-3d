@@ -3435,27 +3435,33 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
     out
 }
 /// The maps drawn around `start`, and the maps whose border pattern the fill may show (S1, SW-2; D-347), each with its offset in
-/// start's frame. Drawn: FireRed's own (fieldmap.c:103-171, `InitMapLayoutData` -> `InitBackupMapLayoutConnections`): the map and the
-/// maps of its connections, nothing further (held-map-set: two connections out, the fill's far maps, a third ring and the warps' maps
-/// held the Let's Go scenes of 16 to 24 maps where FireRed holds 3, and the game ran out of memory, tmp\mem-breakdown-vermilion.md).
-/// Inside, the room alone. `around`: the drawn maps and every connected map within twice the fill's reach (`FILL`) of one (the only
-/// maps that can be nearest to a fill cell); only their map data is read, never a scene.
+/// start's frame. Drawn: the map, the maps of its connections (FireRed's own set, fieldmap.c:103-171, `InitMapLayoutData` ->
+/// `InitBackupMapLayoutConnections`), and the maps that come within the fill's reach (`FILL`) of one of those, which takes in the
+/// second ring. The second ring is the least D-347 allows: what a cell shows never depends on the current map, and a cell within
+/// `FILL` of a connection is seen from both sides of that border, so a map there is drawn from both sides and not as border fill
+/// from one (world_fill's `every_border_shows_the_same_from_either_side`). Nothing further (held-map-set: the flight's wider view,
+/// a third ring and the warps' maps held the Let's Go scenes of 16 to 24 maps, and the game ran out of memory,
+/// tmp\mem-breakdown-vermilion.md). Inside, the room alone. `around`: the drawn maps and every connected map within twice the
+/// fill's reach of one (the only maps that can be nearest to a fill cell); only their map data is read, never a scene.
 pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
     use super::world_fill::FILL;
-    let drawn = neighbourhood(world, start, 1);
+    let all = neighbourhood(world, start, usize::MAX);
     let rect = |(id, o): &(String, Vec3)| {
         let m = world.map(id);
         (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
     };
     // Tiles between two maps' rectangles (0 when they touch or overlap).
     let gap = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| (a.0 - (b.0 + b.2)).max(b.0 - (a.0 + a.2)).max(a.1 - (b.1 + b.3)).max(b.1 - (a.1 + a.3)).max(0);
+    let near: Vec<(i32, i32, i32, i32)> = neighbourhood(world, start, 1).iter().map(rect).collect();
+    let drawn: Vec<(String, Vec3)> = all.iter().filter(|m| near.iter().any(|n| gap(*n, rect(m)) <= FILL)).cloned().collect();
     let shown: Vec<(i32, i32, i32, i32)> = drawn.iter().map(rect).collect();
-    let around = neighbourhood(world, start, usize::MAX).into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
+    let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
-/// Holds the Let's Go scenes of the maps drawn (`in_view`: the player's map and its connections, FireRed's set) and lets go of
-/// the rest the frame the map changes (BL-3287, held-map-set). Runs before `rebuild`, so every map it draws is held. A crossing asks
-/// for the new map's connections at once, all of them, read off the main thread while the player walks across the map he entered;
+/// Holds the Let's Go scenes of the maps drawn (`in_view`: the player's map, its connections, and the maps within the fill's reach
+/// of those, D-347) and lets go of the rest the frame the map changes (BL-3287, held-map-set). Runs before `rebuild`, so every map
+/// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
+/// map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
 /// Nothing is read ahead of a border, and inside a building no outdoor map is held.
 pub(super) fn keep_scenes(
@@ -4081,23 +4087,46 @@ mod tests {
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
     }
 
-    /// held-map-set: the maps drawn (and so held, `keep_scenes`) are FireRed's own (fieldmap.c:103-171): for every map of the world, the
-    /// map and the maps of its connections, nothing more; inside, the room alone. Route 3 draws Pewter and Route 4, not Cerulean nor
-    /// Saffron (the 12-08 tour that ran out of memory held both).
+    /// held-map-set: the maps drawn (and so held, `keep_scenes`): for every map of the world, FireRed's own set (fieldmap.c:103-171,
+    /// the map and the maps of its connections) and past it only the maps D-347 needs (within the fill's reach of a connection);
+    /// inside, the room alone. Route 3 draws five maps, not the twenty the 12-08 tour held when it ran out of memory.
     #[test]
-    fn the_maps_drawn_are_the_map_and_its_connections_for_every_map() {
+    fn the_maps_drawn_are_the_connections_and_the_maps_in_their_fill_for_every_map() {
+        use crate::world_fill::FILL;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for m in &world.maps {
-            let mut drawn: Vec<String> = in_view(&world, &m.id).0.into_iter().map(|(id, _)| id).collect();
+            let (drawn, _) = in_view(&world, &m.id);
+            let ring1 = neighbourhood(&world, &m.id, 1);
+            let in_ring1 = |id: &str| ring1.iter().any(|(r, _)| r == id);
+            // FireRed's own set, as before: the drawn maps of ring 1 are exactly the map and its connections (fieldmap.c:103-171).
+            let mut own: Vec<String> = drawn.iter().map(|(id, _)| id.clone()).filter(|id| in_ring1(id)).collect();
             let mut want: Vec<String> = std::iter::once(m.id.clone()).chain(m.connections.iter().filter(|_| !m.indoor).map(|c| c.map.clone())).collect();
-            drawn.sort();
+            own.sort();
             want.sort();
             want.dedup();
-            assert_eq!(drawn, want, "{}: the map and its connections", m.id);
+            assert_eq!(own, want, "{}: the map and its connections", m.id);
+            // Each map drawn past them is one the camera can see from a connection: within the fill's reach (`FILL`) of a ring-1 map (D-347).
+            let rect = |id: &str, o: Vec3| {
+                let d = world.map(id);
+                (o.x.round() as i32, o.z.round() as i32, d.width() as i32, d.height() as i32)
+            };
+            for (id, o) in drawn.iter().filter(|(id, _)| !in_ring1(id)) {
+                let (x, z, w, h) = rect(id, *o);
+                let close = ring1.iter().any(|(n, no)| {
+                    let (nx, nz, nw, nh) = rect(n, *no);
+                    (nx - (x + w)).max(x - (nx + nw)).max(nz - (z + h)).max(z - (nz + nh)).max(0) <= FILL
+                });
+                assert!(close, "{}: {id} is drawn but is past the fill's reach of every connection", m.id);
+            }
+            if m.indoor {
+                assert_eq!(drawn.len(), 1, "{}: inside, the room alone", m.id);
+            }
         }
-        let route3: Vec<String> = in_view(&world, "route3").0.into_iter().map(|(id, _)| id).collect();
-        assert_eq!(route3.len(), 3, "{route3:?}");
-        assert!(route3.iter().all(|id| ["route3", "route4", "pewter"].contains(&id.as_str())), "{route3:?}");
+        // The case that ran out of memory (tmp\mem-breakdown-vermilion.md: 20 maps held on Route 3): the map, its two connections and
+        // the two maps past them.
+        let mut route3: Vec<String> = in_view(&world, "route3").0.into_iter().map(|(id, _)| id).collect();
+        route3.sort();
+        assert_eq!(route3, ["cerulean", "pewter", "route2", "route3", "route4"], "{route3:?}");
     }
 
     /// F2: beside a lower neighbour the own-ground floor sheet lies under the neighbour's ground (Route 4 and Route 24 are higher
