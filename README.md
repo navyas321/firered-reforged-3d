@@ -69,7 +69,7 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Route 24 and Route 25 | Partly done | Not played through yet | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | Not played through yet | Yes | All 6 | Yes |
 | Vermilion City | Partly done | Not played through yet | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not played through yet | In part | 167 of 177 | In part |
+| The rest of Kanto | Partly done | Not played through yet | In part | 165 of 177 | In part |
 
 Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 
