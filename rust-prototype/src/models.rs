@@ -3064,7 +3064,8 @@ pub(super) fn ride_mount(
     }
 }
 /// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds, how
-/// many may be seen (visibility) and how many a camera DID see last frame (`ViewVisibility`, after culling: the owner's 0.17.3 ride and the
+/// many may be seen (visibility) and how many some view saw last frame (`ViewVisibility`, after culling; set by ANY view, a light's shadow
+/// view included, so not proof of a draw: the owner's 0.17.3 ride and the
 /// 12-08 v0.18.6 install copy drew no bicycle while every mesh was "visible"), where it stands, how far the farthest of its meshes is from
 /// that, and where RED stands (None: no mount root).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3093,15 +3094,18 @@ pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &Global
     Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, viewed, root: at.translation(), far, player })
 }
 /// The riding motions the player's model plays now, read from its AnimationPlayer (what is drawn, not what the Character asks for): none
-/// may play once he is off (the bicycle row, 12-08: on foot RED stayed crouched in the bicycle's riding motion).
-pub(super) fn player_ride_clips(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, players: &Query<(&AnimationPlayer, &Playback)>) -> Vec<String> {
-    players.iter()
-        .filter(|(_, pb)| roots.get(pb.owner).is_ok_and(|(_, r, _, _)| matches!(r.role, Role::Player)))
-        .flat_map(|(player, pb)| pb.named.iter().filter(|(_, node)| player.is_playing_animation(*node)).map(|(n, _)| n.clone()).collect::<Vec<_>>())
-        .collect()
+/// may play once he is off (the bicycle row, 12-08: on foot RED stayed crouched in the bicycle's riding motion). An error, named, unless
+/// exactly one AnimationPlayer plays the player's model and that model has riding motions: with none to read, "none playing" proves nothing.
+pub(super) fn player_ride_clips(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, players: &Query<(&AnimationPlayer, &Playback)>) -> Result<Vec<String>, String> {
+    let mine: Vec<_> = players.iter().filter(|(_, pb)| roots.get(pb.owner).is_ok_and(|(_, r, _, _)| matches!(r.role, Role::Player))).collect();
+    let [(player, pb)] = mine[..] else { return Err(format!("{} animation players play the player's model, not one", mine.len())) };
+    if pb.named.is_empty() {
+        return Err("the player's model has no riding motions (no clip called Ride...) to read".to_string());
+    }
+    Ok(pb.named.iter().filter(|(_, node)| player.is_playing_animation(*node)).map(|(n, _)| n.clone()).collect())
 }
 /// A ride smoke's look at the ridden mount (FR3D_RIDE_SMOKE set): every two seconds of real time while a mount stands, one `[mount]` line for
-/// its root and one for each of its meshes: whether the mesh asset is loaded, may be seen, WAS seen by a camera last frame, its box, and its
+/// its root and one for each of its meshes: whether the mesh asset is loaded, may be seen, was seen by some view last frame, its box, and its
 /// material with its base texture (loaded, size, mips, pixels in memory). The bicycle row (12-08): on the v0.18.6 install copy every mesh
 /// was "visible" and none was drawn; these lines say which part of the draw is missing.
 pub(super) fn mount_report(
@@ -4841,7 +4845,7 @@ mod mount_draw_tests {
         assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
         let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
         let d = read(&mut world).unwrap();
-        assert_eq!((d.meshes, d.seen, d.viewed), (1, 1, 0), "a visible mesh no camera saw (culled, or not yet drawable) is not viewed");
+        assert_eq!((d.meshes, d.seen, d.viewed), (1, 1, 0), "a visible mesh no view saw (culled by every view) is not viewed");
         world.entity_mut(mesh).get_mut::<ViewVisibility>().unwrap().set();
         assert_eq!(viewed(read(&mut world)), Some(1), "a mesh a camera saw is viewed");
         let d = read(&mut world).unwrap();

@@ -1921,9 +1921,9 @@ pub(super) fn drive(
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
-                // The mount's own scene is ready, did not fail, holds meshes, and the camera DID see every one of them last frame (ViewVisibility,
-                // after culling and with its material drawable): owner 0.17.3, Vermilion, and the 12-08 v0.18.6 install copy: RED rode with no
-                // bicycle drawn while every mesh was "visible".
+                // The mount's own scene is ready, did not fail, holds meshes, and some view saw every one of them last frame (ViewVisibility,
+                // after culling; set by ANY view, a light's shadow view included, so not proof of a draw: find find-bike-drawn-check-passes-undrawn).
+                // Owner 0.17.3, Vermilion, and the 12-08 v0.18.6 install copy: RED rode with no bicycle drawn while every mesh was "visible".
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
                     // Read from the world, not from a picture: its meshes are all seen, and they stand at RED (the bicycle under him, within two metres).
@@ -1933,7 +1933,7 @@ pub(super) fn drive(
                 // Off it, and RED's model plays no riding motion any more (the bicycle row, 12-08: on foot he stayed crouched in it).
                 "off the bicycle" => {
                     let riding = super::models::player_ride_clips(&drawn.0, &drawn.4);
-                    (s.game.mount.is_none() && riding.is_empty(), format!("{:?}, riding motions playing {riding:?}", s.game.mount))
+                    (s.game.mount.is_none() && riding.as_ref().is_ok_and(|r| r.is_empty()), format!("{:?}, riding motions playing {riding:?}", s.game.mount))
                 }
                 // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
                 "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
