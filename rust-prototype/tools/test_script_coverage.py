@@ -100,10 +100,6 @@ STUB_GROUPS = {
     'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    'the braille signs (piece braille-signs)': {
-        'braillemessage': "the sign's braille window is not drawn: the text is read and the script goes on",
-        'getbraillestringwidth': "the braille text is not measured: VAR_0x8004 is set to 0, and the one script that reads it (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now",
-    },
     'the slot machines': {
         'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
     },
