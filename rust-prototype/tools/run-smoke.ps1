@@ -251,8 +251,9 @@ $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^"
 # A run takes one of the named slots (2 by default; FR3D_GAME_SLOTS = 1 to 8 for an experiment, see
 # Get-GameSlotCount; the names fr3d-game-slot-1 and -2 are the same with or without the variable, the higher
 # ones continue the numbers) before it starts its game. A slot is a named mutex, so it frees itself if the
-# run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
-# The result carries the slot taken (slot, 0 if none) and the count (slots) beside slot_waited_s.
+# run is killed. A run waits for a slot as long as it takes: there is no time limit and it never starts without one
+# (a run that went ahead after ten minutes let many games start at once on 2026-12-08 and they ran the PC out of memory).
+# The result carries the slot taken (slot, 1 or more) and the count (slots) beside slot_waited_s.
 $slotCount = Get-GameSlotCount $env:FR3D_GAME_SLOTS
 $slotNumber = 0
 $slot = $null
@@ -266,9 +267,7 @@ while (!$slot) {
         if ($got) { $slot = $m; $slotNumber = $i } else { $m.Dispose() }
     }
     if ($slot) { break }
-    $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
-    if ($slotWaited -ge 600) { break }
-    Start-Sleep -Milliseconds 250  # fg-wait-ok: bounded by the ten minutes above
+    Start-Sleep -Milliseconds 250  # fg-wait-ok: waits for a slot to free, with no limit and no going ahead (the slot is the memory gate)
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
@@ -294,13 +293,14 @@ try {
     # had been started close together. With a gap of a second and a half it still happened seven times that
     # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
     # turns through one named lock, held for that long after each start.
+    # A run waits for its turn as long as it takes (each start holds the lock for the gap only): it never starts without the lock.
     # Auto HDR off for this run's own copy (never with -InPlace, which runs a program where it is). A failure
     # to store the preference never fails a run.
     if (!$InPlace -and !$KeepAutoHdr) { try { $null = Set-AutoHdrOff $game } catch { } }
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {
-        try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
+        try { $gateOwned = $gate.WaitOne() } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
         try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
         # Read at once: a process that has ended before its handle is first read gives no exit code, and a
         # game that loses the graphics device ends within a second or two, inside the pause below (found by
@@ -345,7 +345,6 @@ try {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
     if (!$InPlace -and !$KeepAutoHdr -and $game) { try { Remove-AutoHdrOff $game } catch { } }
 }
-if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 
 $commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
@@ -384,8 +383,8 @@ if ($r) {
     # The build, as the exe said it before it ran.
     $r | Add-Member -NotePropertyName build_stamp -NotePropertyValue $Commit -Force
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
-    # How long this run waited for a game slot (another set was running), which slot it took (0: none, it went
-    # ahead after ten minutes) and how many slots there were (2, or FR3D_GAME_SLOTS): an experiment can prove
+    # How long this run waited for a game slot (another set was running), which slot it took (1 or more: a run
+    # never starts without one) and how many slots there were (2, or FR3D_GAME_SLOTS): an experiment can prove
     # from the runs how many games really ran together.
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
     $r | Add-Member -NotePropertyName slot -NotePropertyValue $slotNumber
