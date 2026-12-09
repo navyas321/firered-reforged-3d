@@ -94,8 +94,8 @@ pub(super) struct BillSmoke {
 }
 
 /// `--promo <folder>`: the folder the take's frames go to, made here. The take is the bill smoke's and needs its scripts (`--actor-scenes`)
-/// and a fixed step of game time a frame (`--fps`): `--promo` without one of them, or without a folder after it, or a folder that cannot
-/// be made, is an error, named. None without `--promo`.
+/// and a fixed step of game time a frame (`--fps` and a number above 0 after it): `--promo` without one of them, or without a folder after
+/// it, or a folder that cannot be made, is an error, named. None without `--promo`.
 pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
     let Some(i) = args.iter().position(|a| a == "--promo") else { return Ok(None) };
     let dir = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("no folder after it")?;
@@ -103,6 +103,12 @@ pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
         if !args.iter().any(|a| a == flag) {
             return Err(format!("no {flag}: {why}"));
         }
+    }
+    // The step is the number after `--fps`, read as main.rs reads it for motion_probe (a f64, used only above 0): anything else would leave the
+    // take on the frame's own time, so it is named here.
+    let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1));
+    if !fps.and_then(|v| v.parse::<f64>().ok()).is_some_and(|f| f > 0.) {
+        return Err(format!("--fps {fps:?}: not a number of frames a second above 0"));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
     Ok(Some(PathBuf::from(dir)))
@@ -641,6 +647,21 @@ fn save_frame(file: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, ResMut<BillSm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--promo` asks for a fixed step a frame: `--fps` with no number after it, or one that is not above 0, stops the run, named (main.rs
+    /// would read no step from it and the take would run on the frame's own time).
+    #[test]
+    fn a_take_without_a_number_after_fps_is_refused() {
+        let dir = std::env::temp_dir().join("fr3d-promo-dir-test");
+        let d = dir.to_string_lossy().to_string();
+        let args = |fps: &[&str]| -> Vec<String> {
+            ["game", "--bill-smoke", "--actor-scenes", "--promo", d.as_str(), "--fps"].iter().chain(fps).map(|a| a.to_string()).collect()
+        };
+        for bad in [&[][..], &["--hour"][..], &["abc"][..], &["0"][..]] {
+            assert!(promo_dir(&args(bad)).is_err_and(|e| e.starts_with("--fps")), "{bad:?}");
+        }
+        assert_eq!(promo_dir(&args(&["30"])).unwrap(), Some(dir));
+    }
 
     /// The take's start (receipts 12-06 #21, PROMO-start S1): a cell of Route 25 whose way into the cottage, by the game's own steps, is
     /// PROMO_STEPS steps on Route 25 to the cell below the door, then the step through the door into the cottage; he faces his first step.
