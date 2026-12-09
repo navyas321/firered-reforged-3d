@@ -18,8 +18,10 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
     let (mut app, dir) = rig_unentered(map, at, scope, leave);
     // The map's entry is over before anything else: the game's own signal (`quiet`), not a count of frames.
+    // A scene the entry starts (the player lands on a trigger tile) that stops at a message goes on when the player presses A, as in play.
     for _ in 0..6000u32 {
-        frame(&mut app, false);
+        let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
+        frame(&mut app, on_message);
         if quiet(&app) {
             return (app, dir);
         }
