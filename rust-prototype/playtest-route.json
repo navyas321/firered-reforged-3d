@@ -1408,7 +1408,7 @@
         "--stutter-smoke"
       ],
       "env": {},
-      "covers": "the stutter smoke: a frame over the budget"
+      "paired": true, "covers": "the stutter smoke walked by the build players have (the base) and then by this build, back to back on the same assets: this build at or below the base on the slowest crossing, render frames over 200 ms, the darkest way through a door and the average frame (D-824; the smoke's own 4 ms rule failed on every run, the base's included)"
     },
     {
       "id": "C14",

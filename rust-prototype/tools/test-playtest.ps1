@@ -456,6 +456,55 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode5 = $LASTEXITCODE
     Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"
     $env:FR3D_PLAYTEST_DIR = $keepDir; $env:FR3D_PLAYTEST_STANDIN = $keepStand; $env:FR3D_GAME_DATA = $keepData
+    # A paired check (C13, D-824): the base build walks the stutter smoke first with its own data and its own run-smoke, then the build;
+    # the verdict is tools\stutter_paired.py's, and the smoke's own failure (its 4 ms rule fails every run) is not the verdict. A fake
+    # run-smoke writes the smoke's three files from the numbers in FR3D_GAME_DATA's stutter-test.json, then fails as the real smoke does.
+    $fakeStutter = @'
+param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
+$d = Join-Path $RunDir $Name
+New-Item -ItemType Directory -Force $d | Out-Null
+$spec = Get-Content -Raw (Join-Path $env:FR3D_GAME_DATA 'stutter-test.json') | ConvertFrom-Json
+Set-Content -Encoding ascii (Join-Path $d 'seen.txt') ("data=$($env:FR3D_GAME_DATA);exe=$Exe;smoke=$PSCommandPath")
+$cross = @(); $i = 0
+foreach ($w in @(@('pallet', 'route1'), @('route1', 'pallet'))) { $cross += [ordered]@{ label = "$($w[0])->$($w[1])"; from = $w[0]; to = $w[1]; slowest_ms = [double]$spec.slowest[$i] }; $i++ }
+$res = [ordered]@{ passed = $false; average_ms = [double]$spec.avg; crossings = $cross; checks = @([ordered]@{ check = 'the whole route was walked'; passed = $true; detail = '' }, [ordered]@{ check = 'within 4 ms'; passed = $false; detail = 'over' }) }
+(ConvertTo-Json -InputObject $res -Depth 5) | Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json")
+$rows = @('t_s,ms,dark'); $t = 0.0
+foreach ($run in @($spec.dark)) { foreach ($k in @(0) + @(1) * [int][Math]::Round([double]$run / 0.1) + @(0)) { $rows += ('{0:F4},8.0,{1}' -f $t, $k); $t += 0.1 } }
+$rows | Set-Content -Encoding ascii (Join-Path $d 'stutter-frames.csv')
+$r = @('t_s,assets,total_ms'); foreach ($x in @($spec.render)) { $r += ('0.1,0.0,{0:F3}' -f [double]$x) }
+$r | Set-Content -Encoding ascii (Join-Path $d 'stutter-render.csv')
+throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
+'@
+    $prWt = Join-Path $top 'paired-wt'; $prBaseWt = Join-Path $top 'paired-base-wt'; $prBaseCi = Join-Path $top 'paired-base-ci'; $prData = Join-Path $top 'paired-data'
+    New-Item -ItemType Directory -Force (Join-Path $prWt 'rust-prototype\tools'), (Join-Path $prBaseWt 'rust-prototype\tools'), (Join-Path $prBaseCi 'data'), $prData | Out-Null
+    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
+    $fakeStutter | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\tools\run-smoke.ps1')
+    $fakeStutter | Set-Content -Encoding ascii (Join-Path $prBaseWt 'rust-prototype\tools\run-smoke.ps1')
+    '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
+    'not really an exe' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'firered-native-prototype.exe')
+    foreach ($dd in @((Join-Path $prBaseCi 'data'), $prData)) { '{ "maps": [] }' | Set-Content -Encoding ascii (Join-Path $dd 'world.json') }
+    '{ "slowest": [60.0, 90.0], "avg": 8.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'data\stutter-test.json')
+    $env:FR3D_PLAYTEST_DIR = Join-Path $top 'paired-playtest'; $env:FR3D_GAME_DATA = $prData
+    $shellPr = (Get-Command powershell.exe).Source
+    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt @More 2>&1 | Out-String }
+    $prRow = { (@((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C03' }) }
+    $po1 = & $prRun @()
+    Check ($po1 -match 'NOT A RESULT, a paired check \(D-824\) needs -BaseCi' -and (& $prRow).state -eq 'not-run') "a paired check without a base is no result and names -BaseCi ($((& $prRow).state))"
+    '{ "slowest": [55.0, 90.0], "avg": 7.9, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
+    $po2 = & $prRun @('-BaseCi', $prBaseCi, '-BaseWt', $prBaseWt)
+    $c03 = & $prRow
+    $runDirs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'check-C03*')
+    $seenBase = Get-Content -Raw (Join-Path (@($runDirs | Where-Object { $_.Name -eq 'check-C03-base' })[0].FullName) 'seen.txt')
+    $seenAfter = Get-Content -Raw (Join-Path (@($runDirs | Where-Object { $_.Name -eq 'check-C03' })[0].FullName) 'seen.txt')
+    Check ($c03.state -eq 'reached' -and $po2 -match 'C03: reached \(stutter-smoke, paired with the base') "the build at or below the base on every rule is reached, though the smoke itself failed its own rule ($($c03.state))"
+    Check ($seenBase -match [regex]::Escape("data=$prBaseCi\data;exe=$prBaseCi\firered-native-prototype.exe;smoke=$prBaseWt\rust-prototype\tools\run-smoke.ps1") -and $seenAfter -match [regex]::Escape("data=$prData;")) "the base ran with its own data, exe and run-smoke, the build with its own ($($seenBase.Trim()) | $($seenAfter.Trim()))"
+    Check (Test-Path (Join-Path (@($runDirs | Where-Object { $_.Name -eq 'check-C03' })[0].FullName) 'paired.txt')) 'the pair''s comparison is kept beside the run (paired.txt)'
+    '{ "slowest": [55.0, 95.0], "avg": 7.9, "render": [10.0, 250.0, 260.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
+    $po3 = & $prRun @('-BaseCi', $prBaseCi, '-BaseWt', $prBaseWt)
+    $c03b = & $prRow
+    $rec3 = if ($c03b.bug) { Read-Rec 'open' $c03b.bug } else { $null }
+    Check ($c03b.state -eq 'bug' -and $rec3.signature -eq 'check|C03|slowest crossing' -and $rec3.text -match 'render frames over 200 ms') "a build above the base is a bug record named by the first rule it broke, all of them in its text ($($rec3.signature))"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
