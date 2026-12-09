@@ -4809,10 +4809,12 @@ pub(super) fn animate(
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
-    view: Res<super::world_shots::ViewOverride>,
+    mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
     catalog: Res<models::Catalog>,
 ) {
+    // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
+    let cut = std::mem::take(&mut view.cut);
     // Riding (R6): the look-at height and the longest boom come from the mount's measured top, by one function (riding::framing);
     // on foot they are the game's own.
     let (frame_height, frame_boom) = firered_native_prototype::riding::framing(
@@ -4930,7 +4932,7 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
-        let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
+        let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
         let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);

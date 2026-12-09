@@ -5,7 +5,7 @@
 //!   --uninstall                 open straight on the remove page
 //!   --unattended                no window: install (or uninstall) and write a JSON result
 //!     --dir <folder> --rom <gba> --letsgo <nsp> --update <nsp> --keys <prod.keys>
-//!     --no-shortcuts --fullscreen --keep-save --result <json>
+//!     --no-shortcuts --no-register --fullscreen --keep-save --result <json>
 //!   --payload <zip>             use this zip instead of the data appended to the exe
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
@@ -210,6 +210,9 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         dir: dir.clone(),
         start_menu: shortcuts,
         desktop: shortcuts,
+        // A test or proof run never writes the player's own Add/Remove Programs entry.
+        register: !flag("--no-register"),
+        registry: system::Registry::real(),
         rom,
         letsgo,
         bdsp,
