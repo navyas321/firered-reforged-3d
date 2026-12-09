@@ -210,7 +210,7 @@ def test_parts_run_at_once_while_their_measured_peaks_fit():
             assert sum(peaks[n] for n in others) + peaks[name] <= budget, '%s started beside %s: over the budget' % (name, others)
     assert beside['p1'] == ['p0'], 'two parts whose peaks fit run at once (the flat 4 GiB a part ran only one of them beside the other)'
     assert beside['p3'] == [], 'a part bigger than the budget runs alone'
-    assert beside['p4'] == ['p3'] or beside['p4'] == [], beside
+    assert beside['p4'] == [], 'p4 (1) does not fit beside p3 (12) in 10, so it waits for p3 to end: %s' % beside['p4']
 
 
 def test_the_peak_table_names_every_part_setup_makes():

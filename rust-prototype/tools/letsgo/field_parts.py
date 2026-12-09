@@ -47,7 +47,7 @@ def own_peak():
                         ('WorkingSetSize', ctypes.c_size_t), ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
                         ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
                         ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t)]
-        k = ctypes.windll.kernel32
+        k = ctypes.WinDLL('kernel32', use_last_error=True)      # so ctypes.get_last_error() holds the call's own error code
         k.GetCurrentProcess.restype = wintypes.HANDLE
         k.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
         k.K32GetProcessMemoryInfo.restype = wintypes.BOOL
