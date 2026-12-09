@@ -598,7 +598,8 @@ def _cover_points(cluster, ground, strict):
 
 def cover_cells(cluster, ground, strict=False):
     """Every cell, one walks on or not, that a cluster of building parts covers by `_cover`'s measure as it stands (more than half of the
-    cell's samples): its footprint on FireRed's grid (field-footprints.json)."""
+    cell's samples): its footprint on FireRed's grid (field-footprints.json). This is the measure of the doorless fit (`_cover`), the one that
+    decides whether such a cluster stands on a cell; a building at an entry is measured by `covered_cells`, the placement's own (half or more)."""
     count = {}
     for x, z in set(_cover_points(cluster, ground, strict)):
         c = (math.floor(x + 0.5), math.floor(z + 0.5))
