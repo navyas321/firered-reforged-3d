@@ -88,7 +88,7 @@ MAPS = {
     'route14': dict(north=True),
     'route13': dict(north=True),
     'route12': dict(north=True),
-    'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
+    'rock_tunnel_1f': dict(terraced=True),   # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10); 1F has several floor levels: terraced (MC-10), as the kanto-rest floors
     'rock_tunnel_b1f': dict(),
     # Maps batch 1 (recipe 35): the Kanto rows Let's Go has and the table lacked. Their rows are `pending` in letsgo_roots.json until register_areas.py places them.
     'saffron': dict(north=True),
