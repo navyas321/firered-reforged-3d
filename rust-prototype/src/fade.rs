@@ -52,7 +52,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server): (Res<super::models::SceneResidency>, Res<AssetServer>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -81,7 +81,10 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             fade.calm = if dt < SLOW_FRAME { fade.calm + 1 } else { 0 };
             // The arriving map's Let's Go scenes count like a person's model: waited for, no longer than the same hold.
             let scenes = if p.letsgo_scenery && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
-            let waiting = people_waiting(&people, &s, VIEW_CELLS) + scenes;
+            // ... and so do their meshes, handed to the render world all at once in the dark (`models::hand_over_meshes`), until they are on
+            // the GPU: a map file that landed as the darkness lifted made a 514 ms frame in the light (hms-stutter4, Route 2's door, 12-09).
+            let meshes = usize::from(p.letsgo_scenery && hand.on_the_way(&uploads));
+            let waiting = people_waiting(&people, &s, VIEW_CELLS) + scenes + meshes;
             if lifts(fade.calm, fade.dark, waiting) {
                 fade.lift = Some(0.);
             }

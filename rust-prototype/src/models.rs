@@ -1390,6 +1390,16 @@ impl SceneResidency {
 pub(super) struct MeshHandover {
     /// (mesh, the map whose file holds it, its bytes), in the order they landed.
     pub waiting: Vec<(AssetId<Mesh>, String, usize)>,
+    /// The extract number (`GpuUploads::extracts`) of the frame the last meshes were handed over: a way through's darkness lifts only once
+    /// they are on the GPU (`GpuUploads::done_since`), so a map's files that land in the dark are not drawn in the first light frames.
+    pub given_at: Option<u64>,
+}
+
+impl MeshHandover {
+    /// Meshes the darkness still waits for: some are held back, or the last ones handed over are not on the GPU yet.
+    pub fn on_the_way(&self, uploads: &super::gpu_uploads::GpuUploads) -> bool {
+        !self.waiting.is_empty() || self.given_at.is_some_and(|at| !uploads.done_since(at))
+    }
 }
 
 /// A Let's Go scene file of a map, its meshes loaded for the main world only (`MeshHandover`).
@@ -1472,6 +1482,9 @@ pub(super) fn hand_over_meshes(
             }
             !go
         });
+        if n > hand.waiting.len() {
+            hand.given_at = Some(uploads.extracts);
+        }
     }
     uploads.held_back = hand.waiting.len();
 }
@@ -3431,6 +3444,23 @@ mod tests {
         assert_eq!(handover_pick(&waiting[4..5], "route2", &order, Some(100)), Vec::<usize>::new());
         // No budget (the cover is up, or a door's darkness): every drawn map's.
         assert_eq!(handover_pick(&waiting, "route2", &order, None), vec![0, 1, 2, 3, 5, 6]);
+    }
+
+    /// held-map-set (hms-stutter4, 12-09): a way through's darkness waits for the meshes handed over in it until they are on the GPU: while any
+    /// is held back, and until the render world's report two extracts after the hand-over says nothing waits (`GpuUploads::done_since`).
+    #[test]
+    fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
+        use crate::gpu_uploads::GpuUploads;
+        use super::MeshHandover;
+        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
+        assert!(!MeshHandover::default().on_the_way(&at(5, false)), "nothing handed over: nothing to wait for");
+        let held = MeshHandover { waiting: vec![(bevy::asset::AssetId::default(), "route2".into(), 1)], given_at: None };
+        assert!(held.on_the_way(&at(5, false)), "a mesh still held back");
+        let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };
+        assert!(given.on_the_way(&at(10, false)), "handed over this frame: not extracted yet");
+        assert!(given.on_the_way(&at(11, false)), "extracted, its prepare not reported yet");
+        assert!(given.on_the_way(&at(12, true)), "the prepare used its whole budget: some may still wait");
+        assert!(!given.on_the_way(&at(12, false)), "on the GPU");
     }
 
     /// held-map-set: a map that leaves the held set is freed in the frame after: its scenes leave `Assets<Scene>` (the count falls) once
