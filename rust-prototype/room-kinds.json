@@ -7037,7 +7037,7 @@
     "2cb"
    ],
    "kind": "wall",
-   "note": "concrete walls and their edges; and the light-grey wall tops 2a4 2a6 2a7 2b1 and the black row under the exit 2c9 2ca 2cb, named floor in names.txt but blocked on every cell FireRed draws them (room-kinds-names-three-tilesets)"
+   "note": "concrete walls and their edges; and the light-grey wall tops 2a4 2a6 2a7 2b1 and the black row under the exit 2c9 2ca 2cb, named floor in names.txt but blocked on every cell FireRed draws them (room-kinds-names-three-tilesets). A cell of this kind that FireRed leaves open (the floor corner tiles 29c 29e 2a1 2a3 are open in some cells) is floor: the cell's collision decides (rooms.rs wall_mass)"
   },
   {
    "tileset": "secondary/power_plant",

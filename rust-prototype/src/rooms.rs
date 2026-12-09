@@ -878,7 +878,10 @@ pub fn plan(map: &Map) -> Plan {
     let wall_mass = |c: Cell| {
         !map.in_bounds(c)
             || stair_off.contains(&c)
-            || matches!(name(c), Some("void" | "wall" | "exit opening"))
+            || matches!(name(c), Some("void" | "exit opening"))
+            // A wall-kind metatile is wall where FireRed blocks the cell and floor where it leaves it open: the collision of the cell decides, not the
+            // metatile (MapGridGetCollisionAt, fieldmap.c; the Power Plant floor's corner tiles 29c 29e 2a1 2a3 are open in some cells and blocked in others).
+            || (name(c) == Some("wall") && blocked(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -1694,7 +1697,7 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 0;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 7_586;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 5_285;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -2154,11 +2157,11 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        assert_eq!(rules, [("needs nothing", 969), ("no rule", 1_009), ("piece rule", 325), ("structure", 5_283)]);
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 292), ("structure", 4_989)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
-            [("porthole", 3), ("secondary/power_plant (no row)", 991), ("unclear", 15)]
+            [("porthole", 3), ("unclear", 1)]
         );
     }
 
