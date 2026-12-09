@@ -629,6 +629,20 @@ pub fn level_of(id: &str) -> Option<i32> {
     let n: i32 = part.trim_start_matches('b').trim_end_matches('f').parse().ok()?;
     Some(if part.starts_with('b') { -n } else { n })
 }
+/// The FireRed stairs warps (behaviour 0x6A to 0x6F) that decide a stairs piece standing on `cells`: those on its own cells, else those in the
+/// eight cells around it (Silph Co's stairwell has its warps on the diagonals). The one rule `plan` and `stair_steps` share.
+pub fn stairs_warps_of<'a>(map: &'a Map, cells: &[Cell]) -> Vec<&'a Warp> {
+    let stairs_warp = |w: &&Warp| w.source_index != LANE && matches!(map.behavior(w.at), 0x6A..=0x6F);
+    let own: Vec<&Warp> = map.warps.iter().filter(stairs_warp).filter(|w| cells.contains(&w.at)).collect();
+    if own.is_empty() {
+        map.warps.iter().filter(stairs_warp).filter(|w| cells.iter().any(|c| (c.0 - w.at.0).abs() <= 1 && (c.1 - w.at.1).abs() <= 1)).collect()
+    } else {
+        own
+    }
+}
+
+/// `plan` cannot fail: a stairs piece takes one way per direction of the warps `stairs_warps_of` finds, and warps on one cell share that cell's one
+/// behaviour, so no cell can say both up and down; a stairs with no such warp is set dressing.
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -880,13 +894,7 @@ pub fn plan(map: &Map) -> Plan {
                 // stairs have theirs on the diagonal) has a stairs behaviour that says up (0x6A, 0x6C, 0x6D) or down (0x6B, 0x6E, 0x6F). Never the piece's name.
                 // The warps on the stairs' own cells decide first: they are the flight's own way on and off, while a warp beside it may belong to
                 // the flight next to it. With none on its own cells, the ones in the eight cells around decide.
-                let stairs_warp = |w: &&Warp| w.source_index != LANE && matches!(map.behavior(w.at), 0x6A..=0x6F);
-                let own: Vec<&Warp> = map.warps.iter().filter(stairs_warp).filter(|w| group.contains(&w.at)).collect();
-                let warps: Vec<&Warp> = if own.is_empty() {
-                    map.warps.iter().filter(stairs_warp).filter(|w| group.iter().any(|c| (c.0 - w.at.0).abs() <= 1 && (c.1 - w.at.1).abs() <= 1)).collect()
-                } else {
-                    own
-                };
+                let warps = stairs_warps_of(map, &group);
                 let goes_up = |w: &Warp| matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D);
                 let entry = landing
                     .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
@@ -1276,6 +1284,15 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
 /// drawn as the stairs' step, never as a mat beside the stairwell.
 pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
     let mut out: Vec<(Cell, bool)> = Vec::new();
+    // A warp that decides a stairs piece (`stairs_warps_of`, on or around it, diagonals too) is that piece's step, whichever way it is beside it.
+    for p in plan.pieces.iter().filter(|p| p.stairs.is_some()) {
+        let way = p.stairs.map_or(false, |(up, _)| up);
+        for w in stairs_warps_of(map, &p.cells) {
+            if matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D) == way && !out.iter().any(|(c, _)| *c == w.at) {
+                out.push((w.at, way));
+            }
+        }
+    }
     for w in &map.warps {
         let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)]
             .iter()
@@ -3017,6 +3034,8 @@ mod tests {
         let p = plan(m);
         let flights: Vec<&Piece> = p.pieces.iter().filter(|q| q.cells == vec![Cell(29, 1)]).collect();
         assert_eq!(flights.len(), 2, "{flights:?}");
+        let steps = stair_steps(m, &p);
+        assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "both warp cells are the stairs' steps: {steps:?}");
         let up = flights.iter().find(|q| q.stairs.is_some_and(|(up, _)| up)).expect("an up flight");
         let down = flights.iter().find(|q| q.stairs.is_some_and(|(up, _)| !up)).expect("a down flight");
         assert_eq!((up.rect.lo[0], up.rect.hi[0]), (28.5, 29.0), "the up flight is the left half, over its warp at (28, 2)");
