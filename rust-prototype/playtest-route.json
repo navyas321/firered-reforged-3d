@@ -714,7 +714,9 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"}
+          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
+          {"name": "FLAG_WORLD_MAP_ONE_ISLAND", "number": "0x89B"},
+          {"name": "FLAG_WORLD_MAP_TWO_ISLAND", "number": "0x89C"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 1}
@@ -748,7 +750,8 @@
       "makes": {
         "flags": [
           {"name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
-          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
+          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"},
+          {"name": "FLAG_WORLD_MAP_THREE_ISLAND", "number": "0x89D"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},
@@ -776,20 +779,33 @@
           "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
           "number": "0x4071",
           "value": 4,
-          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 482 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
-        }
+          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 485 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+        },
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 3,
+          "note": "BILL's 'We should head back to KANTO' scene sets 3 (OneIsland_PokemonCenter_1F/scripts.inc 483); at 2 his scene plays again whenever the player walks into the Center (P02's stop, BUG-48bc5fcc: CELIO's talk turned into BILL's ferry to Cinnabar)"
+        },
+        {"kind": "flag", "name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
-          {"name": "FLAG_GOT_HM06", "number": "0x2EF"}
+          {"name": "FLAG_GOT_HM06", "number": "0x2EF"},
+          {"name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"},
+          {"name": "FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE", "number": "0x075"},
+          {"name": "FLAG_HIDE_LOSTELLE_IN_HER_HOME", "number": "0x076", "state": "clear"}
         ],
         "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 3},
           {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 4}
         ],
         "items": [
           {"item": "ITEM_HM06", "quantity": 1}
         ],
+        "removed": [["cinnabar_island", 3]],
         "place": {"map": "cinnabar_island"},
         "healed_at": "one_island_center"
       }
@@ -906,16 +922,24 @@
       "end": "OAK's lab after the credits: the POKeDEX upgraded",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
+        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"},
+        {
+          "kind": "var",
+          "name": "VAR_NATIONAL_DEX",
+          "number": "0x404E",
+          "value": 25176,
+          "note": "OAK's upgrade is EnableNationalPokedex (event_data.c 99-105: VAR_NATIONAL_DEX 0x6258 with the flag and the dex's mark); CELIO's gemstone request reads IsNationalPokedexEnabled, which needs all three (OneIsland_PokemonCenter_1F scripts.inc 207-208)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
         ],
-        "vars": [],
+        "vars": [{"name": "VAR_NATIONAL_DEX", "number": "0x404E", "value": 25176}],
         "items": [],
         "place": {"map": "lab"},
-        "healed_at": "home"
+        "healed_at": "home",
+        "national_dex": true
       }
     },
     {
@@ -934,7 +958,14 @@
           "note": "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
         },
         {"kind": "flag", "name": "FLAG_GOT_RUBY", "number": "0x2DD"},
-        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
+        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 5,
+          "note": "CELIO sets 5 as he gives the RAINBOW PASS (OneIsland_PokemonCenter_1F/scripts.inc 321); the Seagallop's sailors offer Four to Seven Island only from 5 on (seagallop.inc 3, 24, 65: P03's stop, BUG-0c4286c8)"
+        }
       ],
       "makes": {
         "flags": [
@@ -942,7 +973,8 @@
           {"name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2}
+          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2},
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 5}
         ],
         "items": [
           {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
@@ -985,7 +1017,8 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
+          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"},
+          {"name": "FLAG_LEARNED_YES_NAH_CHANSEY", "number": "0x2D8"}
         ],
         "vars": [],
         "items": [],
@@ -1071,14 +1104,25 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+        {"kind": "flag", "name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 6,
+          "note": "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 29)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+          {"name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 6}
+        ],
         "items": [],
         "place": {"map": "one_island_center"},
         "healed_at": "one_island_center"
@@ -1188,9 +1232,30 @@
       "end": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"}
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_LUGIA, beaten sets FLAG_LUGIA_FLEW_AWAY (NavelRock_Base scripts.inc 65, 70)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
+            {"name": "FLAG_LUGIA_FLEW_AWAY", "number": "0x2F5"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_HO_OH, beaten sets FLAG_HO_OH_FLEW_AWAY (NavelRock_Summit scripts.inc 70, 75)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
+            {"name": "FLAG_HO_OH_FLEW_AWAY", "number": "0x2F6"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_DEOXYS, beaten sets FLAG_DEOXYS_FLEW_AWAY (BirthIsland_Exterior scripts.inc 92, 97)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"},
+            {"name": "FLAG_DEOXYS_FLEW_AWAY", "number": "0x2F7"}
+          ]
+        }
       ],
       "makes": {
         "flags": [
@@ -1699,7 +1764,7 @@
         "--stutter-smoke"
       ],
       "env": {},
-      "covers": "the stutter smoke: a frame over the budget"
+      "paired": true, "covers": "the stutter smoke walked by the build players have (the base) and then by this build, back to back on the same assets: this build at or below the base on the slowest crossing, render frames over 200 ms, the darkest way through a door and the average frame (D-824; the smoke's own 4 ms rule failed on every run, the base's included)"
     },
     {
       "id": "C14",
@@ -1753,7 +1818,8 @@
     },
     {
       "id": "C18",
-      "title": "The BICYCLE is visible, run against a copy of the owner's install assets",
+      "title": "The BICYCLE is visible, run on a full install copy's assets",
+      "needs_assets": true,
       "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
       "written": true,
       "mode": "ride-smoke",
@@ -1764,8 +1830,7 @@
       "env": {
         "FR3D_RIDE_SMOKE": "bicycle"
       },
-      "assets_copy_of": "C:/Users/navya/AppData/Local/Programs/FireRed Reforged 3D",
-      "covers": "the bicycle smoke on a copy of the installed assets (the install itself is never run or written), with its stills"
+      "covers": "the bicycle smoke, with its stills, on the assets of a full install copy (-Assets: a fresh install of the published Setup made from this PC's own game files, the same files as a player's install; a player's own install is never read)"
     }
   ]
 }

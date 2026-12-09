@@ -100,8 +100,8 @@ pub(super) struct Give {
 }
 
 /// What the leg's play would have given, applied by the state-maker when a bug blocks the leg (and the proofs of the leg hold in the state it
-/// makes: the test checks that). The last eight keys are the ones the state-maker (state_maker.rs) reads under the same names: what a played leg
-/// also leaves that no flag or item says (trainers beaten, balls taken, people removed, the sky opened, the party, money, the Center).
+/// makes: the test checks that). The last nine keys are the ones the state-maker (state_maker.rs) reads under the same names: what a played leg
+/// also leaves that no flag or item says (trainers beaten, balls taken, people removed, the sky opened, the party, money, the Center, the National POKeDEX on).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Makes {
@@ -133,6 +133,9 @@ pub(super) struct Makes {
     /// The Pokemon Center last healed at, by its map.
     #[serde(default)]
     pub healed_at: Option<String>,
+    /// The National POKeDEX turned on (EnableNationalPokedex: the flag, VAR_NATIONAL_DEX and the dex's own mark; state_maker.rs).
+    #[serde(default)]
+    pub national_dex: bool,
 }
 
 /// A made starting state: the legs before `for_leg`, their `makes` applied in order to a NEW GAME's first Pokemon (`lead`).
