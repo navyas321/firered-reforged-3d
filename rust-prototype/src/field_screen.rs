@@ -203,6 +203,8 @@ pub(super) struct Field {
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
+    /// A fall onto the water of the Seafoam Islands' B3F or B4F has just landed him: the carrier is still to be chosen (surf_field::land_from_fall).
+    pub(super) fall_landing: bool,
     /// WATERFALL began (A at the waterfall, or the party card's WATERFALL): the Pokemon's scene is playing; once it is released he
     /// climbs (waterfall.rs, surf_field.rs).
     pub(super) waterfall_use: bool,
@@ -513,6 +515,7 @@ impl Field {
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
+            fall_landing: false,
             waterfall_use: false,
             flash_open: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
@@ -842,7 +845,7 @@ impl Field {
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
             self.coord_cell = None;
-            // FieldCB_FallWarpExit (field_effect.c 1283): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
+            // FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): a player who fell through a hole onto water in the Seafoam Islands' B3F or B4F is on
             // the current: VAR_TEMP_1 is 1, which the two maps' OnFrame tables answer (the current carries him on unless both of its boulders
             // are in place). The map load above cleared the temporary variables, so it is set after it.
             if std::mem::take(&mut simulation.game.fell)
@@ -851,12 +854,9 @@ impl Field {
             {
                 session.state.events.var_set(0x4001, 1)?;
                 // SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING): he lands on the water surfing, with FH-17's Pokemon (as
-                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise.
-                if simulation.game.surf.is_none() {
-                    let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
-                    simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
-                    simulation.game.mount = None;
-                }
+                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise. The carrier is
+                // chosen by surf_field::land_from_fall, with the model-fit test surf::keep applies (the kind whose made model can carry him).
+                self.fall_landing = true;
             }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
@@ -7337,6 +7337,60 @@ mod map_load_tests {
         field.stood = Some((simulation.game.map.clone(), simulation.game.position));
         free_after_script(&field, &mut simulation);
         assert_eq!(simulation.free.position, [cell.0 as f32 + 2., cell.1 as f32]);
+    }
+
+    /// FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): a player who falls onto the water of the Seafoam Islands' B3F or B4F lands surfing. His
+    /// carrier is chosen (surf_field::land_from_fall) as surf::keep chooses it (FH-17 with `fit`): the party's knower of SURF when its model can carry him, else the lent one.
+    #[test]
+    fn a_fall_onto_the_seafoam_water_is_carried_by_a_kind_whose_model_fits() {
+        use firered_native_prototype::core::{OtId, Pokemon};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for map_id in ["seafoam_islands_b3f", "seafoam_islands_b4f"] {
+            for (carries, who) in [(false, "the lent one"), (true, "the party's knower")] {
+                let mut game = firered_native_prototype::Game::new(&world, "pallet");
+                let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+                let squirtle = session.data.ids["SPECIES_SQUIRTLE"];
+                let lapras = session.data.ids["SPECIES_LAPRAS"];
+                let mut mon = Pokemon::create(&session.data, &mut session.state.rng, squirtle, 20, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                mon.moves[0] = firered_native_prototype::field_move::move_id(&session.data, firered_native_prototype::field_move::SURF);
+                session.state.party.push(mon);
+                let mut simulation = Simulation {
+                    went_through: false,
+                    free: firered_native_prototype::free::Controller::new(&game),
+                    free_vector: [0.; 2],
+                    free_active: false,
+                    free_prev: None,
+                    world: world.clone(),
+                    game,
+                    displayed: Vec3::ZERO,
+                    blend: true,
+                    ticks: 0,
+                    accumulator: 0.,
+                    controls: firered_native_prototype::Input::default(),
+                    moving: false,
+                    dirty: false,
+                };
+                let mut field = Field::new(0);
+                let fit = |species: u16| carries || species != squirtle;
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                let m = world.map(map_id);
+                let water = (0..m.tiles.len() as i32)
+                    .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| firered_native_prototype::Cell(x, z)))
+                    .find(|c| firered_native_prototype::surfable_behavior(m.behavior(*c)))
+                    .expect("the floor has water");
+                simulation.place(map_id, water, None);
+                simulation.game.fell = true;
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                assert_eq!(session.state.events.var_get(0x4001).unwrap(), 1, "{map_id}: the current carries him");
+                super::super::surf_field::land_from_fall(&mut field, &mut simulation, &session, &fit);
+                let carrier = simulation.game.surf.unwrap_or_else(|| panic!("{map_id} ({who}): he lands surfing"));
+                if carries {
+                    assert_eq!((carrier.species, carrier.is_lent()), (squirtle, false), "{map_id}: the party's knower carries him");
+                } else {
+                    assert_eq!((carrier.species, carrier.is_lent()), (lapras, true), "{map_id}: a knower whose model cannot carry him is passed over");
+                }
+            }
+        }
     }
 
     /// BL-3199: the field's map load clears the temporary flags and variables FIRST, before the map's people are made and its entry
