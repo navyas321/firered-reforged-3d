@@ -1371,11 +1371,14 @@ pub(crate) mod tests {
         let world = world();
         let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        // Every Pokemon of the team as the save writes it (level, HP, status and stats too) and the boxes' forms, without the PP (see above).
+        // Every Pokemon of the team as the save writes it (level, HP, status, nature, moves, EVs, IVs and the rest) and the boxes' forms, without the PP
+        // and the stats: both are worked out from the rules' numbers (a preset's base stats and PP, MP-1), so a Pokemon's numbers move with the preset by
+        // design while what the save stores of it does not (CI run 48219938339: RATTATA's DEFENSE 15 under FireRed's numbers, 14 under Modern's).
         fn without_pp(v: &mut serde_json::Value) {
             match v {
                 serde_json::Value::Object(map) => {
                     map.remove("pp");
+                    map.remove("stats");
                     map.values_mut().for_each(without_pp);
                 }
                 serde_json::Value::Array(items) => items.iter_mut().for_each(without_pp),
