@@ -61,7 +61,8 @@ def materials(m):
 
 
 def is_cave(fm):
-    """SF-10: a cave is a map FireRed's own header calls underground (MAP_TYPE_UNDERGROUND). Seafoam's floors showed why it is not read
+    """SF-10: a cave is a map FireRed's own header calls underground (MAP_TYPE_UNDERGROUND, pokefirered include/constants/map_types.h:8; for
+    example data/maps/SeafoamIslands_1F/map.json:9 `"map_type": "MAP_TYPE_UNDERGROUND"`). Seafoam's floors showed why it is not read
     from the model: their shadow tables (`shadowtable02_t`) are of the tree kind's names, so a "no tree" test called them open ground."""
     return fm['map_type'] == 'MAP_TYPE_UNDERGROUND'
 

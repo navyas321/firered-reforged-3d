@@ -281,6 +281,8 @@ def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rule
     for m, row in want.items():
         assert rows.get(m) == [row], (m, rows.get(m))
         assert m in f.MAPS and f.map_generation(m) == 5, m
+        # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors have no options.
+        assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict()), (m, f.MAPS[m])
     assert {m for m in f.MAPS if f.map_generation(m) == 5} == set(f.K2_MAPS)
     assert not t.get('pending'), 'every pending row is placed'
 
