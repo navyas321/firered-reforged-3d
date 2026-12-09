@@ -4,7 +4,8 @@ import_battle_art.py did, 12-09):
 - every unit's result comes back, in order: par keeps its own folder on sys.path while its workers start;
 - a unit that raises stops the run with that very exception;
 - a worker that dies while units are left stops the run with par.WorkerDied naming its exit code, with small units and with large ones
-  queued, and the stage ends.
+  queued, and the stage ends;
+- the same two with memory=True (run_ordered's memory-gated pool).
 CI's Python is 3.12, as Setup's embedded one is (make_payload.py); 3.10's executor can wait for ever on the large-unit case (par.py)."""
 import os
 import subprocess
@@ -36,9 +37,10 @@ if __name__ == '__main__':
     finally:
         sys.path.remove(letsgo)
     case, size = sys.argv[2], int(sys.argv[3])
+    gated = len(sys.argv) > 4 and sys.argv[4] == 'gated'    # memory=True: the units handed out one by one as MemoryGate lets them start
     units = [('x' * size, i) for i in range(24)]
     try:
-        got = par.run_ordered({'whole': length, 'die': die, 'bad': bad}[case], units, 3)
+        got = par.run_ordered({'whole': length, 'die': die, 'bad': bad}[case], units, 3, memory=gated)
     except par.WorkerDied as e:
         print('WORKER DIED:', e, flush=True)
         sys.exit(7)
@@ -49,14 +51,14 @@ if __name__ == '__main__':
 '''
 
 
-def run(case, size):
+def run(case, size, gated=False):
     with tempfile.TemporaryDirectory() as d:
         script = os.path.join(d, 'stage.py')
         with open(script, 'w', encoding='utf-8') as f:
             f.write(SCRIPT)
         env = dict(os.environ)
         env.pop('FR3D_IMPORT_WORKERS', None)
-        return subprocess.run([sys.executable, '-u', '-X', 'utf8', '-B', script, HERE, case, str(size)], cwd=d, env=env,
+        return subprocess.run([sys.executable, '-u', '-X', 'utf8', '-B', script, HERE, case, str(size)] + (['gated'] if gated else []), cwd=d, env=env,
                               capture_output=True, text=True)
 
 
@@ -79,6 +81,16 @@ class RunOrdered(unittest.TestCase):
             self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
             self.assertIn('WORKER DIED: a worker process of the pool ended with units left (pid ', r.stdout)
             self.assertIn('exit code 3', r.stdout)
+
+    def test_the_memory_gated_pool_gives_every_result_and_names_a_dead_worker_the_same_way(self):
+        r = run('whole', 10, gated=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('RESULTS True', r.stdout)
+        self.assertNotIn("No module named 'par'", r.stderr)
+        r = run('die', 10, gated=True)
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertIn('WORKER DIED: a worker process of the pool ended with units left (pid ', r.stdout)
+        self.assertIn('exit code 3', r.stdout)
 
 
 if __name__ == '__main__':
