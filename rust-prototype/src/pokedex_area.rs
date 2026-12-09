@@ -53,19 +53,19 @@ fn holds(group: &WildGroup, species: &str, both: bool) -> bool {
     group.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species)))
 }
 
-/// IsSpeciesOnMap: the kind is in the map's land, water, fishing or ROCK SMASH table. (FireRed reads the fishing table with the land table's
+/// IsSpeciesOnMap (wild_pokemon_area.c:262-280): the kind is in the map's land, water, fishing or ROCK SMASH table. (FireRed reads the fishing table with the land table's
 /// length, past its end: the real ten slots are what is read here.)
 fn on_map(t: &MapEncounters, species: &str, both: bool) -> bool {
     [t.land.as_ref(), t.water.as_ref(), t.rock_smash.as_ref()].into_iter().flatten().any(|g| holds(g, species, both))
         || t.fishing.as_ref().is_some_and(|f| f.slots.iter().any(|s| s.kinds(both).any(|k| k.eq_ignore_ascii_case(species))))
 }
 
-/// FindDexAreaByMapSec over a whole table: every Pokedex area the section has there.
+/// FindDexAreaByMapSec (wild_pokemon_area.c:304-317) over a whole table: every Pokedex area the section has there.
 fn areas_of<'a>(table: &'a [(&'a str, &'a str)], section: &'a str) -> impl Iterator<Item = &'a str> {
     table.iter().filter(move |(s, _)| *s == section).map(|(_, a)| *a)
 }
 
-/// GetAreaMarkerSubsprite: the marker of a Pokedex area (DEX_AREA_NONE has none).
+/// GetAreaMarkerSubsprite (pokedex_area_markers.c:263-268): the marker of a Pokedex area (DEX_AREA_NONE has none).
 pub fn marker_of(area: &str) -> Option<Marker> {
     AREA_MARKERS.iter().find(|(a, _)| *a == area).map(|(_, m)| *m)
 }
@@ -77,7 +77,7 @@ pub fn page(world: &World, wild: &encounter::Data, species: &str, know: Know) ->
     let species = &species.replace(' ', "_");
     let mut page = AreaPage { markers: Vec::new(), unlocked: know.unlocked };
     if ROAMERS.iter().any(|(r, _)| r.eq_ignore_ascii_case(species)) {
-        // GetRoamerPokedexAreaMarkers.
+        // GetRoamerPokedexAreaMarkers (wild_pokemon_area.c:235-261).
         if let Some((_, map)) = know.roamer.filter(|(paired, _)| paired.eq_ignore_ascii_case(species)) {
             let section = &world.maps.iter().find(|m| m.id == map).ok_or_else(|| format!("the roamer's map {map} is not in the world"))?.region_section;
             if let Some(m) = areas_of(DEX_AREAS_KANTO, section).next().and_then(marker_of) {
@@ -138,7 +138,7 @@ pub struct Pictures {
     pub markers: Picture,
     /// The ellipse behind "AREA UNKNOWN" (88 by 16).
     pub unknown: Picture,
-    /// The red of the BG1 tile the markers show through (colour 14 of the Pokedex's palette), and the layer under the markers where no map window is: BG3, tile 1
+    /// The red of the BG1 tile the markers show through (the one colour of BG1's tile 15, pokedex_area_markers.c:237, read by the importer), and the layer under the markers where no map window is: BG3, tile 1
     /// everywhere and the frame's bottom edge (pokedex_screen.c 928, 3000-3019), solid in the Kanto palette's colour 5: both read from
     /// the importer's `pokedex_area_colours.png`.
     pub red: [u8; 3],
@@ -160,7 +160,7 @@ pub const UNKNOWN_AT: (i32, i32) = (4, 28);
 /// FLAG_WORLD_MAP_ONE_ISLAND to SEVEN_ISLAND (SYS_FLAGS 0x9B to 0xA1; Seven's flag comes before Six's).
 pub const ISLAND_FLAGS: [u16; 7] = [0x89B, 0x89C, 0x89D, 0x89E, 0x89F, 0x8A1, 0x8A0];
 
-/// GetUnlockedSeviiAreas (field_specials.c): bit `i` for the island whose flag is set.
+/// GetUnlockedSeviiAreas (field_specials.c:1690-1708): bit `i` for the island whose flag is set.
 pub fn unlocked_islands(flag: impl Fn(u16) -> bool) -> u8 {
     ISLAND_FLAGS.iter().enumerate().fold(0, |m, (i, f)| if flag(*f) { m | 1 << i } else { m })
 }
@@ -342,8 +342,12 @@ mod tests {
         // Islands Four to Seven locked: kantoMapVoff is 4 tiles, the map, the islands and the markers stand 32 rows down, BG3's tile above them.
         let pad = AREA_PAD;
         let at = |x: usize, y: usize| out.at(x, y + pad + 32);
-        assert_eq!(out.at(0, pad), [156, 156, 189, 255], "above the moved-down map: the backdrop");
-        assert_eq!(out.at(KANTO_AT.0 as usize, pad + 31), [156, 156, 189, 255], "the row above the Kanto map: the backdrop");
+        // Every pixel of the 32 rows above the moved-down map (and of the top pad), across the whole width: the backdrop (BG3's tile 1).
+        for y in 0..pad + 32 {
+            for x in 0..AREA_W {
+                assert_eq!(out.at(x, y), [156, 156, 189, 255], "above the moved-down map, ({x}, {y}): the backdrop");
+            }
+        }
         let ch = |v: u32| (v * 255 / 31) as u8;
         // Over the grey (5 bit 16): (12 * red + 8 * 16) / 16 for the red's 5 bit channels (205 -> 25, 65 -> 8, 57 -> 7): 26, 14, 13.
         assert_eq!(at(40, 10), [ch((12 * 25 + 8 * 16) >> 4), ch((12 * 8 + 8 * 16) >> 4), ch((12 * 7 + 8 * 16) >> 4), 255]);

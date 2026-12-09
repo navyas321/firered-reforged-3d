@@ -321,7 +321,7 @@ def pokedex_area_art(rom,symbols,out):
     ellipse=tiles(rom[one('sBlitTiles_WideEllipse'):one('sBlitTiles_WideEllipse')+0x2C0])
     pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2,True))
     # The two colours the screen needs besides the pictures: the red of the BG1 tile the markers show through (tile 15, one colour), and what a marker past a
-    # map window's edge is blended over: BG3, which DexScreen_DrawMonAreaPage fills with tile 1 everywhere (pokedex_screen.c 931) and frames at tile
+    # map window's edge is blended over: BG3, which DexScreen_DrawMonAreaPage fills with tile 1 everywhere (pokedex_screen.c 928) and frames at tile
     # rows 2 to 17 with tile 1 inside (3000-3019: interior rows 3 to 16, the bottom edge row 17 is tile 5 flipped vertically), from sKantoDexTiles
     # under BG palette 0 (sKantoDexPalette, 927). A marker reaches only the interior (ROUTE_25's top rows) and the bottom edge's first two rows
     # (the Tanoby chambers'), so the layer under it is tile 1 and tile 5's last two rows: read from the file, and asserted to be one colour.
