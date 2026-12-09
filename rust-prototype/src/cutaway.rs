@@ -92,7 +92,7 @@ mod tests {
     }
 
     /// D-862 (#828): leaves (a hedge row, a plant: the importer's `foliage` mark) in front of the lens are cleared whole at any height, a
-    /// row BELOW the eye included; other scenery below the eye there is only thinned by the line rule; leaves far from the eye are untouched; the ground is no leaf.
+    /// row BELOW the eye included; other scenery below the eye there is only thinned by the line rule; leaves far from the eye are untouched; indoors the fade is off.
     #[test]
     fn leaves_are_cleared_at_the_lens_below_the_eye_and_other_scenery_is_not() {
         let hedge = [EYE[0] + 1.0, EYE[1] - 1.2, EYE[2]];

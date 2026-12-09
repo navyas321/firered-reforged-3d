@@ -43,8 +43,41 @@ def test_leaves_are_marked_and_nothing_else():
         assert not scenery_kinds.is_foliage(name), name
 
 
+
+
+def _released_map(tmp_path, boxes):
+    import json
+    (tmp_path / 'scenery.json').write_text(json.dumps({'pallet': {'scenes': [{'path': 'letsgo/pallet_0.glb'}]}}))
+    (tmp_path / 'pallet_height.json').write_text(json.dumps({'buildings': boxes}))
+
+
+def test_a_released_maps_boxes_get_their_roof_height_and_keep_their_footprints(tmp_path, monkeypatch):
+    import json
+    import import_letsgo_field as field
+    _released_map(tmp_path, [[10.0, 14.0, 20.0, 24.0]])
+    monkeypatch.setattr(world_fit, 'glb_triangles', lambda path, materials=False, pictures=False: [('n', 'house01_roof', tri(10, 14, 20, 24, 4.5))])
+    field.add_roof_heights(str(tmp_path), 'pallet')
+    assert json.loads((tmp_path / 'pallet_height.json').read_text())['buildings'] == [[10.0, 14.0, 20.0, 24.0, 4.5]]
+    # Run again on a file that has its roof heights: left as it is.
+    field.add_roof_heights(str(tmp_path), 'pallet')
+    assert json.loads((tmp_path / 'pallet_height.json').read_text())['buildings'] == [[10.0, 14.0, 20.0, 24.0, 4.5]]
+
+
+def test_a_released_map_whose_footprints_differ_from_its_models_stops_by_name(tmp_path, monkeypatch):
+    import import_letsgo_field as field
+    _released_map(tmp_path, [[10.0, 14.0, 20.0, 24.0]])
+    monkeypatch.setattr(world_fit, 'glb_triangles', lambda path, materials=False, pictures=False: [('n', 'house01_roof', tri(10, 15, 20, 24, 4.5))])
+    try:
+        field.add_roof_heights(str(tmp_path), 'pallet')
+    except ValueError as e:
+        assert 'pallet' in str(e) and 'footprints' in str(e)
+    else:
+        raise AssertionError('a footprint that is not the released importer\'s must stop the import')
+
+
 if __name__ == '__main__':
+    # (the tests that take pytest's tmp_path and monkeypatch run under pytest)
     for name, fn in list(globals().items()):
-        if name.startswith('test_') and callable(fn):
+        if name.startswith('test_') and callable(fn) and not fn.__code__.co_argcount:
             fn()
             print('ok', name)
