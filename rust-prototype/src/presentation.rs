@@ -3730,95 +3730,167 @@ pub(super) fn settle_scene(
     mut settled: ResMut<SettledMeshes>,
 ) {
     let root = event.entity;
-    let Ok(scene) = roots.get(root) else { return };
-    let Some(h) = scenery.heights.get(scene.0.as_str()).filter(|h| !h.moved.is_empty()) else { return };
+    // This observer is attached only to the roots `spawn` makes with a LetsGoScene, so a root without one is a fault of the caller.
+    let Ok(scene) = roots.get(root) else {
+        eprintln!("[settle] ERROR: SceneInstanceReady on {root:?}, which has no LetsGoScene; nothing settled");
+        return;
+    };
+    match settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
+        Ok(Some(r)) => eprintln!(
+            "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of their data before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole",
+            scene.0, scene.1, r.meshes, r.bytes_before as f32 / 1048576., r.bytes_after as f32 / 1048576., r.assets_before, r.assets_after, r.in_place, r.whole
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
+    }
+}
+/// C32 (#742): what `settle` did to one scene, measured: the mesh assets its entities draw and their bytes before and after, the
+/// count of `Assets<Mesh>` before and after (a copy would raise it), and how many meshes moved in place and things moved whole.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct SettleReport {
+    pub meshes: usize,
+    pub bytes_before: usize,
+    pub bytes_after: usize,
+    pub assets_before: usize,
+    pub assets_after: usize,
+    pub in_place: usize,
+    pub whole: usize,
+}
+fn mesh_bytes(m: &Mesh) -> usize {
+    m.attributes().map(|(_, v)| v.get_bytes().len()).sum::<usize>() + m.indices().map_or(0, |i| i.len() * 4)
+}
+/// The place of a drawn entity in its scene: its transform composed up to the scene's root (`rel`) and its own transform (`own`). Every
+/// entity on the way must have a Transform and a parent until the root is reached; anything else is a fault of the scene, said by name.
+fn place_in_scene(e: Entity, root: Entity, parts: &Query<(&mut Transform, Option<&ChildOf>)>) -> Result<(bevy::math::Affine3A, bevy::math::Affine3A), String> {
+    let (mut rel, mut own) = (bevy::math::Affine3A::IDENTITY, bevy::math::Affine3A::IDENTITY);
+    let mut at = e;
+    while at != root {
+        let (t, parent) = parts.get(at).map_err(|_| format!("{at:?}, on the way from the drawn {e:?} to the scene root {root:?}, has no Transform"))?;
+        if at == e {
+            own = t.compute_affine();
+        }
+        rel = t.compute_affine() * rel;
+        at = parent.ok_or_else(|| format!("{at:?}, on the way from the drawn {e:?} to the scene root {root:?}, has no parent"))?.parent();
+    }
+    Ok((rel, own))
+}
+/// C32 (#742): settles one Let's Go scene of a map the harmonic correction moved (see `settle_scene`). Everything is read and checked
+/// first; nothing is moved unless the whole scene can be. None when the map was not moved.
+pub(super) fn settle(
+    root: Entity,
+    scene: &LetsGoScene,
+    c: &mut Commands,
+    children: &Query<&Children>,
+    parts: &mut Query<(&mut Transform, Option<&ChildOf>)>,
+    drawn: &Query<&Mesh3d>,
+    scenery: &models::Scenery,
+    meshes: &mut Assets<Mesh>,
+    settled: &mut SettledMeshes,
+) -> Result<Option<SettleReport>, String> {
+    let Some(h) = scenery.heights.get(scene.0.as_str()).filter(|h| !h.moved.is_empty()) else { return Ok(None) };
+    let assets_before = meshes.len();
     let to_root = scenery.scene_transform(&scene.0, Vec3::ZERO).compute_affine();
     let found: Vec<(Entity, AssetId<Mesh>)> = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok().map(|m| (e, m.0.id()))).collect();
     let mut uses: HashMap<AssetId<Mesh>, usize> = HashMap::new();
     for (_, id) in &found {
         *uses.entry(*id).or_default() += 1;
     }
-    let bytes = |m: &Mesh| m.attributes().map(|(_, v)| v.get_bytes().len()).sum::<usize>() + m.indices().map_or(0, |i| i.len() * 4);
-    let (mut held, mut in_place, mut whole) = (0usize, 0usize, 0usize);
-    // The things drawn by shared meshes, by their glTF node (the parent of their parts): the box they draw in the map's frame, and each part
-    // with the frame of its own transform.
-    let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
-    // The box each shared mesh draws, found once (a fill's mesh is drawn by hundreds of entities).
-    let mut boxes: HashMap<AssetId<Mesh>, Option<(Vec3, Vec3)>> = HashMap::new();
+    let mut bytes_before = 0usize;
     for id in uses.keys() {
-        held += meshes.get(*id).map_or(0, bytes);
+        bytes_before += mesh_bytes(meshes.get(*id).ok_or_else(|| format!("mesh {id:?}, drawn by the scene, is not in Assets<Mesh>"))?);
     }
+    // Pass 1: where each drawn entity stands and what moves. A mesh one entity draws is moved in place; the things drawn by shared
+    // meshes, by their glTF node (the parent of their parts): the box they draw in the map's frame, and each part with the frame of its
+    // own transform.
+    let mut alone: Vec<(Entity, AssetId<Mesh>, bevy::math::Affine3A)> = Vec::new();
+    let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
+    let mut boxes: HashMap<AssetId<Mesh>, (Vec3, Vec3)> = HashMap::new();
     for (e, id) in found {
-        // The entity's place in the scene, from its own transform up to the scene's root (the frame `scene_transform` stands in the map), and
-        // its parent's place (the frame its own transform is in).
-        let mut rel = bevy::math::Affine3A::IDENTITY;
-        let mut own = bevy::math::Affine3A::IDENTITY;
-        let mut at = e;
-        while at != root {
-            let Ok((t, parent)) = parts.get(at) else { break };
-            if at == e {
-                own = t.compute_affine();
-            }
-            rel = t.compute_affine() * rel;
-            let Some(parent) = parent else { break };
-            at = parent.parent();
-        }
+        let (rel, own) = place_in_scene(e, root, parts)?;
         let to_map = to_root * rel;
-        let moved = |x: f32, z: f32| h.moved_at(x, z);
         if uses[&id] == 1 {
-            if settled.0.insert(id) {
-                if let Some(mesh) = meshes.get_mut(id) {
-                    settle_mesh(mesh, to_map, &moved);
-                    in_place += 1;
-                }
-            }
-            c.entity(e).remove::<bevy::camera::primitives::Aabb>();
-        } else if let Some((lo, hi)) = *boxes.entry(id).or_insert_with(|| meshes.get(id).and_then(drawn_box)) {
-            let node = parts.get(e).ok().and_then(|(_, p)| p.map(|p| p.parent())).unwrap_or(e);
-            let thing = things.entry(node).or_insert((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY), Vec::new()));
-            for k in 0..8 {
-                let corner = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
-                let q = to_map.transform_point3(corner);
-                thing.0 = thing.0.min(q);
-                thing.1 = thing.1.max(q);
-            }
-            // The frame the part's own transform is in (its parent's).
-            thing.2.push((e, to_map * own.inverse()));
+            alone.push((e, id, to_map));
+            continue;
         }
+        let (lo, hi) = match boxes.get(&id) {
+            Some(b) => *b,
+            None => {
+                let b = drawn_box(meshes.get(id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?).map_err(|why| format!("mesh {id:?}, drawn by {e:?}: {why}"))?;
+                boxes.insert(id, b);
+                b
+            }
+        };
+        let node = parts.get(e).map_err(|_| format!("{e:?} has no Transform"))?.1.ok_or_else(|| format!("{e:?} draws a shared mesh but has no glTF node above it"))?.parent();
+        let thing = things.entry(node).or_insert((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY), Vec::new()));
+        for k in 0..8 {
+            let corner = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+            let q = to_map.transform_point3(corner);
+            thing.0 = thing.0.min(q);
+            thing.1 = thing.1.max(q);
+        }
+        // The frame the part's own transform is in (its parent's).
+        thing.2.push((e, to_map * own.inverse()));
+    }
+    for (_, id, _) in &alone {
+        let m = meshes.get(*id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?;
+        if !matches!(m.attribute(Mesh::ATTRIBUTE_POSITION), Some(bevy::mesh::VertexAttributeValues::Float32x3(_))) {
+            return Err(format!("mesh {id:?} has no Float32x3 positions to move"));
+        }
+    }
+    // Pass 2: move.
+    let moved = |x: f32, z: f32| h.moved_at(x, z);
+    let (mut in_place, mut whole) = (0usize, 0usize);
+    for (e, id, to_map) in alone {
+        if !settled.0.contains(&id) {
+            let mesh = meshes.get_mut(id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?;
+            settle_mesh(mesh, to_map, &moved)?;
+            settled.0.insert(id);
+            in_place += 1;
+        }
+        c.entity(e).remove::<bevy::camera::primitives::Aabb>();
     }
     for (lo, hi, members) in things.into_values() {
         let middle = (lo + hi) / 2.;
         let d = h.moved_at(middle.x, middle.z);
         for (e, to_parent) in members {
             // Up by d in the map's frame, said in the frame of the part's own transform.
-            if let Ok((mut t, _)) = parts.get_mut(e) {
-                t.translation += Vec3::from(to_parent.matrix3.inverse() * bevy::math::Vec3A::Y) * d;
-            }
+            let (mut t, _) = parts.get_mut(e).map_err(|_| format!("{e:?} has no Transform to move"))?;
+            t.translation += Vec3::from(to_parent.matrix3.inverse() * bevy::math::Vec3A::Y) * d;
         }
         whole += 1;
     }
-    eprintln!("[settle] {} scene {}: {} mesh(es), {:.1} MB held, none copied; {in_place} moved in place, {whole} thing(s) drawn by shared meshes moved whole", scene.0, scene.1, uses.len(), held as f32 / 1048576.);
+    let mut bytes_after = 0usize;
+    for id in uses.keys() {
+        bytes_after += meshes.get(*id).map_or(0, mesh_bytes);
+    }
+    Ok(Some(SettleReport { meshes: uses.len(), bytes_before, bytes_after, assets_before, assets_after: meshes.len(), in_place, whole }))
 }
 /// The box (in the mesh's own frame) of what a mesh draws: of the vertices its triangles use, which may be a few of a buffer shared by a
-/// whole batch of things. None for a mesh with no positions.
-fn drawn_box(mesh: &Mesh) -> Option<(Vec3, Vec3)> {
-    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return None };
+/// whole batch of things. An error for a mesh with no Float32x3 positions, an index past them, or nothing drawn.
+fn drawn_box(mesh: &Mesh) -> Result<(Vec3, Vec3), String> {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return Err("no Float32x3 positions".into());
+    };
     let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    let mut take = |i: usize| {
-        if let Some(p) = positions.get(i) {
-            lo = lo.min(Vec3::from(*p));
-            hi = hi.max(Vec3::from(*p));
-        }
+    let mut take = |i: usize| -> Result<(), String> {
+        let p = positions.get(i).ok_or_else(|| format!("index {i} past its {} positions", positions.len()))?;
+        lo = lo.min(Vec3::from(*p));
+        hi = hi.max(Vec3::from(*p));
+        Ok(())
     };
     match mesh.indices() {
-        Some(indices) => indices.iter().for_each(&mut take),
-        None => (0..positions.len()).for_each(&mut take),
+        Some(indices) => indices.iter().try_for_each(&mut take)?,
+        None => (0..positions.len()).try_for_each(&mut take)?,
     }
-    (lo.x <= hi.x).then_some((lo, hi))
+    if lo.x <= hi.x { Ok((lo, hi)) } else { Err("it draws nothing".into()) }
 }
-fn settle_mesh(mesh: &mut Mesh, to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) {
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
-        settle_positions(positions, to_map, moved);
+fn settle_mesh(mesh: &mut Mesh, to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) -> Result<(), String> {
+    match mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) => {
+            settle_positions(positions, to_map, moved);
+            Ok(())
+        }
+        _ => Err("no Float32x3 positions to move".into()),
     }
 }
 /// C32 (#742): moves each vertex (in its mesh's own frame; `to_map` takes that frame to the map's) up by `moved` at the map-local point it
@@ -5445,6 +5517,86 @@ mod seam_tint_tests {
         }
         assert_eq!(h.moved_at(1.0, 2.0), 0.0);
         assert!(h.moved_at(2.25, 1.0) > 0.5);
+    }
+
+    /// C32 (#742): `settle` on a real World, as the observer runs it: a mesh one entity draws is moved in place (each vertex up by the
+    /// correction under it), a mesh two entities draw is not copied and its two things move whole by the correction under their middles,
+    /// and the report is measured (Assets<Mesh> before and after, mesh bytes). A scene with a fault (an index past a shared mesh's
+    /// positions) is an error naming it, and nothing of that scene moves.
+    #[test]
+    fn settle_moves_a_scene_with_its_ground_and_refuses_a_broken_one() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        fn tri(points: Vec<[f32; 3]>, idx: Vec<u32>) -> Mesh {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+                .with_inserted_indices(Indices::U32(idx))
+        }
+        fn world_with(moved: f32, shared_idx: Vec<u32>) -> (World, Entity, AssetId<Mesh>, [Entity; 2]) {
+            let mut world = World::new();
+            let mut scenery = super::models::Scenery::default();
+            let mut h = super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+            h.moved = vec![moved; 36];
+            scenery.heights.insert("route1".into(), h);
+            world.insert_resource(scenery);
+            world.insert_resource(super::SettledMeshes::default());
+            let mut meshes = Assets::<Mesh>::default();
+            let lone = meshes.add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]], vec![0, 1, 2]));
+            let shared = meshes.add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]], shared_idx));
+            world.insert_resource(meshes);
+            let root = world.spawn((super::LetsGoScene("route1".into(), 0), Transform::default())).id();
+            let node_a = world.spawn((Transform::default(), ChildOf(root))).id();
+            let node_b = world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(root))).id();
+            world.spawn((Transform::default(), ChildOf(node_a), Mesh3d(lone.clone())));
+            let s1 = world.spawn((Transform::default(), ChildOf(node_a), Mesh3d(shared.clone()))).id();
+            let s2 = world.spawn((Transform::default(), ChildOf(node_b), Mesh3d(shared.clone()))).id();
+            (world, root, lone.id(), [s1, s2])
+        }
+        fn run(world: &mut World, root: Entity) -> Result<Option<super::SettleReport>, String> {
+            world
+                .run_system_once(
+                    move |mut c: Commands,
+                          roots: Query<&super::LetsGoScene>,
+                          children: Query<&Children>,
+                          mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                          drawn: Query<&Mesh3d>,
+                          scenery: Res<super::models::Scenery>,
+                          mut meshes: ResMut<Assets<Mesh>>,
+                          mut settled: ResMut<super::SettledMeshes>| {
+                        let scene = roots.get(root).unwrap();
+                        super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled)
+                    },
+                )
+                .unwrap()
+        }
+        let ys = |w: &World, id: AssetId<Mesh>| -> Vec<f32> {
+            match w.resource::<Assets<Mesh>>().get(id).unwrap().attribute(Mesh::ATTRIBUTE_POSITION) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p.iter().map(|v| v[1]).collect(),
+                _ => panic!("no positions"),
+            }
+        };
+        // A whole scene: moved by 0.5 everywhere.
+        let (mut world, root, lone, [s1, s2]) = world_with(0.5, vec![0, 1, 2]);
+        let r = run(&mut world, root).expect("a whole scene settles").expect("route1 was moved");
+        assert_eq!((r.meshes, r.in_place, r.whole), (2, 1, 2), "{r:?}");
+        assert_eq!(r.assets_before, r.assets_after, "no mesh was copied: {r:?}");
+        assert_eq!(r.bytes_before, r.bytes_after, "{r:?}");
+        assert_eq!(ys(&world, lone), vec![0.5, 0.5, 0.5]);
+        for e in [s1, s2] {
+            assert_eq!(world.get::<Transform>(e).unwrap().translation.y, 0.5, "the shared mesh's thing {e:?} moves whole");
+        }
+        // Settled once: a second instance does not move the lone mesh again.
+        let r2 = run(&mut world, root).unwrap().unwrap();
+        assert_eq!(r2.in_place, 0);
+        assert_eq!(ys(&world, lone), vec![0.5, 0.5, 0.5]);
+        // A broken scene: the shared mesh names a vertex it does not have. Nothing moves; the error names the fault.
+        let (mut world, root, lone, [s1, _]) = world_with(0.5, vec![0, 1, 7]);
+        let e = run(&mut world, root).expect_err("an index past the positions is an error");
+        assert!(e.contains("index 7 past its 3 positions"), "{e}");
+        assert_eq!(ys(&world, lone), vec![0., 0., 0.], "nothing of a broken scene moves");
+        assert_eq!(world.get::<Transform>(s1).unwrap().translation.y, 0.);
     }
     /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
     /// edge the blend gives that tint itself (equal, not nearly equal).

@@ -780,9 +780,7 @@ impl Heights {
     pub fn harmonic(&mut self, targets: &[Vec<Option<f32>>; 4], ties: &[(usize, usize)]) -> Vec<f32> {
         let (nx, nz) = (self.columns(), self.rows());
         let n = nx * nz;
-        if nx < 2 || nz < 2 {
-            return vec![0.; n];
-        }
+        assert!(nx >= 2 && nz >= 2, "harmonic on a {nx}x{nz} height grid: a map's grid has at least two samples each way");
         let place = |e: usize, k: usize| match e { 0 => (k, 0), 1 => (k, nz - 1), 2 => (0, k), _ => (nx - 1, k) };
         // The given samples (a corner both of its edges give takes the up or down edge's: they come first).
         let mut given: Vec<Option<f32>> = vec![None; n];
@@ -807,7 +805,8 @@ impl Heights {
             a
         }
         for &(a, b) in ties {
-            if a >= n || b >= n || given[a].is_some() || given[b].is_some() {
+            assert!(a < n && b < n, "tie ({a}, {b}) past the {n} samples of the grid it was made from (step_ties)");
+            if given[a].is_some() || given[b].is_some() {
                 continue;
             }
             let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
@@ -879,7 +878,8 @@ impl Heights {
         while rz > 0. {
             apply(&p, &mut ap);
             let pap = dot(&p, &ap);
-            if pap <= 0. {
+            assert!(pap >= 0., "conjugate gradient: p.Ap = {pap} < 0 on a positive semi-definite Laplacian");
+            if pap == 0. {
                 break;
             }
             let alpha = rz / pap;
@@ -1020,7 +1020,7 @@ impl Scenery {
         let mut ids: Vec<String> = self.own_ground.iter().filter(|id| self.heights.contains_key(*id)).cloned().collect();
         ids.sort();
         for id in &ids {
-            let level = self.bases.get(id).copied().unwrap_or(0.);
+            let level = self.scene_level(id);
             let h = self.heights.get_mut(id).expect("listed above");
             if h.lift == 0. {
                 h.grid.iter_mut().for_each(|g| *g += level);
@@ -1060,7 +1060,7 @@ impl Scenery {
                 continue;
             }
             let (wb, hb, o) = (b.width() as f32, b.height() as f32, c.offset as f32);
-            let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, _ => 3 };
+            let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, "dive" | "emerge" => continue, other => panic!("connection direction {other:?} is none of up, down, left, right, dive, emerge") };
             let drawn = self.own_ground.contains(&b.id) && self.heights.contains_key(&b.id);
             let (a, w0, h0) = (world.map(id), world.map(id).width() as i32, world.map(id).height() as i32);
             for (k, slot) in out[edge].iter_mut().enumerate() {
@@ -4552,7 +4552,7 @@ mod tests {
                 }
                 borders += 1;
                 let (wb, hb, o) = (nb.width() as f32, nb.height() as f32, c.offset as f32);
-                let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, _ => 3 };
+                let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, "dive" | "emerge" => continue, other => panic!("connection direction {other:?} is none of up, down, left, right, dive, emerge") };
                 let n = if edge < 2 { nx } else { nz };
                 for k in 0..n {
                     let (i, j) = match edge { 0 => (k, 0), 1 => (k, nz - 1), 2 => (0, k), _ => (nx - 1, k) };
