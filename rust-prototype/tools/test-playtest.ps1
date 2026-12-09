@@ -220,7 +220,7 @@ try {
     $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
     $tt = Get-Content -Raw $tp | ConvertFrom-Json
     $k2set = @($tt.rows) | Where-Object { $_.id -eq 'K02' }
-    foreach ($kv in @(@('resume_state', 'states/K02.resume.json'), @('resume_after', 'beat-3'), @('bug', 'BUG-test0001'), @('outside_count', 2), @('commit', '0123456789abcdef'), @('runs', 3))) {
+    foreach ($kv in @(@('resume_state', 'states/K02.resume.json'), @('resume_after', 'beat-3'), @('bug', 'BUG-test0001'), @('outside_count', 2), @('owner_pid', 4242), @('commit', '0123456789abcdef'), @('runs', 3))) {
         if ($k2set.PSObject.Properties[$kv[0]]) { $k2set.($kv[0]) = $kv[1] } else { $k2set | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
     }
     [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
