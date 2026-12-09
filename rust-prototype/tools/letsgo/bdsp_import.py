@@ -43,9 +43,10 @@ def parse_kinds(text):
     return sorted(out)
 
 
-def finish(romfs, out, kinds, catalog, bu):
+def finish(romfs, out, kinds, catalog, bu, bb):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
-    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read."""
+    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
+    balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
     import bdsp_clips as bc
     variants = st.choose_variants(catalog, set(kinds))
     print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
@@ -105,7 +106,6 @@ def finish(romfs, out, kinds, catalog, bu):
             traceback.print_exc(limit=2)
         per_kind[v['key']] = looks
     # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
-    import bdsp_balls as bb
     ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
     entries += ball_entries
     failed.update(ball_failed)
@@ -152,7 +152,8 @@ def main(argv):
             print('  %d -> %s' % (k, json.dumps(br.bundle_names(rows[k]['AssetBundleName']))))
         return 0
     if '--plain' not in flags:
-        return finish(romfs, out, kinds, catalog, bu)
+        import bdsp_balls
+        return finish(romfs, out, kinds, catalog, bu, bdsp_balls)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

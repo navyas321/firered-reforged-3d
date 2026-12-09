@@ -118,6 +118,10 @@ def test_hit_frames_are_kept_per_sex_and_the_female_look_takes_the_female_row():
     assert e['hit_frames'] == {'kick': 20} and e['female_hit_frames'] == {'kick': 31}
 
 
+# The seven balls' writer (bdsp_balls) reads the game's files: the kinds' tests give one that writes none.
+NO_BALLS = types.SimpleNamespace(BALLS=[], write_balls=lambda romfs, models: ([], {}, {}))
+
+
 def made_up_bu(png_of):
     """A stand-in for bdsp_unity: every row reads as the tests' made-up prefab, its colour picture chosen by the row's Rare."""
     def read_kind(romfs, r):
@@ -143,7 +147,7 @@ def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_p
     models = tmp_path / 'models'
     models.mkdir()
     (models / 'slice-models.json').write_text(json.dumps([dict(key='pikachu', file='models/pikachu/pikachu.glb')]))
-    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 0
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 0
     assert sorted(os.listdir(models / 'bd0152')) == ['bd0152.glb', 'bd0152_shiny.glb']
     assert os.listdir(models / 'bd0153') == ['bd0153.glb'], 'a shiny that is the normal is not kept'
     manifest = json.loads((models / 'slice-models.json').read_text())
@@ -171,7 +175,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
         return good(romfs, r)
     bu.read_kind = read_kind
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153)), info(row(153, 0, 0, 1))]
-    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert report['written'] == 1 and list(report['failed']) == ['bd0153']
 
@@ -179,7 +183,7 @@ def test_a_bad_kind_is_listed_and_the_rest_go_on(tmp_path):
 def test_a_table_with_other_names_ends_the_run_naming_the_fields(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     with pytest.raises(st.TableError) as e:
-        bi.finish('romfs', str(tmp_path), [152], [row(152)], bu)
+        bi.finish('romfs', str(tmp_path), [152], [row(152)], bu, NO_BALLS)
     assert 'fields' in str(e.value)
 
 
@@ -193,7 +197,7 @@ def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path)
         return good(romfs, r)
     bu.read_kind = read_kind
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(152, 0, 1, 0, 'pm0152_01_00')), info(row(152, 0, 1, 1, 'pm0152_01_01'))]
-    assert bi.finish('romfs', str(tmp_path), [152], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert list(report['failed']) == ['bd0152'] and 'female' in report['failed']['bd0152'] and report['written'] == 0
 
@@ -204,7 +208,7 @@ def female_cat():
 
 def test_a_female_look_takes_the_female_hit_row_even_when_its_model_is_the_males(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())       # every look is the same picture: the female model is dropped as identical to the male
-    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 0
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu, NO_BALLS) == 0
     e = json.loads((tmp_path / 'models' / 'slice-models.json').read_text())[0]
     assert 'female_file' not in e and e['hit_frames'] == {'buturi01': 7} and e['female_hit_frames'] == {'buturi01': 8}
 
@@ -212,7 +216,7 @@ def test_a_female_look_takes_the_female_hit_row_even_when_its_model_is_the_males
 def test_a_female_look_with_no_hit_row_of_its_own_fails_the_run(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     bu.read_motion_timing = lambda romfs: [timing(152, 0, Buturi01=7), timing(153, 0, Buturi01=7)]
-    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152], female_cat(), bu, NO_BALLS) == 1
     report = json.loads((tmp_path / 'bdsp-report.json').read_text())
     assert 'female look' in report['failed']['bd0152']
 
@@ -220,7 +224,7 @@ def test_a_female_look_with_no_hit_row_of_its_own_fails_the_run(tmp_path):
 def test_a_kind_asked_that_the_table_does_not_hold_fails_the_run_and_a_kind_with_no_shiny_row_fails_that_kind(tmp_path):
     bu = made_up_bu(lambda r: tr.tiny_png())
     cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153))]
-    assert bi.finish('romfs', str(tmp_path), [152, 153, 154], cat, bu) == 1
+    assert bi.finish('romfs', str(tmp_path), [152, 153, 154], cat, bu, NO_BALLS) == 1
     failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
     assert 'kind 154 is not in the game table' in failed['table'] and 'no Rare 1 row' in failed['bd0153'] and 'bd0152' not in failed
 
