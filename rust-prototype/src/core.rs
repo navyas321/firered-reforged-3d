@@ -4081,7 +4081,7 @@ mod trainer_tests {
 }
 
 #[cfg(test)]
-mod rules_tests {
+pub(crate) mod rules_tests {
     use super::{Data, Preset, Rules, State};
 
     /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
@@ -4127,7 +4127,7 @@ mod rules_tests {
     /// TEXT SPEED: FAST with the modern rules and MID (FireRed's own) with FireRed original; a settings file or save from before the row reads
     /// the preset's value; a value set by hand is kept and shows CUSTOM.
     #[test]
-    fn text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default() {
+    pub(crate) fn text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default() {
         assert_eq!((Rules::modern().text_speed(), Rules::firered().text_speed()), (2, 1));
         let old = |r: Rules| Rules { text_speed: None, ..r };
         assert_eq!((old(Rules::modern()).text_speed(), old(Rules::firered()).text_speed()), (2, 1));
