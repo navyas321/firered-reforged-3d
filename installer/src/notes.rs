@@ -110,7 +110,8 @@ pub struct OptionalRow {
 
 pub fn optional_row(group: &str) -> Option<OptionalRow> {
     let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).ok()?;
-    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["enabled"] == false)?;
+    // A group that says what it takes, adds and is without (the optional extra games: Brilliant Diamond, on since 0.20.0).
+    let r = v["recipes"].as_array()?.iter().find(|r| r["group"] == group && r["takes"].is_string())?;
     Some(OptionalRow { takes: r["takes"].as_str()?.into(), adds: r["adds"].as_str()?.into(), without: r["without"].as_str()?.into() })
 }
 
@@ -397,6 +398,12 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
                 paths.into_iter().any(|p| gone(p))
             })
         }),
+        // Brilliant Diamond's models sit in the same folder and manifest, which Let's Go's Pokémon replace when they are made again: none of
+        // its entries left, or a file of one gone, is a group to make again.
+        "bdsp_pokemon" => manifest("models/slice-models.json").is_none_or(|m| {
+            let bd: Vec<&serde_json::Value> = m.as_array().into_iter().flatten().filter(|e| e["source"] == "bdsp").collect();
+            bd.is_empty() || bd.iter().any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
+        }),
         "letsgo_items" => !manifest("letsgo_items/items.json").is_some_and(|m| {
             let view = &m["ball_view"];
             let balls = view["balls"].as_object();
@@ -421,7 +428,7 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
             Some(m) => {
                 let pokemon = r.group == "letsgo_pokemon";
                 let rows: Vec<&serde_json::Value> = m.as_array().into_iter().flatten().collect();
-                let files_gone = rows.iter().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()));
+                let files_gone = rows.iter().filter(|e| e.get("dex").is_some() == pokemon && e["source"] != "bdsp").any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()));
                 let ball_without_row = !pokemon
                     && manifest("letsgo_items/items.json").is_some_and(|items| {
                         items["ball_view"]["balls"].as_object().into_iter().flatten().any(|(_, key)| !rows.iter().any(|e| e["key"] == *key))
@@ -522,6 +529,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
                 "letsgo_rooms" => "room",
                 "letsgo_pokemon" => "Pokémon",
                 "letsgo_people" => "people",
+                "bdsp_pokemon" => "Brilliant Diamond Pokémon",
                 "letsgo_items" | "firered_items" => "item picture",
                 _ => "game",
             })]),
@@ -730,14 +738,38 @@ mod tests {
         assert!(effects[0].needs.is_empty());
     }
 
-    /// 0.18.0: the Brilliant Diamond importer is in the recipe table but switched off. Setup describes it and never makes it, and
-    /// the README says the same words (road item 9).
+    /// 0.20.0: the Brilliant Diamond importer is switched on: made from its own files ("Brilliant Diamond", stage bdsp_import.py), and its row
+    /// still says what it takes, adds and is without, the README the same words (road item 9). A switched-off group is never made.
     #[test]
-    fn a_recipe_that_is_off_is_described_and_never_made() {
-        assert!(recipes().iter().all(|r| r.group != "bdsp_pokemon" && r.from != "Brilliant Diamond"));
+    fn brilliant_diamonds_models_gone_from_the_shared_manifest_are_files_missing() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bd-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let models = dir.join("assets/models");
+        std::fs::create_dir_all(models.join("bd0152")).unwrap();
+        let bd = recipes().into_iter().find(|r| r.group == "bdsp_pokemon").unwrap();
+        let lg = recipes().into_iter().find(|r| r.group == "letsgo_pokemon").unwrap();
+        let write = |text: &str| std::fs::write(models.join("slice-models.json"), text).unwrap();
+        // Let's Go's Pokémon made again: the manifest holds only theirs, so Brilliant Diamond's group is missing its files.
+        write(r#"[{"key": "red", "file": "models/red/red.glb"}]"#);
+        assert!(files_missing(&dir, &bd));
+        std::fs::write(models.join("bd0152/bd0152.glb"), b"glb").unwrap();
+        write(r#"[{"key": "chikorita", "file": "models/bd0152/bd0152.glb", "dex": 152, "source": "bdsp"}]"#);
+        assert!(!files_missing(&dir, &bd), "its entry and file are there");
+        assert!(!files_missing(&dir, &lg), "Let's Go's check leaves Brilliant Diamond's entries out");
+        std::fs::remove_file(models.join("bd0152/bd0152.glb")).unwrap();
+        assert!(files_missing(&dir, &bd) && !files_missing(&dir, &lg), "a file of one gone is Brilliant Diamond's to make again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_brilliant_diamond_recipe_is_on_and_described() {
+        let bd: Vec<_> = recipes().into_iter().filter(|r| r.group == "bdsp_pokemon").collect();
+        assert_eq!(bd.len(), 1);
+        assert_eq!((bd[0].from.as_str(), bd[0].stages.clone()), ("Brilliant Diamond", vec!["bdsp_import.py".to_string()]));
+        assert!(recipes_of(r#"{"recipes": [{"group": "x", "enabled": false, "rows": []}]}"#).is_empty(), "a group that is off is never made");
         let row = optional_row("bdsp_pokemon").expect("the Brilliant Diamond row");
         assert!(row.takes.contains(".nsp") && !row.adds.is_empty() && !row.without.is_empty());
-        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that is on has no optional row");
+        assert_eq!(optional_row("letsgo_pokemon"), None, "a group that says nothing of what it takes has no such row");
         assert_eq!(optional_row("nothing"), None);
         let readme = include_str!("../../README.md");
         for text in [&row.takes, &row.adds, &row.without] {

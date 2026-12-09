@@ -42,6 +42,14 @@ HIGH = 25.0           # standing: more than a quarter cell above the ground (wor
 STRIP = 10
 BAND_REACH = 0.2
 TOLERANCE = 0.25      # a quarter cell
+
+
+def lane_maps():
+    """R17: the maps whose model is fitted to FireRed's lane (import_letsgo_field MAPS `lane`): no chain is taken from them."""
+    import import_letsgo_field
+    return {m for m, v in import_letsgo_field.MAPS.items() if v.get('lane')}
+
+
 SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
@@ -60,9 +68,11 @@ def materials(m):
     return sorted({m['materials'][p['material']]['name'] or '' for g in m['groups'] for p in m['meshes'][g['mesh']]['polys']})
 
 
-def is_cave(fm, m):
-    """SF-10: a cave is a map nothing joins to by a FireRed connection whose model has no tree."""
-    return not fm['connections'] and not any(scenery_kinds.kind(n) == 'tree' for n in materials(m))
+def is_cave(fm):
+    """SF-10: a cave is a map FireRed's own header calls underground (MAP_TYPE_UNDERGROUND, pokefirered include/constants/map_types.h:8; for
+    example data/maps/SeafoamIslands_1F/map.json:9 `"map_type": "MAP_TYPE_UNDERGROUND"`). Seafoam's floors showed why it is not read
+    from the model: their shadow tables (`shadowtable02_t`) are of the tree kind's names, so a "no tree" test called them open ground."""
+    return fm['map_type'] == 'MAP_TYPE_UNDERGROUND'
 
 
 def triangles(m):
@@ -257,8 +267,8 @@ def carry(mdl, placed, maps):
 
 
 def settle(r, fm, start, cave, reach=SETTLE):
-    """SF-2b: the best registration within each cells of a chained starting place: at 1 cell, then at a quarter
-    cell round the best, never further than each from the start."""
+    """SF-2b: the best registration within `reach` cells of a chained starting place: at 1 cell, then at a quarter
+    cell round the best, never further than `reach` from the start."""
     sx, sz = start
     best = (score(r, fm, start, cave), sx, sz)
     steps = np.arange(-reach, reach + 1e-9, 1.0)
@@ -353,7 +363,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
     for row in rows:
         fm = maps[row['map']]
         m = load_model(romfs, row['area'], row['model'])
-        cave = is_cave(fm, m)
+        cave = is_cave(fm)
         r = raster(m, cave)
         s, tx, tz = search(r, fm, cave)
         sharp = sharpness(r, fm, (tx, tz), cave)
@@ -370,7 +380,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
         def expand():
             while queue:
                 frm = queue.pop(0)
-                for c in maps[frm]['connections']:
+                for c in ([] if frm in lane_maps() else maps[frm]['connections']):
                     to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
                     if to is None:
                         continue

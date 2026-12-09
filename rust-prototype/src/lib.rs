@@ -524,6 +524,15 @@ pub struct Map {
     /// (tools/import_world.py tree_metatiles). None for an import made before it did.
     #[serde(default)]
     pub tree_metatiles: Option<Vec<u16>>,
+    /// The metatile numbers of this map that draw a round bush or a hedge (tools/import_world.py kind_metatiles 'bush'): a blocked cell of
+    /// one nothing shows draws the kit's bush on its own cell, full size (`world_fill::Filler::RoundBush`, D-716). Required: world.json is made
+    /// with the game (make_data), so a file without the kinds is a broken build, never read as "no kinds".
+    pub bush_metatiles: Vec<u16>,
+    /// The metatile numbers of this map that draw a post or a railing (kind_metatiles 'fence'): the place's fence (D-716). Required.
+    pub fence_metatiles: Vec<u16>,
+    /// The metatile numbers of this map that draw a wall, window or roof panel, a pillar or a rock face (kind_metatiles 'stone'): FireRed's
+    /// own block, so a blocked cell of one nothing shows draws the kit's stone, at any size (D-716). Required.
+    pub stone_metatiles: Vec<u16>,
     /// The layouts this map's own scripts switch to (see [`AltLayout`]); none for most maps and for an import from before them.
     #[serde(default)]
     pub alt_layouts: Vec<AltLayout>,
@@ -945,6 +954,9 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            bush_metatiles: Vec::new(),
+            fence_metatiles: Vec::new(),
+            stone_metatiles: Vec::new(),
             alt_layouts: vec![],
             on_layout: None,
             first_layout: None,

@@ -190,7 +190,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
+    render::view::screenshot::Screenshot,
     winit::{UpdateMode, WinitSettings},
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
@@ -2986,7 +2986,6 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.clone()))
             .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
