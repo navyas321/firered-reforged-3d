@@ -3780,7 +3780,7 @@ mod tests {
     fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
         use super::MeshHandover;
-        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back };
+        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, held_back, ..Default::default() };
         assert!(!MeshHandover::default().on_the_way(&at(5, false, 0)), "nothing handed over: nothing to wait for");
         assert!(MeshHandover::default().on_the_way(&at(5, false, 2)), "a drawn map's mesh still held back");
         let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };

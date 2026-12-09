@@ -76,10 +76,12 @@ pub(super) struct TeamSmoke {
 }
 
 /// The ITEM walk's key: pressed now, and the walk goes on at `next` once the boxes have drawn what it did (`box_key_read`).
-fn box_key(sm: &mut TeamSmoke, keys: &mut ButtonInput<KeyCode>, key: KeyCode, boxes: &super::boxes_screen::BoxesScreen, bag: &bag_screen::BagScreen, next: u32) {
+fn box_key(sm: &mut TeamSmoke, keys: &mut ButtonInput<KeyCode>, key: KeyCode, boxes: &super::boxes_screen::BoxesScreen, bag: &bag_screen::BagScreen, next: u32, pressed_at: u64) {
     keys.press(key);
     sm.box_shown = Some((boxes.shown.clone(), boxes.open, bag.open));
     sm.step = next;
+    // The next step also waits for the frame the key was read in to be settled, as every other key of the run does (see `drive`).
+    sm.since = Some(pressed_at);
 }
 
 /// Whether the boxes (or the BAG over them) show something else than when the walk's last key was pressed: the key has been read and drawn.
@@ -1883,7 +1885,7 @@ pub(super) fn drive(
         }
         133 => {
             sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 134);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 134, pressed_at);
         }
         // Down to DEPOSIT (the fourth word): each key goes on once the boxes have drawn what the last one did (`box_key`).
         134 => {
@@ -1891,19 +1893,19 @@ pub(super) fn drive(
                 return;
             }
             sm.check("A on a party Pokemon shows MOVE, SUMMARY, ITEM, DEPOSIT, RELEASE, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"]), format!("{:?}", boxes.shown.actions));
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1340);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1340, pressed_at);
         }
         1340 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1341);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1341, pressed_at);
         }
         1341 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1342);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 1342, pressed_at);
         }
         1342 => {
             if !box_key_read(sm, &boxes, &bag) {
@@ -1928,7 +1930,7 @@ pub(super) fn drive(
             sm.since = Some(pressed_at);
         }
         1360 => {
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 1361);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 1361, pressed_at);
         }
         // The six-word list, taken as a still (it must fit the side column above the help line), before the walk goes on.
         1361 => {
@@ -1943,7 +1945,7 @@ pub(super) fn drive(
             if !stills.is_empty() {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13610);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13610, pressed_at);
         }
         // ITEM on the boxed Pokemon (the owner's ask): down to it, A opens GIVE / CANCEL (nothing held); GIVE opens the BAG on ITEMS, A gives the
         // item under its cursor with no line; ITEM is then TAKE / INFO / CANCEL; B goes back to the list on ITEM; TAKE puts it in the BAG with
@@ -1953,13 +1955,13 @@ pub(super) fn drive(
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13611);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13611, pressed_at);
         }
         13611 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13612);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13612, pressed_at);
         }
         13612 => {
             if !box_key_read(sm, &boxes, &bag) {
@@ -1986,6 +1988,7 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::Space);
             sm.step = 13615;
+            sm.since = Some(pressed_at);
         }
         // The BAG opens for this Pokemon (bag_screen.rs `pc_give`): the step stays until it is open.
         13615 => {
@@ -2004,6 +2007,7 @@ pub(super) fn drive(
             }
             keys.press(KeyCode::Space);
             sm.step = 13616;
+            sm.since = Some(pressed_at);
         }
         // A on the item: the BAG closes and the boxes are back (the step stays until they are), with the item held and no line.
         13616 => {
@@ -2018,25 +2022,25 @@ pub(super) fn drive(
                 }
                 (picked, held) => sm.check("A in the BAG gives the item", false, format!("no item picked ({picked:?}) or no Pokemon in BOX 1's first place ({held:?})")),
             }
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13617);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13617, pressed_at);
         }
         13617 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13618);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13618, pressed_at);
         }
         13618 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13619);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13619, pressed_at);
         }
         13619 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13613);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13613, pressed_at);
         }
         13613 => {
             if !box_key_read(sm, &boxes, &bag) {
@@ -2051,20 +2055,20 @@ pub(super) fn drive(
             if !stills.is_empty() {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ShiftLeft, &boxes, &bag, 13614);
+            box_key(sm, &mut keys, KeyCode::ShiftLeft, &boxes, &bag, 13614, pressed_at);
         }
         13614 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
             sm.check("B on the item menu goes back to the list, on ITEM", boxes.item_menu.is_none() && boxes.actions == Some(2), format!("{:?} {:?}", boxes.item_menu, boxes.actions));
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13620);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13620, pressed_at);
         }
         13620 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13621);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13621, pressed_at);
         }
         13621 => {
             if !box_key_read(sm, &boxes, &bag) {
@@ -2086,20 +2090,20 @@ pub(super) fn drive(
             if !stills.is_empty() {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowUp, &boxes, &bag, 13622);
+            box_key(sm, &mut keys, KeyCode::ArrowUp, &boxes, &bag, 13622, pressed_at);
         }
         13622 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
             sm.check("the D-pad closes TAKE's line and the cursor stays", boxes.line.is_none() && boxes.cursor == super::boxes_screen::Place::Box(0), format!("{:?} {:?}", boxes.line, boxes.cursor));
-            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13623);
+            box_key(sm, &mut keys, KeyCode::Space, &boxes, &bag, 13623, pressed_at);
         }
         13623 => {
             if !box_key_read(sm, &boxes, &bag) {
                 return;
             }
-            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13624);
+            box_key(sm, &mut keys, KeyCode::ArrowDown, &boxes, &bag, 13624, pressed_at);
         }
         13624 => {
             if !box_key_read(sm, &boxes, &bag) {
