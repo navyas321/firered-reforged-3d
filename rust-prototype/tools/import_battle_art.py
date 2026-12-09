@@ -159,23 +159,16 @@ def species_chunk(job):
 def species_art_pooled(rom_path,rom,symbols,out,kinds):
     """species_art made by every core but one (FR3D_IMPORT_WORKERS=1: by this one): the kinds in shares, each kind's files its own, the records
     joined in the kinds' own order, so the files and the records are those of one core."""
-    # par lives in tools/letsgo. Its folder stays on sys.path while the pool runs: a worker process is started with this process's sys.path
-    # (multiprocessing spawn's preparation data) and imports par by name to unpickle its work, so a path taken off before the pool starts
-    # left every worker dead at start ("No module named 'par'") and this process waiting at no CPU for results that never came (12-09,
-    # #775's rule-19 run; Setup's battle-art stage the same).
-    letsgo=str(Path(__file__).resolve().parent/'letsgo')
-    sys.path.insert(0,letsgo)
-    try:
-        import par
-        n=par.workers(len(kinds))
-        records=species_art(rom,symbols,out,[],first_ten=True)
-        if n<=1:return records+species_art(rom,symbols,out,kinds,first_ten=False)
-        step=max(1,-(-len(kinds)//(n*4)))
-        shares=[(str(rom_path),symbols,str(out),kinds[i:i+step]) for i in range(0,len(kinds),step)]
-        for part in par.run_ordered(species_chunk,shares,n):records.extend(part)
-        return records
-    finally:
-        sys.path.remove(letsgo)
+    sys.path.insert(0,str(Path(__file__).resolve().parent/'letsgo'))
+    try:import par
+    finally:sys.path.remove(str(Path(__file__).resolve().parent/'letsgo'))
+    n=par.workers(len(kinds))
+    records=species_art(rom,symbols,out,[],first_ten=True)
+    if n<=1:return records+species_art(rom,symbols,out,kinds,first_ten=False)
+    step=max(1,-(-len(kinds)//(n*4)))
+    shares=[(str(rom_path),symbols,str(out),kinds[i:i+step]) for i in range(0,len(kinds),step)]
+    for part in par.run_ordered(species_chunk,shares,n):records.extend(part)
+    return records
 def icon_png(tiles,palette):
     """A 32 by 64 PNG of an icon sheet: two frames of 32 by 32 (4 by 4 tiles in a sprite's order, 4 bits a pixel, colour 0 clear), the first on top."""
     assert len(tiles)>=0x400 and len(palette)==16
