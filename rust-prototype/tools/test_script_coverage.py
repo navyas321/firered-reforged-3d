@@ -569,6 +569,22 @@ class Coverage(unittest.TestCase):
         gone = sorted(k for k in CLOSED_FOR_NOW if k not in self.gaps)
         self.assertEqual(gone, [], 'closed, but no script reaches it any more or the runner builds it: take it off the list')
 
+    def test_the_table_gives_every_reached_name_one_status_and_the_maps_that_reach_it(self):
+        rows = reach_table(self.c)
+        names = [n for n, _, _ in rows]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(sorted(set(names)), sorted(set(self.reached) | set(self.uses)), 'the table names exactly what the walk reached, and each field effect started')
+        # A stand-in field effect is its own row with its status: the slot machines' smiley over RED's head.
+        self.assertEqual(dict((n, s) for n, s, _ in rows)['dofieldeffect FLDEFF_SMILEY_FACE_ICON'], 'stand-in')
+        # The gate says no UNPORTED name exists; the table agrees, and each map's walk reaches only what the whole walk did.
+        self.assertEqual([n for n, status, _ in rows if status == 'UNPORTED'], [])
+        every_map = {m for _, _, maps in rows for m in maps}
+        self.assertEqual(sorted(every_map - {'(the engine)'}), sorted(m for m in self.maps if any(s[0] == m for s in self.c['starts'])),
+                         'every map that starts a script reaches some command, and the table says which')
+        for name, status, maps in rows:
+            self.assertTrue(maps, name)
+            self.assertIn(status, ('built', 'closed for now', 'no-op on purpose', 'stand-in'), name)
+
     def test_every_label_of_every_map_script_file_is_in_the_data(self):
         # R-0: the assembler silently dropped every label starting with a capital L (Lavender Town's 94, three Saffron Fan Club
         # movements named LilycoveCity_...), so no script of a whole map was in data/field.json and nothing said so. Every label

@@ -2844,7 +2844,7 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
-    // A smoke run that reaches a thing FireRed has and the game neither builds nor lists as closed fails: the panic leaves no result file.
+    // A smoke run that reaches a thing FireRed has and the game does not build fails: the panic leaves no result file.
     if super::smoke_report::in_smoke() && firered_native_prototype::own_words::unported_fault(error) {
         panic!("a smoke reached an unported original thing at {label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1);
     }
@@ -9197,6 +9197,67 @@ pub(crate) mod chooser_tests {
         }
         let said = run_script(&mut app, "SixIsland_RuinValley_EventScript_DottedHoleDoor", &[], Pick::Cancel).said;
         assert_eq!(said, vec!["The door is open.".to_string()]);
+    }
+
+    /// braille-signs, the real path: CUT chosen in the party card (team_screen::use_field_move) at Ruin Valley's door, from (24, 25) facing
+    /// north, under FireRed original (the scene at once) and Modern (the technique on: CASCADEBADGE and HM01 in the bag; its line, a press, then
+    /// the scene, field_move_use::drive): the frames run until the scene is over and the door opens (field_screen `dotted_door`): the door's
+    /// cell is walked into, the flag is set and the controls are back.
+    #[test]
+    fn cut_from_the_party_card_opens_the_dotted_hole_door() {
+        use firered_native_prototype::field_move as fm;
+        for modern in [false, true] {
+            let mut app = app_in("SixIsland_RuinValley", &[("CHARMANDER", 30)], &[0x821], &[]);
+            app.add_systems(Update, super::super::field_move_use::drive);
+            {
+                let w = app.world_mut();
+                let mut session = w.resource_mut::<Session>();
+                session.state.rules = Some(if modern { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() });
+                let cut = session.data.ids["MOVE_CUT"];
+                session.state.party[0].moves[0] = cut;
+                if modern {
+                    let session = &mut *session;
+                    let hm = session.data.ids["ITEM_HM01"];
+                    assert!(session.state.bag.add(&session.data, &mut session.state.events, hm, 1));
+                }
+                let mut sim = w.resource_mut::<Simulation>();
+                sim.game.position = firered_native_prototype::Cell(24, 25);
+                sim.game.facing = firered_native_prototype::NORTH;
+            }
+            {
+                let w = app.world_mut();
+                let (mut team, mut field, mut sim) = (w.remove_resource::<Team>().unwrap(), w.remove_resource::<Field>().unwrap(), w.remove_resource::<Simulation>().unwrap());
+                let session = w.remove_resource::<Session>().unwrap();
+                super::super::team_screen::use_field_move(&mut team, &mut field, &mut sim, &session, fm::CUT);
+                assert_eq!(team.note, None, "CUT is used, no refusal (modern {modern})");
+                w.insert_resource(team);
+                w.insert_resource(field);
+                w.insert_resource(sim);
+                w.insert_resource(session);
+            }
+            // Until the use is over: the line (Modern), the Pokemon's scene, and the door's opening after it.
+            let busy = |app: &App| {
+                let f = app.world().resource::<Field>();
+                f.hm_use.is_some() || f.fx.is_some() || f.dotted_door
+            };
+            assert!(busy(&app), "the use began (modern {modern})");
+            while busy(&app) {
+                if modern {
+                    // the line waits for a press (field_move_use::drive), then the scene runs
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+                }
+                app.update();
+                if modern {
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Space);
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+                }
+            }
+            assert!(app.world().resource::<Session>().state.events.flag_get(fm::FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE), "the flag (modern {modern})");
+            let sim = app.world().resource::<Simulation>();
+            let map = sim.world.map(&sim.game.map);
+            assert!(map.walkable(fm::DOTTED_HOLE_DOOR), "the door is walked into (modern {modern})");
+            assert!(!sim.game.script_locked, "the controls are back (modern {modern})");
+        }
     }
 
     /// The Ruby Path's B5F sign (MtEmber_RubyPath_B5F scripts, `braillemessage_wait`): each of its seven lines is shown, its width asked

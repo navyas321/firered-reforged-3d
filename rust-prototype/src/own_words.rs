@@ -35,3 +35,23 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
     out.push_str(rest);
     Ok(out)
 }
+
+/// Whether a script's end is the fallback of a thing FireRed has that the game does not build: "Unported original command X",
+/// "Unported original special: X" or "Unported original movement action X" (actors.rs). Nothing is closed for now (the braille signs were
+/// the last), so each is a fault. tools/test_script_coverage.py proves no script reachable from any map ends so; a smoke run that does
+/// reach one stops with a panic (`field_screen::end_early`), so no result file is written and the smoke fails.
+pub fn unported_fault(error: &str) -> bool {
+    ["Unported original movement action ", "Unported original command ", "Unported original special: "].iter().any(|p| error.starts_with(p))
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::*;
+    /// Any unported command, special or movement action is a fault (no name is closed any more); other ends are not.
+    #[test]
+    fn every_unported_original_thing_is_a_fault() {
+        assert!(unported_fault("Unported original command signmsg") && unported_fault("Unported original special: NoSuchThing"));
+        assert!(unported_fault("Unported original special: BrailleCursorToggle") && unported_fault("Unported original movement action walk_odd"));
+        assert!(!unported_fault("Missing original script X"));
+    }
+}

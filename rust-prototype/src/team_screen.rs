@@ -1056,7 +1056,7 @@ pub(super) fn choose_follower(party: &mut [Pokemon], data: &firered_native_proto
 /// A field move chosen in the card (CursorCB_FieldMove, party_menu.c): the badge, then what the world allows. CUT in front of a
 /// tree closes the screen and runs the tree's own script from its field-effect entry (EventScript_FldEffCut) with this Pokemon's
 /// slot; facing nothing, FireRed's "There's nothing to CUT."; a field move not built yet answers one line of ours.
-fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
+pub(super) fn use_field_move(team: &mut Team, field: &mut field_screen::Field, s: &mut Simulation, session: &persistence::Session, k: usize) {
     use firered_native_prototype::field_move as fm;
     let line = |text: &str| Some(text.replace("\n", " "));
     // Who does it (FH-17): the Pokemon of this card when it knows the move, else the first team Pokemon on FireRed's learner list,
