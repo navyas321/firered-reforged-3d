@@ -1,7 +1,7 @@
-name: Slow tests
+name: Slow tests, nightly
 
 # The tests whose reason says "slow:" (#[ignore = "slow: ..."] in rust-prototype/src, listed in rust-prototype/slow-tests.txt) are too long
-# for a pull request's check. They run here: every night, and by hand (Actions, "Slow tests", Run workflow; pick the branch to test).
+# for a pull request's check. They run here: every night, and by hand (Actions, "Slow tests, nightly", Run workflow; pick the branch to test).
 # - It is a run of its own: it is never a pull request's check and never blocks one; a failing test turns THIS run red.
 # - A scheduled run tests two things as two legs: the default branch (what is released) and the next/* branch with the newest commit (the working line, where
 #   breakage lands, so a red line shows the next morning). A run by hand, or by a change to this file, tests the branch it runs on.

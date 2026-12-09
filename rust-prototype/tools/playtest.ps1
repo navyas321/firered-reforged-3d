@@ -55,6 +55,13 @@
 #                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
 #                                picture waits for the scenery to report loaded, with no cap.
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
+#   -Publish [-Out file]         the play test's result as a fact in the repo: <wt>\rust-prototype\playtest-results.json (or -Out), one row per
+#                                leg and check of the table: id, kind, state (reached, bug, owes, not-run), the commit of the exe and the date
+#                                of the run that gave the state, made_start for a leg, and for a bug its record id and one line of its cause
+#                                (for owes, what it still owes). No path of this PC is written: a path in a cause is cut to its file name, and
+#                                run-smoke's own notes on this PC (its free memory, where it kept a failed run) are left out. A state that is no
+#                                result (held, partial, running, skipped-over, not-written) is not-run. tests/readme_facts.rs reads the file:
+#                                after a publish, run it with FR3D_WRITE_FACTS=1 so the README says what the play test reached.
 #
 # Formats this tool reads from the other pieces (the design fixes them; a name that differs is read by its alias):
 #   rust-prototype\playtest-route.json   {"legs":[{"id","start","after","end","proofs","makes"}], "checks":[...]} (a bare
@@ -71,7 +78,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -565,9 +572,8 @@ if ($RunOne) {
     $s = Read-Json $Spec
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
-    Set-Content -LiteralPath (Join-Path $s.dir 'playtest-run.pid') -Value "$PID" -Encoding ascii
     # What an earlier run of this folder left is never read as this run's.
-    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.(json|pid)|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
     foreach ($p in $s.env.PSObject.Properties) {
         if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
@@ -1106,7 +1112,7 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
         $cur = Read-Json $idx
         $all = if ($cur) { @($cur) } else { @() }
@@ -1433,13 +1439,11 @@ function Invoke-Round {
             }
         }
         if ($started.Count) {
-            $limit = ($RunTimeout + 600)
-            $null = Wait-Job -Job @($started | ForEach-Object { $_.job }) -Timeout $limit
+            # No limit on the wait for the jobs: a job waits for a game slot and for the start gate as long as it takes (run-smoke.ps1), and the game's own run
+            # is timed by run-smoke's -TimeoutSeconds ($timeout above) only from the moment it holds a slot and has started. A limit here counted the wait for a
+            # slot as run time and could stop a job that had not started its game.
+            $null = Wait-Job -Job @($started | ForEach-Object { $_.job })
             foreach ($s in $started) {
-                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id)) and the game it started"
-                    $pidFile = Join-Path "$($s.spec.dir)" 'playtest-run.pid'
-                    if (Test-Path -LiteralPath $pidFile) { $jp = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim(); if ($jp -match '^\d+$') { & taskkill.exe /PID $jp /T /F | Out-Null } }
-                    Stop-Job -Job $s.job }
                 $null = Receive-Job -Job $s.job -ErrorAction SilentlyContinue
                 Remove-Job -Job $s.job -Force
             }
@@ -1675,6 +1679,89 @@ function Invoke-Notes {
     [void]$L.Add("$reached reached, $bugs ending in a bug, $unrun not yet run, playing, or a check that ran but still owes part of its item, of $(@($t.rows).Count).")
     $text = $L -join "`r`n"
     if ($Out) { [IO.File]::WriteAllText($Out, $text + "`r`n", (Get-Utf8)); Say "notes written: $Out" } else { Write-Output $text }
+}
+# A record's cause as one line with nothing of this PC in it: run-smoke's notes on the machine ("[free commit at its end: N GB]",
+# "(kept: *.failed-x.* in <folder>)") are left out and every path that is left is cut to its last part.
+function Get-PublicCause([string]$Text) {
+    $t = Get-Plain $Text
+    $t = $t -replace '\s*\[free commit at its end: [^\]]*\]', ''
+    $t = $t -replace '\s*\(kept: [^)]*\)', ''
+    $t = [regex]::Replace($t, '(?i)(?<![\w/\\])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|/[a-z]/)[^\s"''<>|;,()\[\]]*', {
+        param($m)
+        $parts = @($m.Value -split '[\\/]' | Where-Object { $_ -ne '' })
+        if ($parts.Count -gt 0) { return $parts[$parts.Count - 1] }
+        return ''
+    })
+    return (Get-Oneline $t 160)
+}
+function Find-RecordAnywhere([string]$RecId) {
+    $f = Find-Record $RecId
+    if ($f) { return $f }
+    $p = Join-Path (Join-Path $QueueDir 'folded') "$RecId.json"
+    if (Test-Path -LiteralPath $p) { return [pscustomobject]@{ Folder = 'folded'; Path = $p; Rec = (Read-Json $p) } }
+    return $null
+}
+function Get-PublicDate($At) {
+    if ($null -eq $At -or "$At" -eq '') { return $null }
+    if ($At -is [datetime]) { return $At.ToUniversalTime().ToString('yyyy-MM-dd') }
+    return ([DateTime]::Parse("$At", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)).ToString('yyyy-MM-dd')
+}
+$RouteAt = @{}
+function Get-RouteAt([string]$Commit) {
+    if (-not $RouteAt.ContainsKey($Commit)) {
+        $keep = [Console]::OutputEncoding
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        try { $text = (& git -C $Wt show "${Commit}:rust-prototype/playtest-route.json" | Out-String); $ok = ($LASTEXITCODE -eq 0) }
+        finally { [Console]::OutputEncoding = $keep }
+        if (-not $ok) { throw "-Publish: the route at $Commit cannot be read (git show in $Wt)" }
+        $RouteAt[$Commit] = (ConvertFrom-Json $text)
+    }
+    return $RouteAt[$Commit]
+}
+function Invoke-Publish {
+    $t = Read-Table
+    if (@($t.rows).Count -eq 0) { throw "-Publish: the table has no rows ($(Get-TablePath)); run -Init first" }
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($r in @($t.rows)) {
+        $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
+        $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
+        $commit = "$($r.commit)"
+        if ($state -eq 'not-run') {
+            # A row with no result carries no run facts.
+            $o['commit'] = $null
+            $o['date'] = $null
+        } else {
+            if ($commit -notmatch '^[0-9a-f]{40}$') { throw "-Publish: row $($r.id) is $state and names no commit ($commit)" }
+            if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
+            $o['commit'] = $commit
+            $o['date'] = Get-PublicDate $r.at
+            if ($null -eq $o['date']) { throw "-Publish: row $($r.id) is $state and names no day it was run" }
+            if ($r.kind -eq 'leg') {
+                # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
+                # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
+                $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
+                if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
+                $o['proofs'] = @($ran[0].proofs)
+            }
+        }
+        if ($state -eq 'bug') {
+            $found = Find-RecordAnywhere "$($r.bug)"
+            if (-not $found -or -not $found.Rec) { throw "-Publish: row $($r.id) ends in bug $($r.bug), and that record is in no folder of $QueueDir" }
+            $o['bug'] = "$($found.Rec.id)"
+            $o['cause'] = Get-PublicCause "$($found.Rec.text)"
+        }
+        if ($state -eq 'owes') { $o['owes'] = Get-PublicCause "$($r.note)" }
+        [void]$rows.Add([pscustomobject]$o)
+    }
+    $doc = [ordered]@{
+        about = 'The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.'
+        published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+        rows = $rows.ToArray()
+    }
+    $dest = if ($Out) { $Out } else { Join-Path $Wt 'rust-prototype\playtest-results.json' }
+    Save-Json $dest ([pscustomobject]$doc)
+    $n = @($rows | Where-Object { $_.state -eq 'reached' }).Count
+    Say "published: $n of $($rows.Count) rows reached -> $dest"
 }
 function Invoke-Status {
     $t = Read-Table
@@ -2265,9 +2352,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
 }
 # The checks of each build this command plays a game on run before anything is written: a miss exits 3 with its cause and touches nothing.
@@ -2294,6 +2381,7 @@ elseif ($Close) { Invoke-Close }
 elseif ($Prove) { Invoke-Prove }
 elseif ($Skip) { Invoke-SkipCommand }
 elseif ($Notes) { Invoke-Notes }
+elseif ($Publish) { Invoke-Publish }
 elseif ($AddRead) { Invoke-AddRead }
 elseif ($Dedup) { Invoke-Dedup }
 elseif ($Seed) { Invoke-Seed }
