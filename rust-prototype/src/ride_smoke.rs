@@ -190,7 +190,10 @@ enum Sight {
 
 /// The trainer of Route 3 the trainer steps look at: `FR3D_TRAINER_LOCAL` (8 = bug catcher COLTON with the net, 5 = GREG), BEN (9) when unset.
 fn trainer_local() -> u16 {
-    std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9)
+    match std::env::var("FR3D_TRAINER_LOCAL") {
+        Ok(v) => v.parse().unwrap_or_else(|_| panic!("FR3D_TRAINER_LOCAL={v:?} is not a trainer's local id (a number)")),
+        Err(_) => 9,
+    }
 }
 
 #[derive(Resource, Default)]
@@ -266,7 +269,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("trainerlook") {
-            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 4, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("status") {
             return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
@@ -1106,7 +1109,14 @@ pub(super) fn drive(
             sm.next();
         }
         Step::SightShot(point, name) => {
-            let now = camera.single().ok().map(|t| t.translation);
+            let now = match camera.single() {
+                Ok(t) => Some(t.translation),
+                Err(e) => {
+                    sm.check(&format!("{name}: the third-person camera is there"), false, format!("{e}"));
+                    sm.next();
+                    return;
+                }
+            };
             let still = now.is_some() && now == sm.cam_last;
             sm.cam_last = now;
             let focus = field.sighting_focus();
@@ -1118,20 +1128,29 @@ pub(super) fn drive(
                 Sight::Walking => (focus.is_some_and(|(_, walking)| walking), over),
                 Sight::Talk => (over && s.game.dialogue.is_some(), battle.active),
             };
+            let said = format!("{name}: pictured while the sighting was at {point:?}, the camera still");
             if here && still && pipes.0 {
                 shot(sm, &mut c, name);
+                sm.check(&said, true, format!("camera at {now:?}, sighting {focus:?}"));
                 sm.next();
             } else if past {
-                sm.check(&format!("{name}: pictured while the sighting was at {point:?}, the camera still"), false, format!("camera at {now:?}, still {still}, pipelines idle {}", pipes.0));
+                sm.check(&said, false, format!("camera at {now:?}, still {still}, pipelines idle {}", pipes.0));
                 sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] {name}: still waiting for the sighting at {point:?}: sighting {focus:?}, seen before {}, dialogue {}, camera at {now:?}, still {still}, pipelines idle {}", sm.sighted, s.game.dialogue.is_some(), pipes.0);
             }
         }
         Step::TalkUntilBattle => {
             if battle.active {
                 sm.battle_seen = true;
                 sm.next();
-            } else if beat && s.game.dialogue.is_some() {
-                keys.press(KeyCode::Space);
+            } else {
+                if beat && s.game.dialogue.is_some() {
+                    keys.press(KeyCode::Space);
+                }
+                if sm.t % 600 == 0 {
+                    eprintln!("[ride-smoke] still waiting for the trainer's battle: dialogue {:?}, sighting {:?}", s.game.dialogue.as_ref().map(|d| d.1.first().cloned()), field.sighting_focus());
+                }
             }
         }
         Step::ShotMark(name) => {
@@ -1864,7 +1883,14 @@ pub(super) fn drive(
                 // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
                 // A place's shaders are made on first sight (a picture before that shows sky): no pipeline may still wait to be made
                 // (title_gate's PipelinesIdle, Bevy's own loading-screen signal).
-                let now = camera.single().ok().map(|t| t.translation);
+                let now = match camera.single() {
+                    Ok(t) => Some(t.translation),
+                    Err(e) => {
+                        sm.check(&format!("the third-person camera is there on {}", s.game.map), false, format!("{e}"));
+                        sm.next();
+                        return;
+                    }
+                };
                 let camera_arrived = now.is_some() && now == sm.cam_last;
                 sm.cam_last = now;
                 if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 {
