@@ -22,6 +22,16 @@ def test_a_root_is_a_whole_cell_and_a_half():
     assert c._root((5, 6), (550.0, 650.0)) == (-0.5, -0.5)
 
 
+def ladders(maps):
+    """Each made map is 40 x 40 with MB_LADDER on the cell of every warp to another of the made floors."""
+    for m, fm in maps.items():
+        fm['tiles'] = ['.' * 40] * 40
+        fm['behaviors'] = [0] * 1600
+        for w in fm['warps']:
+            if w['map'] in ('a', 'b') and w['map'] != m:
+                fm['behaviors'][w['at'][1] * 40 + w['at'][0]] = c.MB_LADDER
+
+
 def made():
     maps = {
         'a': dict(warps=[warp((5, 6), 'b', (3, 3)), warp((18, 37), 'out')]),
@@ -34,6 +44,7 @@ def made():
         'zout': [lg((1890.0, 3850.0), 'za')],
     }
     rows = [dict(map='a', model='za_00'), dict(map='b', model='zb_00')]
+    ladders(maps)
     return zones, maps, rows, [dict(map='out', model='zout_00')]
 
 
@@ -44,13 +55,14 @@ def test_the_entrance_floor_takes_its_first_ladder_pair_and_the_door_agrees_and_
     assert roots['b'][:2] == (-0.5, -0.5), "the arrival (400, 400) is next to the ladder at (350, 350): 3 - 3.5"
 
 
-def test_a_warp_with_no_lets_go_ladder_is_skipped_and_said():
+def test_a_warp_with_no_lets_go_ladder_is_skipped_and_said_once():
     zones, maps, rows, other = made()
-    maps['a']['warps'].insert(0, warp((30, 30), 'b'))      # FireRed's first warp to b: Let's Go has no ladder on it
+    maps['a']['warps'].insert(0, warp((30, 30), 'b', (3, 3)))      # FireRed's first warp to b: Let's Go has no ladder on it
+    ladders(maps)
     said = []
     roots = c.arrival_roots(zones, maps, rows, other, log=said.append)
     assert roots['a'][:2] == (-0.5, -0.5)
-    assert any("warp at [30, 30] to b skipped: no Let's Go ladder" in s or "warp at [30, 30] to b skipped" in s for s in said), said
+    assert said == ["a: warp at [30, 30] to b skipped: 0 root(s) agree with the door's x [-0.5] (its pairs give [(24.5, 23.5)])"]
 
 
 def test_a_floor_no_warp_reaches_stops_with_a_named_error_and_the_placed_floors():
@@ -58,7 +70,8 @@ def test_a_floor_no_warp_reaches_stops_with_a_named_error_and_the_placed_floors(
     zones['za'] = [zones['za'][1]]                          # no Let's Go ladder of a leads to b at all
     with pytest.raises(c.CaveArrivalError) as e:
         c.arrival_roots(zones, maps, rows, other, log=lambda m: None)
-    assert 'a' in str(e.value)
+    assert str(e.value) == "a: no ladder warp of the floor has a Let's Go ladder that gives one root agreeing with the door's x [-0.5]"
+    assert e.value.roots is None
 
 
 ROMFS = os.environ.get('FR3D_LETSGO_ROMFS')

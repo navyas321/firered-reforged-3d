@@ -76,8 +76,8 @@ def test_a_ladder_is_paired_one_to_one_with_a_warp_and_stands_on_its_cell():
     moves, bare = area_rules.ladder_moves(ladders, warps)
     assert bare == []
     # total least: (5.2, 6.1) and (5.9, 6.0) each take one of the warps; the far ladder at (20, 3) is the one out
-    assert set(moves) == {0, 2} or set(moves) == {1, 2} or set(moves) == {0, 1}
-    assert len(moves) == 2 and len({c for c, _ in moves.values()}) == 2
+    assert {i: cell for i, (cell, _) in moves.items()} == {0: (5, 6), 2: (12, 12)}
+    assert 1 not in moves, 'the ladder at (20, 3) is the one out: the least total gives (5, 6) to (5.2, 6.1) and (12, 12) to (5.9, 6.0)'
     for i, (cell, (dx, dz)) in moves.items():
         assert abs(ladders[i]['centre'][0] + dx - cell[0]) < 1e-9 and abs(ladders[i]['centre'][1] + dz - cell[1]) < 1e-9
     # Farther than a cell is still its ladder: a lone ladder 3 cells off its lone warp.

@@ -18,13 +18,12 @@ The rule, one for every cave:
    counterpart (the zone's warp to the new floor whose position, on the placed root, is W's cell); the point where that warp arrives in the new
    floor is next to the ladder one climbs there, which is the zone's warp back to the first floor nearest to the arrival point; root = FireRed's
    cell at the arrival end of W minus that ladder's position / 100.
- * A root is on the model's own grid: its cell edges are multiples of 100 units, FireRed's lie at k - 0.5, so root = round(v - 0.5) + 0.5.
+ * A root is on the model's own grid: its cell edges are multiples of 100 units, FireRed's lie at k - 0.5, so root = floor(v) + 0.5 (the model cell the position lies in).
  * A floor with no counterpart, no agreement or no unique root stops with CaveArrivalError naming it; nothing is guessed."""
 import math
 import os
 import struct
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 MB_LADDER = 0x61     # pokefirered include/constants/metatile_behaviors.h:73
 
 
@@ -118,9 +117,9 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
     said = set()
     _log = log
 
-    def log(msg):   # one line per skipped warp, however many times the walk passes it
-        if msg not in said:
-            said.add(msg)
+    def log(msg, key):   # one line per skipped warp (floor, warp cell), however many times the walk passes it
+        if key not in said:
+            said.add(key)
             _log(msg)
 
     outside = {}
@@ -131,8 +130,15 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
     mid_of = {z: m for m, z in zone_of.items()}
     roots = {}
 
+    def ladder_cell(m, at):
+        fm = maps[m]
+        return fm['behaviors'][at[1] * len(fm['tiles'][0]) + at[0]] == MB_LADDER
+
     def warps(m):
-        return [w for w in maps[m]['warps'] if w.get('source_index') is None or w['source_index'] >= 0]
+        """FireRed's warps of the floor in event order: the ones to another floor of the cave only where the warp is on a ladder cell (MB_LADDER;
+        a hole or a landing is no ladder), the exits all."""
+        return [w for w in maps[m]['warps'] if (w.get('source_index') is None or w['source_index'] >= 0)
+                and (w['map'] not in cave or w['map'] == m or ladder_cell(m, w['at']))]
 
     def lg_to(m, dest_zone):
         return [w for w in zones.get(zone_of[m], []) if w['to'] == dest_zone]
@@ -164,7 +170,7 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
         for first in ladders:   # FireRed's event order: the first ladder pair that has a counterpart and agrees with the door
             cands = {_root(first['at'], w['at']) for w in lg_to(a, zone_of[first['map']])}
             if not cands:
-                log(f"{a}: warp at {list(first['at'])} to {first['map']} skipped: no Let's Go ladder")
+                log(f"{a}: warp at {list(first['at'])} to {first['map']} skipped: no Let's Go ladder", (a, tuple(first['at'])))
                 continue
             agreed = {c for c in cands if c[0] in door_x}
             if len(agreed) > 1:
@@ -174,37 +180,34 @@ def arrival_roots(zones, maps, rows, other_rows=(), log=print):
             if len(agreed) == 1:
                 chosen = next(iter(agreed))
                 break
-            log(f"{a}: warp at {list(first['at'])} to {first['map']} skipped: {len(agreed)} root(s) agree with the door's x {sorted(door_x)} (its pairs give {sorted(cands)})")
+            log(f"{a}: warp at {list(first['at'])} to {first['map']} skipped: {len(agreed)} root(s) agree with the door's x {sorted(door_x)} (its pairs give {sorted(cands)})", (a, tuple(first['at'])))
         if chosen is None:
             raise CaveArrivalError(f"{a}: no ladder warp of the floor has a Let's Go ladder that gives one root agreeing with the door's x {sorted(door_x)}")
         roots[a] = (*chosen, 'arrival: entrance floor, first ladder pair with a counterpart, door agrees')
     if not roots:
         raise CaveArrivalError("no entrance floor among " + ", ".join(sorted(cave)))
-    # The walk over FireRed's warps from the placed floors, in the table's order.
-    progress = True
-    while progress:
-        progress = False
-        for r in rows:
-            a = r['map']
-            if a not in roots:
+    # The walk over FireRed's warps, breadth first from the entrance floors (in the table's order), each floor's warps in event order.
+    from collections import deque
+    queue = deque(r['map'] for r in rows if r['map'] in roots)
+    while queue:
+        a = queue.popleft()
+        here = (roots[a][0], roots[a][1])
+        for b in dict.fromkeys(w['map'] for w in warps(a) if w['map'] in cave and w['map'] != a):
+            if b in roots:
                 continue
-            here = (roots[a][0], roots[a][1])
-            for b in dict.fromkeys(w['map'] for w in warps(a) if w['map'] in cave and w['map'] != a):
-                if b in roots:
+            for w in (w for w in warps(a) if w['map'] == b):   # FireRed's event order: the first warp that has a counterpart
+                mine = [x for x in lg_to(a, zone_of[b]) if _root(w['at'], x['at']) == here]
+                back = lg_to(b, zone_of[a])
+                if len(mine) > 1:
+                    raise CaveArrivalError(f"{a}: the warp at {w['at']} to {b}: {len(mine)} Let's Go warps to {zone_of[b]} stand on it at root {here}, one is needed")
+                if not mine or not back:
+                    log(f"{a}: warp at {list(w['at'])} to {b} skipped: no Let's Go ladder", (a, tuple(w['at'])))
                     continue
-                for w in (w for w in warps(a) if w['map'] == b):   # FireRed's event order: the first warp that has a counterpart
-                    mine = [x for x in lg_to(a, zone_of[b]) if _root(w['at'], x['at']) == here]
-                    back = lg_to(b, zone_of[a])
-                    if len(mine) > 1:
-                        raise CaveArrivalError(f"{a}: the warp at {w['at']} to {b}: {len(mine)} Let's Go warps to {zone_of[b]} stand on it at root {here}, one is needed")
-                    if not mine or not back:
-                        log(f"{a}: warp at {list(w['at'])} to {b} skipped: no Let's Go ladder")
-                        continue
-                    q = mine[0]['arrive']
-                    ladder = min(back, key=lambda x: math.hypot(x['at'][0] - q[0], x['at'][1] - q[1]))
-                    roots[b] = (*_root(w['to'], ladder['at']), f"arrival from {a} by the warp at {list(w['at'])}")
-                    progress = True
-                    break
+                q = mine[0]['arrive']
+                ladder = min(back, key=lambda x: math.hypot(x['at'][0] - q[0], x['at'][1] - q[1]))
+                roots[b] = (*_root(w['to'], ladder['at']), f"arrival from {a} by the warp at {list(w['at'])}")
+                queue.append(b)
+                break
     missing = sorted(cave - set(roots))
     if missing:
         err = CaveArrivalError("no warp with a Let's Go ladder reaches " + ", ".join(missing) + " from an entrance floor")

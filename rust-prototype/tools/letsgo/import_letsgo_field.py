@@ -1725,7 +1725,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
-            # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
+            # MC-3: each ladder is paired one to one with a FireRed ladder warp to another floor of the cave and moved onto that warp
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
             moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
