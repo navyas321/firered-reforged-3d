@@ -185,10 +185,18 @@ for m in maps:
     manifest[m] = dict(scenes=[m + '_0.glb'], heights=m + '_height.json')
     json.dump(manifest, open(path, 'w'), indent=1)
     print('field memory: %s %d bytes at most' % (m, par.peak_memory()), flush=True)      # as import_letsgo_field says it
+    if m == os.environ.get('FAKE_HOLD'):      # stays running until another part has made a map: one started while this part runs
+        parts_dir, t0 = os.path.dirname(os.path.dirname(out)), time.time()
+        while not any(f.endswith('_height.json') and f[:-12] not in maps and f[:-12] not in manifest
+                      for d in os.listdir(parts_dir) if os.path.isdir(os.path.join(parts_dir, d, 'out'))
+                      for f in os.listdir(os.path.join(parts_dir, d, 'out'))):
+            if time.time() - t0 > 30:
+                sys.exit('no other part started while %s held its part open' % m)
+            time.sleep(0.05)
 '''
 
 
-def run_fake(parts, capacity, root):
+def run_fake(parts, capacity, root, hold=''):
     out = os.path.join(root, 'out')
     work = os.path.join(root, 'work')
     os.makedirs(out)
@@ -201,7 +209,7 @@ def run_fake(parts, capacity, root):
 
     def launch(index, part, part_out, part_work, base):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)),
+                                env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)), FAKE_HOLD=hold,
                                          FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
     field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'])
     return {n: open(os.path.join(out, n), 'rb').read() for n in sorted(os.listdir(out))}, lines
@@ -231,8 +239,13 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
 
 def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
     parts = [['a1', 'a2'], ['c1'], ['d1'], ['e1']]
-    with tempfile.TemporaryDirectory() as root:
-        _, lines = run_fake(parts, 4, root)
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50      # a PC with room: once part 0 has said its peak, the gate lets the others start
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            _, lines = run_fake(parts, 4, root, hold='a1')      # part 0 stays open after a1 until another part has made a map
+    finally:
+        par.free_commit = free_commit
     begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
     assert sorted(begun) == sorted(m for p in parts for m in p)
     said = [l.split(' ')[2] for l in lines if l.startswith('field memory: ')]
@@ -240,6 +253,7 @@ def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
     first_measured = lines.index(next(l for l in lines if l.startswith('field memory: a1 ')))
     others = [i for i, l in enumerate(lines) if l.startswith('field: ') and l.split(' ')[1] in ('c1', 'd1', 'e1')]
     assert min(others) > first_measured, 'no other part starts before the first part has made a map and said its peak: %s' % lines
+    assert min(others) < lines.index(next(l for l in lines if l.startswith('field memory: a2 '))),         'once part 0 has said its peak, another part starts while part 0 still runs: %s' % lines
 
 
 def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
