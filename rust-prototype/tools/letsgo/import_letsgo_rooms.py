@@ -1138,14 +1138,15 @@ def turned(tris, quarter, centre):
     return out
 
 
-def base_texture(model, texdir, bone, level=False):
-    """The picture most of a surface's triangles use, and how many cells one repeat of it covers."""
+def base_texture(model, texdir, bone, level=False, sampler=None):
+    """The picture most of a surface's triangles use, and how many cells one repeat of it covers. `sampler` names the picture slot to read when the
+    material's shader has no base picture of the kinds gf2glb.choose knows (a water shader: its first slot, gf2glb.SLOTS)."""
     count = {}
     up = {}
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
-        s, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        s = sampler or gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)[0]
         t = gf2glb.tex_name(model.m, mat, s) if s else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
@@ -1246,7 +1247,9 @@ def water_texture(model, texdir):
         return None, None
     if not any(scenery_kinds.is_water(model.m["materials"][mi]["name"] or "") for mi, _, _, _ in model.triangles([bone])):
         return None, None
-    return base_texture(model, texdir, bone)
+    # FieldWaterShader01 has no base picture to choose (gf2glb.choose gives none: its maps are overlays); the water's picture is the first slot the
+    # game lays for a water kind (gf2glb.SLOTS[KIND_WATER][0], WaterNetTex01: sea02_com in t004gym01_00).
+    return base_texture(model, texdir, bone, sampler=gf2glb.SLOTS[gf2glb.KIND_WATER][0])
 
 
 def repeat_by_size(path, cells):
