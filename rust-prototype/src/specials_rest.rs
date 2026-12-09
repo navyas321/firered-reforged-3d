@@ -90,7 +90,7 @@ mod tests {
     }
 
     fn world() -> crate::World {
-        crate::World::load(std::path::Path::new("data/world.json")).unwrap()
+        crate::World::load(&crate::game_data("world.json")).unwrap()
     }
 
     /// The Mart table through the game's own maps: every Mart the game has answers its clerk (Pewter's third person, the rest the first).
