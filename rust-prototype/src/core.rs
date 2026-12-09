@@ -1734,6 +1734,11 @@ pub struct State {
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
     pub pp_modern: bool,
+    /// The team's stats were worked out from Modern's base stats (true) or FireRed's (false: every save made before this field, whatever its rules; a Modern
+    /// one is worked out again, which changes nothing it already had). Session::follow_rules brings them to the rules' on loading, even when the data's
+    /// numbers already are the rules' (CalculateMonStats, as FireRed does when a Pokemon is loaded).
+    #[serde(default)]
+    pub stats_modern: bool,
     /// CH-5, CH-6: the ball the battle's ball button throws, the one last chosen by stepping left and right on the
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
@@ -2694,6 +2699,7 @@ impl State {
             player_name: None,
             rival_name: None,
             pp_modern: data.modern_numbers,
+            stats_modern: data.modern_numbers,
             selected_ball: default_poke_ball(),
             pc_items: starting_pc_items(),
             saved_music: 0,

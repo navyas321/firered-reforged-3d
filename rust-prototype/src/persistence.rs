@@ -334,7 +334,7 @@ impl Session {
             self.state.keep_pp_spent(&self.data, &spent);
             self.state.pp_modern = modern;
         }
-        if !numbers_change {
+        if !numbers_change && self.state.stats_modern == modern {
             return;
         }
         self.data.use_modern_numbers(modern);
@@ -344,6 +344,7 @@ impl Session {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
             }
         }
+        state.stats_modern = modern;
     }
     /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
     /// the shoes are the player's while FireRed's flag (FLAG_SYS_B_DASH) is set, and the flag is set while the rules are not FireRed
@@ -1697,7 +1698,7 @@ pub(super) fn follow_rules(mut session: ResMut<Session>) {
     // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
     firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
-    if modern != session.data.modern_numbers || modern != session.state.pp_modern {
+    if modern != session.data.modern_numbers || modern != session.state.pp_modern || modern != session.state.stats_modern {
         session.follow_rules();
     }
 }
