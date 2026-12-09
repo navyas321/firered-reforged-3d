@@ -89,6 +89,8 @@ pub struct App {
     game: Pick<Nsp>,
     update: Pick<Nsp>,
     keys: Pick<Keys>,
+    bd_game: Pick<Nsp>,
+    bd_update: Pick<Nsp>,
     job: Option<Job>,
     started: Option<Instant>,
     fullscreen: bool,
@@ -161,6 +163,8 @@ impl App {
             game: Pick::default(),
             update: Pick::default(),
             keys: Pick::default(),
+            bd_game: Pick::default(),
+            bd_update: Pick::default(),
             job: None,
             started: None,
             fullscreen,
@@ -184,11 +188,15 @@ impl App {
 
     /// The Let's Go selection when it is complete and consistent, or why not.
     fn letsgo(&self) -> Result<Option<LetsGo>, String> {
-        let any = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
+        // The keys file alone is not a Let's Go import: Brilliant Diamond takes the same file (0.20.0).
+        let any = self.game.path.is_some() || self.update.path.is_some() || (self.keys.path.is_some() && self.bd_game.path.is_none());
         if !any {
             return Ok(None);
         }
         let game = self.game.ok().ok_or("To add Let's Go, choose the game file too (or clear the Let's Go files).")?;
+        if game.game == files::Game::BrilliantDiamond {
+            return Err("That game file is Pokémon Brilliant Diamond. Choose it in the Brilliant Diamond row.".into());
+        }
         if game.update {
             return Err("The game file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
         }
@@ -209,8 +217,28 @@ impl App {
         Ok(Some(LetsGo { game, update, keys }))
     }
 
+    /// Brilliant Diamond's files (0.20.0): its game file, its update when chosen, and the keys file chosen for Let's Go.
+    fn bdsp(&self) -> Result<Option<crate::install::Bdsp>, String> {
+        if self.bd_game.path.is_none() && self.bd_update.path.is_none() {
+            return Ok(None);
+        }
+        let game = self.bd_game.ok().ok_or("To add Brilliant Diamond, choose its game file too (or clear the Brilliant Diamond files).")?;
+        let update = match &self.bd_update.path {
+            None => None,
+            Some(_) => Some(self.bd_update.ok().ok_or("The Brilliant Diamond update file can't be used. Choose another or clear it.")?),
+        };
+        let keys = self.keys.ok().ok_or("To add Brilliant Diamond, choose your keys file (prod.keys) in the Let's Go row too: it opens both games.")?;
+        // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
+        let lg_there = self.installed.as_ref().is_some_and(|(d, _)| d.join("assets/models/slice-models.json").is_file());
+        if !lg_there && self.game.path.is_none() {
+            return Err("Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first).".into());
+        }
+        crate::install::Bdsp::checked(game, update, keys).map(Some)
+    }
+
     fn plan(&self) -> Result<Plan, String> {
         let letsgo = self.letsgo()?;
+        let bdsp = self.bdsp()?;
         if self.rom.path.is_some() && self.rom.ok().is_none() {
             return Err("The FireRed file can't be used. Choose another or clear it.".into());
         }
@@ -221,8 +249,9 @@ impl App {
             rom: self.rom.ok(),
             // A file chosen in the window is the player asking for its whole import ("Choose a file only to add it
             // again"); what an update adds by itself from the remembered files makes only what is out of date.
-            again: crate::install::Again { firered: self.rom.ok().is_some(), letsgo: letsgo.is_some() },
+            again: crate::install::Again { firered: self.rom.ok().is_some(), letsgo: letsgo.is_some(), bdsp: bdsp.is_some() },
             letsgo,
+            bdsp,
             fullscreen: None,
             source: self.source.clone(),
         })
@@ -1046,6 +1075,8 @@ impl App {
         ui.add_space(12.0);
 
         let lg_added = added("letsgo");
+        let bd_added = added("bdsp");
+        let bd_stale = stale("Brilliant Diamond");
         let lg_chosen = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
         let lg_problem = self.game.error().is_some() || self.update.error().is_some() || self.keys.error().is_some() || self.letsgo().is_err();
         let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
@@ -1106,17 +1137,53 @@ impl App {
                 Ok(None) => {}
             }
         });
-        // Brilliant Diamond (0.18.0, road item 9): optional, and its importer is switched off in recipes.json, so there is no file
-        // to choose yet. The row names the file it takes, what it will add and what you see without it.
+        // Brilliant Diamond (0.20.0, switched on; road item 9): optional. Its game file and update, opened with the keys file chosen for Let's
+        // Go; the row says what it takes, what it adds and what you see without it (recipes.json, the README the same words).
         if let Some(row) = crate::notes::optional_row("bdsp_pokemon") {
             ui.add_space(12.0);
+            let bd_chosen = self.bd_game.path.is_some() || self.bd_update.path.is_some();
+            let bd_problem = self.bd_game.error().is_some() || self.bd_update.error().is_some() || self.bdsp().is_err();
+            let bd_chip = file_chip(installed, bd_added, bd_stale.is_some(), bd_chosen, bd_problem);
             card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
-                    ui.label(RichText::new("optional, not switched on yet").color(DIM));
+                    ui.label(RichText::new("adds the Pokémon beyond the first 151").color(DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, bd_chip));
                 });
                 for (head, text) in [("Takes", &row.takes), ("Adds", &row.adds), ("Without it", &row.without)] {
                     ui.add(egui::Label::new(RichText::new(format!("{head}: {text}.")).color(DIM)).wrap());
+                }
+                ui.add_space(4.0);
+                for (which, label, title) in [(0, "Game (.nsp)", "Choose your Brilliant Diamond game file"), (1, "Update (.nsp)", "Choose the Brilliant Diamond update file")] {
+                    let pick = if which == 0 { &mut self.bd_game } else { &mut self.bd_update };
+                    let (picked, cleared) = file_row(ui, label, pick.path.as_deref(), ("Switch game", &["nsp"]), title);
+                    if cleared {
+                        pick.clear();
+                    }
+                    if let Some(p) = picked {
+                        pick.result = Some(files::identify_nsp(&p));
+                        pick.path = Some(p);
+                    }
+                    let empty = if which == 0 { "Needed to add Brilliant Diamond." } else { "Recommended: update 1.3.0 (v393216)." };
+                    row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                }
+                ui.add_space(4.0);
+                match self.bdsp() {
+                    Err(e) => {
+                        marked(ui, Mark::Bad, RichText::new(e).color(ACCENT_DARK));
+                    }
+                    Ok(Some(bd)) => {
+                        let gb = install::bdsp_space(&bd).div_ceil(1 << 30);
+                        marked(ui, Mark::Note, RichText::new(format!("Unpacking the game and building its Pokémon takes a quarter of an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.4 GB.")).color(DIM));
+                    }
+                    // Its models gone (Let's Go's Pokémon made again replace the folder): the files are needed again.
+                    Ok(None) if bd_added && bd_stale.is_some() => {
+                        marked(ui, Mark::Current, RichText::new(bd_stale.as_deref().unwrap_or_default()).color(ACCENT));
+                    }
+                    Ok(None) if bd_added => {
+                        marked(ui, Mark::Done, RichText::new("Already added. Choose files only to add them again.").color(OK));
+                    }
+                    Ok(None) => {}
                 }
             });
         }

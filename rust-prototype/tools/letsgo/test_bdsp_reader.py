@@ -288,13 +288,13 @@ def test_the_cli_reads_kind_lists():
         raise AssertionError(bad)
 
 
-def test_the_recipe_is_off_and_names_what_it_adds():
-    """The recipe row for the importer exists, is disabled, and Setup's and the README's words match it."""
+def test_the_recipe_is_on_and_names_what_it_adds():
+    """The recipe row for the importer exists, is switched on (0.20.0), and Setup's and the README's words match it."""
     import json
     here = os.path.dirname(os.path.abspath(__file__))
     table = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes.json'), encoding='utf-8'))['recipes']
     row = next(r for r in table if r['group'] == 'bdsp_pokemon')
-    assert row['enabled'] is False and row['from'] == 'Brilliant Diamond' and row['stages'] == ['bdsp_import.py']
+    assert row.get('enabled', True) is True and row['from'] == 'Brilliant Diamond' and row['stages'] == ['bdsp_import.py']
     readme = open(os.path.join(here, '..', '..', '..', 'README.md'), encoding='utf-8').read()
     assert row['adds'] in readme and row['without'] in readme, "the README says what the file adds and what you see without it, in the recipe's words"
 
