@@ -1504,14 +1504,15 @@ mod chain_tests {
     }
 
     /// The file's two pictures, taken as the game's `hold_textures` takes a file's (PreUpdate, after Bevy hands over the loaded assets and
-    /// before it removes the ones let go; `take_texture`, so no request reads the file again): no material holds a ramp, so its handle
-    /// from the read is let go in the frame the file lands.
+    /// before it removes the ones let go; `take_texture`, so no request reads the file again), each in the frame it lands: no material
+    /// holds a ramp, so its handle from the read is let go that frame, and Bevy may hand a file's pictures over in different frames (CI
+    /// saw the two not there together), so each is taken on its own.
     #[derive(Resource, Default)]
-    struct Held(Vec<Handle<Image>>);
+    struct Held([Option<Handle<Image>>; 2]);
     fn hold(server: Res<AssetServer>, mut held: ResMut<Held>) {
-        if held.0.is_empty() {
-            if let (Some(leaf), Some(ramp)) = (take_texture(&server, "tree.glb", 0), take_texture(&server, "tree.glb", 1)) {
-                held.0 = vec![leaf, ramp];
+        for (i, slot) in held.0.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = take_texture(&server, "tree.glb", i);
             }
         }
     }
@@ -1569,8 +1570,7 @@ mod chain_tests {
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
         // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again).
-        let held = app.world().resource::<Held>().0.clone();
-        let [leaf, ramp] = <[Handle<Image>; 2]>::try_from(held).expect("both pictures were taken in the frame the file landed");
+        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("each picture was taken in the frame it landed"));
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
