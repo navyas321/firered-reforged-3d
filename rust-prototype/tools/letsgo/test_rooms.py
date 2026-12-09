@@ -85,7 +85,7 @@ class KindTable(unittest.TestCase):
                     self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
 
     def test_a_cell_named_by_a_corrections_row_has_that_kind_for_a_hand_pick(self):
-        """0.19.0: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
+        """0.20.0 rooms-kanto-rest: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
         corrections row names (the gates' long counters, a metatile the kind table leaves unclear) has that kind, as `kinds_of` reads it."""
         import import_letsgo_rooms as R  # needs the importer's own packages
         fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], behaviors=[0, 0, 0, 0x80], tilesets=["a", "b"])
@@ -685,7 +685,7 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
-        # 0.19.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
+        # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
         # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
         R = self.R
