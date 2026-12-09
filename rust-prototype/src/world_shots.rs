@@ -191,8 +191,9 @@ pub(super) fn with_follower(
     Ok(())
 }
 
-/// The people and the follower in the picture whose models are still loading (`Character::pictured_pending`): indoors every one, outdoors
-/// those within the fade's `VIEW_CELLS` of the player, as the arrival fade counts the people it waits for (fade.rs `people_waiting`).
+/// The people, the follower and the ridden Pokemon in the picture whose models are still loading (`Character::pictured_pending`): indoors
+/// every one, outdoors those within the fade's `VIEW_CELLS` of the player, as the arrival fade counts the people it waits for (fade.rs
+/// `people_waiting`). The ridden one stands at the player, so it is always in view (a `surf` shot's LAPRAS).
 pub(super) fn people_loading<'a>(people: impl Iterator<Item = (&'a super::models::Character, Vec3)>, s: &Simulation) -> usize {
     let indoors = s.world.map(&s.game.map).indoor;
     people.filter(|(c, at)| c.pictured_pending() && (indoors || at.xz().distance(s.displayed.xz()) <= super::fade::VIEW_CELLS)).count()
@@ -347,8 +348,8 @@ pub(super) fn drive(
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
     let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
-    // The camera stands where the shot sent it (the cut is taken), and every person and the follower in the picture is loaded: the scenery
-    // signal leaves people out (the fade waits for them on a warp), and a shot that is not entered through a warp has no fade.
+    // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
+    // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
     let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
     let file = dir.join(format!("{}.png", shot.name));
     if !w.taken && ready {

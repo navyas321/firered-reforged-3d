@@ -821,7 +821,7 @@ pub(super) fn drive(
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX] {
         keys.release(k);
     }
-    // The people and the follower in view whose models are still loading (world_shots::people_loading): a picture of a place waits for them.
+    // The people, the follower and the ridden Pokemon in view whose models are still loading (world_shots::people_loading): a picture of a place waits for them.
     let people = super::world_shots::people_loading(drawn.0.iter().map(|(_, ch, _, t)| (ch, t.translation())), &s);
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
         let file = path.with_file_name(format!("{name}.png"));
@@ -1914,8 +1914,8 @@ pub(super) fn drive(
                 // The third-person camera eases toward the player the script put in this place and then stops (CamSteady): a picture taken while it is
                 // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
                 // A place's shaders are made on first sight (a picture before that shows sky): no pipeline may still wait to be made
-                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal). The place's camera cut (Place) is taken, and every person and the
-                // follower in view is loaded (the scenery signal leaves people out; a place the script makes has no arrival fade to wait for them).
+                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal). The place's camera cut (Place) is taken, and every person, the
+                // follower and the ridden Pokemon in view is loaded (the scenery signal leaves them out; a place the script makes has no arrival fade).
                 let now = match camera.single() {
                     Ok(t) => Some(t.translation),
                     Err(e) => {
