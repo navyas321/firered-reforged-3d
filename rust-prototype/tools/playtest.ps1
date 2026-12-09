@@ -291,6 +291,21 @@ function Invoke-Init {
         $rows = @($t.rows)
         foreach ($r in $route) { if ($have -notcontains $r.id) { $rows += (New-Row $r) } }
         $t.rows = $rows
+        # A reached leg whose proofs in the route have changed since its run is not reached any more (tests/readme_facts.rs counts it
+        # stale): it goes back to not-run, keeping its start state, so the next -Round plays it again against the proofs as they are now.
+        foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
+            $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
+            if ($now.Count -ne 1) { continue }
+            try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
+            catch { Say "init: leg $($r.id) was reached at $($r.commit), whose route cannot be read here ($($_.Exception.Message)): its proofs are not compared"; continue }
+            $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }
+            $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
+            if ($was -ne $is) {
+                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
+                Set-Prop $r 'note' "stale: its proofs changed after its run at $($r.commit); played again"
+                Say "init: leg $($r.id) was reached at $($r.commit) with other proofs than the route's now: back to not-run"
+            }
+        }
         Update-Starts $t
     }
     $t = Read-Table
