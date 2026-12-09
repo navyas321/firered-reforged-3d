@@ -4923,8 +4923,8 @@ RATTATA") } else { name.to_string() };
         assert!(fainted.last().is_some_and(|m| m.clear && m.side == 1), "the faint clears the side's marks: {fainted:?}");
     }
 
-    /// BATTLE SCENES (MO-26), each preset's own value through the director: the same turn (a hit that leaves its target standing) is played with the
-    /// scenes the rules give, and the camera takes its shots under FULL (Modern's) and never under PLAIN (FireRed original's).
+    /// BATTLE SCENES (MO-26), each preset's own value through the director: the same turn (a hit that faints its target) is played with the scenes the
+    /// rules give, and the camera takes its shots (the faint's moment, wide and a little low) under FULL (Modern's) and never under PLAIN (FireRed's).
     pub(crate) fn the_camera_shots_play_only_under_the_full_battle_scenes_row() {
         use firered_native_prototype::{big_moments::Scenes, core::Rules};
         let shots = |rules: Rules| {
@@ -4936,8 +4936,9 @@ RATTATA") } else { name.to_string() };
                 ShowEvent::WaitAnimation,
                 ShowEvent::HitAnimation { side: 1, plays: true },
                 ShowEvent::WaitState,
-                ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 5, max: 20, plays: true },
-                ShowEvent::DataHpUpdate { side: 1, from: 20, to: 5, max: 20, substitute: false },
+                ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 0, max: 20, plays: true },
+                ShowEvent::DataHpUpdate { side: 1, from: 20, to: 0, max: 20, substitute: false },
+                ShowEvent::FaintAnimation { side: 1 },
             ];
             p.chosen(turn_beats(&ev, false, "", true));
             let mut taken = 0;

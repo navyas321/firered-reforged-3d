@@ -1432,8 +1432,9 @@ pub(crate) mod tests {
                 let held: Vec<u32> = p.stats.iter().map(|s| u32::from(*s)).collect();
                 assert_eq!(
                     held, expected,
-                    "made under {:?}, played under {:?}: party #{n} species {} form {} level {} (saved {}) personality {} ivs {:?} evs {:?} base {:?}",
-                    made.preset(), loaded.preset(), p.species, p.form, level, p.level, p.personality, p.ivs, p.evs, info.base
+                    "made under {:?}, played under {:?}: party #{n} species {} form {} level {} (saved {}) personality {} ivs {:?} evs {:?} base {:?};                      data modern_numbers {}, rules split {}, pp_modern {}, nature row {:?}",
+                    made.preset(), loaded.preset(), p.species, p.form, level, p.level, p.personality, p.ivs, p.evs, info.base,
+                    again.data.modern_numbers, again.state.rules().split, again.state.pp_modern, again.data.natures[(p.personality % 25) as usize]
                 );
             }
         }
