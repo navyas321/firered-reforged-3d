@@ -119,12 +119,12 @@ pub(super) fn observe(
         (Some(c), Some(key)) if p.pokemon_models => (c.has(key), c.height(key), c.stride(key)),
         _ => (false, 0., [0.; 3]),
     };
-    // A look with no model is FireRed's picture standing up (design/BRILLIANT-DIAMOND-assets-and-fallback.md 2.4, "Following Pokemon"): the
+    // A look with no model is FireRed's picture standing up (the Brilliant Diamond fallback, "Following Pokemon"): the
     // look's own key (an UNOWN's letter, DEOXYS's ATTACK Forme: fr_forms::pokemon_key) and its shiny colours, in its height class.
     follow.card = match (who, &follow.key) {
         (Some(m), Some(key)) if p.pokemon_models && catalog.is_some() && !model => {
             let look = firered_native_prototype::fr_forms::pokemon_key(&session.data, m, key.clone());
-            super::billboard::follower_file(false, super::billboard::exists, &look, m.is_shiny())
+            super::billboard::follower_file(super::billboard::exists, &look, m.is_shiny())
                 .map(|file| (file, super::billboard::field_frame_m(super::billboard::height_dm(&session.data, key))))
         }
         _ => None,

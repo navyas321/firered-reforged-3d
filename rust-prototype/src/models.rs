@@ -2170,6 +2170,10 @@ pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -
 /// forms, or one whose forms were not imported, draws the kind as it always has). Before the catalog is made every key is held.
 pub(super) fn drawn_key(wanted: &str, kind: &str) -> String {
     let Some(held) = HELD_KEYS.get() else { return wanted.to_owned() };
+    drawn_key_in(held, wanted, kind)
+}
+/// `drawn_key` against the catalog's held keys.
+pub(super) fn drawn_key_in(held: &std::collections::HashSet<String>, wanted: &str, kind: &str) -> String {
     if held.contains(wanted) {
         return wanted.to_owned();
     }

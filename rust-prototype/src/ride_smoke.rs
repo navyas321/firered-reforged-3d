@@ -1656,7 +1656,7 @@ pub(super) fn drive(
             member(&mut session, "SPECIES_PIDGEY");
             let persistence::Session { state, .. } = &mut *session;
             let slot = state.party.len() - 1;
-            let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
+            assert_eq!(firered_native_prototype::follower::choose(&mut state.party, slot), Some(firered_native_prototype::follower::Chosen::Follows), "the CHIKORITA is put to follow");
             s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
             sm.next();
         }
@@ -1688,7 +1688,7 @@ pub(super) fn drive(
                     let lead = battle.battle.mons.first();
                     let key = lead.map(|m| m.picture_key());
                     let shiny = lead.is_some_and(|m| m.is_shiny());
-                    let file = key.as_deref().and_then(|k| super::billboard::battle_file(false, super::billboard::exists, k, 0, shiny));
+                    let file = key.as_deref().and_then(|k| super::billboard::battle_file(super::billboard::exists, k, 0, shiny));
                     let want = if shiny { "battle/unown_b_shiny.png" } else { "battle/unown_b.png" };
                     (battle.active && key.as_deref() == Some("unown_b") && file.as_deref() == Some(want), format!("active {} key {key:?} file {file:?} want {want}", battle.active))
                 }

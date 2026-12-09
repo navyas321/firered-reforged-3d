@@ -844,7 +844,7 @@ pub(super) fn battle_boards(
         let stand = on && key != ghost && shown != ghost && !catalog.has(&shown);
         let shiny = mon.is_shiny();
         let found = stand
-            && b::battle_file(false, |f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
+            && b::battle_file(|f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
         want.push(found.then_some((key, shiny)));
     }
     for (e, board, mut at, mut visible) in &mut boards {
@@ -866,7 +866,7 @@ pub(super) fn battle_boards(
         if boards.iter().any(|(_, board, _, _)| board.slot == slot) {
             continue;
         }
-        let Some(file) = b::battle_file(false, |f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
+        let Some(file) = b::battle_file(|f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
         let (mesh, material) = b::parts(&server, &mut meshes, &mut materials, &file);
         c.spawn((
             BattleBoard { slot, key: key.clone(), shiny: *shiny },
