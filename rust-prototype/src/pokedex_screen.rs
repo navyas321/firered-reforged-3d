@@ -43,6 +43,9 @@ pub(super) struct Shown {
     /// RM-8: where the player's roamer is now, when the kind highlighted is the roamer and it has been seen: FireRed's area page marks the
     /// map section of its current place (wild_pokemon_area.c, GetRoamerLocationMapSectionId). The line, "AREA  ROUTE 5".
     pub area: Option<String>,
+    /// The AREA tab: the highlighted kind's name and its page (the markers of FireRed's area map, the islands unlocked), or the named error that
+    /// stopped it; `None` on the other tabs.
+    pub area_page: Option<(String, Result<firered_native_prototype::pokedex_area::AreaPage, String>)>,
 }
 
 /// RM-8: the area line for the roamer's map, by the map's name ("Route 21 North" is FireRed's map section ROUTE 21).
@@ -51,8 +54,15 @@ pub(super) fn area_line(map_name: &str) -> String {
     format!("AREA  {}", name.trim_end_matches(" NORTH").trim_end_matches(" SOUTH"))
 }
 
-/// The tabs, in order.
-pub(super) const TABS: [&str; 2] = ["LIST", "FOUND HERE"];
+/// The tabs, in order. AREA is FireRed's own page of the kind highlighted: where on the Town Map it lives.
+pub(super) const TABS: [&str; 3] = ["LIST", "FOUND HERE", "AREA"];
+
+/// The tab Q or E goes to from `tab`, and the one its prompt names: the next tab, passing over AREA while the kind highlighted has not been
+/// seen (FireRed opens a kind's page, and so its AREA page, only for a kind seen: pokedex_screen.c 1621).
+pub(super) fn next_tab(tab: usize, highlighted_seen: bool) -> usize {
+    let next = (tab + 1) % TABS.len();
+    if next == 2 && !highlighted_seen { (next + 1) % TABS.len() } else { next }
+}
 
 #[derive(Resource, Default)]
 pub(super) struct PokedexScreen {
@@ -67,6 +77,9 @@ pub(super) struct PokedexScreen {
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
+    /// The AREA page the screen has put up: the kind's number, and whether its map picture is up (false: the page says what stopped it).
+    /// None on the other tabs. The sign a picture of the page waits for.
+    pub area_drawn: Option<(u16, bool)>,
 }
 
 impl PokedexScreen {
@@ -171,7 +184,9 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     if !dex.open || hand.keys_used() {
         return;
     }
-    let len = dex_list(&session.data, session.state.national_pokedex_enabled()).len().max(1);
+    let list = dex_list(&session.data, session.state.national_pokedex_enabled());
+    let len = list.len().max(1);
+    let seen = |i: usize| list.get(i).is_some_and(|(_, id)| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
     if [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
         dex.open = false;
         dex.just_closed = true;
@@ -184,10 +199,26 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     let mut steps = if up { -1i32 } else if down { 1 } else { 0 };
     let fresh = !repeat.repeated;
     if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
-        dex.tab = (dex.tab + 1) % TABS.len();
+        dex.tab = next_tab(dex.tab, seen(dex.cursor));
         return;
     }
-    if dex.tab != 0 {
+    // FOUND HERE is the place the player stands in; the list and AREA move over the kinds.
+    if dex.tab == 1 {
+        return;
+    }
+    // DexScreen_TryScrollMonsVertical (pokedex_screen.c 2034-2100): Up or Down goes to the next kind seen that way, past the ones not seen,
+    // and stays at either end of the list.
+    if dex.tab == 2 {
+        if steps != 0 {
+            let mut i = dex.cursor as i32 + steps.signum();
+            while i >= 0 && (i as usize) < list.len() && !seen(i as usize) {
+                i += steps.signum();
+            }
+            if i >= 0 && (i as usize) < list.len() {
+                dex.cursor = i as usize;
+                dex.form = 0;
+            }
+        }
         return;
     }
     // FV-8: X (Y on a controller) shows the kind's next form it has seen; the Kanto form comes round again.
@@ -294,7 +325,8 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     if dex.tab == 0 && known.len() > 1 {
         prompts.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "FORM"));
     }
-    prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
+    // The prompt names the tab the key goes to: never AREA for a kind not seen (next_tab).
+    prompts.push(p(&tab_keys, TABS[next_tab(dex.tab, seen || caught)]));
     prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
         seen: st.pokedex.count(false, national),
@@ -309,7 +341,117 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         place: place.to_string(),
         here: found_here_with(data, st, map, land, visitors),
         area: None,
+        area_page: None,
     }
+}
+
+/// The AREA tab, as FireRed draws it (DexScreen_DrawMonAreaPage): the kind's name, the Pokedex's own area map (Kanto's, and the Sevii islands the
+/// player has unlocked) with a red marker on every area the kind is wild in, or the ellipse "AREA UNKNOWN" for none. The pictures are the ones
+/// Setup made from the ROM; an install that has not run Setup since the recipe row `pokedex-area-page` was added has the game's own start-up line
+/// (`imports::still_missing`), and this page says the same plainly instead of drawing a made-up map.
+/// True when the map picture was put up.
+fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Image>, title: &str, page: &Result<firered_native_prototype::pokedex_area::AreaPage, String>) -> bool {
+    use firered_native_prototype::pokedex_area as pa;
+    const SCALE: f32 = 3.;
+    // The page says plainly what stopped it: no pictures (Setup not run since the recipe row), or the named error of the kind's areas.
+    let mut stopped = |line: String, why: String| {
+        root.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_DEX_ROWS), padding: UiRect::top(px(t::SCREEN_TOP_GAP)), ..default() })
+            .with_children(|col| {
+                col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
+                col.spawn(kit.text(t::CHIP, line, t::INK));
+            });
+        eprintln!("[pokedex] {why}");
+    };
+    let page = match page {
+        Ok(page) => page,
+        Err(e) => {
+            stopped(format!("The AREA page stopped: {e}"), format!("the AREA page stopped: {e}"));
+            return false;
+        }
+    };
+    let picture = match area_pictures() {
+        Ok(pictures) => pa::compose(&pictures, page),
+        Err(why) => {
+            stopped("The AREA map is not in this install yet: run Setup again to add it.".to_string(), format!("the AREA page has no pictures: {why}"));
+            return false;
+        }
+    };
+    let handle = images.add(Image::new(
+        bevy::render::render_resource::Extent3d { width: picture.w as u32, height: picture.h as u32, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        picture.rgba,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    ));
+    root.spawn(Node {
+        flex_grow: 1.,
+        padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(t::GAP_DEX_ROWS),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|col| {
+        col.spawn(kit.text(t::DETAIL_NAME, title.to_string(), t::INK));
+        let (w, h, pad) = (pa::AREA_W as f32, pa::AREA_H as f32, pa::AREA_PAD as f32);
+        let mut map = col.spawn((
+            ImageNode::new(handle),
+            // kantoMapVoff is inside the picture (pa::compose): the area's top row stands where the screen's would, the pad above it.
+            Node { width: px(w * SCALE), height: px((h + 2. * pad) * SCALE), margin: UiRect::top(px(-pad * SCALE)), ..default() },
+        ));
+        if page.unknown() {
+            // DexScreen_DrawMonAreaPage prints gText_AreaUnknown on the ellipse, centred in the Kanto window (96 - width) / 2, at y 29.
+            map.with_children(|image| {
+                image
+                    .spawn(Node {
+                        position_type: PositionType::Absolute,
+                        left: px((pa::KANTO_AT.0 + pa::UNKNOWN_AT.0) as f32 * SCALE),
+                        top: px((pa::KANTO_AT.1 + pa::UNKNOWN_AT.1 + pa::AREA_PAD as i32 + page.kanto_voff() * 8) as f32 * SCALE),
+                        width: px(88. * SCALE),
+                        height: px(16. * SCALE),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|ellipse| {
+                        ellipse.spawn(kit.text(t::CHIP, "AREA UNKNOWN".to_string(), t::INK));
+                    });
+            });
+        }
+    });
+    true
+}
+
+/// The pictures of the area map, read from the player's file (Setup's import_battle_art.py pokedex_area_art); the reason when one is not there
+/// or not a picture (the install has not run the recipe row `pokedex-area-page`'s Setup).
+fn area_pictures() -> Result<firered_native_prototype::pokedex_area::Pictures, String> {
+    use firered_native_prototype::pokedex_area::{Picture, Pictures};
+    let load = |name: &str| -> Result<Picture, String> {
+        let path = super::models::asset_root().join("battle").join(name);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{name} is not in the player's file ({e})"))?;
+        let image = Image::from_buffer(
+            &bytes,
+            bevy::image::ImageType::Extension("png"),
+            bevy::image::CompressedImageFormats::NONE,
+            true,
+            bevy::image::ImageSampler::nearest(),
+            bevy::asset::RenderAssetUsages::default(),
+        )
+        .map_err(|e| format!("{name} is not a picture ({e})"))?;
+        let rgba = image.try_into_dynamic().map_err(|e| format!("{name} cannot be read ({e})"))?.to_rgba8();
+        Ok(Picture { w: rgba.width() as usize, h: rgba.height() as usize, rgba: rgba.into_raw() })
+    };
+    let mut maps = vec![load("pokedex_area_kanto.png")?];
+    for i in 1..=7 {
+        maps.push(load(&format!("pokedex_area_island_{i}.png"))?);
+    }
+    // The two colours: the markers' red, then the backdrop (pokedex_area_colours.png is one pixel each).
+    let colours = load("pokedex_area_colours.png")?;
+    if (colours.w, colours.h) != (2, 1) {
+        return Err(format!("pokedex_area_colours.png is {} by {}, not 2 by 1", colours.w, colours.h));
+    }
+    let rgb = |i: usize| [colours.rgba[i * 4], colours.rgba[i * 4 + 1], colours.rgba[i * 4 + 2]];
+    Ok(Pictures { maps, markers: load("pokedex_area_markers.png")?, unknown: load("pokedex_area_unknown.png")?, red: rgb(0), backdrop: rgb(1) })
 }
 
 /// Draws the screen while it is open.
@@ -322,6 +464,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     (s, field, portraits, live): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>, Res<super::dex_model::DexModel>),
 ) {
     let dex = &mut *dex;
@@ -330,6 +473,7 @@ pub(super) fn draw(
             c.entity(root).despawn();
         }
         dex.drawn = None;
+        dex.area_drawn = None;
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
@@ -350,6 +494,24 @@ pub(super) fn draw(
             session.state.roamers.area_of(&name).or_else(|| session.state.lati.area_of(&name))
         })
         .map(|at| area_line(&s.world.maps.iter().find(|m| m.id == at).map_or_else(|| at.to_string(), |m| m.name.clone())));
+    // The AREA tab: where the highlighted kind lives (FireRed shows it for a kind seen or caught; the others read AREA UNKNOWN).
+    if shown.tab == 2 {
+        let known = highlighted.filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
+        // The AREA tab is reached only for a kind seen (next_tab, and Up or Down on it go to kinds seen): an unseen kind here is a named
+        // error, never a page FireRed does not have.
+        let page = known.ok_or_else(|| format!("the AREA page of No. {:03}, a kind not seen: FireRed opens it only for a kind seen (pokedex_screen.c 1621)", shown.cursor_number)).and_then(|id| {
+            let name = session.data.species_id_name(id);
+            let st = &session.state;
+            // GetStarterSpecies: the roamer that counts is the one paired with the starter.
+            let starter = st.events.var_get(firered_native_prototype::starter::VAR_STARTER_MON).map_err(|e| format!("VAR_STARTER_MON is not read: {e}"))?;
+            let paired = firered_native_prototype::roamer::species_for_starter(starter);
+            let roamer = st.roamers.area_of(paired).map(|map| (paired, map));
+            let know = firered_native_prototype::pokedex_area::Know { unlocked: firered_native_prototype::pokedex_area::unlocked_islands(|f| st.events.flag_get(f)), variant, both: st.rules().beyond_kanto(), roamer };
+            firered_native_prototype::pokedex_area::page(&s.world, &field.encounter_data, &name, know)
+        });
+        let title = highlighted.map_or_else(String::new, |id| format!("No. {:03}  {}", shown.cursor_number, if known.is_some() { super::team_screen::species_name(&session.data, id) } else { "-----".into() }));
+        shown.area_page = Some((title, page));
+    }
     dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| form_model_key(&session.data, id, shown.form));
     let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
     let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
@@ -360,6 +522,7 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     dex.drawn = Some(state);
+    let mut area_drawn = None;
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Leaf;
     let data = &session.data;
@@ -378,6 +541,13 @@ pub(super) fn draw(
                 parts::tabs(r, &kit, accent, &TABS, shown.tab, l, rr);
                 r.spawn(kit.text(t::CHIP, format!("SEEN {}   OWN {}", shown.seen, shown.owned), accent.text()));
             });
+            if let (2, Some((title, page))) = (shown.tab, &shown.area_page) {
+                area_drawn = Some((shown.cursor_number, area_tab(root, &kit, &mut images, title, page)));
+                parts::help_line(root, &kit, "Where the POKéMON lives. A red mark is a place it is wild in.");
+                let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+                parts::prompt_bar(root, &kit, &pr);
+                return;
+            }
             if shown.tab == 1 {
                 root.spawn(Node {
                     flex_grow: 1.,
@@ -456,6 +626,7 @@ pub(super) fn draw(
             parts::prompt_bar(root, &kit, &pr);
         })
         .id();
+    dex.area_drawn = area_drawn;
     dex.root = Some(root);
     dex.shown = shown;
 }
@@ -485,6 +656,25 @@ mod tests {
         json.as_object_mut().unwrap().remove("looks");
         let old: firered_native_prototype::core::Pokedex = serde_json::from_value(json).unwrap();
         assert!(old.looks.is_empty() && old.seen(1) == st.pokedex.seen(1));
+    }
+
+    /// The tab key's prompt names the tab the key goes to: from FOUND HERE, AREA for a kind seen and LIST for one not seen (next_tab, the
+    /// rule the key itself follows), on a real save's POKeDEX through the screen's own `shown`.
+    #[test]
+    fn the_tab_prompt_names_area_only_for_a_kind_seen() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let pad = super::super::gamepad::Pad::default();
+        let pidgey = session.data.ids["SPECIES_PIDGEY"];
+        let at = dex_list(&session.data, false).iter().position(|(_, id)| *id == pidgey).expect("PIDGEY in the Kanto list");
+        let dex = PokedexScreen { tab: 1, cursor: at, ..Default::default() };
+        let tab_prompt = |session: &persistence::Session| shown(&dex, session, false, &pad, ("", "route1", None, &[])).prompts.iter().find(|(keys, _)| keys == "Q / E").map(|(_, tab)| tab.clone());
+        assert!(!session.state.pokedex.seen(pidgey));
+        assert_eq!(tab_prompt(&session).as_deref(), Some("LIST"), "not seen: E passes over AREA, and the prompt says so");
+        session.state.pokedex.set_seen(pidgey, 0).unwrap();
+        assert_eq!(tab_prompt(&session).as_deref(), Some("AREA"), "seen: E goes to AREA");
+        assert_eq!((next_tab(1, false), next_tab(1, true), next_tab(2, true), next_tab(0, false)), (0, 2, 0, 1));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 [package]
 name = "firered-native-prototype"
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.19.1"
+version = "0.19.2"
 edition = "2024"
 
 [features]
@@ -24,6 +24,11 @@ bevy = { version = "=0.17.2", optional = true, default-features = false, feature
 # The dense particles (fire, smoke, spray, sparks: dense.rs, ML-9, the owner's yes D-458): the one version built for Bevy 0.17,
 # only its 3D side (no serde, no 2D, no GPU test cases).
 bevy_hanabi = { version = "=0.17.0", optional = true, default-features = false, features = ["3d"] }
+
+# The game's own graphics memory and its budget (DXGI QueryVideoMemoryInfo) and the game instances running, logged by gpu_watch
+# (gpu-device-lost-under-load, 12-08); the version already in the build through wgpu.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Dxgi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory"] }
 
 [dev-dependencies]
 # Reads the embedded menu font's glyph table in tests (already in the build through bevy_text).

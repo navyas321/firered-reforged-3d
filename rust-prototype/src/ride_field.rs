@@ -362,7 +362,7 @@ mod tests {
 
     /// The rules of getting on and off, against FireRed's and the design's: the BICYCLE and the card's entry go through one rule; indoors
     /// FireRed's line; a water rider, a fainted Pokemon and a script's lock refuse; the mount is a party Pokemon (a reorder, a faint or a release ends
-    /// the ride); on Route 1 three steps take 3 x (6+1) ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 3 x (16+1); a
+    /// the ride); on Route 1 three steps take exactly 3 x 6 ticks (FireRed's bicycle speed, MOVE_SPEED_FAST_2) where on foot 3 x 16, and the next three the same; a
     /// turn in place takes no wait on the bike; a ledge is a jump of 32. (The same path through real key events and the update is the
     /// hidden ride smoke, `--ride-smoke`.)
     #[test]
@@ -391,23 +391,30 @@ mod tests {
         let route = world.map("route1");
         let width = route.width() as i32;
         let height = (route.encounter_types.len() as i32) / width;
+        // `steps` steps held down: the ticks until the last of them ends (Game::step_ended_at), and only when each was one tile (a ledge's jump
+        // is one step over two tiles, and twice as long).
         let walk = |game: &mut Game, steps: i32| -> Option<u64> {
             let (start, facing) = (game.position, game.facing);
             let before = game.ticks;
+            let (mut ended, mut done) = (game.step_ended_at, 0);
             for _ in 0..200 {
                 game.tick(&world, Input { direction: Some(facing), ..Default::default() });
-                if (game.position.1 - start.1).abs() + (game.position.0 - start.0).abs() >= steps && game.motion.is_none() {
-                    return Some(game.ticks - before);
+                if game.step_ended_at != ended {
+                    (ended, done) = (game.step_ended_at, done + 1);
+                    if done == steps {
+                        let moved = (game.position.1 - start.1).abs() + (game.position.0 - start.0).abs();
+                        return (moved == steps).then_some(game.ticks - before);
+                    }
                 }
             }
             None
         };
-        let start = (0..height - 4).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
+        let start = (0..height - 7).flat_map(|y| (0..width).map(move |x| Cell(x, y))).find(|c| {
             let mut g = Game::new(&world, "route1");
             g.position = *c;
             g.facing = firered_native_prototype::SOUTH;
-            walk(&mut g, 3).is_some() && g.position == Cell(c.0, c.1 + 3)
-        }).expect("Route 1 has a straight walk south");
+            walk(&mut g, 6).is_some() && g.position == Cell(c.0, c.1 + 6)
+        }).expect("Route 1 has a straight walk south of six tiles");
         let fresh = |ask: Option<Ask>| {
             let mut g = Game::new(&world, "route1");
             g.position = start;
@@ -424,7 +431,11 @@ mod tests {
         assert_eq!(riding.mount.map(|m| (m.slot, m.pid)), Some((1, 0xBEEF)), "the card's ARCANINE, as that Pokemon");
         assert_eq!(entry(&riding, &world, &data, &land, &party, 1), Entry::GetOff, "while he rides it the entry reads GET OFF");
         let mut on_foot = fresh(None);
-        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * (16 + 1), 3 * (6 + 1)));
+        // A step takes duration ticks counting the tick of the key (16 on foot, PLAYER_SPEED_NORMAL; 6 on the bicycle, MOVE_SPEED_FAST_2): the
+        // step's first frame of movement is in the frame it starts (event_object_movement.c 5649-5653), and the next begins on the tick after
+        // the one before ends, so three steps from a stand cost exactly 3 x 16 and 3 x 6, and so do three more.
+        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * 16, 3 * 6));
+        assert_eq!((walk(&mut on_foot, 3).unwrap(), walk(&mut riding, 3).unwrap()), (3 * 16, 3 * 6), "a tile is 16 ticks on foot and 6 on the bicycle");
 
         // The mount is a party Pokemon: he is on foot when it is gone, fainted or no longer the one in the slot.
         let still = |g: &Game, party: &[Pokemon]| {
@@ -448,12 +459,13 @@ mod tests {
         answer(&mut g, &world, &party, &data, &land, Ask::Bicycle, line.clone());
         assert!(g.mount.is_none() && g.dialogue.is_none(), "nothing while a script runs");
 
-        // A turn in place takes no wait on the bike and seven ticks on foot.
+        // A turn in place takes no wait on the bike and seven ticks on foot: counted until the step east begins, or is refused (a wall east
+        // of the start ends the turn the same way: Game::last_collision).
         let turn_wait = |g: &mut Game| {
             g.facing = firered_native_prototype::SOUTH;
             let mut n = 0;
             g.tick(&world, Input { direction: Some(firered_native_prototype::EAST), ..Default::default() });
-            while g.motion.is_none() && n < 20 {
+            while g.motion.is_none() && g.last_collision == firered_native_prototype::Collision::None && n < 20 {
                 g.tick(&world, Input { direction: Some(firered_native_prototype::EAST), ..Default::default() });
                 n += 1;
             }

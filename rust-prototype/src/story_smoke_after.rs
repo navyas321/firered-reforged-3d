@@ -7,6 +7,7 @@
 //! may already be set by the first visit; the beat then passes at once and the leg proves the way back), P13 Navel Rock and Birth Island, P14 one
 //! Master Trainer (master_trainers.rs, Route 4's), P15 MELTAN, the Power Plant's ball after the Hall of Fame (PR #458).
 use super::story_smoke::{Act, Beat, Goal, Seen, healthy, won};
+use firered_native_prototype::Cell;
 
 /// The League's second teams are the first's level or more: the lead trains to this before the Plateau.
 const SECOND_LEAGUE_LEVEL: u8 = 65;
@@ -15,17 +16,107 @@ fn flag(w: &Seen, n: u16) -> bool {
     w.session.state.events.flag_get(n)
 }
 
+/// The player stands on the island or its harbour (the Seagallop lands at the harbour, seagallop.rs arrival_script).
+fn landed(w: &Seen, island: &str) -> bool {
+    w.s.game.map == island || w.s.game.map.strip_suffix("_harbor") == Some(island)
+}
+
+/// Birth Island's outside, where the triangle of stones stands (BirthIsland_Exterior_EventScript_Triangle, legend.rs touch).
+pub(super) const TRIANGLE_MAP: &str = "birth_island_exterior";
+
+/// The triangle of stones' person on Birth Island's outside (LOCALID_BIRTH_ISLAND_EXTERIOR_ROCK, legend.rs LOCALID_ROCK).
+const TRIANGLE_LOCAL: u16 = firered_native_prototype::legend::LOCALID_ROCK;
+
+/// Where each of the triangle's eleven touches is made from: a cell beside the stones' place at that stage (legend::COORDS) and the way to
+/// face them. FireRed counts the steps taken on the island since the last touch (IncrementBirthIslandRockStepCount) and sends the stones back
+/// to their start when a touch comes after more than that touch's cap (legend::STEP_CAPS, sDeoxysStepCaps), so the cells are chosen
+/// together: the way from one to the next (the game's own `route`, with the stones standing at their next place as the field's people list
+/// has them, actors.rs sync_fixture) is never longer than the cap of the touch before it; of the plans that fit, the shortest in all. The
+/// first touch has no cap. An error, named, when no choice fits.
+pub(super) fn triangle_plan(world: &firered_native_prototype::World) -> Result<Vec<(Cell, Cell)>, String> {
+    use firered_native_prototype::legend::{COORDS, STEP_CAPS};
+    use firered_native_prototype::route::{At, route};
+    let place = |k: usize| Cell(i32::from(COORDS[k].0), i32::from(COORDS[k].1));
+    let mut w = world.clone();
+    let rock = w
+        .maps
+        .iter()
+        .position(|m| m.id == TRIANGLE_MAP)
+        .and_then(|i| w.maps[i].npcs.iter().position(|n| n.local_id == TRIANGLE_LOCAL).map(|j| (i, j)))
+        .ok_or_else(|| format!("{TRIANGLE_MAP} has no triangle (local id {TRIANGLE_LOCAL})"))?;
+    let m = world.map(TRIANGLE_MAP);
+    let sides: Vec<Vec<(Cell, Cell)>> = (0..COORDS.len())
+        .map(|k| [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().map(|d| (place(k).offset(d), Cell(-d.0, -d.1))).filter(|(c, _)| m.walkable(*c)).collect())
+        .collect();
+    // best[k][j]: the fewest steps over the touches up to k when touch k is made from side j, and the side of touch k - 1 it came from.
+    let mut best: Vec<Vec<Option<(usize, usize)>>> = vec![sides[0].iter().map(|_| Some((0, 0))).collect()];
+    for k in 1..COORDS.len() {
+        let cap = usize::from(STEP_CAPS[k - 1]);
+        w.maps[rock.0].npcs[rock.1].at = place(k);
+        let row = sides[k]
+            .iter()
+            .map(|(to, _)| {
+                sides[k - 1]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (from, _))| {
+                        let (total, _) = best[k - 1][i]?;
+                        let at = At { map: TRIANGLE_MAP.into(), cell: *from, elevation: m.elevation(*from) };
+                        let steps = route(&w, &at, TRIANGLE_MAP, Some(*to))?.len();
+                        (steps <= cap).then_some((total + steps, i))
+                    })
+                    .min()
+            })
+            .collect();
+        best.push(row);
+    }
+    let last = best.len() - 1;
+    let (mut j, _) = best[last].iter().enumerate().filter_map(|(j, b)| b.map(|(t, _)| (j, t))).min_by_key(|(_, t)| *t).ok_or_else(|| {
+        format!("no cells beside the triangle's eleven places on {TRIANGLE_MAP} fit its step caps {STEP_CAPS:?} (sides {:?})", sides.iter().map(Vec::len).collect::<Vec<_>>())
+    })?;
+    let mut plan = vec![sides[last][j]];
+    for k in (1..=last).rev() {
+        j = best[k][j].map(|(_, i)| i).ok_or("the plan's way back is broken")?;
+        plan.push(sides[k - 1][j]);
+    }
+    plan.reverse();
+    Ok(plan)
+}
+
 pub(super) const BEATS: &[Beat] = &[
-    // ---- P09: Cerulean Cave's three floors, MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
-    Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Go("cerulean_cave_1f", None)] },
-    Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Go("cerulean_cave_2f", None)] },
-    Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Go("cerulean_cave_b1f", None)] },
+    // ---- P09: the Seagallop home from One Island, Cerulean City, then Cerulean Cave's three floors (the cave's mouth and its floors are
+    // across water: SURF), MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
+    Beat {
+        name: "The ferry from One Island to Vermilion City after CELIO",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
+    Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Sail("cerulean_cave_1f", None)] },
+    Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Sail("cerulean_cave_2f", None)] },
+    Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Sail("cerulean_cave_b1f", None)] },
     Beat {
         name: "MEWTWO fought (Cerulean Cave's three floors)",
         reached: |w| flag(w, 0x2BC),
-        acts: &[Act::Talk("cerulean_cave_b1f", "Mewtwo")],
+        acts: &[Act::Sail("cerulean_cave_b1f", Some("Mewtwo")), Act::Talk("cerulean_cave_b1f", "Mewtwo")],
     },
-    // ---- P10: the League again; its second teams (the Elite Four's and the Champion's levels are higher), then the Hall of Fame.
+    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
+    // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
+    // and the Champion's levels are higher), then the Hall of Fame.
+    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Go("viridian", None)] },
+    Beat {
+        name: "The Indigo Plateau again, through Victory Road",
+        reached: |w| w.s.game.map == "indigo_plateau" || w.s.game.map == "indigo_center",
+        acts: &[
+            Act::Sail("victory_road_1f", None),
+            Act::Push("victory_road_1f"),
+            Act::Go("victory_road_2f", None),
+            Act::Push("victory_road_2f"),
+            Act::Go("victory_road_3f", None),
+            Act::Push("victory_road_3f"),
+            Act::Go("indigo_plateau", None),
+        ],
+    },
     Beat {
         name: "The lead trained for the League's second teams",
         reached: |w| w.s.game.map == "indigo_center" && healthy(w.session) && w.session.state.party.first().is_some_and(|m| m.level >= SECOND_LEAGUE_LEVEL),
@@ -37,33 +128,75 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
     Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
     Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
-    // ---- P11: the Trainer Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
+    // ---- P11: the Seagallop from Vermilion City to Seven Island (the tickets' list first, then the islands' other page), the Trainer
+    // Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
+    Beat {
+        name: "The ferry from Vermilion City to Seven Island",
+        reached: |w| landed(w, "seven_island"),
+        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
+    },
     Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
     Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
-    // ---- P12: ARTICUNO (the witness is the flag the first visit also sets; a state that has it passes at once).
+    // ---- P12: the Seagallop home, Fuchsia City, ARTICUNO by SURF (the witness is the flag the first visit also sets; a state that has
+    // it passes at once).
+    Beat {
+        name: "The ferry from Seven Island to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Go("fuchsia", None)] },
     Beat {
         name: "ARTICUNO fought in the Seafoam Islands",
         reached: |w| flag(w, 0x2BE),
         acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
-    // ---- P13: Navel Rock and Birth Island (the tickets as the game gives them).
-    Beat { name: "Navel Rock's summit, LUGIA fought", reached: |w| flag(w, 0x2F2) || flag(w, 0x2F3), acts: &[Act::Go("navel_rock_summit_path_3f", None)] },
+    // HO-OH, LUGIA and DEOXYS: a catch sets FLAG_FOUGHT_* (0x2F3, 0x2F2, 0x2E4), a win sets the flew-away flag instead (0x2F6, 0x2F5,
+    // 0x2F7: NavelRock_Summit scripts.inc 70/75, NavelRock_Base 65/70, BirthIsland_Exterior 92/97); the smoke wins, so either is the beat.
+    // ---- P13: Navel Rock (the MYSTIC TICKET's boat from Vermilion City: HO-OH at the summit's trigger, NavelRock_Summit map.json 9,12;
+    // LUGIA at the base) and Birth Island (the AURORA TICKET's boat: the triangle of stones touched until DEOXYS wakes). The tickets
+    // are the Hall of Fame's (added_items.rs); Vermilion's sailor shows their list once One Island's Center scene is 5 or more (VermilionCity 73).
+    Beat { name: "Fuchsia City again, out of the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Sail("fuchsia", None)] },
+    Beat {
+        name: "The ferry from Vermilion City to Navel Rock",
+        reached: |w| landed(w, "navel_rock"),
+        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
+    },
+    Beat { name: "HO-OH fought on Navel Rock's summit", reached: |w| flag(w, 0x2F3) || flag(w, 0x2F6), acts: &[Act::Go("navel_rock_summit", Some((9, 12)))] },
+    Beat {
+        name: "LUGIA fought at Navel Rock's base",
+        reached: |w| flag(w, 0x2F2) || flag(w, 0x2F5),
+        acts: &[Act::Go("navel_rock_base", None), Act::Talk("navel_rock_base", "Lugia")],
+    },
+    Beat {
+        name: "The ferry from Navel Rock to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("navel_rock_harbor", None), Act::Ferry("navel_rock_harbor", "Sailor", "Vermilion")],
+    },
+    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
     Beat {
         name: "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
-        reached: |w| flag(w, 0x2E4),
-        acts: &[Act::Sail("birth_island_exterior", None), Act::Talk("birth_island", "Deoxys")],
+        reached: |w| flag(w, 0x2E4) || flag(w, 0x2F7),
+        acts: &[
+            Act::Go("birth_island_exterior", None),
+            Act::Triangle,
+        ],
     },
-    // ---- P14: one Master Trainer (Route 4's, the first kind), beaten.
+    // ---- P14: the Seagallop home from Birth Island, one Master Trainer (Route 4's, the first kind), beaten.
+    Beat {
+        name: "The ferry from Birth Island to Vermilion City",
+        reached: |w| w.s.game.map == "vermilion",
+        acts: &[Act::Go("birth_island_harbor", None), Act::Ferry("birth_island_harbor", "Sailor", "Vermilion")],
+    },
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
         acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
-    // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame.
+    // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
         name: "MELTAN met (PR #458)",
         reached: |w| w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Go("power_plant", None), Act::Take("PowerPlantMeltan")],
+        acts: &[Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
     },
 ];
 
@@ -79,5 +212,45 @@ mod tests {
         let total = names.len();
         names.dedup();
         assert_eq!(names.len(), total, "every beat name is its own");
+    }
+
+    /// The triangle's plan on the game's own Birth Island: eleven cells, each beside the stones' place at its stage and facing it, the way
+    /// from each to the next (the stones standing at their next place) within the cap of the touch before; played through legend::touch with
+    /// those steps, the eleventh touch wakes DEOXYS and no touch resets the puzzle.
+    #[test]
+    fn the_triangle_plan_wakes_deoxys_within_the_step_caps() {
+        use firered_native_prototype::legend::{COORDS, STEP_CAPS, touch};
+        use firered_native_prototype::route::{At, route};
+        use firered_native_prototype::{actors::{Actors, Data as ActorData}, core::{Data as CoreData, State}};
+        // The island's people as the field has them (Actors::sync): the stones are placed by their flag, which World::load alone leaves out.
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (core, actor_data) = (CoreData::source(), ActorData::source());
+        let state = State::new(&core, 42, 1234);
+        let mut actors = Actors::default();
+        actors.load(&actor_data, TRIANGLE_MAP, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let plan = triangle_plan(&world).unwrap();
+        assert_eq!(plan.len(), COORDS.len());
+        let mut w = world.clone();
+        let rock = w.maps.iter_mut().find(|m| m.id == TRIANGLE_MAP).unwrap().npcs.iter().position(|n| n.local_id == TRIANGLE_LOCAL).unwrap();
+        let (mut num, mut awakened) = (0u16, false);
+        for (k, (spot, face)) in plan.iter().enumerate() {
+            let stones = Cell(i32::from(COORDS[k].0), i32::from(COORDS[k].1));
+            assert_eq!(spot.offset(*face), stones, "touch {k} is made facing the stones");
+            w.maps.iter_mut().find(|m| m.id == TRIANGLE_MAP).unwrap().npcs[rock].at = stones;
+            let steps = if k == 0 {
+                0
+            } else {
+                let from = plan[k - 1].0;
+                let at = At { map: TRIANGLE_MAP.into(), cell: from, elevation: world.map(TRIANGLE_MAP).elevation(from) };
+                let n = route(&w, &at, TRIANGLE_MAP, Some(*spot)).unwrap().len();
+                assert!(n <= usize::from(STEP_CAPS[k - 1]), "touch {k}: {n} steps over the cap {}", STEP_CAPS[k - 1]);
+                n as u16
+            };
+            let t = touch(awakened, num, steps);
+            assert_ne!(t.result, 0, "touch {k} resets the puzzle");
+            (num, awakened) = (t.num, t.awakened);
+        }
+        assert!(awakened, "the eleventh touch wakes DEOXYS");
     }
 }
