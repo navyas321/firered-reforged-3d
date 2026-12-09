@@ -4126,7 +4126,8 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
 /// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
 /// map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
-/// Nothing is read ahead of a border, and inside a building no outdoor map is held.
+/// Nothing is read ahead of a border. Inside a building none is drawn, but the outdoor maps drawn when it was entered stay held
+/// (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade lifts when the place is built.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -4143,7 +4144,15 @@ pub(super) fn keep_scenes(
     *last = Some(key);
     let load = |p: &str| models::load_scenery_glb(&server, p);
     let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
-    held.keep(&now, &scenery.scenes, &load);
+    // Inside: the outdoor set of the place the building was entered from (the drawn set when the last map was outdoor, else what was kept).
+    let also: Vec<String> = if !preferences.letsgo_scenery || !s.world.map(&s.game.map).indoor {
+        Vec::new()
+    } else if !held.for_map.is_empty() && !s.world.map(&held.for_map).indoor {
+        held.now.clone()
+    } else {
+        held.kept.clone()
+    };
+    held.keep(&now, &also, &scenery.scenes, &load);
     held.for_map = s.game.map.clone();
 }
 pub(super) fn rebuild(
