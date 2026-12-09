@@ -830,8 +830,8 @@ def footprint(t, k):
 
 def ways_in(fm):
     """S-3: the cells a way in leads over, which nothing may be drawn on or over: every cell one walks on within two
-    steps of a warp (a door and the two cells before it), and the open cells of the two rows beside each edge that
-    joins another map (where the player comes in). {(x, z)}."""
+    steps of a warp (a door and the two cells before it), the cell an arrow warp leads into, and the open cells of the two rows beside each
+    edge that joins another map (where the player comes in). {(x, z)}."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     out = set()
     for wp in fm.get('warps', []):
@@ -840,6 +840,14 @@ def ways_in(fm):
             for dz in range(-2, 3):
                 if abs(dx) + abs(dz) <= 2 and walkable(fm, x + dx, z + dz):
                     out.add((x + dx, z + dz))
+    # stills10-diglett-entrances-sealed: the cell an arrow warp walks one into (MB_*_ARROW_WARP: a cave's way out FireRed draws open in its wall,
+    # the Diglett's Cave entrances' (4, 7)) is a way in too: no fill stands on it (a rock fill sealed all six of the caves' ways out).
+    behaviors = fm.get('behaviors') or []
+    for wp in fm.get('warps', []):
+        x, z = wp['at']
+        step = world_fit.ARROW_WARPS.get(behaviors[z * w + x]) if behaviors else None
+        if step is not None:
+            out.add((x + step[0], z + step[1]))
     for c in fm['connections']:
         for rows in range(2):
             cells = {'up': [(i, rows) for i in range(w)], 'down': [(i, h - 1 - rows) for i in range(w)],

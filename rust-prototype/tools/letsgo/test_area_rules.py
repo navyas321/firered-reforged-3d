@@ -179,3 +179,36 @@ def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     for m in (fm, dict(fm, id='vermilion')):
         assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
+
+
+def test_every_firered_way_out_is_open():
+    """stills10-diglett-entrances-sealed, on the real world.json: the cell every arrow warp of every map leads into (FireRed's way out, drawn open in
+    its wall) is a way in (area_rules.ways_in), so no fill stands on it; a cave's six ways out are entries of kind 'cave' at exactly those cells.
+    Skipped without the world (CI makes it first)."""
+    import register_areas
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        print('skipped:', e)
+        return
+    n = 0
+    for mid, fm in maps.items():
+        w = len(fm['tiles'][0])
+        ways = area_rules.ways_in(fm)
+        for wp in fm['warps']:
+            step = world_fit.ARROW_WARPS.get(fm['behaviors'][wp['at'][1] * w + wp['at'][0]])
+            if step is not None:
+                n += 1
+                assert (wp['at'][0] + step[0], wp['at'][1] + step[1]) in ways, (mid, wp['at'])
+    assert n > 0
+    caves = {'mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'digletts_cave_north_entrance', 'digletts_cave_b1f',
+             'digletts_cave_south_entrance', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'}
+    exits = {mid: [(e['warp'], e['at'], e['map'], e['kind']) for e in world_fit.cave_exits(maps[mid], maps, caves)] for mid in sorted(caves)}
+    assert exits['digletts_cave_north_entrance'] == [((4, 6), (4, 7), 'route2', 'cave')]
+    assert exits['digletts_cave_south_entrance'] == [((4, 6), (4, 7), 'route11', 'cave')]
+    assert exits['mt_moon_1f'] == [((18, 37), (18, 38), 'route4', 'cave')]
+    assert exits['rock_tunnel_1f'] == [((18, 37), (18, 38), 'route10', 'cave')]
+    assert exits['victory_road_1f'] == [((11, 20), (11, 21), 'route23', 'cave')]
+    assert exits['victory_road_2f'] == [((48, 12), (48, 13), 'route23', 'cave')]
+    assert not any(exits[m] for m in caves - {'digletts_cave_north_entrance', 'digletts_cave_south_entrance', 'mt_moon_1f', 'rock_tunnel_1f',
+                                             'victory_road_1f', 'victory_road_2f'})
