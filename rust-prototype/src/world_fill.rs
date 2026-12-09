@@ -492,10 +492,10 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
 }
 
 /// stills11-caves-no-exits: FireRed's ways a cave draws in its ground and its rock (pokefirered include/constants/metatile_behaviors.h:72-77).
-pub const MB_CAVE_DOOR: u8 = 0x60;
-pub const MB_LADDER: u8 = 0x61;
+pub const MB_CAVE_DOOR: u16 = 0x60;
+pub const MB_LADDER: u16 = 0x61;
 /// MB_EAST_, MB_WEST_, MB_NORTH_, MB_SOUTH_ARROW_WARP, each with the step that takes one through it.
-pub const ARROW_WARPS: [(u8, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
+pub const ARROW_WARPS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
 
 /// What the kit stands at a way of a map it alone draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
