@@ -65,6 +65,15 @@ def clip_code(name):
     return m.group('code') if m else name
 
 
+def clip_owner(name):
+    """'pm0152_00_00_ba10_waitA01' -> 'pm0152_00_00': the pm number, form and shiny digits, which name the model the clip was made for. Raises
+    ClipError on a name outside the game's pattern (CLIP_NAME)."""
+    m = CLIP_NAME.match(name)
+    if not m:
+        raise ClipError('clip %r is not named pmNNNN_FF[_SS]_<code>' % name)
+    return name[:m.start('code') - 1]
+
+
 def _floats(words):
     n = len(words)
     return struct.unpack('<%df' % n, struct.pack('<%dI' % n, *words)) if n else ()
