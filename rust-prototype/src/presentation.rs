@@ -53,12 +53,35 @@ impl Art {
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
     }
+    /// The materials the map's own palettes are drawn with (the kit's ground, cliffs, stone, the tile colours and textures, the water, the door
+    /// mats: a mat is one of the map's metatiles): FireRed's background palettes, which the weather's gamma shift (normal table) shades
+    /// (`weather_screen::step`). Not the marks, beams or exit light, which are the game's own and no palette of the map.
+    pub(super) fn world_materials(&self) -> Vec<Handle<StandardMaterial>> {
+        let mut all = vec![
+            self.kit_grass.clone(),
+            self.kit_path.clone(),
+            self.kit_path_soft.clone(),
+            self.kit_lip.clone(),
+            self.kit_cliff.clone(),
+            self.kit_stone.clone(),
+            self.mat_weave.clone(),
+            self.mat_border.clone(),
+        ];
+        all.extend(self.colors.iter().cloned());
+        all.extend(self.textures.values().cloned());
+        all
+    }
+    /// A test's Art: only the kit's grass is one of the map's materials that is not a default handle.
+    #[cfg(test)]
+    pub(super) fn kit_only(grass: Handle<StandardMaterial>) -> Self {
+        Self { kit_grass: grass, ..Self::default() }
+    }
     /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
     pub(super) fn water(&self) -> Handle<StandardMaterial> {
         self.colors[WATER].clone()
     }
 }
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,
@@ -3657,11 +3680,11 @@ pub(super) fn sway(
         transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
-/// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
-/// (FireRed's MAP_TYPE_UNDERGROUND, whatever the cave is drawn from). Gives the distance haze's colour (none when
-/// closed over) and the sun's colour (white when closed over, as Let's Go's dungeon light is).
-fn map_light(indoor: bool, map_type: &str) -> (Option<Color>, Color) {
-    if indoor || map_type == "MAP_TYPE_UNDERGROUND" {
+/// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
+/// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
+/// sun's colour (white when closed over, as Let's Go's dungeon light is).
+fn map_light(closed: bool) -> (Option<Color>, Color) {
+    if closed {
         (None, Color::WHITE)
     } else {
         (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
@@ -3679,7 +3702,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -4126,7 +4149,8 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
 /// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
 /// map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
-/// Nothing is read ahead of a border, and inside a building no outdoor map is held.
+/// Nothing is read ahead of a border. Inside a building none is drawn, but the outdoor maps drawn when it was entered stay held
+/// (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade lifts when the place is built.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -4143,7 +4167,15 @@ pub(super) fn keep_scenes(
     *last = Some(key);
     let load = |p: &str| models::load_scenery_glb(&server, p);
     let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
-    held.keep(&now, &scenery.scenes, &load);
+    // Inside: the outdoor set of the place the building was entered from (the drawn set when the last map was outdoor, else what was kept).
+    let also: Vec<String> = if !preferences.letsgo_scenery || !s.world.map(&s.game.map).indoor {
+        Vec::new()
+    } else if !held.for_map.is_empty() && !s.world.map(&held.for_map).indoor {
+        held.now.clone()
+    } else {
+        held.kept.clone()
+    };
+    held.keep(&now, &also, &scenery.scenes, &load);
     held.for_map = s.game.map.clone();
 }
 pub(super) fn rebuild(
@@ -4731,11 +4763,8 @@ mod tests {
     fn a_cave_has_no_haze_and_a_white_sun() {
         let closed = (None, Color::WHITE);
         let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
-        assert_eq!(map_light(false, "MAP_TYPE_UNDERGROUND"), closed);
-        assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
-        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
-            assert_eq!(map_light(false, kind), open, "{kind}");
-        }
+        assert_eq!(map_light(true), closed);
+        assert_eq!(map_light(false), open);
     }
 
     /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
@@ -5501,5 +5530,123 @@ mod seam_tint_tests {
         let far = [1.0f32 / 3.0, 0.1, 2.0 / 3.0];
         assert_eq!(super::edge_blend(far, a, 1.), a);
         assert_eq!(super::edge_blend(far, a, 0.), far);
+    }
+}
+
+#[cfg(test)]
+mod keep_scenes_tests {
+    use super::*;
+    use bevy::scene::ScenePlugin;
+
+    /// held-map-set-door-lift, through the real path: `keep_scenes` as a system on the shipped world data and Bevy's own asset server, the
+    /// player moved through the real doors by `Simulation::place`. Every outdoor map has a scene file, rooms have none (as shipped).
+    ///   - Pallet Town: its set is drawn and held, nothing kept;
+    ///   - in through the door to the player's home: the room is drawn, Pallet Town's whole set kept (the very handles it held);
+    ///   - room to room (up to the bedroom and back down): the set stays kept, the same handles;
+    ///   - back out to Pallet Town: the set is drawn again from the handles it kept, nothing kept;
+    ///   - in again, then out to another set (Viridian City): Viridian's set is held, the Pallet Town maps not in it are let go;
+    ///   - the Let's Go scenery turned off inside: nothing is held or kept, and turned on again inside, nothing outdoor comes back.
+    #[test]
+    fn the_outdoor_set_is_kept_through_a_building_and_let_go_for_another_set() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let mut scenery = models::Scenery::default();
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            scenery.scenes.insert(m.id.clone(), vec![format!("fx/{}_0.glb", m.id)]);
+        }
+        let set = |m: &str| -> Vec<String> { in_view(&world, m).0.into_iter().map(|(id, _)| id).collect() };
+        let sorted = |v: &[String]| -> Vec<String> {
+            let mut v = v.to_vec();
+            v.sort();
+            v
+        };
+        let (pallet, viridian, home) = (set("pallet"), set("viridian"), set("home"));
+        let gone: Vec<String> = pallet.iter().filter(|m| !viridian.contains(m)).cloned().collect();
+        assert!(pallet.len() > 1 && !gone.is_empty(), "Pallet Town's set {pallet:?} must be more than one map and not all in Viridian's {viridian:?}");
+        assert!(!world.map("pallet").indoor && world.map("home").indoor && world.map("bedroom").indoor);
+        assert!(home.iter().all(|m| !scenery.scenes.contains_key(m)), "a room has no scene file: {home:?}");
+        // The doors: where each one lands the player.
+        let door = |from: &str, to: &str| world.map(from).warps.iter().find(|w| w.map == to).unwrap_or_else(|| panic!("{from} has no door to {to}")).to;
+        let (into_home, into_bedroom, down_to_home, out_to_pallet) = (door("pallet", "home"), door("home", "bedroom"), door("bedroom", "home"), door("home", "pallet"));
+        let viridian_spawn = world.map("viridian").spawn;
+
+        let dir = std::env::temp_dir().join("fr3d-keep-scenes-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(prefs)
+            .insert_resource(scenery)
+            .init_resource::<models::SceneResidency>()
+            .add_systems(Update, keep_scenes);
+        let go = |app: &mut App, map: &str, cell: Cell| {
+            app.world_mut().resource_mut::<Simulation>().place(map, cell, None);
+            app.update();
+        };
+        // (drawn, kept, the maps held with their handles' ids, sorted by map)
+        let held = |app: &App| {
+            let h = app.world().resource::<models::SceneResidency>();
+            let mut ids: Vec<(String, Vec<AssetId<Scene>>)> = h.handles.iter().map(|(m, hs)| (m.clone(), hs.iter().map(|h| h.id()).collect())).collect();
+            ids.sort();
+            (h.now.clone(), h.kept.clone(), ids)
+        };
+        let maps = |ids: &[(String, Vec<AssetId<Scene>>)]| -> Vec<String> { ids.iter().map(|(m, _)| m.clone()).collect() };
+
+        app.update();
+        let (now, kept, outside) = held(&app);
+        assert_eq!(now, pallet, "Pallet Town: its set is drawn");
+        assert!(kept.is_empty(), "Pallet Town: nothing kept: {kept:?}");
+        assert_eq!(maps(&outside), sorted(&pallet), "Pallet Town: its set is held");
+
+        for (step, map, cell) in [("in through the door", "home", into_home), ("up the stairs", "bedroom", into_bedroom), ("down the stairs", "home", down_to_home)] {
+            go(&mut app, map, cell);
+            let (now, kept, ids) = held(&app);
+            assert_eq!(now, set(map), "{step}: the room is drawn");
+            assert_eq!(sorted(&kept), sorted(&pallet), "{step}: Pallet Town's whole set is kept");
+            assert_eq!(ids, outside, "{step}: the very handles Pallet Town held, none let go or asked for again");
+        }
+
+        go(&mut app, "pallet", out_to_pallet);
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, pallet, "back out: Pallet Town's set is drawn");
+        assert!(kept.is_empty(), "back out: nothing kept: {kept:?}");
+        assert_eq!(ids, outside, "back out: drawn from the handles kept, nothing asked for again");
+
+        go(&mut app, "home", into_home);
+        go(&mut app, "viridian", viridian_spawn);
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, viridian, "out to another set: Viridian's set is drawn");
+        assert!(kept.is_empty(), "out to another set: nothing kept: {kept:?}");
+        assert_eq!(maps(&ids), sorted(&viridian), "out to another set: exactly Viridian's set is held");
+        assert!(gone.iter().all(|m| !maps(&ids).contains(m)), "out to another set: the Pallet Town maps not in Viridian's set are let go: {gone:?}");
+
+        go(&mut app, "home", into_home);
+        assert_eq!(sorted(&held(&app).1), sorted(&viridian), "inside again: Viridian's set is kept");
+        app.world_mut().resource_mut::<Preferences>().letsgo_scenery = false;
+        app.update();
+        let (now, kept, ids) = held(&app);
+        assert!(now.is_empty() && kept.is_empty() && ids.is_empty(), "scenery off inside: nothing held or kept: {now:?} {kept:?} {ids:?}");
+        app.world_mut().resource_mut::<Preferences>().letsgo_scenery = true;
+        app.update();
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, home, "scenery on again inside: the room is drawn");
+        assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
     }
 }

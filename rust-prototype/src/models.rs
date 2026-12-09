@@ -1649,14 +1649,20 @@ pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
     /// The maps drawn.
     pub now: Vec<String>,
+    /// Maps held but not drawn: inside a building, the outdoor maps drawn when it was entered (held-map-set-door-lift), so that going
+    /// back out reads nothing and the fade lifts as soon as the place is built. A building's room is small next to them; the peak is
+    /// the outdoor set's either way.
+    pub kept: Vec<String>,
     /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
     pub for_map: String,
 }
 impl SceneResidency {
-    /// Holds exactly the `now` maps' scenes (those that have any) and lets go of the rest. A map already held is not asked for again.
-    pub fn keep(&mut self, now: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        self.handles.retain(|id, _| now.contains(id));
+    /// Holds exactly the `now` maps' scenes (those that have any) and those of the `also` maps already held, and lets go of the rest. A map
+    /// already held is not asked for again; an `also` map not held is not asked for.
+    pub fn keep(&mut self, now: &[String], also: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| now.contains(id) || also.contains(id));
         self.now = now.to_vec();
+        self.kept = also.iter().filter(|id| !now.contains(id) && self.handles.contains_key(*id)).cloned().collect();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
@@ -2557,6 +2563,8 @@ pub(super) fn update(
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
+                        // A hop in place (MOVEMENT_ACTION_JUMP_IN_PLACE_*): FireRed's high jump table (actors::hop_lift).
+                        transform.translation.y += field.actors.hop_of(id);
                         transform.rotation *= Quat::from_rotation_z(wave.roll);
                     } else {
                         *visibility = Visibility::Hidden;
@@ -3719,6 +3727,37 @@ mod tests {
         let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
     }
+    /// held-map-set-door-lift: inside a building the outdoor maps held when it was entered stay held, not drawn and not waited for; going
+    /// back out reads none of them again; a map never held is not asked for as `also`.
+    #[test]
+    fn the_outdoor_maps_stay_held_inside_a_building_and_going_out_reads_nothing() {
+        use super::SceneResidency;
+        use bevy::prelude::{Handle, Scene};
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("viridian", 2), ("route1", 1), ("route2", 1), ("center", 1), ("pewter", 1)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 4);
+        // Into the Pokemon Center: the room is drawn, the outdoor set is kept (pewter, never held, is not asked for).
+        held.keep(&ids(&["center"]), &ids(&["viridian", "route1", "route2", "pewter"]), &paths, &load);
+        assert_eq!(held.now, ids(&["center"]));
+        assert_eq!(held.kept, ids(&["viridian", "route1", "route2"]));
+        assert_eq!(asked.get(), 5, "only the room's scene was asked for");
+        let mut all: Vec<&String> = held.handles.keys().collect();
+        all.sort();
+        assert_eq!(all, ["center", "route1", "route2", "viridian"]);
+        held.for_map = "center".into();
+        assert_eq!(held.pending("center", &|_: &Handle<Scene>| false), 1, "only the drawn room is waited for");
+        // Back out: the outdoor set is drawn again and nothing is read; the room is let go.
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 5, "going back out reads nothing");
+        assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
+    }
+
     /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
     /// is not loaded again, a map without scenery is never asked for, and the fade waits for a drawn map still loading.
     #[test]
@@ -3732,16 +3771,16 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &[], &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &paths, &load);
+        held.keep(&ids(&["b", "c"]), &[], &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &paths, &load);
+        held.keep(&[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
-        held.keep(&ids(&["a"]), &paths, &load);
+        held.keep(&ids(&["a"]), &[], &paths, &load);
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
         held.for_map = "a".into();
@@ -3854,11 +3893,11 @@ mod tests {
             (0..5).map(|_| app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()))).collect(),
         );
         let load = |_: &str| made.borrow_mut().pop().expect("one scene made for each file");
-        held.keep(&ids(&["a", "b"]), &paths, &load);
+        held.keep(&ids(&["a", "b"]), &[], &paths, &load);
         assert!(made.borrow().is_empty(), "every file of a and b was asked for");
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 5, "a's 2 scenes and b's 3 are held");
-        held.keep(&ids(&["b"]), &paths, &load);
+        held.keep(&ids(&["b"]), &[], &paths, &load);
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
         assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
