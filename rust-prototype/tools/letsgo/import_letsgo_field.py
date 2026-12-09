@@ -148,6 +148,18 @@ def world():
     return register_areas.world()
 
 
+LADDERS_LEFT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cave_ladders_left.json'), encoding='utf-8'))
+
+
+def floor_way(here, there):
+    """'up', 'down' or 'out' for a ladder from the floor `here` to `there`, by the floors' own names (B1F is below 1F; a map that is no floor is out)."""
+    def level(m):
+        hit = re.search(r'(?:^|_)(b?)(\d+)f$', m)
+        return None if hit is None else (-1 if hit.group(1) else 1) * int(hit.group(2))
+    a, b = level(here), level(there)
+    return 'out' if a is None or b is None else 'up' if b > a else 'down'
+
+
 def ladder_places(fm):
     """MC-3 (kanto-rest-cave-floors-and-ladders): the warps of the cave map `fm` a ladder of its model stands on: [(cell, destination map)], each
     a warp FireRed puts on a ladder cell (MB_LADDER), wherever it leads. A warp to another floor on a hole (MB_FALL_WARP), on the cell a fall
@@ -1941,14 +1953,23 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
             moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
+            runs = area_rules.hole_runs(md['holes'], md['res'])
+            lefts = []
             for i, (cell, (dx, dz)) in sorted(moves.items()):
                 for p in lads[i]['parts']:
                     md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
                     ladder_keep.add(p['key'])
                 to = next(m2 for c2, m2 in cave_warps if c2 == cell)
-                ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model']))
+                # G4 under D-890: a ladder is set in an opening of the model's ground; once on its warp cell it is either in it still or it has left it
+                # (the opening is ground and does not move; the cell it leaves is floor, the ladder then stands on the model's floor). Each that left is listed.
+                left = area_rules.left_its_opening(lads[i]['centre'], cell, runs)
+                ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], left_opening=left))
+                if left:
+                    lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, to), moved=round(math.hypot(dx, dz), 2)))
+                    log(f'{mid}: G4 LEFT ITS OPENING: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f})')
                 ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
                 log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
+            area_rules.check_left_openings(mid, lefts, LADDERS_LEFT)
             log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.

@@ -92,6 +92,58 @@ def hole_anchors(holes, res):
     return out
 
 
+def hole_runs(holes, res):
+    """The openings Let's Go's own ground has: one set of FireRed cells (x, z) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
+    samples to a tile)."""
+    seen, out = set(), []
+    for j, row in enumerate(holes):
+        for i, v in enumerate(row):
+            if not v or (i, j) in seen:
+                continue
+            cells, todo = set(), [(i, j)]
+            seen.add((i, j))
+            while todo:
+                a, b = todo.pop()
+                cells.add((a // res, b // res))
+                for na, nb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= nb < len(holes) and 0 <= na < len(holes[nb]) and holes[nb][na] and (na, nb) not in seen:
+                        seen.add((na, nb))
+                        todo.append((na, nb))
+            out.append(cells)
+    return out
+
+
+def ladder_opening(foot, runs):
+    """G4: the opening a ladder is set in: the run of `runs` (hole_runs) that holds a cell of the ladder's own cell or the eight round it, else None (a ladder
+    with no opening under it, a way up)."""
+    c = cell_of(*foot)
+    near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+    return next((r for r in runs if r & near), None)
+
+
+def left_its_opening(foot, warp_cell, runs):
+    """G4 under D-890: whether a ladder moved onto `warp_cell` has left the opening it was set in (True), or stands in it still (False; a ladder set in
+    no opening has not left one)."""
+    run = ladder_opening(foot, runs)
+    return run is not None and tuple(warp_cell) not in run
+
+
+class LadderOpeningError(Exception):
+    pass
+
+
+def check_left_openings(floor, lefts, listed):
+    """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
+    (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
+    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the run that makes it prints each as G4 LEFT ITS OPENING)."""
+    if not listed.get('checked'):
+        return
+    want = sorted((tuple(r['warp']), r['way'], r['moved']) for r in listed['left'] if r['floor'] == floor)
+    got = sorted((tuple(r['warp']), r['way'], r['moved']) for r in lefts)
+    if want != got:
+        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s' % (floor, got, want))
+
+
 def ladder_moves(ladders, warps):
     """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
     to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go

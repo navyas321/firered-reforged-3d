@@ -34,7 +34,7 @@ def test_the_table_has_every_model_placed():
     assert t['scale'] == register_areas.SCALE
     for r in t['models']:
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
-        assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ')), r
+        assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ', 'arrival')), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
     # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
@@ -46,7 +46,7 @@ def test_the_table_has_every_model_placed():
           'mt_moon_b2f', 'cerulean', 'route24', 'route25', 'digletts_cave_north_entrance', 'digletts_cave_b1f', 'digletts_cave_south_entrance',
           'route5', 'vermilion', 'route6', 'route11', 'celadon', 'lavender', 'fuchsia', 'route7', 'route8', 'route9', 'route10', 'route12',
           'route13', 'route14', 'route15', 'route16', 'route17', 'route18', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'safari_zone_center')
-    assert {r['map'] for r in t['models']} == set(k1) | set(f.S8_MAPS) | set(f.K1_MAPS) | set(f.K2_MAPS)
+    assert {r['map'] for r in t['models']} == set(k1) | set(f.S8_MAPS) | set(f.K1_MAPS) | (set(f.K2_MAPS) - set(__import__('cave_arrival').ROWLESS))      # D-899: two floors have no row
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -178,7 +178,7 @@ def test_the_stretch_8_rows_are_placed_and_every_map_is_known():
     assert rows['indigo_plateau'][0]['model'] == 'town010_00' and r23[0]['how'].startswith('chain from indigo_plateau')
     for i in (1, 2, 3):
         (r,) = rows['victory_road_%df' % i]
-        assert r['area'] == 'r023d01' and r['model'] == 'r023d010%d_00' % i and r['cave'] and r['how'] == 'registration', r
+        assert r['area'] == 'r023d01' and r['model'] == 'r023d010%d_00' % i and r['cave'] and (r['how'] == 'registration' if i == 1 else r['how'].startswith('arrival')), r
     for m in f.S8_MAPS:
         assert all(r['model'].endswith('_00') for r in rows[m])
     # a map's building stand-ins come from older maps and its own, never from its sisters or later ones
@@ -268,18 +268,20 @@ def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rule
         'route21_north': ('area02', 'road021_00', False, 'chain from pallet, settled'),
         'route21_south': ('area02', 'road021_00', False, 'chain from route21_north, same model carried'),
         'cinnabar_island': ('area02', 'town009_00', False, 'chain from route20, settled'),
-        'seafoam_islands_1f': ('r020d01', 'r020d0101_00', True, 'registration'),
-        'seafoam_islands_b1f': ('r020d01', 'r020d0102_00', True, 'registration'),
-        'seafoam_islands_b2f': ('r020d01', 'r020d0103_00', True, 'registration'),
-        'seafoam_islands_b3f': ('r020d01', 'r020d0104_1_00', True, 'registration'),
-        'seafoam_islands_b4f': ('r020d01', 'r020d0105_1_00', True, 'registration'),
-        'cerulean_cave_1f': ('t004d01', 't004d0101_00', True, 'registration'),
-        'cerulean_cave_2f': ('t004d01', 't004d0102_00', True, 'registration'),
-        'cerulean_cave_b1f': ('t004d01', 't004d0103_00', True, 'registration'),
+        'seafoam_islands_1f': ('r020d01', 'r020d0101_00', True, 'arrival'),
+        'seafoam_islands_b1f': ('r020d01', 'r020d0102_00', True, 'arrival'),
+        'seafoam_islands_b2f': ('r020d01', 'r020d0103_00', True, 'arrival'),
+        'seafoam_islands_b3f': ('r020d01', 'r020d0104_1_00', True, 'arrival'),
+        'cerulean_cave_1f': ('t004d01', 't004d0101_00', True, 'arrival'),
+        'cerulean_cave_2f': ('t004d01', 't004d0102_00', True, 'arrival'),
     }
-    assert set(f.K2_MAPS) == set(want)
+    import cave_arrival
+    # D-899: Let's Go redrew Seafoam B4F and Cerulean Cave B1F; they have no row (cave_arrival.ROWLESS) and draw as a floor with no model
+    assert set(f.K2_MAPS) == set(want) | set(cave_arrival.ROWLESS)
+    assert not any(m in rows for m in cave_arrival.ROWLESS)
     for m, row in want.items():
-        assert rows.get(m) == [row], (m, rows.get(m))
+        (got,) = rows.get(m)
+        assert got[:3] == row[:3] and got[3].startswith(row[3]), (m, got)
         assert m in f.MAPS and f.map_generation(m) == 5, m
         # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors are terraced (MC-10: their floor is bent, never taken away).
         assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict(terraced=True)), (m, f.MAPS[m])

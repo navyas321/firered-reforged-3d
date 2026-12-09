@@ -104,3 +104,26 @@ ROMFS = os.environ.get('FR3D_LETSGO_ROMFS')
 def test_the_real_placement_records_give_mt_moon_1f_its_shipped_root():
     zw = c.zone_warps(ROMFS)
     assert sorted((round(w['at'][0]), round(w['at'][1])) for w in zw['r004d0101'] if w['to'] == 'r004d0102') == [(550, 650), (1950, 1450), (3145, 1650)]
+
+
+def test_g4_a_ladder_that_left_its_opening_is_listed_and_only_those():
+    """G4 under D-890: an opening is one run of hole samples; a ladder is in it when its cell or one of the eight round it lies in the run; a ladder moved
+    onto a warp cell outside the run has left it; the importer's list must hold exactly the ladders that left, per floor."""
+    import area_rules as a
+    holes = [[False] * 8 for _ in range(8)]
+    for j in (2, 3):
+        for i in (2, 3):
+            holes[j][i] = True           # one opening, res 1: cells (2,2) (3,2) (2,3) (3,3)
+    runs = a.hole_runs(holes, 1)
+    assert runs == [{(2, 2), (3, 2), (2, 3), (3, 3)}]
+    assert not a.left_its_opening((2.2, 2.1), (3, 3), runs)        # moved inside the same opening
+    assert a.left_its_opening((2.2, 2.1), (6, 6), runs)            # moved away
+    assert not a.left_its_opening((6.0, 6.0), (1, 1), runs)        # set in no opening: has left none
+    listed = dict(checked=True, left=[dict(floor='f', warp=[6, 6], way='down', moved=5.1)])
+    a.check_left_openings('f', [dict(floor='f', warp=[6, 6], way='down', moved=5.1)], listed)
+    a.check_left_openings('other', [], listed)
+    with pytest.raises(a.LadderOpeningError):
+        a.check_left_openings('f', [], listed)                     # a listed ladder that stayed
+    with pytest.raises(a.LadderOpeningError):
+        a.check_left_openings('f', [dict(floor='f', warp=[6, 6], way='down', moved=5.1), dict(floor='f', warp=[1, 1], way='up', moved=2.0)], listed)
+    a.check_left_openings('f', [dict(floor='f', warp=[1, 1], way='up', moved=2.0)], dict(checked=False, left=[]))
