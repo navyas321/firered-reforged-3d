@@ -74,6 +74,11 @@ const CATEGORIES: [(&str, Category); 53] = {
 
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
+/// The moves Showdown aims at the user or its partner (`target: "adjacentAllyOrSelf"`, sim/dex-moves.ts 8): ACUPRESSURE alone (moves.ts 163).
+/// Their row's target is FireRed's MOVE_TARGET_USER (tools/modern_class_a.py): at the user in a single battle; in a double battle the player
+/// picks the user or the partner (validTargetLoc, sim/battle.ts 2439-2440), a partner that has fainted turns it back on the user (2487-2490),
+/// and a call with no target (METRONOME, the AI) is at the user (getRandomTarget, 2518).
+pub const ALLY_OR_SELF: &[&str] = &["MOVE_ACUPRESSURE"];
 
 /// Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data, D-231/D-233), compiled in:
 /// each FireRed move's power, accuracy (null: it never misses), PP, type (FireRed's numbers), category and
@@ -3126,6 +3131,12 @@ pub struct Battle {
     /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
     #[serde(default)]
     pub rage_powder: Side<bool>,
+    /// MAGNET RISE's turns left on a battler (it floats: no GROUND move reaches it, and it is not grounded).
+    #[serde(default)]
+    pub magnet_rise: Each<u8>,
+    /// HEALING WISH waiting for the battler's place: whoever is sent in next is healed in full.
+    #[serde(default)]
+    pub healing_wish: Each<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3446,6 +3457,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3645,6 +3658,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3832,6 +3847,8 @@ impl Battle {
             quick_guard: [false; 2],
             wide_guard: [false; 2],
             rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -4486,13 +4503,13 @@ impl Battle {
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
-        // AQUA RING and LASER FOCUS (its turns left with it) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts 1267-1276) copies
-        // every volatile whose condition has no noCopy, and neither has one (moves.ts aquaring, laserfocus).
-        let (aqua_ring, laser_focus) = (self.aqua_ring[side], self.laser_focus[side]);
+        // AQUA RING, LASER FOCUS and MAGNET RISE (their turns left with them) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts
+        // 1267-1276) copies every volatile whose condition has no noCopy, and none has one (moves.ts aquaring, laserfocus, magnetrise 10860-10896).
+        let (aqua_ring, laser_focus, magnet_rise) = (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
-        (self.aqua_ring[side], self.laser_focus[side]) = (aqua_ring, laser_focus);
+        (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]) = (aqua_ring, laser_focus, magnet_rise);
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
@@ -4591,6 +4608,7 @@ impl Battle {
         self.locked_move[side] = None;
         self.protected[side] = false;
         (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
+        self.magnet_rise[side] = 0;
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
@@ -5496,6 +5514,11 @@ impl Battle {
         } else {
             crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
         };
+        // ALLY_OR_SELF: the user or the partner, the cursor starting on the user; with the partner's place absent, the user alone.
+        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp[slot] != 0 && !self.absent[b ^ 2] {
+            let list: Vec<usize> = [0usize, 2, 3, 1].into_iter().filter(|&i| i < self.mons.len() && (i == b || i == b ^ 2)).collect();
+            return Aim::Choose { cursor: b, list };
+        }
         let user = kind == "MOVE_TARGET_USER";
         let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
         let facing_left = side_of(b) ^ 1;
@@ -5571,6 +5594,14 @@ impl Battle {
     /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
         let count = self.mons.len();
+        if ALLY_OR_SELF.contains(&id) {
+            return match chosen {
+                None => Ok(actor),
+                Some(t) if t == actor => Ok(actor),
+                Some(t) if t == actor ^ 2 && t < count => Ok(if self.mons[t].hp == 0 || self.absent[t] { actor } else { t }),
+                Some(t) => Err(format!("{id}: battler {t} is neither battler {actor} nor its partner")),
+            };
+        }
         let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;
@@ -5629,6 +5660,10 @@ impl Battle {
                 aimed
             } else if side_of(aimed) != side_of(actor) {
                 aimed ^ 2
+            } else if crate::added_moves::is_added(id) {
+                // A Showdown move keeps a fainted partner as its target (getTarget, sim/battle.ts 2487-2492): it has no target then, and
+                // fails (run_move_at's BattleScript_ModernNoTarget). FireRed's own moves go to the foe as HandleAction_UseMove sends them.
+                aimed
             } else {
                 foe_or_flank(self, opposite(actor))
             }),
