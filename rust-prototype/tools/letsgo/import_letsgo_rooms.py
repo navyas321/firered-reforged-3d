@@ -22,6 +22,7 @@ By rule, nothing named:
 This is a new kind of import (MR-8): it reads room models only and changes nothing the other importers make.
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
+import array
 import bisect
 import glob
 import hashlib
@@ -32,6 +33,7 @@ import re
 import shutil
 import struct
 import sys
+from collections.abc import Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
@@ -296,6 +298,62 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
+class Columns(Mapping):
+    """A mesh's vertex columns as gf2glb.decode_vertices gives them ({attribute type: [one tuple a vertex]}, in the mesh's order),
+    each read from the mesh's data the first time it is asked for (gf2glb.decode_column: the same tuples). rooms-pool-memory-each:
+    the search reads the positions of every model it looks at, and a whole decode held every attribute of every vertex as Python
+    tuples (83% of a read model's memory, 17 times its file), so a worker that had looked at every room model held 4 GB. Normals,
+    UVs and colours are now read only for what a room draws or measures. `moved(positions)`: the same columns with other positions
+    (the other columns read from these, once)."""
+
+    def __init__(self, mesh, positions=None, base=None):
+        self.mesh, self.base = mesh, base
+        self.kinds = list(dict.fromkeys(a["type"] for a in mesh["attrs"]))
+        self.cols = {} if positions is None else {0: positions}
+
+    def __getitem__(self, kind):
+        if kind not in self.cols:
+            if kind not in self.kinds:
+                raise KeyError(kind)
+            if self.base is not None:
+                return self.base[kind]
+            self.cols[kind] = gf2glb.decode_column(self.mesh, kind)[1]
+        return self.cols[kind]
+
+    def __contains__(self, kind):
+        return kind in self.kinds
+
+    def __iter__(self):
+        return iter(self.kinds)
+
+    def __len__(self):
+        return len(self.kinds)
+
+    def moved(self, positions):
+        return Columns(self.mesh, positions, self)
+
+
+class Normals(Sequence):
+    """A list of normals made the first time one is asked for (`make()`): a model looked at only for its shapes never makes them."""
+
+    def __init__(self, make):
+        self.make, self.values = make, None
+
+    def _all(self):
+        if self.values is None:
+            self.values, self.make = self.make(), None
+        return self.values
+
+    def __getitem__(self, i):
+        return self._all()[i]
+
+    def __len__(self):
+        return len(self._all())
+
+    def __iter__(self):
+        return iter(self._all())
+
+
 class Model:
     """A Let's Go room model: its parts (named bones) with the vertices under each."""
 
@@ -303,6 +361,11 @@ class Model:
         folder, name = key.split("/")
         self.key, self.folder = key, folder
         self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+        # Each polygon list's vertex numbers as 2-byte numbers (the file's own 'H'), not a list of Python ints: two thirds of a read
+        # model's memory once its vertices are read only when asked for (Columns). The same numbers, read the same way (triangles).
+        for mesh in self.m["meshes"]:
+            for poly in mesh["polys"]:
+                poly["faces"] = array.array("H", poly["faces"])
         bones = self.m["bones"]
         self.children = {}
         for i, b in enumerate(bones):
@@ -350,22 +413,25 @@ class Model:
         for every model that has them: Pewter Museum 2F's shuttle is the first case)."""
         if mi not in self.decoded:
             mesh = self.m["meshes"][mi]
-            n, cols = gf2glb.decode_vertices(mesh)
-            self.decoded[mi] = (n, cols, norms(cols, n))
+            cols = Columns(mesh)
+            n = len(mesh["data"]) // sum(gf2glb.FS[a["fmt"]][1] * a["count"] for a in mesh["attrs"])
+            self.decoded[mi] = (n, cols, Normals(lambda: norms(cols, n)))
         if bone is None or self.rest(bone) is None:
             return self.decoded[mi]
         key = (mi, bone)
         if key not in self.placed:
             n, cols, nr = self.decoded[mi]
             m3, t3 = self.rest(bone)
-            c2 = dict(cols)
-            c2[0] = [tuple(sum(m3[i][k] * p[k] for k in range(3)) + t3[i] for i in range(3)) + tuple(p[3:]) for p in cols[0]]
-            nr2 = []
-            for v in nr:
-                x = [sum(m3[i][k] * v[k] for k in range(3)) for i in range(3)]
-                l = math.sqrt(sum(c * c for c in x)) or 1.0
-                nr2.append((x[0] / l, x[1] / l, x[2] / l))
-            self.placed[key] = (n, c2, nr2)
+            c2 = cols.moved([tuple(sum(m3[i][k] * p[k] for k in range(3)) + t3[i] for i in range(3)) + tuple(p[3:]) for p in cols[0]])
+
+            def turned_normals():
+                nr2 = []
+                for v in nr:
+                    x = [sum(m3[i][k] * v[k] for k in range(3)) for i in range(3)]
+                    l = math.sqrt(sum(c * c for c in x)) or 1.0
+                    nr2.append((x[0] / l, x[1] / l, x[2] / l))
+                return nr2
+            self.placed[key] = (n, c2, Normals(turned_normals))
         return self.placed[key]
 
     def rest(self, bone):
@@ -414,9 +480,7 @@ class Model:
                 memo, out = {}, []
                 for mi, f, cols, nr in tris:
                     if id(cols) not in memo:
-                        c2 = dict(cols)
-                        c2[0] = [((p[0] - cx) * sx + cx, p[1], (p[2] - cz) * sz + cz) + tuple(p[3:]) for p in cols[0]]
-                        memo[id(cols)] = c2
+                        memo[id(cols)] = cols.moved([((p[0] - cx) * sx + cx, p[1], (p[2] - cz) * sz + cz) + tuple(p[3:]) for p in cols[0]])
                     out.append((mi, f, memo[id(cols)], nr))
                 self.narrow_cache[key] = out
         return self.narrow_cache[key]
@@ -1128,10 +1192,7 @@ def turned(tris, quarter, centre):
             for p in cols[0]:
                 x, z = p[0] - cx, p[2] - cz
                 pos.append((x * ca - z * sa + cx, p[1], x * sa + z * ca + cz) + tuple(p[3:]))
-            nn = [(n[0] * ca - n[2] * sa, n[1], n[0] * sa + n[2] * ca) for n in nr]
-            c2 = dict(cols)
-            c2[0] = pos
-            memo[key] = (c2, nn)
+            memo[key] = (cols.moved(pos), Normals(lambda nr=nr: [(n[0] * ca - n[2] * sa, n[1], n[0] * sa + n[2] * ca) for n in nr]))
         c2, nn = memo[key]
         out.append((mi, f, c2, nn))
     return out
@@ -1353,9 +1414,7 @@ def mirrored(tris, cx):
     for mi, (a, b, c), cols, nr in tris:
         key = id(cols)
         if key not in memo:
-            c2 = dict(cols)
-            c2[0] = [(2 * cx - p[0],) + tuple(p[1:]) for p in cols[0]]
-            memo[key] = (c2, [(-n[0], n[1], n[2]) for n in nr])
+            memo[key] = (cols.moved([(2 * cx - p[0],) + tuple(p[1:]) for p in cols[0]]), Normals(lambda nr=nr: [(-n[0], n[1], n[2]) for n in nr]))
         c2, nn = memo[key]
         out.append((mi, (a, c, b), c2, nn))
     return out
@@ -2482,7 +2541,9 @@ def _make_one(room):
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
-    one process, the rooms one after another). Setup shows a line "rooms: <room> (n of N)" as each room begins (one core) or is made."""
+    one process, the rooms one after another). How many rooms are made at once is decided as they are made, from the most a worker has
+    held (par.MemoryGate: the first room alone, then as many as the PC's commit free holds). Setup shows a line "rooms: <room> (n of N)"
+    as each room begins (one core) or is made."""
     import par
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     work = os.path.join(HERE, "work")
@@ -2495,7 +2556,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         count[0] += 1
         print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
 
-    n = par.workers(len(rows), memory_each=2 << 30)
+    n = par.workers(len(rows))      # the cores; how many rooms are made at once within it is measured as they are made (par.MemoryGate)
     if n <= 1:
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
     else:
@@ -2503,7 +2564,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in made["log"]:
                 log(line)
             said(row["map"])
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:

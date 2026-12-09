@@ -1,0 +1,69 @@
+"""rooms-pool-memory-each: a room model's vertex columns are read one attribute at a time, when asked for, and are the columns a
+whole decode gives (gf2glb.decode_vertices), value for value, in the same order; normals likewise (import_letsgo_kit.norms); and
+a model's polygon lists hold the vertex numbers of the file.
+The made-up mesh runs in CI; the check over every room model of the game needs your own Let's Go files (FIRERED_LETSGO_ROMFS)."""
+import os
+import random
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gf2glb  # noqa: E402
+import import_letsgo_rooms as rooms  # noqa: E402
+from import_letsgo_kit import norms  # noqa: E402
+
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
+
+
+def a_mesh(n=37, seed=3):
+    """A position (floats), a normal and a tangent (half floats), a UV (floats), a colour (bytes) and a second position-typed
+    attribute (decode_vertices keeps the first of a type)."""
+    rnd = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        rows.append(struct.pack('<3f4e4e2f4B3f', *[rnd.uniform(-900, 900) for _ in range(3)], *[rnd.uniform(-1, 1) for _ in range(8)],
+                                *[rnd.random() for _ in range(2)], *[rnd.randrange(256) for _ in range(4)], *[rnd.uniform(-9, 9) for _ in range(3)]))
+    return dict(attrs=[dict(type=0, fmt=0, count=3), dict(type=1, fmt=1, count=4), dict(type=2, fmt=1, count=4),
+                       dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4), dict(type=0, fmt=0, count=3)],
+                data=b''.join(rows), polys=[])
+
+
+def same_as_whole_decode(mesh):
+    n, whole = gf2glb.decode_vertices(mesh)
+    cols = rooms.Columns(mesh)
+    assert cols.cols == {}, 'nothing is read before it is asked for'
+    assert list(cols) == list(whole) and len(cols) == len(whole), 'the attributes, in the order a whole decode gives them'
+    assert cols[0] == whole[0] and cols.cols.keys() == {0}, 'positions read alone'
+    for kind in whole:
+        assert cols[kind] == whole[kind], kind
+        assert kind in cols
+    assert cols.get(99, 'none') == 'none' and 99 not in cols
+    assert list(rooms.Normals(lambda: norms(cols, n))) == norms(whole, n)
+    moved = cols.moved([(p[0] + 1.0, p[1], p[2]) for p in cols[0]])
+    assert moved[0] == [(p[0] + 1.0, p[1], p[2]) for p in whole[0]]
+    assert all(moved[k] is cols[k] for k in whole if k != 0), 'a moved copy shares the other columns, read once'
+    assert dict(moved) == {**whole, 0: moved[0]} and list(dict(moved)) == list(whole)
+    return n
+
+
+def test_columns_read_one_at_a_time_are_the_whole_decode():
+    same_as_whole_decode(a_mesh())
+
+
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+def test_every_room_model_reads_the_columns_and_normals_a_whole_decode_gives():
+    import gfbmdl
+    base = os.path.join(ROMFS, 'bin', 'field', 'model')
+    count = 0
+    for folder in sorted(os.listdir(base)):
+        for name in sorted(os.listdir(os.path.join(base, folder))):
+            if not name.endswith('.gfbmdl'):
+                continue
+            m = gfbmdl.load(open(os.path.join(base, folder, name), 'rb').read())
+            model = rooms.Model(ROMFS, folder + '/' + name[:-len('.gfbmdl')])
+            for mesh, kept in zip(m['meshes'], model.m['meshes']):
+                assert [list(p['faces']) for p in kept['polys']] == [p['faces'] for p in mesh['polys']], 'the same vertex numbers'
+                count += same_as_whole_decode(mesh)
+    assert count, 'room models with vertices'
