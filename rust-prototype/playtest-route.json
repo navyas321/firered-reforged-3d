@@ -1227,6 +1227,86 @@
   ],
   "seeds": [
     {
+      "id": "K03",
+      "for_leg": "K03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02"],
+      "made": true
+    },
+    {
+      "id": "K04",
+      "for_leg": "K04",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03"],
+      "made": true
+    },
+    {
+      "id": "K05",
+      "for_leg": "K05",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04"],
+      "made": true
+    },
+    {
+      "id": "K06",
+      "for_leg": "K06",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05"],
+      "made": true
+    },
+    {
+      "id": "K07",
+      "for_leg": "K07",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06"],
+      "made": true
+    },
+    {
+      "id": "K08",
+      "for_leg": "K08",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07"],
+      "made": true
+    },
+    {
+      "id": "K09",
+      "for_leg": "K09",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08"],
+      "made": true
+    },
+    {
+      "id": "K10",
+      "for_leg": "K10",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09"],
+      "made": true
+    },
+    {
+      "id": "K11",
+      "for_leg": "K11",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10"],
+      "made": true
+    },
+    {
+      "id": "K12",
+      "for_leg": "K12",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11"],
+      "made": true
+    },
+    {
       "id": "K13",
       "for_leg": "K13",
       "from": "NEW GAME",
@@ -1236,11 +1316,83 @@
       "note": "First tried as the real state the 0.17.0 chain left after the warden's HM04 (FireRed's HM04 flag); when the game loads it, it counts as real."
     },
     {
+      "id": "K14",
+      "for_leg": "K14",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13"],
+      "made": true
+    },
+    {
+      "id": "K15",
+      "for_leg": "K15",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14"],
+      "made": true
+    },
+    {
+      "id": "K16",
+      "for_leg": "K16",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15"],
+      "made": true
+    },
+    {
+      "id": "K17",
+      "for_leg": "K17",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16"],
+      "made": true
+    },
+    {
       "id": "S01",
       "for_leg": "S01",
       "from": "NEW GAME",
       "lead": "SPECIES_BULBASAUR",
       "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17"],
+      "made": true
+    },
+    {
+      "id": "S02",
+      "for_leg": "S02",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01"],
+      "made": true
+    },
+    {
+      "id": "S03",
+      "for_leg": "S03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02"],
+      "made": true
+    },
+    {
+      "id": "K18",
+      "for_leg": "K18",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03"],
+      "made": true
+    },
+    {
+      "id": "K19",
+      "for_leg": "K19",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18"],
+      "made": true
+    },
+    {
+      "id": "K20",
+      "for_leg": "K20",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19"],
       "made": true
     },
     {
@@ -1254,11 +1406,115 @@
       "note": "K20 as it stands with 60 kinds owned, set by the state-maker and marked: no run catches 60."
     },
     {
+      "id": "P02",
+      "for_leg": "P02",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01"],
+      "made": true
+    },
+    {
+      "id": "P03",
+      "for_leg": "P03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02"],
+      "made": true
+    },
+    {
+      "id": "P04",
+      "for_leg": "P04",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03"],
+      "made": true
+    },
+    {
+      "id": "P05",
+      "for_leg": "P05",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04"],
+      "made": true
+    },
+    {
+      "id": "P06",
+      "for_leg": "P06",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05"],
+      "made": true
+    },
+    {
+      "id": "P07",
+      "for_leg": "P07",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06"],
+      "made": true
+    },
+    {
+      "id": "P08",
+      "for_leg": "P08",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07"],
+      "made": true
+    },
+    {
       "id": "P09",
       "for_leg": "P09",
       "from": "NEW GAME",
       "lead": "SPECIES_BULBASAUR",
       "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08"],
+      "made": true
+    },
+    {
+      "id": "P10",
+      "for_leg": "P10",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09"],
+      "made": true
+    },
+    {
+      "id": "P11",
+      "for_leg": "P11",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10"],
+      "made": true
+    },
+    {
+      "id": "P12",
+      "for_leg": "P12",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11"],
+      "made": true
+    },
+    {
+      "id": "P13",
+      "for_leg": "P13",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12"],
+      "made": true
+    },
+    {
+      "id": "P14",
+      "for_leg": "P14",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12", "P13"],
+      "made": true
+    },
+    {
+      "id": "P15",
+      "for_leg": "P15",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12", "P13", "P14"],
       "made": true
     }
   ],

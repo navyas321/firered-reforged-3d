@@ -432,9 +432,11 @@ mod tests {
                 }
             }
         }
-        // The seeds: the legs before their leg, in order, NEW GAME's first Pokemon.
-        assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["K13", "S01", "P01", "P09"]);
+        // The seeds: one for every leg from K03 on, in the route's order (playtest-seeds-and-k02: every leg can start without the legs
+        // before it; K01 and K02 start from a new game), each the legs before its leg, in order, NEW GAME's first Pokemon.
+        assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ids[2..]);
         for s in &route.seeds {
+            assert_eq!(s.for_leg, s.id, "seed {} is for its own leg", s.id);
             let at = ids.iter().position(|i| *i == s.for_leg).unwrap();
             assert_eq!(s.apply.iter().map(String::as_str).collect::<Vec<_>>(), ids[..at], "seed {}", s.id);
             assert!(s.made && s.from == "NEW GAME", "seed {}", s.id);
