@@ -1676,7 +1676,16 @@ fn accuracy_roll_with(
             if target_item.is_some_and(|h| h.effect == "HOLD_EFFECT_EVASION_UP") {
                 chained(3686);
             }
-            accuracy = modern_modify(move_accuracy, chain, 4096) * numerator / denominator;
+            // The stages come after the chain, by the simulator's own formula (sim/battle-actions.ts 779-793, hitStepAccuracy): the attacker's accuracy stage less the
+            // target's evasion stage, from -6 to 6; above 0 the accuracy is trunc(accuracy * (3 + boost) / 3), below 0 trunc(accuracy * 3 / (3 - boost)). FireRed's table
+            // (RATIOS: 133/100 at +1, 166/100, 233/100 ...) is the other form's.
+            let boost = combined as i32 - 6;
+            let modified = modern_modify(move_accuracy, chain, 4096);
+            accuracy = match boost {
+                1.. => modified * (3 + boost as u32) / 3,
+                0 => modified,
+                _ => modified * 3 / (3 + boost.unsigned_abs()),
+            };
         } else {
             // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
             // FireRed's abilities: the field's one handler, so its chain is 6840 alone; FireRed's own ability lines follow the stages.
