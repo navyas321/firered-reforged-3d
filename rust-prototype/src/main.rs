@@ -1636,6 +1636,7 @@ fn main() {
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
