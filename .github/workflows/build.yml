@@ -532,6 +532,9 @@ jobs:
           # The horizontal fog's picture (field weather) comes out of a made-up file with FireRed's blend in its colours.
           python -I tools/test_weather_fog_art.py
           if ($LASTEXITCODE) { throw 'the fog import is not FireRed blend (test_weather_fog_art.py)' }
+          # The POKeDEX area screen's pictures come out of a made-up file: maps, markers, ellipse, the markers' red read from BG1's tile 15.
+          python -I tools/test_pokedex_area_art.py
+          if ($LASTEXITCODE) { throw 'the POKeDEX area pictures are not made from the file (test_pokedex_area_art.py)' }
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }

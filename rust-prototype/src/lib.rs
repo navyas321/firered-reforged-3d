@@ -27,6 +27,8 @@ pub mod swim;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod pokedex_area;
+pub mod pokedex_area_tables;
 pub mod legend;
 pub mod mew_truck;
 pub mod lift;
