@@ -286,13 +286,15 @@ impl Battle {
     /// The start of a turn (MG-4, sim/battle-queue.ts megaEvo order 104): the sides that Mega Evolve this turn, the player's
     /// when the button is lit, the trainer's when its Pokemon holds its stone (MG-13e: on the first turn it is out), the
     /// quicker first (a tie by a draw), each with its scene. The new Speed counts in the same turn (the caller reads it after).
+    /// "Quicker" is the action speed every action of the turn is ordered by (battle-queue.ts 275 getActionSpeed, battle.ts 2714,
+    /// pokemon.ts 662-670): the speed with TAILWIND, then TRICK ROOM's (10000 - speed) % 8192, so under TRICK ROOM the slower side goes first.
     pub fn mega_step(&mut self, data: &Data) -> Result<(), String> {
         let ready = |b: &Battle, side: usize| b.mega_form_for(side).is_some() && (side == 1 || b.mega.choice[0]);
         let mut order: Vec<usize> = (0..2).filter(|&s| ready(self, s)).collect();
         self.mega.choice = [false; 2];
         if order.len() == 2 {
             let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
-            let speed = |b: &Battle, s: usize| battle::strike_speed(&b.mons[s], weather, None, b.random_turn, b.modern_status);
+            let speed = |b: &Battle, s: usize| b.action_speed(battle::strike_speed(&b.mons[s], weather, None, b.random_turn, b.modern_status, b.tailwind_on(s)));
             let (s0, s1) = (speed(self, 0), speed(self, 1));
             let second_first = if s0 == s1 { self.rng.next() & 1 != 0 } else { s1 > s0 };
             if second_first {
@@ -471,6 +473,31 @@ mod tests {
         };
         assert_eq!(run(true), 0, "the Mega Evolved BEEDRILL (SPEED 150) moves first");
         assert_eq!(run(false), 1, "the same BEEDRILL (SPEED 95) moves second");
+    }
+
+    /// MG-4 with TAILWIND and TRICK ROOM: when both sides Mega Evolve, the order is the action speed's (pokemon.ts 662-670). A BEEDRILL at
+    /// SPEED 95 and the foe's PIDGEOT at 105, both holding their stones:
+    /// - no room: 105 against 95, PIDGEOT first;
+    /// - TRICK ROOM: (10000 - 95) % 8192 = 1713 against (10000 - 105) % 8192 = 1703, BEEDRILL first;
+    /// - TAILWIND on the player's side: BEEDRILL's 95 x 2 = 190 (modify(95, 8192/4096)) against 105, BEEDRILL first;
+    /// - TAILWIND and TRICK ROOM: (10000 - 190) % 8192 = 1618 against 1703, PIDGEOT first.
+    #[test]
+    fn both_sides_mega_evolve_in_the_order_of_the_action_speed() {
+        let (d, all) = data();
+        let run = |trick_room: bool, tailwind: bool| {
+            let mut b = fight(mon(&d, all, "Beedrill", 50, Some("ITEM_BEEDRILLITE"), &["MOVE_TACKLE"]), mon(&d, all, "Pidgeot", 50, Some("ITEM_PIDGEOTITE"), &["MOVE_TACKLE"]));
+            b.mega.key_stone[1] = true;
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (95, 105);
+            b.trick_room_turns = if trick_room { 5 } else { 0 };
+            b.tailwind_turns[0] = if tailwind { 4 } else { 0 };
+            b.mega_choose(true);
+            b.play(&d, 0).unwrap();
+            b.show_events().iter().filter_map(|e| if let ShowEvent::MegaEvolve { side, .. } = e { Some(*side) } else { None }).collect::<Vec<u8>>()
+        };
+        assert_eq!(run(false, false), [1, 0]);
+        assert_eq!(run(true, false), [0, 1]);
+        assert_eq!(run(false, true), [0, 1]);
+        assert_eq!(run(true, true), [1, 0]);
     }
 
     /// MG-5: one Mega Evolution per trainer per battle; it lasts through a switch out and in, and the Pokemon that comes back is

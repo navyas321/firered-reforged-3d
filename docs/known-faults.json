@@ -1,7 +1,7 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
-    {"id": "story-stops-after-rainbowbadge", "area": "Story", "sees": "Past the RAINBOWBADGE and the POKé FLUTE the story has not been played through yet, so expect faults there. Saffron City's gates open when you hand a guard the TEA.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
+    {"id": "story-not-played-through-past-table", "area": "Story", "sees": "Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
     {"id": "dark-caves-need-flash", "area": "Caves", "sees": "Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.", "since": "0.17.0", "kind": "fault", "in_readme": true},
     {"id": "fly-from-the-card", "area": "Field moves", "sees": "FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.", "since": "0.17.0", "kind": "fault", "in_readme": true},
     {"id": "free-play-trainers-and-marts", "area": "Free play", "sees": "In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.", "since": "0.17.0", "kind": "fault", "in_readme": true},
@@ -9,7 +9,7 @@
     {"id": "move-sounds-missing", "area": "Battle", "sees": "In battle, each move's own sound is still missing.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
 
     {"id": "crash-at-start-stack", "area": "Start", "sees": "The game closed once right after it started, with no message. It has not been reproduced and its cause is not found.", "since": "0.18.0", "kind": "fault", "in_readme": false},
-    {"id": "no-softlock-watch", "area": "Game", "sees": "If a story script gets stuck, nothing in the game notices; I'm stuck (U) is the way out.", "since": "0.17.0", "kind": "fault", "in_readme": false},
+    {"id": "no-softlock-watch", "area": "Game", "sees": "If a story script gets stuck, the game writes a line to its log after a minute (the F8 report carries it) but does not get you out; I'm stuck (U) is the way out.", "since": "0.17.0", "kind": "fault", "in_readme": false},
     {"id": "scripts-end-early", "area": "Story", "sees": "Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).", "since": "0.18.0", "kind": "not-built", "in_readme": false},
     {"id": "flight-landing-unwalkable", "area": "Field moves", "sees": "The bicycle is slower than FireRed's.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "puzzles-unplayed", "area": "Story", "sees": "No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.", "since": "0.18.0", "kind": "fault", "in_readme": false},
@@ -21,7 +21,6 @@
     {"id": "dark-or-block-looks", "area": "Maps", "sees": "Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery.", "since": "0.17.0", "kind": "fault", "in_readme": false},
     {"id": "league-rooms-lose-look", "area": "Maps", "sees": "The Elite Four's rooms lose their look when the door shuts behind you, and the Indigo Plateau Center's ground floor is not built.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "braille-signs", "area": "Story", "sees": "The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
-    {"id": "field-moves-rest", "area": "Field moves", "sees": "TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT say they cannot be used in this version yet.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "text-speed-option", "area": "Options", "sees": "There is no TEXT SPEED option.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "pokedex-area-page", "area": "Pokédex", "sees": "The Pokédex has no AREA page.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "field-weather", "area": "Field", "sees": "There is no weather in the field.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
@@ -33,7 +32,6 @@
     {"id": "pokemon-152-plus-no-models", "area": "Pokémon", "sees": "Pokémon from number 152 on have no 3D model and show a picture instead.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "breeding-unplayed", "area": "Pokémon", "sees": "Breeding, the Four Island Day Care and hatching have not been played through.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "after-the-credits-unplayed", "area": "Story", "sees": "Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.", "since": "0.18.0", "kind": "fault", "in_readme": false},
-    {"id": "trainer-tower-approach", "area": "Story", "sees": "In the Trainer Tower the walk-up can end three cells off and the floor battle may not start.", "since": "0.18.0", "kind": "fault", "in_readme": false},
     {"id": "hall-of-fame-pc-diploma", "area": "Story", "sees": "The diploma and the Trainer Card's stars are not played through.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
     {"id": "generic-move-looks", "area": "Battle", "sees": "Many moves play a general animation of their type, and seven balls have no model.", "since": "0.17.0", "kind": "not-built", "in_readme": false},
 
