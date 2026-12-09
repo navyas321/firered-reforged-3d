@@ -3110,8 +3110,8 @@ def main(romfs, out, work, only=None, log=print):
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
-        # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
-        parts = field_parts.partition(order, V1_MAPS)
+        # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
+        parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
         count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
         if count <= 1:
             done = 0
