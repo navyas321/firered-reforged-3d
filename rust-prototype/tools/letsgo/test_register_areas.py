@@ -40,7 +40,13 @@ def test_the_table_has_every_model_placed():
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
     # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
     # Maps batch 1 (recipe 35): Saffron and its border copy, Routes 19 and 20 the forty-fifth to forty-eighth.
-    assert len({r['map'] for r in t['models']}) == 48
+    # scenery-kanto-rest: Route 21's two halves, Cinnabar Island, Seafoam's five floors and Cerulean Cave's three the forty-ninth to fifty-ninth.
+    import import_letsgo_field as f
+    k1 = ('pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f', 'route4', 'mt_moon_b1f',
+          'mt_moon_b2f', 'cerulean', 'route24', 'route25', 'digletts_cave_north_entrance', 'digletts_cave_b1f', 'digletts_cave_south_entrance',
+          'route5', 'vermilion', 'route6', 'route11', 'celadon', 'lavender', 'fuchsia', 'route7', 'route8', 'route9', 'route10', 'route12',
+          'route13', 'route14', 'route15', 'route16', 'route17', 'route18', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'safari_zone_center')
+    assert {r['map'] for r in t['models']} == set(k1) | set(f.S8_MAPS) | set(f.K1_MAPS) | set(f.K2_MAPS)
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -194,7 +200,7 @@ def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
     try:
         register_areas.world = lambda: maps
         register_areas.load_model = lambda romfs, area, name: name
-        register_areas.is_cave = lambda fm, m: False
+        register_areas.is_cave = lambda fm: False
         register_areas.raster = lambda m, cave: m
         register_areas.search = lambda r, fm, cave: (0.5, 7.0, 8.0)
         register_areas.sharpness = lambda r, fm, root, cave: sharp[r]
@@ -250,6 +256,50 @@ def test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed
     assert {m for m in f.MAPS if f.map_generation(m) == 4} == set(f.K1_MAPS)
 
 
+def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules():
+    """scenery-kanto-rest: Route 21, Cinnabar, the Seafoam floors and Cerulean Cave each have their one placed row (area, model, cave, how) and a
+    MAPS entry, in generation 5, which keeps batch 1's strict rules. Seafoam's B3F and B4F take Let's Go's `_1` floors, where the currents run."""
+    import import_letsgo_field as f
+    t = table()
+    rows = {}
+    for r in t['models']:
+        rows.setdefault(r['map'], []).append((r['area'], r['model'], r['cave'], r['how']))
+    want = {
+        'route21_north': ('area02', 'road021_00', False, 'chain from pallet, settled'),
+        'route21_south': ('area02', 'road021_00', False, 'chain from route21_north, same model carried'),
+        'cinnabar_island': ('area02', 'town009_00', False, 'chain from route20, settled'),
+        'seafoam_islands_1f': ('r020d01', 'r020d0101_00', True, 'registration'),
+        'seafoam_islands_b1f': ('r020d01', 'r020d0102_00', True, 'registration'),
+        'seafoam_islands_b2f': ('r020d01', 'r020d0103_00', True, 'registration'),
+        'seafoam_islands_b3f': ('r020d01', 'r020d0104_1_00', True, 'registration'),
+        'seafoam_islands_b4f': ('r020d01', 'r020d0105_1_00', True, 'registration'),
+        'cerulean_cave_1f': ('t004d01', 't004d0101_00', True, 'registration'),
+        'cerulean_cave_2f': ('t004d01', 't004d0102_00', True, 'registration'),
+        'cerulean_cave_b1f': ('t004d01', 't004d0103_00', True, 'registration'),
+    }
+    assert set(f.K2_MAPS) == set(want)
+    for m, row in want.items():
+        assert rows.get(m) == [row], (m, rows.get(m))
+        assert m in f.MAPS and f.map_generation(m) == 5, m
+        # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors have no options.
+        assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict()), (m, f.MAPS[m])
+    assert {m for m in f.MAPS if f.map_generation(m) == 5} == set(f.K2_MAPS)
+    assert not t.get('pending'), 'every pending row is placed'
+
+
+def test_a_rows_cave_is_firereds_underground_map():
+    """SF-10 (scenery-kanto-rest): register_areas.is_cave reads FireRed's own map header, MAP_TYPE_UNDERGROUND, and every row of the table
+    agrees with it on the real world.json (data/world.json, or FIRERED_WORLD_JSON; skipped without it)."""
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        if skip('no FireRed world.json: %s' % e):
+            return
+    for r in table()['models']:
+        assert r['cave'] == register_areas.is_cave(maps[r['map']]), (r['map'], r['cave'], maps[r['map']]['map_type'])
+    assert register_areas.is_cave(dict(map_type='MAP_TYPE_UNDERGROUND'))
+    assert not register_areas.is_cave(dict(map_type='MAP_TYPE_ROUTE'))
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -262,5 +312,7 @@ if __name__ == '__main__':
     test_the_stretch_8_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed()
+    test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules()
+    test_a_rows_cave_is_firereds_underground_map()
     test_the_tool_gives_the_table()
     print('ok')
