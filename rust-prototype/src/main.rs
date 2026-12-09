@@ -1701,8 +1701,10 @@ fn main() {
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead_border.after(presentation::rebuild).before(presentation::border_trees))
+        // #746 (Opus read): before the rebuild, so on a crossing's frame (the simulation dirty) both return and the frame does only the
+        // crossing; the ahead work for the new map starts on the next frame.
+        .add_systems(Update, presentation::build_ahead_scenery.before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_border.before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
