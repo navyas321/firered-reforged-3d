@@ -31,7 +31,7 @@ def groups(world_map, table):
         if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
             continue
         ts = world_map["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
-        k = by.get((ts, mid))
+        k = "counter" if world_map["behaviors"][i] == 0x80 else by.get((ts, mid))   # MB_COUNTER names a counter (rooms.rs cell_kind)
         if k is None or table["kinds"][k]["class"] == "unclear":
             k = "GAP"
         out[k][(ts, mid)] += 1

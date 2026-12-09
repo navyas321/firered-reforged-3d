@@ -88,13 +88,14 @@ class KindTable(unittest.TestCase):
         """0.19.0: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
         corrections row names (the gates' long counters, a metatile the kind table leaves unclear) has that kind, as `kinds_of` reads it."""
         import import_letsgo_rooms as R  # needs the importer's own packages
-        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], tilesets=["a", "b"])
+        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], behaviors=[0, 0, 0, 0x80], tilesets=["a", "b"])
         table = dict(rows=[dict(tileset="a", ids=["000"], kind="floor")])
         fixed = [dict(map="M", at=[1, 0], kind="counter")]
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0)), "floor")
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "M"), "counter")
         self.assertEqual(R.fr_kind_at(fr, table, (0, 0), fixed, "M"), "floor")
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "N"), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 1)), "counter", "MB_COUNTER (0x80) names a counter whatever the table says")
 
     def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
         """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the

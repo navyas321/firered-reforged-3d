@@ -210,6 +210,12 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
     }
+    // FireRed's behaviour names a counter, whatever its metatile looks like: MB_COUNTER (metatile_behaviors.h 0x80) is the cell one talks
+    // across (field_control_avatar.c GetInteractedObjectEventScript: on MetatileBehavior_IsCounter it takes the person one cell beyond). The Saffron gates' long side counters are
+    // metatile 28d of generic_building_2, which the kind table, by its picture, calls a gatehouse wall.
+    if map.behavior(c) == crate::MB_COUNTER {
+        return CellKind::Kind("counter".to_string());
+    }
     let key = metatile(map, c);
     match kinds().by_metatile.get(&key) {
         Some(k) => CellKind::Kind(k.clone()),
@@ -1902,12 +1908,15 @@ mod tests {
         // 0.20.0 rooms-kanto-rest, by the rooms it builds: needs nothing 999 - Power Plant 969 = 30; no rule 2,700 - Power Plant 991 - Cinnabar 10
         // (unclear -> gate) - Restaurant 2 - Fuchsia 1 - Saffron 1 = 1,695; piece rule 385 - Restaurant 32 - Fuchsia 2 - Saffron 2 - the gates 30 + 30
         // = 289; structure 5,646 - Restaurant 35 - Fuchsia 99 - Saffron 269 - the gates 20 + 20 + Cinnabar 10 = 5,213.
-        assert_eq!(rules, [("needs nothing", 30), ("no rule", 1_695), ("piece rule", 289), ("structure", 5_213)]);
+        // rooms-gate-counter-cells-hand-kinds: MB_COUNTER names a counter, so the Trainer Tower Lobby's 28 counter cells (its tileset has no
+        // rows) move from no rule to piece rule: no rule 1,695 - 28 = 1,667, piece rule 289 + 28 = 317.
+        assert_eq!(rules, [("needs nothing", 30), ("no rule", 1_667), ("piece rule", 317), ("structure", 5_213)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
             // (the Power Plant is built; unclear 25 - Cinnabar 10 - Restaurant 2 - Fuchsia 1 - Saffron 1 = 11)
-            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/trainer_tower (no row)", 862), ("unclear", 11)]
+            // (the Trainer Tower Lobby's 28 MB_COUNTER cells are counters: 862 - 28 = 834)
+            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/trainer_tower (no row)", 834), ("unclear", 11)]
         );
     }
 
@@ -2643,6 +2652,57 @@ mod tests {
             assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
         }
         assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
+    }
+
+    /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
+    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
+    /// wall, or no row in the Trainer Tower's tileset) are these 103, exactly; and the Saffron gates have no corrections row naming a kind.
+    #[test]
+    fn mb_counter_names_a_counter() {
+        let expected: &[(&str, &[(i32, i32)])] = &[
+            ("CeladonCity_DepartmentStore_1F", &[(3, 8), (9, 8), (3, 9), (9, 9), (3, 10)]),
+            ("CeladonCity_DepartmentStore_2F", &[(2, 7)]),
+            ("CeladonCity_DepartmentStore_3F", &[(8, 8), (12, 8), (8, 9), (12, 9), (8, 10)]),
+            ("CeladonCity_DepartmentStore_4F", &[(7, 12), (7, 13)]),
+            ("Route11_EastEntrance_1F", &[(7, 10)]),
+            ("Route12_NorthEntrance_1F", &[(2, 2), (8, 2), (2, 3), (8, 3), (2, 4), (8, 4), (2, 5), (8, 5), (2, 6), (8, 6), (2, 7), (2, 8), (2, 9), (2, 10)]),
+            ("Route15_WestEntrance_1F", &[(7, 10)]),
+            ("Route16_NorthEntrance_1F", &[(7, 16)]),
+            ("Route18_EastEntrance_1F", &[(7, 10)]),
+            ("Route5_SouthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
+            ("Route6_NorthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
+            ("TrainerTower_Lobby", &[(7, 5), (8, 5), (10, 5), (11, 5), (8, 6), (10, 6), (8, 7), (10, 7), (1, 8), (8, 8), (10, 8), (1, 9), (7, 9), (10, 9), (11, 9), (1, 10), (2, 10), (3, 10), (4, 10), (5, 10), (6, 10), (7, 10), (11, 10), (12, 10), (13, 10), (14, 10), (16, 10), (18, 10)]),
+            ("UndergroundPath_EastEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_NorthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_SouthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_WestEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+        ];
+        let w = world();
+        let mut not_table: Vec<(&str, Vec<(i32, i32)>)> = Vec::new();
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let mut cells = Vec::new();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if m.behavior(c) != crate::MB_COUNTER || rooms().corrections.iter().any(|k| k.map == m.source && k.at == c && k.kind.is_some()) {
+                        continue;
+                    }
+                    assert_eq!(cell_kind(m, c), CellKind::Kind("counter".to_string()), "{} {c:?}: MB_COUNTER", m.source);
+                    if kinds().by_metatile.get(&metatile(m, c)).map(String::as_str) != Some("counter") {
+                        cells.push((x, z));
+                    }
+                }
+            }
+            if !cells.is_empty() {
+                not_table.push((m.source.as_str(), cells));
+            }
+        }
+        not_table.sort();
+        let expected: Vec<(&str, Vec<(i32, i32)>)> = expected.iter().map(|(m, c)| (*m, c.to_vec())).collect();
+        assert_eq!(not_table, expected, "the MB_COUNTER cells the kind table does not call counter");
+        for gate in ["Route5_SouthEntrance", "Route6_NorthEntrance"] {
+            assert!(!rooms().corrections.iter().any(|k| k.map == gate && k.kind.is_some()), "{gate}: no hand row names a kind");
+        }
     }
 
     #[test]
