@@ -113,9 +113,10 @@ def decode_vertices(mesh):
         at = end
     return n, cols
 
-def decode_positions(mesh):
-    """(n, cols[0] of decode_vertices(mesh)): the same position tuples, read alone. The other attributes of each vertex are skipped in
-    the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every vertex at once."""
+def decode_column(mesh, kind):
+    """(n, cols[kind] of decode_vertices(mesh)): the same tuples of the attribute `kind`, read alone. The other attributes of each
+    vertex are skipped in the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every
+    vertex at once. ValueError when the mesh has no such attribute."""
     attrs = mesh['attrs']
     stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
     data = mesh['data']
@@ -123,14 +124,19 @@ def decode_positions(mesh):
     fmt, found = '<', False
     for a in attrs:
         ch, size = FS[a['fmt']]
-        if a['type'] == 0 and not found:
+        if a['type'] == kind and not found:
             fmt += ch * a['count']
             found = True
         else:
             fmt += 'x' * (size * a['count'])
     if not found:
-        raise ValueError('the mesh has no position attribute (type 0)')
+        raise ValueError('the mesh has no attribute of type %d' % kind)
     return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
+
+
+def decode_positions(mesh):
+    """(n, cols[0] of decode_vertices(mesh)): the positions read alone (decode_column)."""
+    return decode_column(mesh, 0)
 
 
 def tex_name(m, mat, sampler):
