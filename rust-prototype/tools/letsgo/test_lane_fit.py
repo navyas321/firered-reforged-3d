@@ -115,3 +115,23 @@ def test_model_lines_that_cannot_be_told_stop_the_fit():
     assert raises(lambda: lane_fit.model_lines([dict(bbox=(7.0, 8.0, 0, 1))] * 3, ground)) == 'a lane map needs two fence lines in its model, it has one'
     tie = [dict(bbox=(7.0, 8.0, 0, 1))] * 5 + [dict(bbox=(20.0, 22.0, 0, 1))] * 3 + [dict(bbox=(30.0, 32.0, 0, 1))] * 3
     assert raises(lambda: lane_fit.model_lines(tie, ground)) == 'the fence lines cannot be told: x 7.5 is the centre of 5 parts, and x 21.0 and 31.0 of 3 each'
+
+
+def test_fit_moves_a_made_up_model_onto_the_rails_ground_vertex_by_vertex_and_a_fence_whole():
+    # A road 4 wide, 3 long (tiles), a fence line at x 1 and x 3 (one fence part each), fitted to a map 5 wide, 3 rows, rails at x 0 and x 4.
+    fm = dict(id='lane', tiles=['X...X'] * 3, behaviors=[0] * 15, ends=([], ['X...X']))
+    pos = [(0, 0, 0), (4, 0, 0), (4, 0, 3), (0, 0, 3),        # ground: component 0
+           (0.9, 0, 1), (1.1, 0, 1), (1.0, 0.5, 2),           # the west fence: component 4
+           (2.9, 0, 1), (3.1, 0, 1), (3.0, 0.5, 2)]           # the east fence: component 7
+    mesh = dict(polys=[dict(faces=[0, 1, 2, 0, 2, 3]), dict(faces=[4, 5, 6]), dict(faces=[7, 8, 9])])
+    m = dict(groups=[dict(mesh=0)], meshes=[mesh])
+    aparts = [dict(key=(0, 0), kind='ground', bbox=(0, 4, 0, 3)), dict(key=(0, 4), kind='fence', bbox=(0.9, 1.1, 1, 2)),
+              dict(key=(0, 7), kind='fence', bbox=(2.9, 3.1, 1, 2))]
+    got, info = lane_fit.fit(m, (0.0, 0.0, 1.0), lambda mesh: (10, [pos]), fm, aparts, area_rules.walkable)
+    assert (info['a'], info['b'], info['ends'], info['beyond']) == (1.0, 3.0, (0, 3), (0, 1))
+    # the ground's vertices: z laid on the rows (z - 0.5), x outside the lines keeps its distance to the nearer rail
+    assert got[0][:4] == [(-1.0, 0, -0.5), (5.0, 0, -0.5), (5.0, 0, 2.5), (-1.0, 0, 2.5)]
+    # each fence moves whole onto its rail: the west one's middle x 1.0 to 0.0, the east one's 3.0 to 4.0, z - 0.5, shape and height kept
+    near = lambda vs: [tuple(round(c, 9) for c in v) for v in vs]      # the fence's own vertices move by float sums
+    assert near(got[0][4:7]) == [(-0.1, 0, 0.5), (0.1, 0, 0.5), (0.0, 0.5, 1.5)]
+    assert near(got[0][7:10]) == [(3.9, 0, 0.5), (4.1, 0, 0.5), (4.0, 0.5, 1.5)]
