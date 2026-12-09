@@ -609,7 +609,7 @@ jobs:
           python -I tools/letsgo/test_lg_effects.py
           if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
           # The Brilliant Diamond importer's stages on made-up bytes (pytest style).
-          python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py tools/letsgo/test_bdsp_one_bone_skin.py
+          python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py tools/letsgo/test_bdsp_one_bone_skin.py tools/letsgo/test_bdsp_balls.py tools/letsgo/test_bdsp_kind_keys.py
           if ($LASTEXITCODE) { throw 'the Brilliant Diamond importer fails its tests (tools/letsgo/test_bdsp_*.py)' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
@@ -653,6 +653,15 @@ jobs:
           if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
           else { cargo test --release --no-default-features --locked --test readme_facts }
           if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
+
+      # The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): the closed-for-now list and its line stay deleted. A test
+      # of tests/ runs only when named (both profiles run only --lib and --bin, tools/build.ps1), so it is named here.
+      - name: No line of the game says closed for now
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test no_closed_for_now }
+          else { cargo test --release --no-default-features --locked --test no_closed_for_now }
+          if ($LASTEXITCODE) { throw 'the closed-for-now list or its line is back (rust-prototype/tests/no_closed_for_now.rs)' }
 
       - name: Smoke runner never takes an old result for a new run
         if: ${{ steps.version.outputs.tools == 'true' }}

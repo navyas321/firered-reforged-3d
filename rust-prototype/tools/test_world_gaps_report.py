@@ -174,6 +174,36 @@ def test_seams_from_per_map_gaps_match_seams_over_every_maps_triangles():
     assert [(row['a_tile'], row['b_tile'], row['gap']) for row in new[1]['rows']] == [([2, 1], [0, 0], 0.1)]
 
 
+def ledge_map(map_type):
+    # One row, three cells; the ledge at x 1 is jumped east (MB_JUMP_EAST, 0x38).
+    return dict(id='t', tiles=['.L.'], behaviors=[0, 0x38, 0], map_type=map_type)
+
+
+def stepped_by_report(map_type, row):
+    # The ground is two samples a cell (res 2), two rows; the report asks the importer's own ledge rule.
+    heights = r.Heights(dict(res=2, grid=[row, row]))
+    out = r.ledges(ledge_map(map_type), heights, True)
+    assert [x['tile'] for x in out] == [[1, 0]]
+    return out[0]['stepped']
+
+
+def test_a_ledge_is_stepped_by_the_ledge_rule_not_a_number_of_the_reports():
+    import ledge_rule      # the module the importer's ledge rule lives in (test_stage2_rules.py checks the importer calls this one)
+    cases = [
+        ('MAP_TYPE_ROUTE', [3, 3, 2.5, 2.5, 2, 2], True),      # the ground falls across the whole jump
+        ('MAP_TYPE_ROUTE', [1, 1, 1, 1, 1, 1], False),         # flat: no ledge in the ground
+        ('MAP_TYPE_ROUTE', [2, 2, 1, 1, 1, 1], False),         # a fall before the cell's middle: only a town reads it as the model's own step
+        ('MAP_TYPE_TOWN', [2, 2, 1, 1, 1, 1], True),           # a town: the model's own ledge (model_steps)
+        ('MAP_TYPE_TOWN', [1, 1, 1, 1, 1, 1], False),
+        ('MAP_TYPE_TOWN', [2.0, 2.0, 1.9, 1.9, 1.8, 1.8], True),   # a small fall in a town is still the model's own ledge: no cut-off
+    ]
+    for map_type, row, want in cases:
+        assert stepped_by_report(map_type, row) == want, (map_type, row)
+        grid = [row, row]
+        rule = ledge_rule.ledge_stepped(2, grid, 1, 0, (1, 0)) or (map_type == 'MAP_TYPE_TOWN' and ledge_rule.model_steps(grid, 2, 1, 0, (1, 0)))
+        assert stepped_by_report(map_type, row) == rule
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):
