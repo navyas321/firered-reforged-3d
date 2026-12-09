@@ -1412,10 +1412,10 @@
         ],
         "group": null,
         "kind": "stairs down",
-        "side": "south",
+        "side": "west",
         "size": [
           2.0,
-          3.0
+          4.0
         ]
       },
       {
@@ -1439,10 +1439,10 @@
         ],
         "group": null,
         "kind": "stairs down",
-        "side": "south",
+        "side": "west",
         "size": [
           2.0,
-          3.0
+          4.0
         ]
       },
       {
@@ -22180,10 +22180,6 @@
       {
         "cells": [
           [
-            10,
-            12
-          ],
-          [
             11,
             12
           ],
@@ -22210,10 +22206,10 @@
         ],
         "group": null,
         "kind": "stairs up",
-        "side": "south",
+        "side": "west",
         "size": [
           3.0,
-          7.0
+          5.0
         ]
       },
       {
@@ -22842,10 +22838,6 @@
       {
         "cells": [
           [
-            9,
-            2
-          ],
-          [
             10,
             2
           ],
@@ -22872,10 +22864,10 @@
         ],
         "group": null,
         "kind": "stairs up",
-        "side": "south",
+        "side": "west",
         "size": [
           3.0,
-          6.0
+          4.0
         ]
       },
       {
@@ -23163,10 +23155,6 @@
       {
         "cells": [
           [
-            9,
-            13
-          ],
-          [
             10,
             13
           ],
@@ -23193,10 +23181,10 @@
         ],
         "group": null,
         "kind": "stairs up",
-        "side": "south",
+        "side": "west",
         "size": [
           3.0,
-          6.0
+          4.0
         ]
       },
       {
@@ -24893,10 +24881,6 @@
       {
         "cells": [
           [
-            34,
-            28
-          ],
-          [
             35,
             28
           ],
@@ -24923,10 +24907,10 @@
         ],
         "group": null,
         "kind": "stairs up",
-        "side": "south",
+        "side": "west",
         "size": [
           3.0,
-          6.0
+          4.0
         ]
       }
     ],
@@ -24960,10 +24944,10 @@
         ],
         "group": null,
         "kind": "stairs",
-        "side": "south",
+        "side": "west",
         "size": [
-          2.0,
-          4.0
+          3.0,
+          5.0
         ]
       },
       {
