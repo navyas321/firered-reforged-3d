@@ -124,6 +124,7 @@ struct FadeData {
     c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
+    shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -197,6 +198,12 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     let lo = c * 12.92;
     let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_decode(d: vec3<f32>) -> vec3<f32> {
+    let lo = d / 12.92;
+    let hi = pow((max(d, vec3<f32>(0.0)) + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, d <= vec3<f32>(0.04045));
 }
 
 // How far round the light table a surface is (0 facing the sun, 1 facing away; the sun's shadow
@@ -563,6 +570,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(srgb_decode(blended), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    // The weather's shade is a gamma shift of the palette (field_weather.c 442-475), so it is done per material, last, on the colour as the display
+    // shows it (no more than full: a palette colour is never past it): an object event's palette (a person or a Pokemon, KIND_CHAR) takes the alt
+    // table, which leaves the first three steps alone; everything else the map's palettes make takes the normal one.
+    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR);
+    if (shade < 1.0) {
+        out.color = vec4<f32>(srgb_decode(min(srgb_encode(out.color.rgb), vec3<f32>(1.0)) * shade), out.color.a);
+    }
 #endif
     return out;
 }

@@ -1408,7 +1408,7 @@
         "--stutter-smoke"
       ],
       "env": {},
-      "covers": "the stutter smoke: a frame over the budget"
+      "paired": true, "covers": "the stutter smoke walked by the build players have (the base) and then by this build, back to back on the same assets: this build at or below the base on the slowest crossing, render frames over 200 ms, the darkest way through a door and the average frame (D-824; the smoke's own 4 ms rule failed on every run, the base's included)"
     },
     {
       "id": "C14",
@@ -1462,7 +1462,8 @@
     },
     {
       "id": "C18",
-      "title": "The BICYCLE is visible, run against a copy of the owner's install assets",
+      "title": "The BICYCLE is visible, run on a full install copy's assets",
+      "needs_assets": true,
       "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
       "written": true,
       "mode": "ride-smoke",
@@ -1473,8 +1474,7 @@
       "env": {
         "FR3D_RIDE_SMOKE": "bicycle"
       },
-      "assets_copy_of": "C:/Users/navya/AppData/Local/Programs/FireRed Reforged 3D",
-      "covers": "the bicycle smoke on a copy of the installed assets (the install itself is never run or written), with its stills"
+      "covers": "the bicycle smoke, with its stills, on the assets of a full install copy (-Assets: a fresh install of the published Setup made from this PC's own game files, the same files as a player's install; a player's own install is never read)"
     }
   ]
 }

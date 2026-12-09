@@ -92,10 +92,6 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
 # only while some script of some map reaches it. Commands and specials by their FireRed names; a movement action as `movement:` and its name
 # in asm/macros/movement.inc. Nothing else is allowed to be missing: this is not a list of things to build, it is the decisions.
 CLOSED_FOR_NOW_GROUPS = {
-    'the Easy Chat screen (piece easy-chat-screen, PR #668: the screen and the message are built together; that PR takes these two off both lists)': {
-        'ShowEasyChatScreen': "Common_ShowEasyChatScreen (event_scripts.s 1071-1073), called by the Mystery Event Club woman (mystery_event_club.inc 103) and the questionnaire (questionnaire.inc 7): FireRed's word-picking screen is not drawn yet",
-        'ShowEasyChatMessage': "MysteryEventClub_EventScript_Woman (mystery_event_club.inc 47, 94): the profile the player made on the Easy Chat screen, which is not built yet",
-    },
     'the braille signs (piece braille-signs: the braille window, its measured width and the text cursor at its end are built together)': {
         'BrailleCursorToggle': "EventScript_BrailleCursorWaitButton (a braille sign's cursor): FireRed's cursor stands at the end of the measured braille text in the sign's window, neither of which is drawn yet (STUBS: braillemessage, getbraillestringwidth)",
     },
@@ -129,8 +125,6 @@ NOOP_ON_PURPOSE = {
     'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
-    'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
-    'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
     'LoadPlayerParty': "FireRed puts the saved team back after a link or the Seven Island house's battle (see SavePlayerParty): this game keeps one team, saved as a whole",
     'ReducePlayerPartyToThree': "e-Reader trainers are closed (no e-Reader): reached only after ValidateEReaderTrainer found a trainer stored, which never happens, so the visiting-trainer battle is never started",

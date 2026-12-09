@@ -210,6 +210,9 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
+    /// The field's game frames so far: one for each pass of the update's TICK_HZ loop. The field's weather (Task_WeatherMain, a task of the
+    /// overworld's frame) runs on exactly these (`weather_screen::step`).
+    pub(super) game_frames: u64,
     pub(super) script_label: String,
     /// Why the last script ended early (end_early), for the tests that ask.
     pub(super) ended_because: String,
@@ -301,6 +304,13 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
+    easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
+    /// Its keys as ReadKeys gives them (joypad.rs), the time not yet run as whole game frames, and the presses that came and went
+    /// between two game frames (a tap shorter than a frame still reaches the next one).
+    easy_chat_pad: firered_native_prototype::joypad::Joypad,
+    easy_chat_time: f64,
+    easy_chat_taps: u16,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -457,6 +467,7 @@ impl Field {
             before_game: None,
             before_actors: None,
             actor_time: 0.,
+            game_frames: 0,
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
@@ -523,6 +534,10 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            easy_chat: None,
+            easy_chat_pad: Default::default(),
+            easy_chat_time: 0.,
+            easy_chat_taps: 0,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -603,6 +618,33 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// Whether the Easy Chat screen is reading the keys (Task_RunEasyChat's state 1: the fields, the footer, the groups, the words and its
+    /// own yes/no questions), not running a command, fading or gone.
+    #[cfg(test)]
+    pub(super) fn easy_chat_screen_up(&self) -> bool {
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().is_some_and(|f| f.run == Run::Input)
+    }
+    /// The Easy Chat screen is open (its script waits for it): its keys are its own, START (Tab) included, so no panel opens over it.
+    pub(super) fn easy_chat_open(&self) -> bool {
+        self.easy_chat.is_some()
+    }
+    /// The Easy Chat screen as a hidden run sees it between two keys (ride_smoke `easychat`): reading the keys (state 1), no press waiting
+    /// for its next game frame, its fade-in over. None while the screen is not up.
+    pub(super) fn easy_chat_settled(&self) -> Option<&firered_native_prototype::easy_chat_flow::Flow> {
+        use firered_native_prototype::easy_chat_flow::Run;
+        self.easy_chat.as_ref().filter(|f| f.run == Run::Input && self.easy_chat_taps == 0 && !f.fade.active)
+    }
+    /// A hidden run gives the Mystery Event Club's woman a profile (ride_smoke `easychat`): FireRed's own EventScript_GiveProfile
+    /// (data/scripts/mystery_event_club.inc), which sets the type, fades to black, opens the screen and says what she says after it.
+    pub(super) fn easy_chat_script_for_still(&mut self) -> Result<(), String> {
+        self.vm = Some(Vm::start(&self.data, "EventScript_GiveProfile")?);
+        Ok(())
+    }
+    /// The Easy Chat screen as it is drawn now (easy_chat_draw.rs), None while it is not up.
+    pub(super) fn easy_chat_view(&self, session: &Session) -> Option<firered_native_prototype::easy_chat_flow::View> {
+        self.easy_chat.as_ref().map(|f| f.view())
+    }
     /// Where the running script is (its next byte), for the softlock watch's fingerprint; 0 with no script.
     pub(super) fn vm_place(&self) -> u32 {
         self.vm.as_ref().and_then(|v| v.pc).unwrap_or(0)
@@ -621,7 +663,7 @@ impl Field {
     }
     /// A list is open and takes the player's input (not suspended): the controller's buttons are the list's.
     pub fn wants_choice(&self) -> bool {
-        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
+        (matches!(self.waiting, Some(Host::Choice(_))) || self.item_pc.is_some() || self.easy_chat.is_some()) && self.choice.as_ref().is_some_and(ChoiceList::is_open)
     }
     /// The script's list, open or suspended, for the part that draws it and the prompt bar.
     pub fn choice(&self) -> Option<&ChoiceList> {
@@ -677,6 +719,7 @@ impl Field {
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
         self.item_pc = None;
+        self.easy_chat = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
     }
@@ -795,6 +838,13 @@ impl Field {
                 && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
             {
                 session.state.events.var_set(0x4001, 1)?;
+                // SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING): he lands on the water surfing, with FH-17's Pokemon (as
+                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise.
+                if simulation.game.surf.is_none() {
+                    let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                    simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                    simulation.game.mount = None;
+                }
             }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
@@ -2909,6 +2959,54 @@ pub(super) struct FieldMoveFx {
     pub bird: Option<f32>,
 }
 
+/// The GBA keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): A, B, START, SELECT and the D-pad.
+fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
+    use firered_native_prototype::joypad::*;
+    let map: [(u16, &[KeyCode]); 8] = [
+        (A_BUTTON, &[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]),
+        (B_BUTTON, &[KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]),
+        (START_BUTTON, &[KeyCode::Tab, KeyCode::KeyP]),
+        (SELECT_BUTTON, &[KeyCode::KeyO]),
+        (DPAD_UP, &[KeyCode::ArrowUp, KeyCode::KeyW]),
+        (DPAD_DOWN, &[KeyCode::ArrowDown, KeyCode::KeyS]),
+        (DPAD_LEFT, &[KeyCode::ArrowLeft, KeyCode::KeyA]),
+        (DPAD_RIGHT, &[KeyCode::ArrowRight, KeyCode::KeyD]),
+    ];
+    map.iter().filter(|(_, ks)| ks.iter().any(|k| down(keys, *k))).fold(0, |bits, (bit, _)| bits | bit)
+}
+
+/// The Easy Chat screen while its script waits, a game frame at a time at the game's speed (CB2_EasyChatScreen once a frame, ReadKeys
+/// before it): the keys held this frame (and any press that came and went since the last game frame), the sounds it plays. True when the
+/// screen has been left, with what it leaves for the script set (easy_chat_2.c 187-197).
+fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<KeyCode>, sound: &mut super::sound_device::SoundPlayer, delta: f64) -> Result<bool, String> {
+    use firered_native_prototype::easy_chat_flow::{FLAG_PROFILE_SET, TYPE_PROFILE};
+    // Called only while the script waits on ShowEasyChatScreen, which opened the screen: none open is a fault, named.
+    let mut flow = field.easy_chat.take().ok_or_else(|| "ShowEasyChatScreen: the script waits on an Easy Chat screen that is not open".to_string())?;
+    let Session { data, state, .. } = &mut *session;
+    field.easy_chat_taps |= easy_chat_input(keys, |k, c| k.just_pressed(c));
+    field.easy_chat_time += delta;
+    while field.easy_chat_time >= 1. / firered_native_prototype::TICK_HZ && !flow.done() {
+        field.easy_chat_time -= 1. / firered_native_prototype::TICK_HZ;
+        let input = easy_chat_input(keys, |k, c| k.pressed(c)) | std::mem::take(&mut field.easy_chat_taps);
+        field.easy_chat_pad.read(input);
+        for _ in flow.frame(&field.easy_chat_pad, data, state) {
+            // SE_SELECT, through the hook table (menu_sounds.rs: FireRed's one menu sound).
+            sound.sounds.hook("menu.cursor");
+        }
+    }
+    if flow.done() {
+        field.easy_chat_time = 0.;
+        if flow.kind == TYPE_PROFILE {
+            state.events.flag_set(FLAG_PROFILE_SET);
+        }
+        state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, flow.result)?;
+        state.events.var_set(0x8004, flow.passphrase_answer())?;
+        return Ok(true);
+    }
+    field.easy_chat = Some(flow);
+    Ok(false)
+}
+
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
 /// to read, or the quantity (the text box says the question and the amount).
 fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
@@ -3227,7 +3325,7 @@ pub(super) fn sweet_keep_player(
 
 /// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
 #[derive(Component)]
-pub(super) struct ScentPlain(Handle<StandardMaterial>);
+pub(super) struct ScentPlain(pub(super) Handle<StandardMaterial>);
 
 /// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
 /// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
@@ -3472,6 +3570,7 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            field.game_frames += 1;
             // The player's own effect at a warp: a frame a tick, his hands held until it is over.
             if field.warp_fx.is_some() {
                 let mut facing = simulation.game.facing;
@@ -4349,6 +4448,12 @@ pub(super) fn update(
                         field.vm = Some(Vm::start(&field.data, "EventScript_PalletTown_PlayersHouse_2F_ShutDownPC")?);
                     }
                 }
+                // The Easy Chat screen (easy_chat_flow.rs): its lists are asked one after another until OK or CANCEL is answered YES.
+                Host::Special { ref name, .. } if name == "ShowEasyChatScreen" => {
+                    if !easy_chat_step(&mut field, &mut session, &keys, &mut sound, delta)? {
+                        return Ok(());
+                    }
+                }
                 // The ship is leaving (special DoSSAnneDepartureCutscene, then waitstate): the script goes on when its task ends.
                 Host::Special { ref name, .. } if name == "DoSSAnneDepartureCutscene" => {
                     if field.departure.active() {
@@ -4925,6 +5030,41 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
+                        // ShowEasyChatScreen (easy_chat_2.c 256-283): FireRed opens a screen for the profile, the three battle phrases, the
+                        // questionnaire and a mail (EASY_CHAT_TYPE_PROFILE 0, BATTLE_START/WON/LOST 1-3, MAIL 4, QUESTIONNAIRE 14) and the script
+                        // waits for it; any other type returns with nothing opened (`default: return`). Built here: the profile and the
+                        // questionnaire; a battle phrase or a mail stops the script by name (no script of FireRed's asks for one).
+                        "ShowEasyChatScreen" => {
+                            let kind = session.state.events.var_get(0x8004)?;
+                            match kind {
+                                firered_native_prototype::easy_chat_flow::TYPE_PROFILE | firered_native_prototype::easy_chat_flow::TYPE_QUESTIONNAIRE => {
+                                    let flow = firered_native_prototype::easy_chat_flow::Flow::new(kind, &session.data, &session.state)
+                                        .ok_or_else(|| format!("ShowEasyChatScreen: the Easy Chat screen of type {kind} did not open"))?;
+                                    field.easy_chat = Some(flow);
+                                    // The keys held as the screen opens are not new to it (the A that answered the script's last line).
+                                    field.easy_chat_pad = firered_native_prototype::joypad::Joypad::holding(easy_chat_input(&keys, |k, c| k.pressed(c)));
+                                    (field.easy_chat_time, field.easy_chat_taps) = (0., 0);
+                                    field.waiting = Some(Host::Special { name, destination });
+                                    return Ok(());
+                                }
+                                1..=4 => return Err(format!("ShowEasyChatScreen: Easy Chat type {kind} (a battle phrase or a mail, easy_chat_2.c 264-272 and 276-278) is not built")),
+                                _ => {}
+                            }
+                        }
+                        // ShowEasyChatMessage (easy_chat.c 276-317): the saved words of the type VAR_0x8004 as a message the script's
+                        // `waitmessage` waits for: the profile (0, two columns, two rows) and the three battle phrases (1-3); any other type shows
+                        // nothing (`default: return`). Built here: the profile (the one the game keeps, else FireRed's default); a battle phrase
+                        // stops the script by name (the game keeps no battle phrases yet).
+                        "ShowEasyChatMessage" => match session.state.events.var_get(0x8004)? {
+                            firered_native_prototype::easy_chat_flow::TYPE_PROFILE => {
+                                let table = firered_native_prototype::easy_chat::EasyChat::source();
+                                let words = firered_native_prototype::easy_chat_flow::saved_profile(&session.state, &table);
+                                simulation.game.dialogue = Some((String::new(), vec![table.phrase(&words, 2, 2)], 0));
+                                field.message_ack = false;
+                            }
+                            kind @ 1..=3 => return Err(format!("ShowEasyChatMessage: the battle phrase of Easy Chat type {kind} (easy_chat.c 287-309) is not built")),
+                            _ => {}
+                        },
                         // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
                         "BedroomPC" | "PlayerPC" => {
                             field.item_pc = Some(firered_native_prototype::item_pc::Flow::new(name == "BedroomPC"));
@@ -8737,6 +8877,11 @@ pub(crate) mod chooser_tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
+    thread_local! {
+        /// The keys the Easy Chat screen is played with in a test, in order.
+        pub(super) static EASY_CHAT_KEYS: std::cell::RefCell<std::collections::VecDeque<KeyCode>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    }
+
     /// What the player and the game did in one talk.
     pub(super) struct Talk {
         /// Every line the box and the trade's scene said, in order.
@@ -8778,11 +8923,16 @@ pub(crate) mod chooser_tests {
         let mut dark = Vec::new();
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            let on_easy_chat = app.world().resource::<Field>().easy_chat_screen_up();
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.reset_all();
                 if frame % 4 == 0 {
-                    keys.press(KeyCode::Space);
+                    // On the Easy Chat screen the keys are the test's own (`EASY_CHAT_KEYS`, one every fourth frame); anywhere else A.
+                    let key = if on_easy_chat { EASY_CHAT_KEYS.with(|q| q.borrow_mut().pop_front()) } else { Some(KeyCode::Space) };
+                    if let Some(key) = key {
+                        keys.press(key);
+                    }
                 }
             }
             // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
@@ -8983,6 +9133,99 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("ViridianCity_PokemonCenter_2F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "CableClub_EventScript_MysteryGiftMan", &[], Pick::Cancel).said.join("\n");
         assert!(said.contains("MYSTERY GIFT") && !said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE), "{said}");
+    }
+
+    /// The keys that fill the four places of an Easy Chat screen with `words` (names of plain words), from the first place with the cursor
+    /// there: A on the place, to the word's group in the grid (two to a row, with nothing seen and the game not cleared TRAINER, group 1,
+    /// is the first), A, to the word in its list (two to a row), A; then to the next place.
+    fn easy_chat_keys(words: [&str; 4]) -> Vec<KeyCode> {
+        let table = firered_native_prototype::easy_chat::EasyChat::source();
+        let mut keys = Vec::new();
+        let (mut row, mut col) = (0, 0);
+        for (slot, name) in words.iter().enumerate() {
+            let value = table.value(name);
+            let group = (value >> 9) as usize;
+            let word = table.groups[&group.to_string()].words.iter().position(|w| w.value == value).expect("the word is in its group");
+            let (to_row, to_col) = (slot / 2, slot % 2);
+            if to_col != col {
+                keys.push(KeyCode::ArrowRight);
+            }
+            if to_row != row {
+                keys.push(KeyCode::ArrowDown);
+            }
+            (row, col) = (to_row, to_col);
+            keys.push(KeyCode::Space);
+            let at = group - 1;
+            keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(at / 2));
+            keys.extend(std::iter::repeat(KeyCode::ArrowRight).take(at % 2));
+            keys.push(KeyCode::Space);
+            keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(word / 2));
+            keys.extend(std::iter::repeat(KeyCode::ArrowRight).take(word % 2));
+            keys.push(KeyCode::Space);
+        }
+        keys
+    }
+
+    fn play_easy_chat(keys: Vec<KeyCode>) {
+        EASY_CHAT_KEYS.with(|q| *q.borrow_mut() = keys.into());
+    }
+
+    /// The Pewter Center's Mystery Event Club woman asks for the player's profile (FireRed's easy_chat_2.c screen, played with its keys): the
+    /// four places are filled through their groups and words, START and YES keep it, and her script says it back; the words the player made are
+    /// in the save and the screen's flag is set. B then YES keeps nothing and she says her own line for it.
+    #[test]
+    fn the_mystery_event_club_woman_takes_a_profile_made_on_the_easy_chat_screen() {
+        let table = firered_native_prototype::easy_chat::EasyChat::source();
+        let closed = firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE;
+        let go = |keys: Vec<KeyCode>, answers: &[u16]| {
+            let mut app = app_in("PewterCity_PokemonCenter_1F", &[("CHARMANDER", 8)], &[], &[]);
+            play_easy_chat(keys);
+            let said = talk(&mut app, "MysteryEventClub_EventScript_Woman", answers, Pick::Cancel).said.join("
+");
+            assert!(!said.contains(closed) && !said.contains(ENDS_EARLY), "{said}");
+            (said, app)
+        };
+        // A on the first place, MISC. (the 15th group: seven rows down, the left column), its first word, START, and A on the YES its question
+        // starts on (easy_chat_2.c: the confirm question's cursor is YES).
+        let mut keys = vec![KeyCode::Space];
+        keys.extend(std::iter::repeat(KeyCode::ArrowDown).take(7));
+        keys.extend([KeyCode::Space, KeyCode::Space, KeyCode::Tab, KeyCode::Space]);
+        let (said, app) = go(keys, &[0, 0]);
+        let session = app.world().resource::<Session>();
+        // The first place is MISC.'s first word, the other three FireRed's default (A POKeMON FRIEND); she says the profile as
+        // ShowEasyChatMessage writes it (two words a line).
+        let profile = vec![table.groups["15"].words[0].value, table.value("EC_WORD_A"), table.value("EC_WORD_POKEMON"), table.value("EC_WORD_FRIEND")];
+        assert_eq!(session.state.easy_chat_profile, profile);
+        assert!(said.contains(&table.phrase(&profile, 2, 2)), "{said}");
+        assert!(session.state.events.flag_get(0x82d), "FLAG_SYS_SET_TRAINER_CARD_PROFILE");
+        // B, then UP to YES (the quit question starts on NO) and A: nothing is kept.
+        let (said, app) = go(vec![KeyCode::Escape, KeyCode::ArrowUp, KeyCode::Space], &[0, 0]);
+        assert!(app.world().resource::<Session>().state.easy_chat_profile.is_empty());
+        assert!(said.contains("you've decided not to"), "{said}");
+        // The story's four words, however it is left: she says her passphrase line (VAR_0x8004 is 0).
+        let mut keys = easy_chat_keys(["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"]);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
+        let (said, app) = go(keys, &[0, 0]);
+        let passphrase: Vec<u16> = ["EC_WORD_MYSTERY", "EC_WORD_EVENT", "EC_WORD_IS", "EC_WORD_EXCITING"].iter().map(|n| table.value(n)).collect();
+        assert_eq!(app.world().resource::<Session>().state.easy_chat_profile, passphrase);
+        assert!(said.contains(&table.phrase(&passphrase, 2, 2)), "{said}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x8004).unwrap(), 0, "the passphrase");
+    }
+
+    /// The Viridian Mart's questionnaire (EventScript_Questionnaire): the screen opens on its first place with nothing in it, and the four words
+    /// LINK TOGETHER WITH ALL are the story's passphrase: the clerk takes it as FireRed's script has it and Mystery Gift is switched on.
+    #[test]
+    fn the_questionnaire_with_the_passphrase_switches_mystery_gift_on() {
+        let mut app = app_in("ViridianCity_Mart", &[("CHARMANDER", 8)], &[], &[]);
+        // The clerk's turn and the "!" are movement of the original actors, which this rig does not load: with MAP SCENES' own switch off they are left out.
+        app.world_mut().resource_mut::<Preferences>().field_scripts = false;
+        let mut keys = easy_chat_keys(["EC_WORD_LINK", "EC_WORD_TOGETHER", "EC_WORD_WITH", "EC_WORD_ALL"]);
+        keys.extend([KeyCode::Tab, KeyCode::Space]);
+        play_easy_chat(keys);
+        let said = run_script(&mut app, "EventScript_Questionnaire", &[1, 0], Pick::Cancel).said.join("
+");
+        assert!(!said.contains(firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE) && !said.contains(ENDS_EARLY), "{said}");
+        assert!(app.world().resource::<Session>().state.events.flag_get(0x839), "FLAG_SYS_MYSTERY_GIFT_ENABLED: {said}");
     }
 
     /// The SEAGALLOP (seagallop.c): the sailor's own EventScript_SetSail fades out, the crossing runs its frames and the player is set down
@@ -10537,6 +10780,94 @@ mod songs_reach_the_music_tests {
         let fight = seen.iter().position(|s| s.0 == "battle_trainer").unwrap();
         assert!(seen[fight].2 < 1., "the battle's song began to fade out after the battle: {seen:?}");
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The field's weather through the field's own update, one TICK_HZ game frame at a time (weather_screen::step and shade_plain after it,
+    /// as main.rs runs them):
+    /// - Viridian Forest (WEATHER_SHADE) is met in its shade at once (FadeInScreenWithWeather: gammaIndex 3): the world's factor takes off
+    ///   48/256 (the normal table's 208/256), the actors' nothing (the alt table); the kit's piece wears the field shader, another piece does not.
+    /// - `setweather 0` / `doweather` (what HO-OH's scene does on Navel Rock's summit) clears it by None_Init's delay 0, a step a frame:
+    ///   32/256, 16/256, 0; the kit's piece wears its own material again; the script's weather belongs to this map.
+    /// - The Pokemon Tower's fog floor is met in the full fog (FogHorizontal_InitAll: 12/16 over 8/16) and the script's weather of the map
+    ///   left is gone (SetSavedWeatherFromCurrMapHeader); the fog layer follows the player as he is drawn, a sixteenth of a cell a pixel; the
+    ///   next map without fog has none from its first frame.
+    #[test]
+    fn the_weather_runs_in_the_fields_frames_and_meets_each_map_as_firered_starts_it() {
+        use firered_native_prototype::weather as w;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let find = |weather: &str, name: &str| world.maps.iter().find(|m| m.weather == weather && m.id.contains(name)).unwrap_or_else(|| panic!("{name}")).id.clone();
+        let (forest, tower) = (find(w::SHADE, "viridian_forest"), find(w::FOG, "pokemon_tower"));
+        let dir = songs("weather", &[]);
+        let mut a = app(&world, &forest, world.map(&forest).spawn, Cell(0, 1), &dir, &[], false);
+        let kit = crate::weather_screen::tests::add(&mut a);
+        let other = a.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let piece = a.world_mut().spawn(MeshMaterial3d(kit.clone())).id();
+        let mark = a.world_mut().spawn(MeshMaterial3d(other)).id();
+        let step = |a: &mut App| {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ runs its loop once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            let before = a.world().resource::<Field>().game_frames;
+            frame(a, false);
+            assert_eq!(a.world().resource::<Field>().game_frames, before + 1);
+        };
+        let worn = |a: &App, e: Entity| a.world().get::<MeshMaterial3d<crate::letsgo_material::FieldMaterial>>(e).is_some();
+        step(&mut a);
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::new(48. / 256., 0., 0., 0.), "the forest is met in its shade");
+        assert!(worn(&a, piece) && !worn(&a, mark), "the kit's piece is in the field shader, the other piece is not");
+        for _ in 0..30 {
+            step(&mut a);
+        }
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "the shade holds");
+        // HO-OH's setweather 0 / doweather.
+        a.world_mut().resource_mut::<Session>().state.weather = Some(0);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            step(&mut a);
+            seen.push(crate::weather_screen::tests::shade(&a).x);
+        }
+        assert_eq!(seen, [32. / 256., 16. / 256., 0., 0.]);
+        step(&mut a);
+        assert!(!worn(&a, piece), "the kit's piece wears its own material again");
+        assert_eq!(a.world().get::<MeshMaterial3d<StandardMaterial>>(piece).map(|m| m.0.id()), Some(kit.id()));
+        assert_eq!(a.world().resource::<Session>().state.weather_map, forest, "the script's weather is this map's");
+        // The fog's floor.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = tower.clone();
+            s.game.position = world.map(&tower).spawn;
+        }
+        step(&mut a);
+        let state = &a.world().resource::<Session>().state;
+        assert_eq!((state.weather, state.weather_map.as_str()), (None, ""), "the map left takes its script's weather with it");
+        let fog = crate::weather_screen::tests::fog(&a);
+        assert!(fog.shown() && (fog.blend.eva, fog.blend.evb) == w::FOG_BLEND, "met in the full fog: {fog:?}");
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::ZERO);
+        let (look, place) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10., 0., 4.));
+        assert_eq!(look.truncate().truncate(), Vec2::new(12. / 16., 8. / 16.));
+        assert_eq!(place.y, w::fog_offset_y(-64.));
+        let (_, moved) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10. + 1. / 16., 0., 4.));
+        assert_eq!(w::fog_pos_x(place.x - 1., 0), moved.x, "a sixteenth of a cell to the right moves the fog a pixel to the left");
+        // A battle on the fog's floor and back: CB2_ReturnToField's ResumeMap (overworld.c 2103-2119) starts the weather again, so the fog is
+        // FogHorizontal_InitAll's once more, not where it had run to.
+        for _ in 0..40 {
+            step(&mut a);
+        }
+        assert_ne!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "the fog has run on since the arrival");
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = true;
+        frame(&mut a, false);
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = false;
+        frame(&mut a, false);
+        assert_eq!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "back from the battle the fog starts again as FogHorizontal_InitAll leaves it");
+        // And off the fog's floor: no fog from the first frame.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = forest.clone();
+            s.game.position = world.map(&forest).spawn;
+        }
+        step(&mut a);
+        assert!(!crate::weather_screen::tests::fog(&a).shown(), "the fog is gone with the map");
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "and the forest is met in its shade again");
         let _ = std::fs::remove_dir_all(dir);
     }
 
