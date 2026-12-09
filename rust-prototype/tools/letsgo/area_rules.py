@@ -92,24 +92,67 @@ def hole_anchors(holes, res):
     return out
 
 
-def hole_runs(holes, res):
-    """The openings Let's Go's own ground has: one set of FireRed cells (x, z) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
-    samples to a tile)."""
+def hole_sample_runs(holes, res):
+    """The openings Let's Go's own ground has: one set of samples (i, j) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
+    samples to a tile), in scan order."""
     seen, out = set(), []
     for j, row in enumerate(holes):
         for i, v in enumerate(row):
             if not v or (i, j) in seen:
                 continue
-            cells, todo = set(), [(i, j)]
+            run, todo = set(), [(i, j)]
             seen.add((i, j))
             while todo:
                 a, b = todo.pop()
-                cells.add((a // res, b // res))
+                run.add((a, b))
                 for na, nb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
                     if 0 <= nb < len(holes) and 0 <= na < len(holes[nb]) and holes[nb][na] and (na, nb) not in seen:
                         seen.add((na, nb))
                         todo.append((na, nb))
-            out.append(cells)
+            out.append(run)
+    return out
+
+
+def hole_runs(holes, res):
+    """The openings as sets of FireRed cells (x, z): hole_sample_runs, each sample in the cell it lies in."""
+    return [{(i // res, j // res) for i, j in run} for run in hole_sample_runs(holes, res)]
+
+
+def opening_samples(foot, runs, res):
+    """G4: the run of samples (hole_sample_runs) a ladder at `foot` is set in: the first that holds a sample in the ladder's own cell or one of the
+    eight round it; None for a ladder with no opening under it."""
+    c = cell_of(*foot)
+    near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+    return next((r for r in runs if any((i // res, j // res) in near for i, j in r)), None)
+
+
+def sample_centre(i, j, res):
+    """The tile coordinates of sample (i, j)'s middle (a sample covers `1 / res` tiles square round it)."""
+    return (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+
+
+def shifted_squares(run, res, dx, dz):
+    """The shape of an opening moved by (dx, dz) tiles: one square (x0, x1, z0, z1), in tile coordinates, for each sample of `run`."""
+    half = 0.5 / res
+    out = []
+    for i, j in sorted(run):
+        x, z = sample_centre(i, j, res)
+        out.append((x + dx - half, x + dx + half, z + dz - half, z + dz + half))
+    return out
+
+
+def samples_inside(squares, res, width, height):
+    """The samples (i, j) of a `width` x `height` tile map whose middle lies inside the shape of `squares` (half open: x0 <= x < x1, z0 <= z < z1):
+    the hole samples an opening cut as exactly that shape leaves, whatever fraction of a sample it was moved by."""
+    out = set()
+    for x0, x1, z0, z1 in squares:
+        i0, i1 = max(0, math.floor((x0 + 0.5) * res - 0.5)), min(width * res - 1, math.ceil((x1 + 0.5) * res - 0.5))
+        j0, j1 = max(0, math.floor((z0 + 0.5) * res - 0.5)), min(height * res - 1, math.ceil((z1 + 0.5) * res - 0.5))
+        for j in range(j0, j1 + 1):
+            for i in range(i0, i1 + 1):
+                cx, cz = sample_centre(i, j, res)
+                if x0 <= cx < x1 and z0 <= cz < z1:
+                    out.add((i, j))
     return out
 
 
