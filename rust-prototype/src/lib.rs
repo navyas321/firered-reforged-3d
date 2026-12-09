@@ -136,6 +136,7 @@ pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
+pub mod weather;
 pub mod card_stars;
 pub mod safari;
 #[cfg(test)]
@@ -462,6 +463,9 @@ pub struct Map {
     /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
     #[serde(default)]
     pub map_type: String,
+    /// FireRed's map header weather (WEATHER_NONE, SUNNY, SHADE, FOG_HORIZONTAL...): weather.rs reads it. Empty in an import from before it.
+    #[serde(default)]
+    pub weather: String,
     pub allow_running: bool,
     /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
     /// here. Read from each map's own data by the import; an import from before it has false everywhere.
@@ -920,6 +924,7 @@ impl Map {
             allow_escaping: false,
             allow_cycling: false,
             requires_flash: false,
+            weather: String::new(),
             region_section: String::new(),
             music: 0,
             props: vec![],

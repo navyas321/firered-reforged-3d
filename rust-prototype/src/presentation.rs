@@ -53,12 +53,35 @@ impl Art {
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
     }
+    /// The materials the map's own palettes are drawn with (the kit's ground, cliffs, stone, the tile colours and textures, the water, the door
+    /// mats: a mat is one of the map's metatiles): FireRed's background palettes, which the weather's gamma shift (normal table) shades
+    /// (`weather_screen::step`). Not the marks, beams or exit light, which are the game's own and no palette of the map.
+    pub(super) fn world_materials(&self) -> Vec<Handle<StandardMaterial>> {
+        let mut all = vec![
+            self.kit_grass.clone(),
+            self.kit_path.clone(),
+            self.kit_path_soft.clone(),
+            self.kit_lip.clone(),
+            self.kit_cliff.clone(),
+            self.kit_stone.clone(),
+            self.mat_weave.clone(),
+            self.mat_border.clone(),
+        ];
+        all.extend(self.colors.iter().cloned());
+        all.extend(self.textures.values().cloned());
+        all
+    }
+    /// A test's Art: only the kit's grass is one of the map's materials that is not a default handle.
+    #[cfg(test)]
+    pub(super) fn kit_only(grass: Handle<StandardMaterial>) -> Self {
+        Self { kit_grass: grass, ..Self::default() }
+    }
     /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
     pub(super) fn water(&self) -> Handle<StandardMaterial> {
         self.colors[WATER].clone()
     }
 }
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,

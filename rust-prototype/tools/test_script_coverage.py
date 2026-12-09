@@ -129,8 +129,6 @@ NOOP_ON_PURPOSE = {
     'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
-    'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
-    'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
     'LoadPlayerParty': "FireRed puts the saved team back after a link or the Seven Island house's battle (see SavePlayerParty): this game keeps one team, saved as a whole",
     'ReducePlayerPartyToThree': "e-Reader trainers are closed (no e-Reader): reached only after ValidateEReaderTrainer found a trainer stored, which never happens, so the visiting-trainer battle is never started",

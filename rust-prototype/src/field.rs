@@ -1132,12 +1132,20 @@ impl Vm {
                     map,
                 }));
             }
-            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
-            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 685-703): the field's weather. The kind it is told is kept (weather.rs): the
+            // Navel Rock summit's HO-OH scene clears the summit's shade with it. `setweather` only says which weather (SetSavedWeather); `doweather`
+            // puts it into force (SetNextWeather(GetSavedWeather())), and the light follows from there.
             "setweather" => {
-                let _kind = self.half(data)?;
+                // SetSavedWeather's TranslateWeatherNum (weather.rs `translate`): a weather this game does not draw is the script's error.
+                let kind = self.value(data, state)?;
+                crate::weather::translate(kind).map_err(|e| format!("setweather: {e}"))?;
+                state.weather_next = Some(kind);
             }
-            "doweather" => {}
+            "doweather" => {
+                if state.weather_next.is_some() {
+                    state.weather = state.weather_next;
+                }
+            }
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -2073,6 +2081,27 @@ pub(crate) mod tests {
 {}", trace.join("
 "));
         }
+    }
+
+    /// `setweather` only says which weather (SetSavedWeather); the field's weather changes with `doweather` (DoCurrentWeather), not before.
+    #[test]
+    fn setweather_waits_for_doweather() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "NavelRock_Summit_EventScript_HoOh").unwrap();
+        let (mut saved_unapplied, mut applied) = (false, false);
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 1) {
+                Ok(Step::End) => break,
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+            saved_unapplied |= state.weather_next == Some(0) && state.weather.is_none();
+            applied |= state.weather == Some(0);
+        }
+        assert!(saved_unapplied, "setweather 0 alone changes nothing");
+        assert!(applied, "doweather puts it into force");
     }
 
     #[test]
