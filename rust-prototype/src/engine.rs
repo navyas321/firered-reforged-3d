@@ -19921,6 +19921,41 @@ mod tests {
         assert_eq!([hit(true, 85), hit(true, 86), hit(true, 87)], [true, true, false], "today: 86");
     }
 
+    /// BRIGHT POWDER and LAX INCENSE sit in today's ModifyAccuracy chain (data/items.ts 677 and 3315: onModifyAccuracy at priority -2, chainModify([3686, 4096])),
+    /// after GRAVITY and COMPOUND EYES and before the stages: ZAP CANNON (50) under GRAVITY chains 6840 then 3686 into 6155 (4096 ths) and modifies once,
+    /// 50 x 6155 / 4096 = 75 (FireRed's item-last order made 83 x 90 / 100 = 74); with the stages below 0 the item still
+    /// comes first: -4 gives 19 against item-last's 18, COMPOUND EYES at -3 gives 29 against 28. Without the item the accuracy is the chain's alone.
+    #[test]
+    fn bright_powder_is_in_the_modifyaccuracy_chain_today() {
+        let (d, all) = data();
+        let hit = |item: Option<&str>, gravity: bool, compound_eyes: bool, stage: u8, roll: u64| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = true;
+            b.gravity_turns = if gravity { 5 } else { 0 };
+            b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_ZAP_CANNON"], &all);
+            b.mons[0].ability = if compound_eyes { 14 } else { 0 };
+            b.mons[0].stages[5] = stage;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 0;
+            b.mons[1].held_item = item.map(String::from);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
+            b.mons[1].hp != 999
+        };
+        let powder = Some("ITEM_BRIGHT_POWDER");
+        assert_eq!([hit(powder, true, false, 6, 74), hit(powder, true, false, 6, 75), hit(powder, true, false, 6, 76)], [true, true, false], "GRAVITY and the item: 75");
+        assert_eq!([hit(None, true, false, 6, 83), hit(None, true, false, 6, 84)], [true, false], "GRAVITY alone: 83");
+        // The roll is 1 to 100, so the accuracy is read below 100: at -4 (43 in 100) the item alone gives modify(50, 3686) = 45, 45 x 43 / 100 = 19 (item-last:
+        // 50 x 43 / 100 = 21, 21 x 90 / 100 = 18); with COMPOUND EYES at -3 (50 in 100) the chain 5325, 3686 is 4792, modify(50, 4792) = 58, 58 / 2 = 29
+        // (item-last: 65 / 2 = 32, 32 x 90 / 100 = 28).
+        assert_eq!([hit(powder, false, false, 2, 19), hit(powder, false, false, 2, 20)], [true, false], "the item at -4: 19");
+        assert_eq!([hit(None, false, false, 2, 21), hit(None, false, false, 2, 22)], [true, false], "no item at -4: 21");
+        assert_eq!([hit(powder, false, true, 3, 29), hit(powder, false, true, 3, 30)], [true, false], "COMPOUND EYES, -3 and the item: 29");
+        assert_eq!([hit(None, false, true, 3, 32), hit(None, false, true, 3, 33)], [true, false], "COMPOUND EYES and -3 alone: 32");
+    }
+
     /// AB-1, AB-5, AB-9: SHED SKIN cures at one time in three in FireRed's form (Random() % 3, battle_util.c 1835) and at 33 in 100 today
     /// (data/abilities.ts 4186-4198, `randomChance(33, 100)`): today the roll 32 cures and 33 does not.
     #[test]
