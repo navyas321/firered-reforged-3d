@@ -21,11 +21,14 @@ import re
 import sys
 from pathlib import Path
 
+# Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
+NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
+# Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
 # added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
 # EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -51,6 +54,8 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           # added-moves-rooms-gravity-tailwind: TAILWIND's side is the user's own.
           # added-moves-shields-guards: a condition on the user's own side (QUICK GUARD, WIDE GUARD, AURORA VEIL), as REFLECT's.
           'allySide': 'MOVE_TARGET_USER',
+          # added-moves-rest: a move on the user or its partner (ACUPRESSURE, LIFE DEW): the user in a single battle.
+          'adjacentAllyOrSelf': 'MOVE_TARGET_USER', 'allies': 'MOVE_TARGET_USER',
           # added-moves-formula-rest: METAL BURST aims at whoever hit its user last (the engine picks it); the row's own target is the selected one.
           'scripted': 'MOVE_TARGET_SELECTED'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
@@ -267,6 +272,10 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
     if flags.get('failcopycat'):
         fire.append('FLAG_FAILS_COPYCAT')
+    # The metronome flag, for METRONOME's draw (moves.ts metronome onHit filters the BASE moves.ts rows: the flag, and isNonstandard empty or 'Unobtainable'; the
+    # older rule sets' rows laid over it reset isNonstandard, so class_a works it out from the base row alone as `_metronome`).
+    if m.get('_metronome'):
+        fire.append('FLAG_METRONOME')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -323,7 +332,7 @@ def class_a(src, added, fire_moves):
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
         special = None
-        if a['code']:
+        if a['code'] or sid in NO_CODE_SPECIALS:
             special = special_of('\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, [])))
             if special is None:
                 left[name] = 'code of its own in the simulator'
@@ -340,6 +349,9 @@ def class_a(src, added, fire_moves):
             keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
             m.update(literal(text))
         m.pop('inherit', None)
+        base_text = strip_code(files['gen9'][sid]) if special else files['gen9'][sid]
+        base_row = literal(base_text)
+        m['_metronome'] = bool((base_row.get('flags') or {}).get('metronome')) and base_row.get('isNonstandard') in (None, 'Unobtainable')
         if (m.get('type') or '').upper() not in TYPES:
             left[name] = f"type {m.get('type')} has no number in the engine's types"
             continue
@@ -453,6 +465,16 @@ SPECIALS = [
     (r"const removeTarget = \['reflect'", 'EFFECT_MODERN_DEFOG', ('own', 'defog')),
     (r"volatileStatus: 'laserfocus'", 'EFFECT_MODERN_OWN', (('own', 'laser_focus'), ('line', 'STRINGID_MODERN_LASER_FOCUS'))),
     (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
+    # added-moves-rest: the heals, the one-stage moves and the slot condition.
+    (r"const randomStat = this\.sample\(stats\)", 'EFFECT_MODERN_ON_HIT', ('own', 'acupressure')),
+    (r"this\.modify\(target\.baseMaxhp, 0\.75\)", 'EFFECT_MODERN_ON_HIT', ('own', 'heal_pulse')),
+    (r'name: "Life Dew"', 'EFFECT_MODERN_ON_HIT', ('own', 'life_dew')),
+    (r"ally\.hasAbility\(\['plus', 'minus'\]\)", 'EFFECT_MODERN_ON_HIT', ('own', 'magnetic_flux')),
+    (r"volatileStatus: 'magnetrise'", 'EFFECT_MODERN_OWN', (('own', 'magnet_rise'), ('line', 'STRINGID_MODERN_MAGNET_RISE'))),
+    (r"target\.getStat\('atk', false, true\)", 'EFFECT_MODERN_ON_HIT', ('own', 'strength_sap')),
+    (r"this\.boost\(\{ atk: -1, spa: -1, spe: -1 \}", 'EFFECT_MODERN_ON_HIT', ('own', 'venom_drench')),
+    (r"slotCondition: 'healingwish'", 'EFFECT_MODERN_ON_HIT', ('own', 'healing_wish')),
+    (r'name: "Toxic Thread"', 'EFFECT_MODERN_TOXIC_THREAD', ('own', 'toxic_thread')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 

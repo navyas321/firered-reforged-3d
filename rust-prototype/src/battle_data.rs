@@ -406,6 +406,26 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "A hazard taken off a side (the simulator's '-sideend' from DEFOG or a POISON send-in on TOXIC SPIKES), said as FireRed's sText_PkmnsXWoreOff says a side's REFLECT wearing off",
     ),
     (
+        "STRINGID_MODERN_MAGNET_RISE",
+        "{B_ATK_NAME_WITH_PREFIX} levitated with\\nelectromagnetism!",
+        "MAGNET RISE (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_MAGNET_RISE_ENDS",
+        "{B_ATK_NAME_WITH_PREFIX}'s electromagnetism\\nwore off!",
+        "MAGNET RISE ending (Modern's added moves, added-moves-rest)",
+    ),
+    (
+        "STRINGID_MODERN_HP_RESTORED",
+        "{B_ATK_NAME_WITH_PREFIX} had its\\nHP restored.",
+        "A move's heal (the simulator's data/text/default.ts 79, heal; outside the in-tree pin)",
+    ),
+    (
+        "STRINGID_MODERN_HEALING_WISH_TRUE",
+        "The healing wish came true\\nfor {B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
+        "HEALING WISH reaching its place (Modern's added moves, added-moves-rest)",
+    ),
+    (
         "STRINGID_MODERN_BURN_ITEM",
         "{B_DEF_NAME_WITH_PREFIX}'s {B_LAST_ITEM}\\nwas burned up!",
         "INCINERATE burning up the target's berry (Modern's added moves, added-moves-formula-rest)",
@@ -726,6 +746,16 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
+        // The simulator's NOT_FAIL with its '-fail' (HEALING WISH with nobody to send in, moves.ts 8363-8368): the move is used and paid for and
+        // "But it failed!" is said, with no MOVE_RESULT_FAILED (Run::not_fail).
+        script(&mut out, "BattleScript_ModernNotFail", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
         // COPYCAT: MIRROR MOVE's own shape, with the move last used by anyone (Showdown's lastMove) in place of the one that hit the user.
         script(&mut out, "BattleScript_ModernCopycat", &[
             ("attackcanceler", &[]),
@@ -788,6 +818,176 @@ impl BattleData {
             ("goto", &["BattleScript_ModernFlowerShieldRaiseEnd"]),
         ]);
         script(&mut out, "BattleScript_ModernFlowerShieldRaiseEnd", &[("end3", &[])]);
+        // added-moves-rest: an added move whose onHit works on battlers through Showdown's boost and heal (`modernonhit`): what fails it before
+        // anything is done fails it as FireRed's status moves fail (BattleScript_ButItFailedAtkStringPpReduce); the work comes after the
+        // animation (the simulator shows a move before its onHit), and nothing coming of it is "But it failed!".
+        script(&mut out, "BattleScript_ModernOnHit", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("modernonhit", &["CHECK", "BattleScript_ButItFailedAtkStringPpReduce"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("modernonhit", &["DO", "BattleScript_ButItFailed"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // A target of a Modern onHit spread whose onHit fails (Run::spread_failed): nothing said for it; the one "But it failed!" of the
+        // user comes at the move's end, when no target's worked (BattleScript_ModernSpreadFailed, run from MOVEEND_NEXT_TARGET's case).
+        script(&mut out, "BattleScript_ModernOnHitSpreadMiss", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // A target behind a SUBSTITUTE that the move cannot pass (substitute's onTryPrimaryHit, moves.ts 18348-18356): "But it failed!" with no
+        // MOVE_RESULT_FAILED (the target's result is null, not false).
+        script(&mut out, "BattleScript_ModernSubstituteFail", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // A Showdown move aimed at a partner that fainted earlier in the turn has no target (getMoveTargets, sim/pokemon.ts 859-861): after the
+        // canceller, the user's "But it failed!" and the move failed (useMoveInner, sim/battle-actions.ts 578-581).
+        script(&mut out, "BattleScript_ModernNoTarget", &[
+            ("attackcanceler", &[]),
+            ("goto", &["BattleScript_ButItFailedAtkStringPpReduce"]),
+        ]);
+        script(&mut out, "BattleScript_ModernSpreadFailed", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printstring", &["STRINGID_BUTITFAILED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_ON_HIT".to_string(), script: "BattleScript_ModernOnHit".to_string() });
+        // One stat of a boost raised, as the raised one's own (its attacker): BattleScript_EffectStatUp's layout (battle_scripts_1.s 496-508).
+        script(&mut out, "BattleScript_ModernBoostUp", &[
+            ("statbuffchange", &["MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernBoostEnd"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_INCREASE", "BattleScript_ModernBoostUpSay"]),
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_ATTACKER", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernBoostUpSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostUpSay", &[
+            ("printfromtable", &["gStatUpStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernBoostEnd"]),
+        ]);
+        // One stat of a boost lowered, the move's on its target: BattleScript_EffectStatDown's layout (battle_scripts_1.s 542-555).
+        script(&mut out, "BattleScript_ModernBoostDown", &[
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernBoostEnd"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernBoostDownAnim"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernBoostEnd"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernBoostDownSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostDownAnim", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernBoostDownSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostDownSay", &[
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernBoostEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernBoostEnd", &[("end3", &[])]);
+        // A move's heal on its attacker: the bar, then "[POKEMON] had its HP restored." (BattleScript_WishComesTrue's bar, 3538-3542).
+        script(&mut out, "BattleScript_ModernHpRestored", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_MODERN_HP_RESTORED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // A heal on a target at full HP: "[POKEMON]'s HP is full!" (FireRed's own line).
+        script(&mut out, "BattleScript_ModernHpFull", &[
+            ("printstring", &["STRINGID_PKMNHPFULL"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // LIQUID OOZE against a heal it turns round: the user's bar falls and BattleScript_AbsorbLiquidOoze's line (battle_scripts_1.s 350-358).
+        // The damage is the ability's (abilities.ts 2403-2411 liquidooze: `this.damage(damage)`), not the move's: passive, so it is not
+        // counted as a physical or special hit (STRENGTH SAP is a status move).
+        script(&mut out, "BattleScript_ModernLiquidOoze", &[
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("setbyte", &["cMULTISTRING_CHOOSER", "B_MSG_ABSORB_OOZE"]),
+            ("printfromtable", &["gAbsorbDrainStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end3", &[]),
+        ]);
+        // HEALING WISH coming true for an arrival (moves.ts 8354-8388, the slot condition's onSwap): its line, the bar back to full and the status
+        // icon cleared.
+        script(&mut out, "BattleScript_ModernHealingWishTrue", &[
+            ("printstring", &["STRINGID_MODERN_HEALING_WISH_TRUE"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("updatestatusicon", &["BS_ATTACKER"]),
+            ("end3", &[]),
+        ]);
+        // TOXIC THREAD (moves.ts 19796-19813: boosts {spe: -1} and status 'psn', each on its own, battle-actions.ts 1256-1259 then 1282): the SPEED
+        // drop (BattleScript_EffectStatDown's layout), then the poison with BattleScript_EffectPoison's own checks (battle_scripts_1.s 988-1003).
+        script(&mut out, "BattleScript_ModernToxicThread", &[
+            ("attackcanceler", &[]),
+            ("accuracycheck", &["BattleScript_PrintMoveMissed", "ACC_CURR_MOVE"]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("jumpifstatus2", &["BS_TARGET", "STATUS2_SUBSTITUTE", "BattleScript_ButItFailed"]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("setstatchanger", &["STAT_SPEED", "1", "TRUE"]),
+            ("statbuffchange", &["STAT_CHANGE_ALLOW_PTR", "BattleScript_ModernToxicThreadPoison"]),
+            ("jumpifbyte", &["CMP_LESS_THAN", "cMULTISTRING_CHOOSER", "B_MSG_STAT_WONT_DECREASE", "BattleScript_ModernToxicThreadDrop"]),
+            ("jumpifbyte", &["CMP_EQUAL", "cMULTISTRING_CHOOSER", "B_MSG_STAT_FELL_EMPTY", "BattleScript_ModernToxicThreadPoison"]),
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("goto", &["BattleScript_ModernToxicThreadSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernToxicThreadDrop", &[
+            ("setgraphicalstatchangevalues", &[]),
+            ("playanimation", &["BS_TARGET", "B_ANIM_STATS_CHANGE", "sB_ANIM_ARG1"]),
+            ("goto", &["BattleScript_ModernToxicThreadSay"]),
+        ]);
+        script(&mut out, "BattleScript_ModernToxicThreadSay", &[
+            ("printfromtable", &["gStatDownStringIds"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_ModernToxicThreadPoison"]),
+        ]);
+        // (A SPEED that won't go lower leaves MOVE_RESULT_MISSED, ChangeStatBuffs's; the poison's own result is read apart from it.)
+        script(&mut out, "BattleScript_ModernToxicThreadPoison", &[
+            ("bicbyte", &["gMoveResultFlags", "MOVE_RESULT_MISSED"]),
+            // The simulator's trySetStatus (sim/pokemon.ts 1691-1693: setStatus(this.status || status)) then setStatus (1721-1741): the same status
+            // already, '-fail' with it ("is already poisoned"); any other status (BADLY POISONED too: 'tox' is not the move's 'psn'), '-fail' of the
+            // source ("But it failed!"); only then the type immunity (runStatusImmunity, '-immune') and the SetStatus event (IMMUNITY, SAFEGUARD).
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_POISON", "BattleScript_ModernToxicThreadAlreadyPoisoned"]),
+            ("jumpifstatus", &["BS_TARGET", "STATUS1_ANY", "BattleScript_ButItFailed"]),
+            ("jumpiftype", &["BS_TARGET", "TYPE_POISON", "BattleScript_NotAffected"]),
+            ("jumpiftype", &["BS_TARGET", "TYPE_STEEL", "BattleScript_NotAffected"]),
+            ("jumpifability", &["BS_TARGET", "ABILITY_IMMUNITY", "BattleScript_ModernToxicThreadImmunity"]),
+            ("jumpifsideaffecting", &["BS_TARGET", "SIDE_STATUS_SAFEGUARD", "BattleScript_ModernToxicThreadSafeguard"]),
+            ("setmoveeffect", &["MOVE_EFFECT_POISON"]),
+            ("seteffectprimary", &[]),
+            ("resultmessage", &[]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // A poison that fails fails the move, the SPEED drop's success set aside (runMoveEffects, sim/battle-actions.ts 1283-1288: `damage[i] =
+        // false; continue`, so no target is left and moveThisTurnResult is false): FireRed's own line, then MOVE_RESULT_FAILED for STOMPING
+        // TANTRUM's record, with no "But it failed!" (FireRed's three scripts set no result flag: battle_scripts_1.s 708-718, 3211-3215).
+        for (label, then) in [
+            ("BattleScript_ModernToxicThreadAlreadyPoisoned", "BattleScript_AlreadyPoisoned"),
+            ("BattleScript_ModernToxicThreadImmunity", "BattleScript_ImmunityProtected"),
+            ("BattleScript_ModernToxicThreadSafeguard", "BattleScript_SafeguardProtected"),
+        ] {
+            script(&mut out, label, &[("orbyte", &["gMoveResultFlags", "MOVE_RESULT_FAILED"]), ("goto", &[then])]);
+        }
+        out.effects.push(Effect { name: "EFFECT_MODERN_TOXIC_THREAD".to_string(), script: "BattleScript_ModernToxicThread".to_string() });
         // No move used yet in the battle: copycat's onHit returns nothing (moves.ts 2862-2863), which counts as done, so no "But it failed!".
         script(&mut out, "BattleScript_ModernCopycatNothing", &[
             ("ppreduce", &[]),
@@ -820,6 +1020,13 @@ impl BattleData {
             ("goto", &["BattleScript_FirstTurnSemiInvulnerable"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_PHANTOM".to_string(), script: "BattleScript_ModernPhantomForce".to_string() });
+        // EERIE IMPULSE: SP. ATK down two stages (FireRed's EFFECT_SPECIAL_ATTACK_DOWN_2 has no script of its own: DEFENSE DOWN 2's with the stat changed).
+        script(&mut out, "BattleScript_ModernSpAtkDown2", &[
+            ("setstatchanger", &["STAT_SPATK", "2", "TRUE"]),
+            ("goto", &["BattleScript_EffectStatDown"]),
+        ]);
+        out.effects.iter_mut().find(|e| e.name == "EFFECT_SPECIAL_ATTACK_DOWN_2").ok_or("EFFECT_SPECIAL_ATTACK_DOWN_2 is not in the battle data's effects")?.script =
+            "BattleScript_ModernSpAtkDown2".to_string();
         // THROAT CHOP's block (the canceller's step beside TAUNT's).
         script(&mut out, "BattleScript_ModernMoveUsedThroatChop", &[
             ("printstring", &["STRINGID_MODERN_THROAT_CHOP"]),
