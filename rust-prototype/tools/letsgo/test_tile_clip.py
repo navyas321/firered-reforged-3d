@@ -90,4 +90,15 @@ def test_the_cut_is_a_hook_of_convert_and_of_the_sea_kept_by_triangle_on_every_m
     pieces = cut('sea_com', [(-500.0, -500.0), (1500.0, -500.0), (-500.0, 1500.0)])
     assert pieces and len(pieces) == 1 + 4, 'the water cell and the four pieces beyond the map'
     src = inspect.getsource(imp)
-    assert 'cut = water_cut(tx, tz, set(W_cells) | set(under_bridge), (w, h))' in src and 'if mid in HARBOUR_MAPS else None' not in src
+    assert 'cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))' in src and 'if mid in HARBOUR_MAPS else None' not in src
+
+
+def test_waterfall_and_shallow_water_cells_keep_their_sea():
+    import import_letsgo_field as imp
+    maps = register_areas.world()
+    n = 0
+    for mid, fm in maps.items():
+        cells = imp.wet_land_cells(fm)
+        assert all(fm['behaviors'][z * len(fm['tiles'][0]) + x] in area_rules.WET_BEHAVIOURS for x, z in cells)
+        n += len(cells)
+    assert n > 0, 'the game has waterfall or shallow water cells'

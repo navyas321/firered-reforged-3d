@@ -847,6 +847,12 @@ def bridge_footprint(parts, skip=None):
     return out
 
 
+def wet_land_cells(fm):
+    """The cells of waterfall and shallow water (area_rules.WET_BEHAVIOURS): land by the map's letters, but the sea lies over them as it always has."""
+    w = len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b in area_rules.WET_BEHAVIOURS}
+
+
 def water_cut(tx, tz, cells, extent):
     """gf2glb.convert's `cut` for a water surface kept by triangle for the cells near FireRed's water (vermilion-canal-over-land-row14): a water
     face is cut at the edges of `cells` (FireRed's water cells and the cells under its bridges), so the sea lies only on them and never on the land
@@ -2250,7 +2256,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
-                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge), (w, h))
+                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop, cut=cut)
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
