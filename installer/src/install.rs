@@ -15,7 +15,7 @@ pub const CANCELLED: &str = "Cancelled.";
 /// What a part says when its files were already added by this version of Setup: nothing was made.
 pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to add.";
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
-pub const FIRERED_STAGES: [&str; 3] = ["import_battle_art.py", "import_music.py", "import_sound.py"];
+pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
 /// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
 const LETSGO_UNPACKED: u64 = 6 << 30;
 
@@ -779,6 +779,7 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
         let says = |script: &str| match script {
             "import_battle_art.py" => ("Reading battle sprites from your FireRed game", "Setup couldn't read the battle sprites from your FireRed file."),
             "import_music.py" => ("Recording the music from your FireRed game", "Setup couldn't record the music from your FireRed file."),
+            "import_item_icons.py" => ("Reading the item pictures from your FireRed game", "Setup couldn't read the item pictures from your FireRed file."),
             // W-3 (Z1, C1): FireRed's sound effects and fanfares, rendered, and its 388 cries, unpacked, into the
             // music folder's `sound` folder, so the one copy below carries them.
             _ => ("Recording the sounds and cries from your FireRed game", "Setup couldn't record the sounds from your FireRed file."),
@@ -794,6 +795,9 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
         let made = |group: &str| groups.iter().any(|g| g.group == group);
         if made("firered_battle") {
             replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
+        }
+        if made("firered_items") {
+            replace_dir(&assets.join("items"), &dir.join("assets/items"))?;
         }
         if made("firered_music") {
             replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
@@ -975,6 +979,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if made("letsgo_effects") {
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
+        // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
+        if made("letsgo_items") {
+            replace_dir(&assets.join("letsgo_items"), &dir.join("assets/letsgo_items"))?;
+        }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
@@ -1040,7 +1048,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 8] = [
+const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -1049,10 +1057,11 @@ const STAGES: [(&str, &str); 8] = [
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_items.py", "item pictures"),
 ];
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 8] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0];
+pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 

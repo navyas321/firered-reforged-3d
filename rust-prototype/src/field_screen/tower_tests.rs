@@ -85,6 +85,7 @@ pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) ->
     .init_resource::<super::super::team_screen::Team>()
     .init_resource::<super::super::boxes_screen::BoxesScreen>()
     .init_resource::<super::super::script_music::ScriptMusic>()
+    .init_resource::<super::super::field_hud::BoxPrinter>()
     .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())

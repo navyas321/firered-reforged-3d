@@ -30,12 +30,68 @@ fn held_enough(waited: f32, first: bool) -> bool {
     waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
 }
 
+/// The bicycle's pace, in hundredths of a tick a cell, measured from the tick the first cell was reached to the tick the last was: FireRed's
+/// bicycle is MOVE_SPEED_FAST_2, 6 frames a tile with no gap between two steps (event_object_movement.c 8896-8903), so exactly 600 (walking is 1600).
+/// The turn of the first press lies before the first cell and is no part of it.
+const BICYCLE_PACE: u64 = 600;
+
+/// The cells a held ride goes, counted from the first one it reaches (the pace is read over these).
+const RIDE_CELLS: u32 = 8;
+
+/// Hundredths of a tick a cell over `cells` cells reached, the first at tick `first` and the last at tick `last`.
+fn ride_pace(first: u64, last: u64, cells: u32) -> u64 {
+    (last - first) * 100 / u64::from(cells - 1)
+}
+
+/// The game's own refusal of the step last asked for (`Game::last_collision`, set by the step it refused: a wall, an impassable tile, the
+/// elevation, a person, the world's edge in the sky). A held key that meets one fails by that name, never after a count of frames. A ledge
+/// is a jump, not a refusal.
+fn refusal(game: &firered_native_prototype::Game) -> Option<firered_native_prototype::Collision> {
+    use firered_native_prototype::Collision;
+    match game.last_collision {
+        Collision::None | Collision::Ledge => None,
+        c => Some(c),
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::{ride_pace, BICYCLE_PACE, RIDE_CELLS};
+
+    /// A cell every 6 ticks reads exactly 600 over the ride's cells; a gap tick a tile (7) or a walk (16) does not.
+    #[test]
+    fn the_bicycles_pace_is_exactly_six_ticks_a_tile() {
+        let over = |per_tile: u64| ride_pace(50, 50 + per_tile * u64::from(RIDE_CELLS - 1), RIDE_CELLS);
+        assert_eq!(over(6), BICYCLE_PACE);
+        assert_ne!(over(7), BICYCLE_PACE);
+        assert_ne!(over(16), BICYCLE_PACE);
+    }
+}
 use super::flat_check::flat_pictures;
+
+/// What the Easy Chat screen shows at a picture of the `easychat` ride smoke (easy_chat_flow.rs).
+#[derive(Clone, Copy, Debug)]
+enum EasyChatIs {
+    /// The four places, the cursor on the first, the words it opened with.
+    Places,
+    /// The group grid.
+    Groups,
+    /// The ABC grid (SELECT), its cursor on A.
+    Abc,
+    /// The words of letter A, from the first.
+    LetterA,
+    /// The second page of them (SELECT: four rows on).
+    SecondPage,
+    /// The OK question (START) with its YES/NO, YES chosen, and no other panel over the screen.
+    OkQuestion,
+}
 
 /// One thing the script does; the frames between two steps are counted by the steps themselves.
 #[derive(Clone, Debug)]
 enum Step {
     Wait(u32),
+    /// The map's weather is up on the screen (weather_screen::Weather::shown_on): its shade, and a fog's layer with its picture loaded.
+    Weather,
     /// A party and a bag, Story, Route 1.
     Setup,
     Press(KeyCode),
@@ -72,10 +128,19 @@ enum Step {
     UseBicycle,
     /// RD-7 (`FR3D_RIDE_SMOKE=bicycle`): a party of `PIDGEY` alone, or with the ARCANINE too, the BICYCLE in the bag, Story, Route 1.
     SetupBicycle(bool),
-    /// RD-7: hold a direction for 90 frames, the picture taken 40 frames in (mid-stride), the game's ticks and the cells gone counted.
+    /// Flight: until the game's own flight state says the rise has ended (the sky is there and not moving).
+    SkyAtRest,
+    /// Flight: until the landing has ended (no sky any more).
+    SkyLanded,
+    /// RD-7: ride `RIDE_CELLS` cells in a direction, the picture taken on the way, the game's ticks of the first and last cell read for the pace.
     RideHold(KeyCode, &'static str),
     /// RD-7: the BICYCLE used as the BAG's USE does it (FieldUseFunc_Bike), asked of the field directly.
     BikeAsk,
+    /// The card's RIDE for the Pokemon in this party slot (D-565: the bicycle is only ever the item's, so a Pokemon is asked for by its slot).
+    RideSlot(usize),
+    /// Until the field has answered the ride: he is on the mount and its scene is ready (or failed, said by name), or a line is up
+    /// (the refusal, said by name: C02's runs 224847 and 163417 never took off and only their pictures showed why).
+    Mounted,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=surf`): a Story game with a LAPRAS in the team, the badges of SURF and STRENGTH and their two HMs in the bag.
     SetupSurf,
     /// Hold a direction until one cell is gone on the water, counting the game's ticks.
@@ -124,6 +189,15 @@ enum Step {
     SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
     SetupFame,
+    /// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the profile's Easy Chat screen opens with no script behind it, and keys are pressed on it.
+    EasyChatOpen,
+    /// A key on the Easy Chat screen, pressed once the screen reads keys again (Task_RunEasyChat state 1, the last key's command over:
+    /// a key pressed while a command runs is not read, as in FireRed).
+    EasyChatKey(KeyCode),
+    /// Once the Easy Chat screen reads keys again: what it shows is checked, then the picture is taken.
+    EasyChatShot(&'static str, EasyChatIs),
+    /// Until the screen is left and the script shows the profile (ShowEasyChatMessage): the words made are saved and are what it says.
+    EasyChatSaid,
     /// A key at the sign: the player faces it and presses A.
     SignA,
     /// The BAG, to the FAME CHECKER and USE (the start menu's own rows, then the pocket, A, A on USE).
@@ -159,6 +233,14 @@ enum Step {
     UseAntidote,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=trainerlook`): a Story game on Route 3 with BEN not yet fought (his sight runs: he walks up to the player).
     SetupTrainer,
+    /// Stand where the trainer's sight ends, facing him (trainer_see.c CheckTrainer / GetTrainerApproachDistance: he sees the player up to
+    /// trainerSight tiles ahead of the way he faces, and walks up the tiles between): the place is made at once, so his sighting starts from it.
+    IntoSight,
+    /// A picture of the trainer's sighting, taken on the first frame the scene is at that point (Sight) with the camera standing where it stood a
+    /// frame ago and no pipeline waiting to be made. A scene that moves past that point first is a failed check, never a picture of another point.
+    SightShot(Sight, &'static str),
+    /// A on the trainer's talk until his battle has begun (the battle's own flag, no count of frames).
+    TalkUntilBattle,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=capture`): one picture at each place a list names (the census's world-look records): the file `FR3D_CAPTURE_LIST`,
     /// a line per picture `name|map|x|y`, each placed and pictured as `<name>.png`.
     Capture,
@@ -170,10 +252,40 @@ enum Step {
     MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
+    /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
+    /// the game refuses with no line (`refusal`) fails by name; the world's edge is such a refusal, so the hold always ends.
+    HoldUntilAnswer(KeyCode),
+    /// Hold a key until the game refuses the next step (`refusal`: the shore stops a low flyer as it stops a walker) with him standing still.
+    HoldUntilRefused(KeyCode),
+    /// Hold a key until he stands still over a water cell; a step the game refuses on the way fails by name.
+    HoldUntilOverWater(KeyCode),
+    /// Until a line is up (the game's answer to the press before it).
+    UntilLine,
+    /// Hold a key until he stands over the tile he rose from (a landing there is always allowed, FL-13); if the sky is gone before that the step
+    /// fails by name.
+    HoldUntilHome(KeyCode),
+}
+
+/// The points of a trainer's sighting (field_screen's Sighting, trainer_see.c's approach): his "!" shows, he walks up, his talk is in the box.
+#[derive(Clone, Copy, Debug)]
+enum Sight {
+    Exclaim,
+    Walking,
+    Talk,
+}
+
+/// The trainer of Route 3 the trainer steps look at: `FR3D_TRAINER_LOCAL` (8 = bug catcher COLTON with the net, 5 = GREG), BEN (9) when unset.
+fn trainer_local() -> u16 {
+    match std::env::var("FR3D_TRAINER_LOCAL") {
+        Ok(v) => v.parse().unwrap_or_else(|_| panic!("FR3D_TRAINER_LOCAL={v:?} is not a trainer's local id (a number)")),
+        Err(_) => 9,
+    }
 }
 
 #[derive(Resource, Default)]
 pub(super) struct RideSmoke {
+    /// The map `HoldUntilAnswer` started on.
+    hold_map: String,
     result: Option<PathBuf>,
     script: Vec<Step>,
     cam_last: Option<Vec3>,
@@ -185,6 +297,13 @@ pub(super) struct RideSmoke {
     /// The game's tick count and place when a walk started.
     ticks_from: u64,
     cell_from: Option<Cell>,
+    /// The last cell a held walk stood still on, and the tick it got there (RideHold: a wall stops a held key, and the time stuck there is no part of the speed).
+    cell_last: Option<Cell>,
+    ticks_arrived: u64,
+    /// RideHold: the cells reached, the tick the first seen was reached, and the count at that one.
+    cells_ridden: u32,
+    ticks_first: u64,
+    cells_first: u32,
     /// The key pressed this step (released next frame), and the sub-step inside a multi-key step.
     sub: u32,
     checks: Vec<serde_json::Value>,
@@ -222,6 +341,8 @@ pub(super) struct RideSmoke {
     tour_failed: Vec<(String, String)>,
     /// The warps of the tour's maps with no door or marker drawn (D-563: `rooms::warps_without_marker`), as (map, x, z, to).
     tour_warp_gaps: Vec<(String, i32, i32, String)>,
+    /// The `easychat` run: the profile its keys make (the word under the cursor on the second page in the first place).
+    easy_chat_words: Vec<u16>,
 }
 
 impl RideSmoke {
@@ -245,7 +366,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("trainerlook") {
-            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: trainer_script(), min_checks: 4, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("status") {
             return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
@@ -265,6 +386,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("clock") {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("weather") {
+            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: 0, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
@@ -277,6 +401,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("easychat") {
+            return Self { result: enabled.then_some(result), script: easychat_script(), min_checks: 7, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("scent") {
             return Self { result: enabled.then_some(result), script: scent_script(), min_checks: 1, ..default() };
         }
@@ -288,7 +415,7 @@ impl RideSmoke {
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
-            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+            Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
         // The ARCANINE (slot 1): RIDE; three steps; grass and a real wild battle; a ledge.
         script.extend([Step::OpenCard(0), Step::Check("the PIDGEY's list has no RIDE"), Step::Back(3), Step::Wait(20)]);
         script.extend([Step::OpenCard(1), Step::Check("the ARCANINE's list reads RIDE"), Step::Shot("ride-01-card-ride")]);
@@ -302,7 +429,7 @@ impl RideSmoke {
         script.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::Check("off the ARCANINE")]);
         for (slot, name, check, listed) in [(2, "ride-06-onix", "on the ONIX", "the ONIX's list reads RIDE"), (3, "ride-07-aerodactyl", "on the AERODACTYL", "the AERODACTYL's list reads RIDE"), (4, "ride-08-rhyhorn", "on the RHYHORN", "the RHYHORN's list reads RIDE")] {
             // Where he stands when the card is opened is where RIDE is asked: open ground of Route 1.
-            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+            script.extend([Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery]);
             script.extend([Step::OpenCard(slot), Step::Check(listed), Step::Pick(3)]);
             script.extend([Step::Wait(90), Step::Check(check), Step::Shot(name)]);
             if slot < 4 {
@@ -315,7 +442,7 @@ impl RideSmoke {
         // Indoors the BICYCLE is refused with FireRed's line.
         script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
-        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(60), Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
+        script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
         Self { result: enabled.then_some(result), script, min_checks: 14, ..default() }
     }
@@ -337,7 +464,7 @@ fn bicycle_script() -> Vec<Step> {
     // The made model and RED's clips load a little after the ride starts: each picture waits for them.
     let still = |name: &'static str, face: Cell| [Step::Place("route1", 12, 30, face), Step::Scenery, Step::Shot(name), Step::Wait(10)];
     // COLD: the first frames after the ride starts and after it ends, with no wait for the model.
-    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Scenery, Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
+    let mut v = vec![Step::Wait(40), Step::SetupBicycle(false), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Shot("bike-a0-on-foot"), Step::BikeAsk, Step::Wait(2), Step::Shot("bike-a1-mount-f2"), Step::Wait(6), Step::Shot("bike-a2-mount-f8"),
         Step::Wait(15), Step::Shot("bike-a3-mount-f23"), Step::Wait(40), Step::Shot("bike-a4-mount-f63"), Step::Wait(100), Step::Check("on the bicycle"), Step::Check("the bicycle is drawn"), Step::Shot("bike-00-on")];
     v.extend(still("bike-01-idle-side", Cell(1, 0)));
     v.extend(still("bike-02-idle-front", Cell(0, 1)));
@@ -357,13 +484,13 @@ fn bicycle_script() -> Vec<Step> {
 /// faces the water and presses A (no menu, no question); he walks on the water and walks at the land; in the Warden's house he walks
 /// at a boulder. Pictures ride-surf-*.png and ride-strength-*.png.
 fn surf_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupSurf, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupSurf, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery];
     v.extend([Step::Check("on foot on the shore"), Step::Shot("ride-surf-01-shore"), Step::Press(KeyCode::Space), Step::Wait(40), Step::Shot("ride-surf-02-pokemon-out")]);
     v.extend([Step::Wait(220), Step::Check("A at the water: on it, on the LAPRAS"), Step::Shot("ride-surf-03-on-the-water")]);
     v.extend([Step::SurfStep(KeyCode::ArrowDown), Step::Check("the water's speed"), Step::Shot("ride-surf-04-out-on-the-pond")]);
     v.extend([Step::HoldUntilLand(KeyCode::ArrowUp), Step::Wait(30), Step::Check("walking at the land takes him off"), Step::Shot("ride-surf-05-back-on-land")]);
     // STRENGTH: the Warden's house, a boulder one cell west of him.
-    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Wait(240), Step::Shot("ride-strength-01-before")]);
+    v.extend([Step::Place("safari_wardens_house", 12, 6, Cell(-1, 0)), Step::Scenery, Step::Shot("ride-strength-01-before")]);
     v.extend([Step::PushBoulder(KeyCode::ArrowLeft, "ride-strength-02-pushing"), Step::Wait(20), Step::Check("the boulder moved one cell"), Step::Wait(40), Step::Shot("ride-strength-03-after"), Step::Wait(20)]);
     v
 }
@@ -372,7 +499,7 @@ fn surf_script() -> Vec<Step> {
 /// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
 fn seeker_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(240),
+    let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::StandByBen, Step::Scenery,
         Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::ShotMark("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
     // Until BEN answers "!!": the device used again each time.
     for _ in 0..12 {
@@ -401,13 +528,44 @@ fn gym_script() -> Vec<Step> {
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
-    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Shot("ride-daycare-01-room")];
+    let mut v = vec![Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn, Step::Place("route5_daycare", 3, 5, Cell(0, -1)), Step::Scenery, Step::Shot("ride-daycare-01-room")];
     v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-02-man-asks"), Step::Mash, Step::Check("one POKeMON left with the man, CHARMANDER out of the team")]);
     v.extend([Step::WalkUntilSteps(110), Step::Check("one point of experience for every step")]);
     v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
     // The Move Deleter of Fuchsia.
-    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
+    v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
     v
+}
+
+/// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen through FireRed's own script (EventScript_GiveProfile) and the player's keys:
+/// the places and the footer, the group grid, the ABC grid, a letter's words and their second page (SELECT), the word put in its place,
+/// the OK question in the instruction window with its YES/NO menu, and what the script says after the screen. Pictures ride-easychat-*.png.
+fn easychat_script() -> Vec<Step> {
+    use EasyChatIs::*;
+    let key = Step::EasyChatKey;
+    // No clock: Setup waits for the field to have taken in the map it starts on, and the screen opens once Pallet Town (where Setup puts the
+    // player) is taken in and its scenery loaded (Step::Scenery, the game's own scenery_loaded signal).
+    vec![
+        Step::Scenery,
+        Step::SetupFame,
+        Step::Scenery,
+        Step::EasyChatOpen,
+        Step::EasyChatShot("ride-easychat-1-places", Places),
+        key(KeyCode::Space),
+        Step::EasyChatShot("ride-easychat-2-groups", Groups),
+        key(KeyCode::KeyO),
+        Step::EasyChatShot("ride-easychat-3-abc", Abc),
+        key(KeyCode::Space),
+        Step::EasyChatShot("ride-easychat-4-letter-a", LetterA),
+        key(KeyCode::KeyO),
+        Step::EasyChatShot("ride-easychat-5-letter-a-page-2", SecondPage),
+        key(KeyCode::Space),
+        key(KeyCode::Tab),
+        Step::EasyChatShot("ride-easychat-6-ok-question", OkQuestion),
+        key(KeyCode::Space),
+        Step::EasyChatSaid,
+        Step::Shot("ride-easychat-7-after"),
+    ]
 }
 
 /// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
@@ -439,11 +597,11 @@ fn tower0172_script() -> Vec<Step> {
         ("route17", 12, 80, "ride-tower0172-13-route-17-middle"),
         ("route17", 12, 130, "ride-tower0172-14-route-17-south"),
     ];
-    // (the first room read is a long wait: the first picture of 0.17.2's first try was taken before the room was drawn)
-    let mut v = vec![Step::Wait(240)];
+    // (0.17.2's first try pictured the first room before it was drawn: the Scenery step now waits for it to be drawn, every pipeline made and the camera still)
+    let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
 }
@@ -486,14 +644,15 @@ fn look45_script() -> Vec<Step> {
 }
 
 /// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
-/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (no assertion:
-/// the owner's report is a look).
+/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (the shoes
+/// are a look; the checks are that he is unseen before, and that each walk-up picture is taken at its own point of the sighting, the camera still).
 fn trainer_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::StandByBen, Step::Wait(40), Step::Shot("ride-trainer-01-before")];
-    for n in 2..=7 {
-        v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
-    }
-    v.extend([Step::GrassUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
+    // Out of every Route 3 trainer's sight (BEN at 17,4 looks down two tiles; GREG at 25,4 likewise; COLTON's line is row 6 west of 16) and more
+    // than three tiles from where BEN's sight ends, so the place after it is made at once (the camera cuts, it does not ease) and BEN is in the picture.
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 22, 5, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
+    // BEN's sighting pictured at its own points, each on the frame the scene is there with the camera still: his "!", his walk up, his talk.
+    v.extend([Step::IntoSight, Step::SightShot(Sight::Exclaim, "ride-trainer-02-walkup-exclaim"), Step::SightShot(Sight::Walking, "ride-trainer-03-walkup-walking"), Step::SightShot(Sight::Talk, "ride-trainer-04-walkup-talk")]);
+    v.extend([Step::TalkUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
     // 0.18.0 (shoes in view, owner photos battle-shoes-in-view): the talk box is answered and the battle is pictured, its intro and its menu, so a mesh of a hidden person shows in the frame.
     for n in 10..=19 {
         v.extend([Step::Press(KeyCode::Space), Step::Wait(150), Step::Shot(Box::leak(format!("ride-trainer-{n}-battle-frame").into_boxed_str()))]);
@@ -515,11 +674,11 @@ fn status_script() -> Vec<Step> {
 /// 0.18.0 (play test C01, `FR3D_RIDE_SMOKE=follower`): a PIDGEY follows him; walked on Route 1 (it is drawn just behind him), across the
 /// border from Pallet Town, through a door, down a ledge, and into and out of a wild battle (put away, then back). Pictures ride-follower-*.png.
 fn follower_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupFollower, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
-    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Wait(60), Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
+    v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
         Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(80), Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
         Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
     v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
     v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
@@ -535,18 +694,18 @@ fn follower_script() -> Vec<Step> {
 fn readme_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::SetHour(12.5), Step::Wait(60)];
     v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(150), Step::Check("on the ARCANINE"), Step::WalkThree(KeyCode::ArrowUp), Step::Wait(20), Step::Shot("readme-ride-pokemon")]);
-    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::MakeFollower(1), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)]);
+    v.extend([Step::OpenCard(1), Step::Pick(3), Step::Wait(40), Step::MakeFollower(1), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery]);
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Shot("readme-follower-pokemon")]);
     v
 }
 
 fn clock_script() -> Vec<Step> {
     let hours: [(f32, &str); 4] = [(3., "night"), (6., "dawn"), (12.5, "day"), (19., "dusk")];
-    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery];
     for (h, name) in hours {
         v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: outdoors"), Step::Shot(Box::leak(format!("ride-clock-route1-{name}").into_boxed_str())), Step::Wait(10)]);
     }
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Wait(60)]);
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery]);
     for (h, name) in hours {
         v.extend([Step::SetHour(h), Step::Wait(60), Step::Check("clock: indoors"), Step::Shot(Box::leak(format!("ride-clock-home-{name}").into_boxed_str())), Step::Wait(10)]);
     }
@@ -573,7 +732,7 @@ fn tour_script() -> Vec<Step> {
     ];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(60), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
 }
@@ -582,6 +741,17 @@ fn tour_script() -> Vec<Step> {
 /// (ride-look8-*.png): Route 22's west part with the League gate, Route 23 at four places along it, Victory Road's three floors, the Indigo
 /// Plateau and its Pokemon Center (both floors), the Elite Four's four rooms, the Champion's room and the Hall of Fame. The cells are open cells
 /// of the middle of each map; a place is a warp, so it is built as the game builds it.
+/// The field's weather (weather_screen.rs), pictures only: Viridian Forest in its shade (the kit's ground and the Let's Go world alike), the
+/// Pokemon Tower's third floor and the Lost Cave's first room in the fog, each met at its map's spawn as a player arrives there.
+fn weather_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::Setup, Step::Wait(60)];
+    for (map, x, y, shot) in [("viridian_forest", 29, 61, "weather-1-forest-shade"), ("pokemon_tower_3f", 5, 10, "weather-2-tower-fog"), ("lost_cave_room1", 8, 3, "weather-3-lost-cave-fog")] {
+        v.extend([Step::Place(map, x, y, Cell(0, 1)), Step::Scenery, Step::Weather, Step::Shot(shot)]);
+    }
+    v.push(Step::Wait(20));
+    v
+}
+
 fn look8_script() -> Vec<Step> {
     const PLACES: [(&str, i32, i32, &str); 19] = [
         ("route22", 9, 8, "ride-look8-01-route-22-gate"),
@@ -604,12 +774,12 @@ fn look8_script() -> Vec<Step> {
         ("hall_of_fame", 5, 6, "ride-look8-18-hall-of-fame"),
         ("route23", 12, 10, "ride-look8-19-route-23-plateau-foot"),
     ];
-    // The first read of a place is slow (its pictures and shaders are made on first sight, and a shot before that shows the sky): 240 frames
-    // before the first place, and after each place is loaded and shown 180 more, one rule for all of them.
-    let mut v = vec![Step::Wait(240)];
+    // The first read of a place is slow (its pictures and shaders are made on first sight, and a shot before that shows the sky): the Scenery step
+    // waits for that itself (the place drawn, no pipeline waiting to be made, the camera still), one rule for all of them.
+    let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Wait(180), Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
     }
     v
 }
@@ -635,14 +805,14 @@ fn fieldmoves_script() -> Vec<Step> {
 }
 
 fn flight_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery, Step::Wait(60)];
-    v.extend([Step::BikeAsk, Step::Wait(150), Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
-    v.extend([Step::Hold(KeyCode::ArrowDown, 60), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::Wait(110), Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
-    v.extend([Step::Hold(KeyCode::ArrowDown, 12), Step::Wait(10), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(20), Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
-    v.extend([Step::Hold(KeyCode::ArrowUp, 12), Step::Wait(10), Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
-    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(140), Step::Hold(KeyCode::ArrowUp, 140), Step::Wait(20), Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
+    let mut v = vec![Step::Wait(40), Step::SetupFlight, Step::Wait(60), Step::Place("pallet", 8, 16, Cell(0, 1)), Step::Scenery];
+    v.extend([Step::RideSlot(0), Step::Mounted, Step::Check("on the CHARIZARD, a metre up"), Step::Shot("ride-flight-01-low")]);
+    v.extend([Step::HoldUntilRefused(KeyCode::ArrowDown), Step::Check("the pond stops a low flyer"), Step::Shot("ride-flight-02-shore")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::Wait(40), Step::Shot("ride-flight-03-rising"), Step::SkyAtRest, Step::Check("high in the sky"), Step::Shot("ride-flight-04-high")]);
+    v.extend([Step::HoldUntilOverWater(KeyCode::ArrowDown), Step::Check("over the pond, nothing in the way"), Step::Shot("ride-flight-05-over-the-pond")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::UntilLine, Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
+    v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
+    v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::UntilLine, Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
     v
 }
 
@@ -650,6 +820,78 @@ fn member(session: &mut persistence::Session, species: &str) {
     let id = session.data.ids[species];
     let m = Pokemon::create(&session.data, &mut session.state.rng, id, 20, 31, None, OtId::Player, session.state.trainer_id).expect("a Pokemon");
     session.state.party.push(m);
+}
+
+/// One `[growth]` line a second while a ride smoke runs: what could be growing without end (the PC's memory spikes of 2026-12-07: a ride smoke game
+/// reached 9 GB): the step, every entity, and each asset kind's count (images with their bytes held). A job reads these beside the process's own
+/// working set to say which one climbs.
+pub(super) fn growth_log(
+    sm: Res<RideSmoke>,
+    time: Res<Time<Real>>,
+    mut last: Local<f32>,
+    entities: Query<Entity>,
+    (meshes, images, standard, field): (Res<Assets<Mesh>>, Res<Assets<Image>>, Res<Assets<StandardMaterial>>, Res<Assets<super::letsgo_material::FieldMaterial>>),
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    scenes: Res<Assets<Scene>>,
+    kept: Res<super::cpu_copies::MeshBounds>,
+) {
+    if sm.result.is_none() || time.elapsed_secs() - *last < 1. {
+        return;
+    }
+    *last = time.elapsed_secs();
+    let bytes: usize = images.iter().map(|(_, i)| i.data.as_ref().map_or(0, Vec::len)).sum();
+    // Pixels still held in the main world by an image the render world also has (BL-3287 drops them once a texture is on the GPU), and the biggest one.
+    let (held, held_n, biggest) = images.iter().fold((0usize, 0usize, 0usize), |(b, n, big), (_, i)| {
+        let len = i.data.as_ref().map_or(0, Vec::len);
+        let main = i.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD);
+        (b + if main { len } else { 0 }, n + usize::from(main && len > 0), big.max(len))
+    });
+    // What the meshes weigh (vertex and index bytes, `mesh_mb`; `mesh_main_mb` of it kept in the main world by the asset's usage) and what the
+    // images weigh on the GPU with their mip chains (`gpu_image_mb`: size x block bytes x levels), so a process peak can be split.
+    let (mesh_all, mesh_main) = meshes.iter().fold((0usize, 0usize), |(a, m), (_, mesh)| {
+        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+        (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
+    });
+    // Each mip level in whole texel blocks (wgpu's own sizes: `block_dimensions` and `block_copy_size`, so a block-compressed level is
+    // ceil(w / 4) x ceil(h / 4) blocks of 8 or 16 bytes, not w x h of them); a 3D texture's depth halves per level, an array's layers do not.
+    // A format with no copy size (a combined depth-stencil or Depth24Plus) is counted apart by number, never given a size it does not have.
+    let (gpu_images, gpu_uncounted) = images.iter().fold((0usize, 0usize), |(sum, uncounted), (_, i)| {
+        let d = &i.texture_descriptor;
+        let Some(block) = d.format.block_copy_size(None) else { return (sum, uncounted + 1) };
+        let (bw, bh) = d.format.block_dimensions();
+        let mut total = 0usize;
+        for level in 0..d.mip_level_count.max(1) {
+            let (w, h) = ((d.size.width >> level).max(1), (d.size.height >> level).max(1));
+            let layers = if d.dimension == bevy::render::render_resource::TextureDimension::D3 { (d.size.depth_or_array_layers >> level).max(1) } else { d.size.depth_or_array_layers };
+            total += w.div_ceil(bw) as usize * h.div_ceil(bh) as usize * layers as usize * block as usize;
+        }
+        (sum + total, uncounted)
+    });
+    println!(
+        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {} gpu_image_uncounted {} released {} released_mb {}",
+        mesh_all / 1_048_576,
+        mesh_main / 1_048_576,
+        gpu_images / 1_048_576,
+        gpu_uncounted,
+        kept.released,
+        kept.released_bytes / 1_048_576
+    );
+    println!(
+        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} main_held_mb {} main_held_n {} biggest_mb {} standard {} field {} gltf {} scenes {}",
+        time.elapsed_secs(),
+        sm.at,
+        entities.iter().count(),
+        meshes.len(),
+        images.len(),
+        bytes / 1_048_576,
+        held / 1_048_576,
+        held_n,
+        biggest / 1_048_576,
+        standard.len(),
+        field.len(),
+        gltfs.len(),
+        scenes.len()
+    );
 }
 
 /// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
@@ -663,7 +905,7 @@ pub(super) fn shot_log(
     cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
     roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
     meshes: Query<(&Mesh3d, &ViewVisibility)>,
-    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
+    (mesh_assets, server, kept): (Res<Assets<Mesh>>, Res<AssetServer>, Res<super::cpu_copies::MeshBounds>),
 ) {
     if sm.result.is_none() || sm.shots.len() <= *seen {
         return;
@@ -675,7 +917,7 @@ pub(super) fn shot_log(
     let in_view = roots.iter().filter(|(_, v)| v.get()).count();
     let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
     // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
-    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none() && !kept.released(m.0.id())).count();
     let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
     eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
 }
@@ -689,14 +931,14 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, loaded, asked): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>),
+    (team, bag, menu, loaded, asked, pipes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>, Res<super::title_gate::PipelinesIdle>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
-    (marks, camera, scenery): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>),
-    fame: Res<super::fame_screen::FameScreen>,
+    (marks, camera, scenery, catalog): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>, Res<super::models::Catalog>),
+    (fame, weather, server): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
-    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>),
+    drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -710,11 +952,18 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyO, KeyCode::Tab] {
         keys.release(k);
     }
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
-        super::flat_check::shoot(c, path.with_file_name(format!("{name}.png")));
+        // An older picture of the same name would pass for this one (the end waits for the file): it goes first, or the run fails naming it.
+        let file = path.with_file_name(format!("{name}.png"));
+        if file.exists()
+            && let Err(e) = std::fs::remove_file(&file)
+        {
+            sm.check(&format!("{name}: the old picture is removed"), false, format!("{}: {e}", file.display()));
+        }
+        super::flat_check::shoot(c, file);
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -736,6 +985,17 @@ pub(super) fn drive(
         return;
     }
     let Some(step) = sm.script.get(sm.at).cloned() else {
+        // The run ends as the story bot's `capture` does (#777): no picture pending (the drive returns above while one is) and every
+        // picture it asked for on disk (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came
+        // back). A capture the engine handed back with no file saved is a named error; a capture still on its way is waited for.
+        let missing: Vec<String> = sm.shots.iter().filter(|f| !path.with_file_name(f.as_str()).exists()).cloned().collect();
+        if !missing.is_empty() {
+            let lost: Vec<String> = missing.into_iter().filter(|f| super::flat_check::capture_recorded(&path.with_file_name(f.as_str()))).collect();
+            if lost.is_empty() {
+                return;
+            }
+            sm.check("every picture asked for is saved", false, format!("captured and not on disk: {lost:?}"));
+        }
         finish(sm, &mut exit, &session);
         return;
     };
@@ -779,14 +1039,34 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
+                sm.cell_last = Some(s.game.position);
+                sm.ticks_arrived = s.game.ticks;
+                (sm.cells_ridden, sm.ticks_first, sm.cells_first, sm.walked) = (0, 0, 0, None);
+                s.game.last_collision = firered_native_prototype::Collision::None;
             }
-            if sm.t == 40 {
-                shot(sm, &mut c, name);
+            // A cell reached: the game's own tick of the step's end (`Game::step_ended_at`). The field runs several game ticks in a frame, so
+            // the next step may already be under way when the frame looks: more than one cell in one frame counts them all, and the pace is
+            // read between the first cell seen and the last.
+            if let Some(last) = sm.cell_last.filter(|l| *l != s.game.position) {
+                let gone = ((s.game.position.0 - last.0).abs() + (s.game.position.1 - last.1).abs()) as u32;
+                sm.cell_last = Some(s.game.position);
+                sm.ticks_arrived = s.game.step_ended_at;
+                let before = sm.cells_ridden;
+                sm.cells_ridden += gone;
+                if before == 0 {
+                    (sm.ticks_first, sm.cells_first) = (s.game.step_ended_at, sm.cells_ridden);
+                }
+                if before < RIDE_CELLS / 2 && sm.cells_ridden >= RIDE_CELLS / 2 {
+                    shot(sm, &mut c, name);
+                }
             }
-            if sm.t >= 90 {
-                let from = sm.cell_from.unwrap_or(s.game.position);
-                let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u64;
-                sm.walked = (gone > 0).then(|| (s.game.ticks - sm.ticks_from) * 100 / gone);
+            if sm.cells_ridden >= RIDE_CELLS {
+                // Exact: the ticks from the first cell seen to the last over the cells between them.
+                sm.walked = Some(ride_pace(sm.ticks_first, sm.ticks_arrived, sm.cells_ridden - sm.cells_first + 1));
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("the held ride goes on", false, format!("the game refused the step at {:?} after {} of {RIDE_CELLS} cells: {why:?}", s.game.position, sm.cells_ridden));
+                sm.walked = None;
                 sm.next();
             } else {
                 keys.press(k);
@@ -795,6 +1075,28 @@ pub(super) fn drive(
         Step::BikeAsk => {
             ride.0 = Some(ride_field::Ask::Bicycle);
             sm.next();
+        }
+        Step::RideSlot(slot) => {
+            ride.0 = Some(ride_field::Ask::Slot(slot));
+            sm.next();
+        }
+        Step::Mounted => {
+            let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
+            if let Some(line) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+                // NO_MOUNT: no party Pokemon may carry him here by the made files (an import without the kind's ride rows: the builders'
+                // smoke assets have no rideable CHARIZARD); any other line is the field's own refusal.
+                sm.check("the ride is answered with a mount", false, format!("the game said {line:?} at {:?} on {} (mount {:?})", s.game.position, s.game.map, s.game.mount));
+                sm.next();
+            } else if s.game.mount.is_some() {
+                match state {
+                    Some(d) if d.failed => {
+                        sm.check("the ride is answered with a mount", false, format!("the mount's scene failed to load: {d:?}"));
+                        sm.next();
+                    }
+                    Some(d) if d.ready => sm.next(),
+                    _ => {}
+                }
+            }
         }
         Step::SetupSurf => {
             session.state.play = Some(Play::Story);
@@ -939,6 +1241,59 @@ pub(super) fn drive(
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
             }
         }
+        Step::EasyChatOpen => {
+            if let Err(e) = field.easy_chat_script_for_still() {
+                sm.check("EventScript_GiveProfile starts", false, e);
+            }
+            s.game.script_locked = true;
+            sm.next();
+        }
+        Step::EasyChatKey(k) => {
+            if field.easy_chat_settled().is_some() {
+                keys.press(k);
+                sm.next();
+            }
+        }
+        Step::EasyChatShot(name, is) => {
+            if let Some(f) = field.easy_chat_settled() {
+                use firered_native_prototype::easy_chat_flow::Phase;
+                let table = &f.table;
+                let (ok, detail) = match is {
+                    EasyChatIs::Places => (f.phase == Phase::Field && (f.row, f.col) == (0, 0) && f.words == f.opened_with, format!("{:?} at {},{} words {:?} opened with {:?}", f.phase, f.row, f.col, f.words, f.opened_with)),
+                    EasyChatIs::Groups => (f.phase == Phase::Group && !f.alpha, format!("{:?} alpha {}", f.phase, f.alpha)),
+                    EasyChatIs::Abc => (f.phase == Phase::Group && f.alpha && (f.gx, f.gy) == (0, 0), format!("{:?} alpha {} at {},{}", f.phase, f.alpha, f.gx, f.gy)),
+                    EasyChatIs::LetterA => {
+                        let texts: Vec<String> = f.list.iter().map(|w| table.text_of(*w)).collect();
+                        (f.phase == Phase::Word && f.alpha && f.w_above == 0 && !texts.is_empty() && texts.iter().all(|t| t.starts_with('A')), format!("{:?} rows above {} words {texts:?}", f.phase, f.w_above))
+                    }
+                    EasyChatIs::SecondPage => {
+                        // PlaceSelectedWord's word: the one under the cursor, which the next A puts in the first place.
+                        let at = 2 * (f.wy + f.w_above) + f.wx;
+                        let word = usize::try_from(at).ok().and_then(|i| f.list.get(i)).copied();
+                        if let Some(word) = word {
+                            sm.easy_chat_words = f.words.clone();
+                            sm.easy_chat_words[0] = word;
+                        }
+                        (f.phase == Phase::Word && f.w_above == 4 && (f.wx, f.wy) == (0, 0) && word.is_some(), format!("{:?} rows above {} cursor {},{} word {word:?} (at {at})", f.phase, f.w_above, f.wx, f.wy))
+                    }
+                    EasyChatIs::OkQuestion => (f.phase == Phase::Confirm && f.yes_no == 0 && !p.menu, format!("{:?} cursor {} panel over it {}", f.phase, f.yes_no, p.menu)),
+                };
+                sm.check(&format!("{name}: {is:?}"), ok, detail);
+                shot(sm, &mut c, name);
+                sm.next();
+            }
+        }
+        Step::EasyChatSaid => {
+            let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned());
+            if !field.easy_chat_open() && let Some(said) = said {
+                let table = firered_native_prototype::easy_chat::EasyChat::source();
+                let wanted = table.phrase(&sm.easy_chat_words, 2, 2);
+                let profile = session.state.easy_chat_profile.clone();
+                let ok = sm.easy_chat_words.len() == 4 && profile == sm.easy_chat_words && said == wanted && !p.menu;
+                sm.check("ShowEasyChatMessage: the profile made", ok, format!("saved {profile:?} made {:?} said {said:?} wanted {wanted:?} panel over it {}", sm.easy_chat_words, p.menu));
+                sm.next();
+            }
+        }
         Step::SetupFame => {
             session.state.play = Some(Play::Story);
             p.wild_encounters = false;
@@ -979,8 +1334,7 @@ pub(super) fn drive(
             }
         }
         Step::StandByBen => {
-            // FR3D_TRAINER_LOCAL picks another trainer of Route 3 (8 = bug catcher COLTON with the net, 5 = GREG); BEN (9) when unset.
-            let who: u16 = std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+            let who = trainer_local();
             let ben = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| a.at);
             let map = s.world.map(&s.game.map);
             if let Some(at) = ben {
@@ -991,9 +1345,71 @@ pub(super) fn drive(
                 if let Some(c) = spot {
                     let id = s.game.map.clone();
                     s.place(&id, c, Some(Cell(0, -1)));
+                    // A placement like Place's: the camera's steadiness is read afresh from here (the Scenery step after it waits for it).
+                    sm.cam_last = None;
                 }
             }
             sm.next();
+        }
+        Step::IntoSight => {
+            let who = trainer_local();
+            let map = s.world.map(&s.game.map);
+            let line = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| (a.at, a.facing, i32::from(a.object.trainer_sight)));
+            match line {
+                Some((at, f, n)) if n > 1 && (1..=n).all(|d| map.walkable(Cell(at.0 + f.0 * d, at.1 + f.1 * d))) => {
+                    let end = Cell(at.0 + f.0 * n, at.1 + f.1 * n);
+                    let id = s.game.map.clone();
+                    s.place(&id, end, Some(Cell(-f.0, -f.1)));
+                    sm.cam_last = None;
+                }
+                other => sm.check("the trainer's sight ends on a free cell he walks up from", false, format!("trainer {who}: (at, facing, sight) {other:?}")),
+            }
+            sm.next();
+        }
+        Step::SightShot(point, name) => {
+            let now = match camera.single() {
+                Ok(t) => Some(t.translation),
+                Err(e) => {
+                    sm.check(&format!("{name}: the third-person camera is there"), false, format!("{e}"));
+                    sm.next();
+                    return;
+                }
+            };
+            let still = now.is_some() && now == sm.cam_last;
+            sm.cam_last = now;
+            let focus = field.sighting_focus();
+            let over = sm.sighted && focus.is_none();
+            // (at this point, already past it): the sighting's own state (field_screen Sighting: walking once the "!" is gone, none once he has
+            // walked up and his script runs), then his talk in the box, then his battle.
+            let (here, past) = match point {
+                Sight::Exclaim => (focus.is_some_and(|(_, walking)| !walking), focus.is_some_and(|(_, walking)| walking) || over),
+                Sight::Walking => (focus.is_some_and(|(_, walking)| walking), over),
+                Sight::Talk => (over && s.game.dialogue.is_some(), battle.active),
+            };
+            let said = format!("{name}: pictured while the sighting was at {point:?}, the camera still");
+            if here && still && pipes.0 {
+                shot(sm, &mut c, name);
+                sm.check(&said, true, format!("camera at {now:?}, sighting {focus:?}"));
+                sm.next();
+            } else if past {
+                sm.check(&said, false, format!("camera at {now:?}, still {still}, pipelines idle {}", pipes.0));
+                sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] {name}: still waiting for the sighting at {point:?}: sighting {focus:?}, seen before {}, dialogue {}, camera at {now:?}, still {still}, pipelines idle {}", sm.sighted, s.game.dialogue.is_some(), pipes.0);
+            }
+        }
+        Step::TalkUntilBattle => {
+            if battle.active {
+                sm.battle_seen = true;
+                sm.next();
+            } else {
+                if beat && s.game.dialogue.is_some() {
+                    keys.press(KeyCode::Space);
+                }
+                if sm.t % 600 == 0 {
+                    eprintln!("[ride-smoke] still waiting for the trainer's battle: dialogue {:?}, sighting {:?}", s.game.dialogue.as_ref().map(|d| d.1.first().cloned()), field.sighting_focus());
+                }
+            }
         }
         Step::ShotMark(name) => {
             let up = field.actors.emote_of(9);
@@ -1040,8 +1456,6 @@ pub(super) fn drive(
         Step::UntilBattle => {
             if battle.active {
                 sm.next();
-            } else if sm.t > 1500 {
-                sm.next();
             } else if sm.t % 24 == 12 {
                 keys.press(KeyCode::Space);
             }
@@ -1065,9 +1479,6 @@ pub(super) fn drive(
                 sm.free_for += 1;
             }
             if sm.free_for > 40 {
-                sm.next();
-            } else if sm.t > 1500 {
-                sm.check("the field is free again", false, "still busy".into());
                 sm.next();
             }
         }
@@ -1131,6 +1542,18 @@ pub(super) fn drive(
                     sm.sub += 1;
                 }
                 _ => sm.next(),
+            }
+        }
+        Step::SkyAtRest | Step::SkyLanded => {
+            // The game's own flight state ends the wait; a line instead (the rise or the landing refused) fails it by name.
+            let rising = matches!(sm.script[sm.at], Step::SkyAtRest);
+            let done = if rising { s.game.sky.as_ref().is_some_and(|k| k.rising && !k.moving()) } else { s.game.sky.is_none() };
+            if done {
+                sm.next();
+            } else if let Some(said) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+                let what = if rising { "the rise ends high in the sky" } else { "the landing ends on the ground" };
+                sm.check(what, false, format!("the game said {said:?} at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky));
+                sm.next();
             }
         }
         Step::Scent(on) => {
@@ -1492,6 +1915,32 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
+                    // stills-13 (Routes 19 to 21: RED upright on the sea, far people as stand-in boxes): what the pictures of this map are
+                    // taken with, named, so the release candidate's tour says the cause if it shows again.
+                    let failed: Vec<String> = drawn.0.iter().filter(|(_, ch, _, _)| ch.failed).map(|(_, ch, _, _)| ch.key.clone()).collect();
+                    let stand_ins: Vec<String> = field
+                        .actors
+                        .actors
+                        .iter()
+                        .filter(|a| a.present && a.visible)
+                        .filter_map(|a| {
+                            firered_native_prototype::people_models::stand_in_reason(&a.object.graphics, |k| catalog.has(k), |k| failed.iter().any(|f| f == k))
+                                .map(|r| format!("{} at {:?}: {r}", a.object.graphics, a.at))
+                        })
+                        .collect();
+                    // The boxes the field shows now, its own count (presentation.rs block_shown), this map's people and the drawn neighbours' (id 0).
+                    let mut shown: Vec<u16> = marks.iter().filter(|(part, _, vis)| part.stand_in() && **vis == Visibility::Inherited).map(|(part, _, _)| part.id).collect();
+                    shown.sort_unstable();
+                    shown.dedup();
+                    println!(
+                        "[tour-map] {map}: preset {:?}, surf {:?}, carrier model {:?}, people models {} pokemon models {}, stand-ins of this map {}: {stand_ins:?}, block parts shown for ids {shown:?}",
+                        session.state.rules().preset(),
+                        s.game.surf.map(|x| (x.species, x.slot)),
+                        catalog.carrier(&s.game).map(|(_, m)| m.key),
+                        if p.trainer_models { "on" } else { "off" },
+                        if p.pokemon_models { "on" } else { "off" },
+                        stand_ins.len()
+                    );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
                     // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
                     // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
@@ -1558,8 +2007,86 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::HoldUntilAnswer(k) => {
+            if sm.t == 1 {
+                sm.cell_from = Some(s.game.position);
+                sm.hold_map = s.game.map.clone();
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            // The map ends at its edge: there the game either crosses to the next map, answers with a line, or refuses the step
+            // (Collision::Boundary at the world's edge), so the hold always ends on one of the game's own answers.
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
+            if s.game.dialogue.is_some() || s.game.sky_said.is_some() || s.game.map != sm.hold_map {
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("the closed sky answers", false, format!("the game refused the step at {:?} on {} ({why:?}) and said no line, {gone} cells from {from:?}", s.game.position, s.game.map));
+                sm.next();
+            } else {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilRefused(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("the step ahead is refused", false, format!("the game said {said:?} at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() && refusal(&s.game).is_some() {
+                sm.next();
+            } else if s.game.motion.is_none() {
+                keys.press(k);
+            }
+        }
+        Step::HoldUntilOverWater(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("he flies out over the water", false, format!("the game said {said:?} at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() && s.world.map(&s.game.map).water(s.game.position) {
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("he flies out over the water", false, format!("the game refused the step at {:?} on {} ({why:?})", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.motion.is_none() {
+                keys.press(k);
+            }
+        }
+        Step::UntilLine => {
+            if s.game.dialogue.is_some() {
+                sm.next();
+            } else if sm.t % 600 == 0 {
+                eprintln!("[ride-smoke] still waiting for a line at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky);
+            }
+        }
+        Step::HoldUntilHome(k) => {
+            if sm.t == 1 {
+                s.game.last_collision = firered_native_prototype::Collision::None;
+            }
+            // Over the tile, standing still: a step under way may carry him past it on the frame's next tick.
+            let home = s.game.motion.is_none() && s.game.sky.as_ref().is_some_and(|k| k.home_map == s.game.map && k.home == s.game.position);
+            if home {
+                sm.next();
+            } else if s.game.sky.is_none() {
+                sm.check("he lands over the tile he rose from", false, format!("the sky is gone with him at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
+                sm.check("he lands over the tile he rose from", false, format!("the game said {said:?} at {:?} on {} on the way home", s.game.position, s.game.map));
+                sm.next();
+            } else if let Some(why) = refusal(&s.game) {
+                sm.check("he lands over the tile he rose from", false, format!("the game refused the step at {:?} on {} ({why:?}), the home is {:?}", s.game.position, s.game.map, s.game.sky.as_ref().map(|k| (k.home_map.clone(), k.home))));
+                sm.next();
+            } else if s.game.motion.is_none() {
+                keys.press(k);
+            }
+        }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            // The camera of the place before is not this place's: its steadiness is read afresh from here.
+            sm.cam_last = None;
             sm.next();
         }
         Step::FlashOn => {
@@ -1712,16 +2239,42 @@ pub(super) fn drive(
             }
             sm.next();
         }
+        // No time decides it: the weather's own state, a fog picture that failed is a failed check with its name.
+        Step::Weather => match weather.shown_on(&s.game.map, &server) {
+            Ok(true) => sm.next(),
+            Ok(false) => {}
+            Err(e) => {
+                sm.check(&format!("the weather of {} is on the screen", s.game.map), false, e);
+                sm.next();
+            }
+        },
         Step::Scenery => {
             // The game's own signal (scenery_loaded): this place's scenery is drawn and on the GPU (and the game has built the place the script just made: not dirty, not mid-way-through, taken in by the field, so a verdict of the place before is never read). No time decides it: a file that failed
             // is a failed check with its name; anything else is waited for, and what it waits for is in the log now and then.
             if !loaded.failed.is_empty() {
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
-                sm.next();
-            } else if sm.t % 600 == 0 {
-                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
+            } else {
+                // The third-person camera eases toward the player the script put in this place and then stops (CamSteady): a picture taken while it is
+                // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
+                // A place's shaders are made on first sight (a picture before that shows sky): no pipeline may still wait to be made
+                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal).
+                let now = match camera.single() {
+                    Ok(t) => Some(t.translation),
+                    Err(e) => {
+                        sm.check(&format!("the third-person camera is there on {}", s.game.map), false, format!("{e}"));
+                        sm.next();
+                        return;
+                    }
+                };
+                let camera_arrived = now.is_some() && now == sm.cam_last;
+                sm.cam_last = now;
+                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 {
+                    sm.cam_last = None;
+                    sm.next();
+                } else if sm.t % 600 == 0 {
+                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}", s.game.map, loaded.waiting, pipes.0);
+                }
             }
         }
         Step::ScriptsOn => {
@@ -1825,12 +2378,12 @@ pub(super) fn drive(
             let at = |x: i32, y: i32| s.game.position == Cell(x, y);
             let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()).unwrap_or_default();
             let (ok, detail) = match name {
-                "on the CHARIZARD, a metre up" => (s.game.mount.is_some_and(|m| flight::is_flyer(m.species)) && s.game.sky.is_none() && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("{:?} lift {}", s.game.mount, flight::lift_m(&s.game))),
+                "on the CHARIZARD, a metre up" => (s.game.mount.is_some_and(|m| flight::is_flyer(m.species)) && s.game.sky.is_none() && flight::lift_m(&s.game) == flight::LOW_M, format!("{:?} lift {}", s.game.mount, flight::lift_m(&s.game))),
                 "the pond stops a low flyer" => (at(8, 16) && s.game.sky.is_none() && !s.game.sky_pass.surf, format!("at {:?}", s.game.position)),
-                "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && (flight::lift_m(&s.game) - flight::HIGH_M).abs() < 0.05, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
+                "high in the sky" => (s.game.sky.as_ref().is_some_and(|k| !k.moving() && k.rising) && flight::lift_m(&s.game) == flight::HIGH_M, format!("{:?} lift {}", s.game.sky, flight::lift_m(&s.game))),
                 "over the pond, nothing in the way" => (s.game.sky.is_some() && s.game.position.1 >= 17 && s.game.map == "pallet" && !battle.active, format!("at {:?} on {}", s.game.position, s.game.map)),
                 "no landing on the water" => (s.game.sky.as_ref().is_some_and(|k| k.rising) && said == flight::CANT_LAND, format!("said {said:?}")),
-                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.position.1 <= 16 && s.game.position.1 >= 14 && (flight::lift_m(&s.game) - flight::LOW_M).abs() < 1e-3, format!("at {:?} sky {:?}", s.game.position, s.game.sky)),
+                "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.map == "pallet" && at(8, 16) && flight::lift_m(&s.game) == flight::LOW_M, format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
                 "held X: back on the tile he rose from" => (s.game.sky.is_none() && s.game.map == "pallet" && at(8, 16) && s.game.mount.is_some(), format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 other => (false, format!("no such check {other}")),
@@ -1848,15 +2401,22 @@ pub(super) fn drive(
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
-                "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
-                // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
+                "no trainer has seen him yet" => (!field.sighting() && !sm.sighted, format!("sighting {:?}, seen before {}", field.sighting_focus(), sm.sighted)),
+                "the bicycle's speed" => (sm.walked == Some(BICYCLE_PACE), format!("{:?} hundredths of a tick a cell, FireRed's bicycle is exactly {BICYCLE_PACE} (6 ticks a tile)", sm.walked)),
+                // The mount's own scene is ready, did not fail, holds meshes, and some view saw every one of them last frame (ViewVisibility,
+                // after culling; set by ANY view, a light's shadow view included, so not proof of a draw: find find-bike-drawn-check-passes-undrawn).
+                // Owner 0.17.3, Vermilion, and the 12-08 v0.18.6 install copy: RED rode with no bicycle drawn while every mesh was "visible".
                 "the bicycle is drawn" => {
                     let state = super::models::mount_draw(&drawn.0, &drawn.1, &drawn.2);
                     // Read from the world, not from a picture: its meshes are all seen, and they stand at RED (the bicycle under him, within two metres).
                     let at_red = state.is_some_and(|d| d.player.is_some_and(|p| d.root.distance(p) < 2.) && d.far < 3.);
-                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes) && at_red, format!("{state:?}"))
+                    (state.is_some_and(|d| d.ready && !d.failed && d.meshes > 0 && d.seen == d.meshes && d.viewed == d.meshes) && at_red, format!("{state:?}"))
                 }
-                "off the bicycle" => (s.game.mount.is_none(), format!("{:?}", s.game.mount)),
+                // Off it, and RED's model plays no riding motion any more (the bicycle row, 12-08: on foot he stayed crouched in it).
+                "off the bicycle" => {
+                    let riding = super::models::player_ride_clips(&drawn.0, &drawn.4);
+                    (s.game.mount.is_none() && riding.as_ref().is_ok_and(|r| r.is_empty()), format!("{:?}, riding motions playing {riding:?}", s.game.mount))
+                }
                 // D-565: the BICYCLE is only ever the item's: used with a Pokemon able to carry him it is still the bicycle.
                 "the Pokemon first" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
                 "on the one asked for" => (s.game.mount.is_some() && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),

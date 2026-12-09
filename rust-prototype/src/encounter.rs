@@ -596,7 +596,7 @@ impl Data {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// SweetScentWildEncounter (wild_encounter.c 464-505): the land table answers at once with no rate test or Repel (every draw is a land
@@ -736,7 +736,7 @@ mod tests {
     /// own script, which asks; YES uses one more and sets the steps again, NO leaves it; off in FireRed original (and with none left) the
     /// script is FireRed's own, which only says it wore off.
     #[test]
-    fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
+    pub(crate) fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
         use crate::field::{Host, Step, Vm};
         use crate::choice_list::Request;
         let core = crate::core::Data::source();

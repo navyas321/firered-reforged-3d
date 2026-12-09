@@ -100,6 +100,7 @@ STAGES = [
     ('import_letsgo_trainers.py', False),
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
+    ('import_letsgo_items.py', 'assets'),             # D-592: Let's Go's own item icons (assets/letsgo_items); takes the assets folder
 ]
 
 
@@ -142,7 +143,7 @@ def main(romfs, only=None):
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
     effects = os.path.join(ASSETS, 'letsgo_effects')
-    arguments = {script: [romfs, *([effects] if takes_out == 'effects' else [out] if takes_out else [])] for script, takes_out in stages}
+    arguments = {script: [romfs, *([effects] if takes_out == 'effects' else [ASSETS] if takes_out == 'assets' else [out] if takes_out else [])] for script, takes_out in stages}
     if par.workers() <= 1:
         for script, _ in stages:       # one core (FR3D_IMPORT_WORKERS=1, or a PC with one): the stages one after another, as they always were
             run(script, *arguments[script])

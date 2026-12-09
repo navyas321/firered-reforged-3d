@@ -1698,6 +1698,18 @@ pub struct State {
     /// 50). Absent in a save made before 0.21.0 (the game could not be cleared): empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hall_of_fame: Vec<HofRecord>,
+    /// The field's weather a script has put in force on this map (`setweather` then `doweather`, scrcmd.c 685-703), until the player leaves it:
+    /// weather.rs reads it. Saved, as FireRed saves it (gSaveBlock1Ptr->weather, which ResumePausedWeather puts back in force when the save is
+    /// loaded, field_weather_util.c 47-52). Absent in an older save: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<u16>,
+    /// The map `weather` was put in force on: leaving it ends the script's weather (the next map's header is the saved weather again,
+    /// SetSavedWeatherFromCurrMapHeader), and a save loaded on it keeps it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub weather_map: String,
+    /// What `setweather` has told the game (SetSavedWeather) and `doweather` has not yet put into force (SetNextWeather(GetSavedWeather())). Not saved.
+    #[serde(skip)]
+    pub weather_next: Option<u16>,
     /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1746,12 @@ pub struct State {
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
     pub pp_modern: bool,
+    /// The team's stats were worked out from Modern's base stats (true) or FireRed's (false: every save made before this field, whatever its rules; a Modern
+    /// one is worked out again, which changes nothing it already had). Session::follow_rules brings them to the rules' on loading, even when the data's
+    /// numbers already are the rules' (CalculateMonStats, as FireRed does when a Pokemon is loaded). A save made before this field has None: its team is worked
+    /// out once, whichever numbers it was made under.
+    #[serde(default)]
+    pub stats_modern: Option<bool>,
     /// CH-5, CH-6: the ball the battle's ball button throws, the one last chosen by stepping left and right on the
     /// battle's row or by a throw from the BAG's POKe BALLS pocket (an item number; the POKe BALL in a save made before it).
     #[serde(default = "default_poke_ball")]
@@ -1759,6 +1777,15 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gSaveBlock1Ptr->easyChatProfile (easy_chat.c): the four words of the profile the Mystery Event Club's woman asks for, as FireRed saves them
+    /// (`group << 9 | index`). Empty while none was made: FireRed's default words then (I AM A POKéMON FRIEND). Absent in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_profile: Vec<u16>,
+    /// gSaveBlock1Ptr->mysteryGift.questionnaireWords (mystery_gift.c 82-85): the four words of the Viridian Mart's questionnaire, written by
+    /// OK (CommitECWords) and shown again on the next visit. Empty while none was given: four empty places (InitQuestionnaireWords). Absent
+    /// in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_questionnaire: Vec<u16>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -1969,6 +1996,10 @@ pub struct Rules {
     /// stands at home and moves only as it always did). DYNAMIC in both presets; missing from an older save: DYNAMIC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_camera: Option<u8>,
+    /// TEXT SPEED (FireRed's OPTION row): 0 SLOW, 1 MID, 2 FAST, 3 INSTANT. FAST in Modern, MID (FireRed's own default) in FireRed original;
+    /// missing from an older settings file or save: that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_speed: Option<u8>,
 }
 
 fn yes() -> bool {
@@ -2017,10 +2048,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0), battle_camera: Some(0) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0), battle_camera: Some(0), text_speed: Some(2) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1), battle_camera: Some(0) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1), battle_camera: Some(0), text_speed: Some(1) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -2042,6 +2073,11 @@ impl Rules {
     /// never shown and POKeRUS never appears (FireRed's own infection is an empty stub, pokemon.c 5606-5688). Custom has them with
     /// Modern, as NO HMs does. It has no row of its own: it follows the preset.
     pub fn modern_extras(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// BRAILLE READING (row braille-signs): under Modern (and Custom, as NO HMs) a braille sign shows, under its dots, the words it was written
+    /// with, in small letters; under FireRed original only the dots, as FireRed. It has no row of its own: it follows the preset.
+    pub fn braille_reading(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// FOLLOWING POKEMON (design FP, POKEMON-follower-summary-and-moves.md section 4): under Modern (and Custom, as NO HMs) the Pokemon the
@@ -2080,7 +2116,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), battle_camera: Some(self.battle_camera()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), battle_camera: Some(self.battle_camera()), text_speed: Some(self.text_speed()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -2118,6 +2154,11 @@ impl Rules {
     /// BATTLE CAMERA's value (0 DYNAMIC, 1 STATIC): the row's own, else DYNAMIC.
     pub fn battle_camera(self) -> u8 {
         self.battle_camera.unwrap_or(0).min(1)
+    }
+    /// TEXT SPEED's value (0 SLOW, 1 MID, 2 FAST, 3 INSTANT): the row's own, else FAST with MODERN BATTLES and MID (FireRed's default) without;
+    /// a value past the last is MID (GetTextSpeedSetting, talk::setting).
+    pub fn text_speed(self) -> u8 {
+        crate::talk::setting(self.text_speed.unwrap_or(if self.split { 2 } else { crate::talk::MID_SETTING }))
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -2554,6 +2595,11 @@ impl State {
         }
         Ok(())
     }
+    /// POISON IN THE FIELD (BL-3217): whether a step the player walks is counted for field poison at all: only under the rule (FireRed original), and never
+    /// on a forced-movement tile (the field asks this before `field_poison_step`).
+    pub fn field_poison_on(&self, forced: bool) -> bool {
+        self.rules().poison_in_field() && !forced
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
@@ -2683,12 +2729,16 @@ impl State {
             met_here: Default::default(),
             stood_on: Default::default(),
             hall_of_fame: Vec::new(),
+            weather: None,
+            weather_next: None,
+            weather_map: String::new(),
             rules: Some(Rules::modern()),
             last_repel: 0,
             play: None,
             player_name: None,
             rival_name: None,
             pp_modern: data.modern_numbers,
+            stats_modern: Some(data.modern_numbers),
             selected_ball: default_poke_ball(),
             pc_items: starting_pc_items(),
             saved_music: 0,
@@ -2696,6 +2746,8 @@ impl State {
             registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
+            easy_chat_profile: Vec::new(),
+            easy_chat_questionnaire: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
@@ -3096,12 +3148,16 @@ impl State {
         {
             return Err("Unsupported or malformed native save".into());
         }
+        // The script's weather in the save (gSaveBlock1Ptr->weather) is one this game draws, or the save is refused, naming it.
+        if let Some(kind) = self.weather {
+            crate::weather::translate(kind).map_err(|e| format!("the save's weather: {e}"))?;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod repel_tests {
+pub(crate) mod repel_tests {
     use super::{
         BoxPokemon, DEX_FLAG_BYTES, DEX_MAX_BYTES, Data, Events, GiveMonResult, IN_BOX_COUNT, OtId, Pokemon, State,
         TOTAL_BOXES_COUNT, species_to_national_dex,
@@ -3282,7 +3338,7 @@ mod repel_tests {
     /// FireRed original; a save from before them follows MODERN BATTLES; one moved shows CUSTOM and back shows the preset. NO BAG LIMIT through
     /// the real bag: a full pocket takes one more kind of item with the rule on and refuses it with FireRed's, and a save with a longer pocket loads.
     #[test]
-    fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
+    pub(crate) fn the_modern_item_rows_follow_the_presets_and_the_bag_grows() {
         use crate::core::{Preset, Rules};
         let (m, f) = (Rules::modern(), Rules::firered());
         assert_eq!((m.tms_kept(), m.bag_unlimited(), m.repel_again()), (true, true, true));
@@ -4060,7 +4116,7 @@ mod trainer_tests {
 }
 
 #[cfg(test)]
-mod rules_tests {
+pub(crate) mod rules_tests {
     use super::{Data, Preset, Rules, State};
 
     /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
@@ -4101,6 +4157,22 @@ mod rules_tests {
         assert!(data.moves.iter().all(|(id, m)| m.pp == firered.moves[id].pp && m.fields == firered.moves[id].fields), "every move back to FireRed's exactly");
         mon.recalculate(&data).unwrap();
         assert_eq!(mon.stats, before);
+    }
+
+    /// TEXT SPEED: FAST with the modern rules and MID (FireRed's own) with FireRed original; a settings file or save from before the row reads
+    /// the preset's value; a value set by hand is kept and shows CUSTOM.
+    #[test]
+    pub(crate) fn text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default() {
+        assert_eq!((Rules::modern().text_speed(), Rules::firered().text_speed()), (2, 1));
+        let old = |r: Rules| Rules { text_speed: None, ..r };
+        assert_eq!((old(Rules::modern()).text_speed(), old(Rules::firered()).text_speed()), (2, 1));
+        assert_eq!(old(Rules::modern()).preset(), Preset::Modern);
+        assert_eq!(old(Rules::firered()).preset(), Preset::FireRed);
+        let json = serde_json::to_string(&old(Rules::firered())).unwrap();
+        assert!(!json.contains("text_speed"), "{json}");
+        let slow = Rules { text_speed: Some(0), ..Rules::modern() };
+        assert_eq!((slow.text_speed(), slow.preset()), (0, Preset::Custom));
+        assert_eq!(Rules { text_speed: Some(9), ..Rules::modern() }.text_speed(), 1, "past the last is MID (GetTextSpeedSetting)");
     }
 
     #[test]

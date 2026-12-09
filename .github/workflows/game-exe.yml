@@ -1,4 +1,4 @@
-name: Game exe for a pull request
+name: PR label (game exe)
 
 # A pull request's release game exe, built only while the pull request carries the label game-exe (owner 12-08: an
 # everyday pull request's check skips the release build; build.yml tests it in the quick profile). orch-tools\fetch-ci-exe.ps1
@@ -8,6 +8,8 @@ name: Game exe for a pull request
 # push, a tag, a run by hand, a pull request with the full build): .github/scripts/gather_game_exe.ps1. fetch-ci-exe.ps1 takes
 # either; it adds the label only when the head has neither. The exe is the pull request's merge with its base, as build.yml's check builds it.
 # No ROM, BIOS or Let's Go files are used or published.
+# No push trigger (lead, owner 12-09): the merge train's train/<stamp> pushes built here, and the train is retired (D-843). A commit of
+# the line is built by build.yml's push run, which uploads the same artifact (fetch-ci-exe.ps1 -Sha fetches it).
 # Its job is named "game-exe", never "windows" (the check main requires), and without the label it is skipped: a skipped
 # job here says nothing about the tests.
 
@@ -108,7 +110,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'the game exe did not build in release' }
 
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
-        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha }}'
+        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
 
       - uses: actions/upload-artifact@v7
         with:
