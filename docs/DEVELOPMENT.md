@@ -90,8 +90,8 @@ Setup.exe --uninstall          # opens on the remove page
 
 The one timed run on record for the v0.19.2 Setup is the owner's install of 12-09 (an update from 0.19.1, quiet PC, taken from Setup's own
 `setup-log.txt`). It did not finish installing: the FireRed part failed at 6 s because Setup had not packed `import_item_icons.py` (#851), and the
-Let's Go part ran on. Setup took 53.5 minutes in all: unpacking 3.2 minutes, the Let's Go import 45.7 minutes (the areas stage 2741 s, the longest
-of its stages), copying the result into the game's folder 1.9 minutes. This is not the time of a finished install, and no finished install of
+Let's Go part ran on. Setup ran 53.5 minutes (its log's last mark is 53.4): unpacking 3.2 minutes, the Let's Go import 45.7 minutes (the areas stage 2741 s; the other stages ran beside it and
+printed no time), copying the result into the game's folder 1.9 minutes. This is not the time of a finished install, and no finished install of
 v0.19.2 has been timed. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per
 stage; time a Setup from those lines, not from a stopwatch.
 
