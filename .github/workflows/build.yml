@@ -529,6 +529,9 @@ jobs:
           # The town map's pictures come out of a made-up file naming every piece of FireRed's region map the screen draws.
           python -I tools/test_town_map_art.py
           if ($LASTEXITCODE) { throw 'the town map import does not name every piece (test_town_map_art.py)' }
+          # The horizontal fog's picture (field weather) comes out of a made-up file with FireRed's blend in its colours.
+          python -I tools/test_weather_fog_art.py
+          if ($LASTEXITCODE) { throw 'the fog import is not FireRed blend (test_weather_fog_art.py)' }
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
