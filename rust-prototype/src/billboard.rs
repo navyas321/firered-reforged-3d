@@ -49,7 +49,8 @@ pub(super) fn picture_kind(key: &str) -> &str {
 
 /// The picture file (under the assets) of `key` on `side`; the shiny pair when `shiny`.
 pub(super) fn picture_file(key: &str, side: Side, shiny: bool) -> String {
-    let lower = picture_kind(key).to_lowercase();
+    let key = picture_kind(key);
+    let lower = key.to_lowercase();
     match (side, shiny) {
         (Side::Front, false) => super::battle_screen::sprite_path(&lower, true),
         (Side::Back, false) => super::battle_screen::sprite_path(&lower, false),
