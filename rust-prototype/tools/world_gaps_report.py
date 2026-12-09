@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'let
 import world_fit  # noqa: E402
 import scenery_kinds  # noqa: E402
 import wall_faces  # noqa: E402
-import import_letsgo_field as importer  # noqa: E402  (the importer's own ledge rule: ledges() asks it, the report keeps no rule of its own)
+import ledge_rule  # noqa: E402  (the importer's own ledge rule, import_letsgo_field.py imports the same module: ledges() asks it, the report keeps no rule of its own)
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -907,8 +907,8 @@ def ledges(m, heights, lips, ridge=False):
                 drop = heights.sample(x + 0.3 * d[0], z + 0.3 * d[1]) - heights.sample(x + 0.7 * d[0], z + 0.7 * d[1])
                 # The importer's rule (import_letsgo_field.ledge_ground): the ground has its own ledge here when it falls across the whole
                 # jump (ledge_stepped) or, in a town, from the upper cell to the foot cell (model_steps). No number of the report's own.
-                stepped = importer.ledge_stepped(heights.res, heights.grid, x, z, d) or (
-                    importer.town(m) and importer.model_steps(heights.grid, heights.res, x, z, d))
+                stepped = ledge_rule.ledge_stepped(heights.res, heights.grid, x, z, d) or (
+                    ledge_rule.town(m) and ledge_rule.model_steps(heights.grid, heights.res, x, z, d))
             out.append(dict(tile=[x, z], drop=round(drop, 2), stepped=stepped, lip=bool(lips), way='ridge' if ridge else 'ground',
                             jump={(1, 0): 'east', (-1, 0): 'west', (0, -1): 'north', (0, 1): 'south'}[d]))
     return out

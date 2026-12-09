@@ -305,3 +305,15 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
         assert got is not None and got['cells'] == []
     finally:
         world_fit.door_face, world_fit.tile_face, area_rules.placed_cells = saved
+
+
+def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
+    import ledge_rule
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        import world_gaps_report
+    finally:
+        sys.path.pop(0)
+    assert imp.ledge_stepped is ledge_rule.ledge_stepped and imp.model_steps is ledge_rule.model_steps
+    assert imp.town is ledge_rule.town and imp.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
+    assert world_gaps_report.ledge_rule is ledge_rule

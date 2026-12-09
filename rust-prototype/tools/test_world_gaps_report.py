@@ -187,8 +187,8 @@ def stepped_by_report(map_type, row):
     return out[0]['stepped']
 
 
-def test_a_ledge_is_stepped_by_the_importers_rule_not_a_number_of_the_reports():
-    import import_letsgo_field as imp
+def test_a_ledge_is_stepped_by_the_ledge_rule_not_a_number_of_the_reports():
+    import ledge_rule      # the module the importer's ledge rule lives in (test_stage2_rules.py checks the importer calls this one)
     cases = [
         ('MAP_TYPE_ROUTE', [3, 3, 2.5, 2.5, 2, 2], True),      # the ground falls across the whole jump
         ('MAP_TYPE_ROUTE', [1, 1, 1, 1, 1, 1], False),         # flat: no ledge in the ground
@@ -200,7 +200,7 @@ def test_a_ledge_is_stepped_by_the_importers_rule_not_a_number_of_the_reports():
     for map_type, row, want in cases:
         assert stepped_by_report(map_type, row) == want, (map_type, row)
         grid = [row, row]
-        rule = imp.ledge_stepped(2, grid, 1, 0, (1, 0)) or (map_type == 'MAP_TYPE_TOWN' and imp.model_steps(grid, 2, 1, 0, (1, 0)))
+        rule = ledge_rule.ledge_stepped(2, grid, 1, 0, (1, 0)) or (map_type == 'MAP_TYPE_TOWN' and ledge_rule.model_steps(grid, 2, 1, 0, (1, 0)))
         assert stepped_by_report(map_type, row) == rule
 
 
