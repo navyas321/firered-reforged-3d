@@ -153,9 +153,11 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
+    (server, balls): (Option<Res<AssetServer>>, Option<Res<super::item_balls::ItemPictures>>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let draw = &mut *draw;
+    let balls = balls.as_deref();
     if !screen.shop.open {
         if let Some(root) = draw.root.take() {
             c.entity(root).despawn();
@@ -221,7 +223,8 @@ pub(super) fn draw(
                     for i in top..end {
                         let (name, right) = &shown.rows[i];
                         let icon = ids.get(i).copied().flatten().map_or(Icon::Exit, |id| icon_for(data, id));
-                        parts::list_row_with(col, &kit, icon, name, right, cursor == Some(i), accent, t::CARD_W, (Button, Hit::Row(i)));
+                        let own = server.as_deref().zip(ids.get(i).copied().flatten()).and_then(|(s, id)| super::bag_draw::item_image(s, balls, data, id));
+                        parts::list_row_item_with(col, &kit, icon, own, name, right, cursor == Some(i), accent, t::CARD_W, (Button, Hit::Row(i)));
                     }
                     if end < shown.rows.len() {
                         col.spawn(kit.text(t::BODY_SMALL, format!("{} more below", shown.rows.len() - end), t::INK_SOFT));
@@ -246,7 +249,8 @@ pub(super) fn draw(
                             _ => Icon::Item,
                         };
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                            parts::big_disc(top, &kit, Some(Portrait::Item(kit.icons.get(picture))));
+                            let own = server.as_deref().zip(cursor.and_then(|i| ids.get(i).copied().flatten())).and_then(|(s, id)| super::bag_draw::item_image(s, balls, data, id));
+                            parts::big_disc(top, &kit, Some(Portrait::Item(own.unwrap_or_else(|| kit.icons.get(picture)))));
                             top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
                                 let title = shown.highlighted.clone().unwrap_or_else(|| shops_data.say("gFameCheckerText_Cancel", &[]));
                                 match &shown.machine {
