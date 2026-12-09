@@ -352,6 +352,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look19") {
+            return Self { result: enabled.then_some(result), script: look19_script(), min_checks: 4, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
         }
@@ -629,6 +632,23 @@ fn look45_script() -> Vec<Step> {
             v.extend([Step::FlashOn, Step::Scenery]);
         }
         v.extend([Step::Stands(map, x, y), Step::Shot(name)]);
+    }
+    v
+}
+
+/// 0.19.0, the look row of Route 24's ledges (design/LOOK-route24-ledges.md; the Route 17 piece adds its own places): the player placed at each
+/// named cell once the map's scenery is fitted, and a picture (ride-look19-*.png). It fails when a named map's scenery is not loaded.
+fn look19_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 4] = [
+        ("route24", 8, 9, "ride-look19-r24-1-shelf"),
+        ("route24", 15, 8, "ride-look19-r24-2-lane"),
+        ("route24", 20, 9, "ride-look19-r24-3-east"),
+        ("route24", 11, 17, "ride-look19-r24-4-bridge"),
+    ];
+    // Every picture waits for the game's scenery signal (`Step::Scenery`), and nothing else: no frame count decides it.
+    let mut v = Vec::new();
+    for (map, x, y, name) in PLACES {
+        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }

@@ -291,7 +291,7 @@ pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
 
 /// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
 /// raised; the ledge cell itself is a ridge. It rises over its own depth from the ground on the upper side to this
-/// height at the edge one jumps over (Route 1's own step is about this much: world_gaps_report.py's 0.45), shows a
+/// height at the edge one jumps over (Route 1's own step is about this much), shows a
 /// drop face of that height on the jump side this far from the cell's centre, and its lip runs along that edge.
 pub const KIT_LEDGE_TOP: f32 = 0.5;
 pub const KIT_LEDGE_FRONT: f32 = 0.4;

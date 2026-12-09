@@ -40,7 +40,7 @@ def counts(m):
     return dict(blocked_not_drawn=len(m['blocked_not_drawn']), invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
                 doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
                 ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
-                ledges_without_drop=sum(1 for x in m['ledges'] if x['drop'] < 0.45),
+                ledges_without_drop=sum(1 for x in m['ledges'] if not x['stepped']),
                 # The census (design VERMILION-harbour-fix): A walkable under water, D water drawn as land, E water under two seas, F walkable with
                 # no Let's Go ground. Cells per class; a count that grows fails.
                 **{f'census_{c}': sum(g['cells'] for g in m.get('census', {}).get(c, [])) for c in 'ADEF'})
