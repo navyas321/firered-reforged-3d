@@ -7,7 +7,7 @@ import math
 import re
 import statistics
 
-# SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c, sSeviiMapsecs: the three Sevii region
+# SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
 # maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
 SEVII_MAPSECS = frozenset((
     'MAPSEC_ONE_ISLAND', 'MAPSEC_TWO_ISLAND', 'MAPSEC_THREE_ISLAND', 'MAPSEC_KINDLE_ROAD', 'MAPSEC_TREASURE_BEACH',
@@ -60,7 +60,7 @@ SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'se
 # SV-B: the islands' own outdoor tilesets, in the design's order (One to Three, Four and Five, Six and Seven).
 ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
 
-# include/constants/metatile_behaviors.h
+# include/constants/metatile_behaviors.h:72-78 (MB_CAVE_DOOR 72, MB_LADDER 73, the arrow warps 74-77, MB_FALL_WARP 78)
 MB_CAVE_DOOR, MB_LADDER, MB_FALL_WARP = 0x60, 0x61, 0x66
 ARROW_SIDES = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}   # MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP: the side one walks out by
 
@@ -105,10 +105,12 @@ def warp_looks(fm):
     `world_fit` entries and `place_building`). `side` is None but for an arrow."""
     w = len(fm['tiles'][0])
     behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * len(fm['tiles']):
+        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its warps cannot be read")
     out = {}
     for wp in fm.get('warps', []):
         x, z = wp['at']
-        b = behaviours[z * w + x] if z * w + x < len(behaviours) else 0
+        b = behaviours[z * w + x]
         if b == MB_LADDER:
             out[(x, z)] = ('ladder', None)
         elif b in ARROW_SIDES:
@@ -181,7 +183,8 @@ def turned_root(thing, yaw):
 
 
 # SV-3 outdoors: the class of ground a cell one walks on shows, by FireRed's own data (import_world's tile letters and the
-# metatile behaviours of include/constants/metatile_behaviors.h), and the Let's Go picture each class wears: the picture of
+# metatile behaviours of include/constants/metatile_behaviors.h: MB_TALL_GRASS 6, MB_MOUNTAIN_TOP 12, MB_SHALLOW_WATER 21, MB_SAND 28,
+# MB_ROCK_STAIRS 36), and the Let's Go picture each class wears: the picture of
 # the donor whose name the class's pattern takes and that lies on the most up-facing area of the donor's faces. A picture is
 # Let's Go's common one (_com) or its area's own (_area02: Cinnabar's cliff tops wear cliff02_area02, none a _com cliff).
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
@@ -207,7 +210,10 @@ def cell_class(fm, x, z):
     if ch == 'X':
         return 'blocked'
     w = len(fm['tiles'][0])
-    b = (fm.get('behaviors') or [0] * (w * len(fm['tiles'])))[z * w + x]
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * len(fm['tiles']):
+        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its ground cannot be classed")
+    b = behaviours[z * w + x]
     if b in (MB_SAND, MB_SHALLOW_WATER):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
@@ -254,7 +260,7 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
 
 def sea_beds(mid, fm, ground, sea_levels):
     """SV-8 with the harbour's rule R1b: a Sevii island on its donor's sea has that sea as the one water over FireRed's water cells, so
-    no pond is written and each group of water cells (area_rules.ponds) is a bed at most a rim (0.12) under the sea's level
+    no pond is written and each group of water cells (area_rules.ponds) is a bed at least a rim (0.12) under the sea's level
     (harbour_rules.one_water); the importer lowers the ground half a unit under each bed's level. `ground(x, z)`: FireRed's ground;
     `sea_levels`: the flat planes of the sea file laid on the map. A sea with no flat plane stops the import, naming the map."""
     import area_rules

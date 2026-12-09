@@ -142,9 +142,10 @@ def dry_water(fm, hj, water):
 
 
 def buried_water(fm, hj, water):
-    """SV-8, R1b: FireRed's water cells whose water is drawn over ground at or above it: the game draws its floor under the height map
-    (presentation.rs floor_rows: each corner the lowest of the 25 half-tile points round it, the cell's middle among them, 0.35 under that),
-    so a cell whose ground at its middle is not under the water drawn there hides that water under the floor. Must be 0."""
+    """SV-8, R1b: FireRed's water cells whose ground at the middle is not under the water drawn there. The floor the game draws under the
+    height map (presentation.rs floor_rows: each corner the lowest of the 25 half-tile points round it, 0.35 under that) then lies at
+    most 0.35 under the water's level, and the Sevii seas lay it over them (12-08). A cell named here may still show its water where
+    the corners' lowest points lie deeper: the count names at least every cell that hides its sea. Must be 0."""
     res = hj['res']
     ponded = {tuple(c) for p in hj.get('ponds', []) for c in p['cells']}
     found = []
@@ -275,7 +276,7 @@ def main(argv):
     import import_letsgo_field
     print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
           'Blocking cells under half covered / all (D-260: of those, in no fill) / interior: in no fill and no walls file, no side met / shown: sides met all drawn / open: a side met under half covered and in no walls file | Unclassified materials | '
-          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Water under the player | FireRed water with none drawn | Water under the floor the game draws | Drawn by the game (MAPS) | README says |')
+          'Tall grass without Let\'s Go grass | Cliff faces on cells one walks on | Props off the ground | Walkable-to-walkable risers | Water under the player | FireRed water with none drawn | Water over ground at or above it | Drawn by the game (MAPS) | README says |')
     print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     detail = []
     bad = False
@@ -299,7 +300,7 @@ def main(argv):
         for cell in c['dry_water'][:8]:
             detail.append(f'- {mid} cell {list(cell)}: FireRed has water here and none is drawn (CE-5)')
         for cell in c['buried_water'][:8]:
-            detail.append(f'- {mid} cell {list(cell)}: the water drawn here lies under the floor the game draws, its ground not under it (SV-8)')
+            detail.append(f'- {mid} cell {list(cell)}: its ground at the middle is not under the water drawn there (SV-8)')
         bad |= bool(c['risers']) or bool(c['wade']) or bool(c['dry_water']) or bool(c['buried_water'])
         if c['cave']:
             # MC-2: no walkable cell's floor is the game's hole fill; MC-3: every ladder warp of the floor has its ladder.

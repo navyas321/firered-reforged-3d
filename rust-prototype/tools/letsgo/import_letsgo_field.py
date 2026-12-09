@@ -1891,7 +1891,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         shore = [terrain.sample(res, grid, x2, z2) for x, z in W_cells for x2, z2 in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
                  if 0 <= x2 < w and 0 <= z2 < h and area_rules.walkable(fm, x2, z2)]
         log(f"{mid}: the sea at {sea_levels}; FireRed's ground under the water cells {min(under):.2f}..{max(under):.2f}, "
-            f"on the shore {min(shore) if shore else 0:.2f}..{max(shore) if shore else 0:.2f} (SV-8)")
+            f"on the shore " + (f"{min(shore):.2f}..{max(shore):.2f}" if shore else "none (no cell one walks on beside the water)") + " (SV-8)")
     # Holes (BL-3103) and the water's bed, over every model.
     holes = None
     if not firered:
@@ -1934,10 +1934,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # sea is the one surface over FireRed's water cells, as a harbour's is: no pond is written and the cells' ground goes down to a bed under
     # the sea's level. (With the ground left at FireRed's level the game's floor, drawn under the height map, lay over the sea: Treasure
     # Beach's sea showed the floor's cliff picture.)
-    sevii_sea = bool(stand) and bool(stand[0]['seas'])
+    on_sea = bool(stand) and bool(stand[0]['seas'])      # (not `sevii_sea`: that local name would hide the function, read above for every island)
     has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
     pond_count = len(ponds)
-    if sevii_sea:
+    if on_sea:
         ponds, beds = [], stand_in.sea_beds(mid, fm, lambda x, z: terrain.sample(res, grid, x, z), sea_levels)
         log(f'{mid}: {len(beds)} group(s) of water cells lie on a bed under the sea at {min(sea_levels)} (SV-8)')
     else:
@@ -2001,7 +2001,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
-    if sevii_sea:
+    if on_sea:
         heights['water'] = min(sea_levels)      # SV-8: a swimmer's water line is the sea's surface (models.rs Scenery::surface), not the bed
     heights['ramps'] = ramps
     if not firered and not cave:

@@ -198,13 +198,6 @@ def test_the_map_lies_where_the_donors_sea_covers_every_water_cell_of_it():
     assert stand_in.sea_offset({(x, 0) for x in range(11)}, sea) is None
 
 
-if __name__ == '__main__':
-    for name, f in list(globals().items()):
-        if name.startswith('test_'):
-            f()
-    print('ok')
-
-
 def test_the_water_cells_lie_on_a_bed_under_the_sea_and_a_sea_with_no_plane_stops_the_import():
     # Treasure Beach's case: FireRed's ground 0 over a sea at -0.5. Each group of water cells is one bed, a rim under the sea, and
     # the ground goes half a unit under it (the importer), so the floor the game draws 0.35 under the ground lies under the sea.
@@ -217,3 +210,22 @@ def test_the_water_cells_lie_on_a_bed_under_the_sea_and_a_sea_with_no_plane_stop
         assert False, 'a sea with no flat plane was taken'
     except stand_in.SeviiError as e:
         assert 'treasure_beach' in str(e) and 'SV-8' in str(e)
+
+
+def test_no_local_name_of_the_importer_s_map_function_hides_a_function_of_the_module():
+    # 7e5d0958 named a local of import_map `sevii_sea`, the function import_map calls for every island before it: Python made the name
+    # local through the whole function and every island stopped with UnboundLocalError (the Opus read, 12-09). Read from the source.
+    import symtable
+    path = os.path.join(HERE, 'import_letsgo_field.py')
+    top = symtable.symtable(open(path, encoding='utf-8').read(), path, 'exec')
+    functions = {c.get_name() for c in top.get_children() if c.get_type() == 'function'}
+    imap = next(c for c in top.get_children() if c.get_name() == 'import_map')
+    hidden = sorted(n for n in imap.get_identifiers() if n in functions and imap.lookup(n).is_local())
+    assert hidden == [], hidden
+
+
+if __name__ == '__main__':
+    for name, f in list(globals().items()):
+        if name.startswith('test_'):
+            f()
+    print('ok')
