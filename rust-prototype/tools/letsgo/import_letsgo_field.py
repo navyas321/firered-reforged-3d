@@ -1424,8 +1424,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             ox, oz = OUTWARD[d['opening']]
             if d['opening'] not in alcoves:
                 alcoves[d['opening']] = alcove_depth(fm, list(entry0_cells), d['opening'])
-            # An arrow warp's face (world_fit.entry_face) is already on the far side of the warp cell, the alcove's first row: that row is not counted again.
-            recess, depth = door_recess(parts, src, d), max(0, alcoves[d['opening']] - (1 if entry.get('arrow') else 0))
+            # An arrow warp that points into the building: its face (world_fit.entry_face) is already on the far side of the warp cell, the alcove's first row: that row is not counted again.
+            recess, depth = door_recess(parts, src, d), max(0, alcoves[d['opening']] - (1 if entry.get('arrow') and OUTWARD.get(entry['arrow']) == (-ox, -oz) else 0))
             src = (src[0] + ox * recess, src[1] + oz * recess)
             dst = (dst[0] - ox * depth, dst[1] - oz * depth)
         tried.append((rec, d, keep, parts, src, dst))
@@ -2048,7 +2048,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         b['door_off'] = round(abs(pl['dst'][axis] + (d['centre'][axis] - pl['src'][axis]) * k - e['at'][axis]), 3)
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
-        face, front = world_fit.door_face(d), world_fit.tile_face(e['at'], d['opening'])
+        face, front = world_fit.door_face(d), world_fit.entry_face(e, d['opening'])
         if pl['src'] != face or pl['dst'] != front:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
                 f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')

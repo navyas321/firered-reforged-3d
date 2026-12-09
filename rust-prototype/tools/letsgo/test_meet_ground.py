@@ -79,10 +79,12 @@ def test_an_arrow_warp_entry_does_not_count_its_own_row_twice_in_the_alcove():
     # The merge of #848 (entry_face) with R1: an arrow warp's face is already past the warp cell, the alcove's first row; R1 must not move it again.
     import world_fit
     rows = ['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........', '........']
-    pl, door, entry = gate_and_house(rows, 4.5, arrow='down')
+    pl, door, entry = gate_and_house(rows, 4.5, arrow='up')      # the arrow points up, into the building north of the door
     assert pl is not None
-    face = world_fit.entry_face(entry, 'down')
-    assert pl['dst'] == face
+    assert world_fit.entry_face(entry, 'down') == (3.5, 3.5)
+    assert pl['dst'] == (3.5, 3.5)      # 2.5 when the warp row is counted twice
+    pl, door, entry = gate_and_house(rows, 4.5, arrow='down')      # an arrow pointing away from the building moves nothing by itself
+    assert pl['dst'] == (world_fit.tile_face(entry['at'], 'down')[0], world_fit.tile_face(entry['at'], 'down')[1] - 1)
 
 
 def test_a_house_door_set_in_its_frame_moves_back_by_its_recess_only_never_a_whole_cell():
