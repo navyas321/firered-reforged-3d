@@ -1076,6 +1076,7 @@ impl App {
 
         let lg_added = added("letsgo");
         let bd_added = added("bdsp");
+        let bd_stale = stale("Brilliant Diamond");
         let lg_chosen = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
         let lg_problem = self.game.error().is_some() || self.update.error().is_some() || self.keys.error().is_some() || self.letsgo().is_err();
         let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
@@ -1142,7 +1143,7 @@ impl App {
             ui.add_space(12.0);
             let bd_chosen = self.bd_game.path.is_some() || self.bd_update.path.is_some();
             let bd_problem = self.bd_game.error().is_some() || self.bd_update.error().is_some() || self.bdsp().is_err();
-            let bd_chip = file_chip(installed, bd_added, false, bd_chosen, bd_problem);
+            let bd_chip = file_chip(installed, bd_added, bd_stale.is_some(), bd_chosen, bd_problem);
             card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Pokémon Brilliant Diamond").size(18.0).strong());
@@ -1174,6 +1175,10 @@ impl App {
                     Ok(Some(bd)) => {
                         let gb = install::bdsp_space(&bd).div_ceil(1 << 30);
                         marked(ui, Mark::Note, RichText::new(format!("Unpacking the game and building its Pokémon takes a quarter of an hour or more, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.4 GB.")).color(DIM));
+                    }
+                    // Its models gone (Let's Go's Pokémon made again replace the folder): the files are needed again.
+                    Ok(None) if bd_added && bd_stale.is_some() => {
+                        marked(ui, Mark::Current, RichText::new(bd_stale.as_deref().unwrap_or_default()).color(ACCENT));
                     }
                     Ok(None) if bd_added => {
                         marked(ui, Mark::Done, RichText::new("Already added. Choose files only to add them again.").color(OK));

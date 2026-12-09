@@ -495,6 +495,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
                 "letsgo_rooms" => "room",
                 "letsgo_pokemon" => "Pokémon",
                 "letsgo_people" => "people",
+                "bdsp_pokemon" => "Brilliant Diamond Pokémon",
                 _ => "game",
             })]),
             _ => None,
@@ -685,6 +686,27 @@ mod tests {
 
     /// 0.20.0: the Brilliant Diamond importer is switched on: made from its own files ("Brilliant Diamond", stage bdsp_import.py), and its row
     /// still says what it takes, adds and is without, the README the same words (road item 9). A switched-off group is never made.
+    #[test]
+    fn brilliant_diamonds_models_gone_from_the_shared_manifest_are_files_missing() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bd-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let models = dir.join("assets/models");
+        std::fs::create_dir_all(models.join("bd0152")).unwrap();
+        let bd = recipes().into_iter().find(|r| r.group == "bdsp_pokemon").unwrap();
+        let lg = recipes().into_iter().find(|r| r.group == "letsgo_pokemon").unwrap();
+        let write = |text: &str| std::fs::write(models.join("slice-models.json"), text).unwrap();
+        // Let's Go's Pokémon made again: the manifest holds only theirs, so Brilliant Diamond's group is missing its files.
+        write(r#"[{"key": "red", "file": "models/red/red.glb"}]"#);
+        assert!(files_missing(&dir, &bd));
+        std::fs::write(models.join("bd0152/bd0152.glb"), b"glb").unwrap();
+        write(r#"[{"key": "chikorita", "file": "models/bd0152/bd0152.glb", "dex": 152, "source": "bdsp"}]"#);
+        assert!(!files_missing(&dir, &bd), "its entry and file are there");
+        assert!(!files_missing(&dir, &lg), "Let's Go's check leaves Brilliant Diamond's entries out");
+        std::fs::remove_file(models.join("bd0152/bd0152.glb")).unwrap();
+        assert!(files_missing(&dir, &bd) && !files_missing(&dir, &lg), "a file of one gone is Brilliant Diamond's to make again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_brilliant_diamond_recipe_is_on_and_described() {
         let bd: Vec<_> = recipes().into_iter().filter(|r| r.group == "bdsp_pokemon").collect();
