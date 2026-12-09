@@ -77,10 +77,11 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
     n < below
 }
 
-/// Whether the picture for `file` has been captured (its `ScreenshotCaptured` reached `on_captured*`, which runs in the same trigger as
-/// `save_to_disk`): a captured picture with no file on disk is a failed save, not one still to come.
-pub fn captured(file: &std::path::Path) -> bool {
-    PICTURES.lock().is_ok_and(|v| v.iter().any(|(f, _, _)| f == file))
+/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which runs in the same
+/// trigger as `save_to_disk`, is one row): a capture asked for after this count is in once the count has grown, and then a missing file is
+/// a failed save, not one still to come. A second picture of the same name is told from the first by the count.
+pub fn captures(file: &std::path::Path) -> Result<usize, String> {
+    PICTURES.lock().map(|v| v.iter().filter(|(f, _, _)| f == file).count()).map_err(|e| format!("the pictures list is poisoned: {e}"))
 }
 
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
