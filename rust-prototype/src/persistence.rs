@@ -334,17 +334,22 @@ impl Session {
             self.state.keep_pp_spent(&self.data, &spent);
             self.state.pp_modern = modern;
         }
-        if !numbers_change && self.state.stats_modern == modern {
+        if !numbers_change && self.state.stats_modern == Some(modern) {
             return;
         }
         self.data.use_modern_numbers(modern);
         let Session { data, state, .. } = self;
         for p in &mut state.party {
+            // The hit points keep what they were by the change of the most HP, never below 1 for one that stood and never above the new most
+            // (FireRed's own CalculateMonStats formula wraps a 16-bit number when a preset's base HP is lower, which a change of rules must not do).
+            let (hp, old_max) = (i32::from(p.hp), i32::from(p.stats[0]));
             if let Err(e) = p.recalculate(data) {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
+            } else if hp != 0 && p.species != data.ids["SPECIES_SHEDINJA"] {
+                p.hp = (hp + i32::from(p.stats[0]) - old_max).clamp(1, i32::from(p.stats[0])) as u16;
             }
         }
-        state.stats_modern = modern;
+        state.stats_modern = Some(modern);
     }
     /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
     /// the shoes are the player's while FireRed's flag (FLAG_SYS_B_DASH) is set, and the flag is set while the rules are not FireRed
@@ -1423,7 +1428,7 @@ pub(crate) mod tests {
             // the loaded preset's base stats (CalculateMonStats), each exactly: the fault, if any, shows every input.
             for (n, p) in again.state.party.iter().enumerate() {
                 let info = again.data.kind_row(p.species, p.form).unwrap();
-                let level = (1..=100).take_while(|&l| again.data.experience[info.growth][l] <= p.experience).last().unwrap_or(0) as u32;
+                let level = (1..=100).take_while(|&l| again.data.experience[info.growth][l] <= p.experience).last().expect("a level") as u32;
                 let expected: Vec<u32> = (0..6)
                     .map(|i| {
                         let n0 = (2 * u32::from(info.base[i]) + u32::from(p.ivs[i]) + u32::from(p.evs[i]) / 4) * level / 100;
@@ -1698,7 +1703,7 @@ pub(super) fn follow_rules(mut session: ResMut<Session>) {
     // SH-1: the shiny odds follow the rules (the one test, core::is_shiny, reads them).
     firered_native_prototype::core::set_shiny_odds(session.state.rules().shiny_odds());
     let modern = session.state.rules().split;
-    if modern != session.data.modern_numbers || modern != session.state.pp_modern || modern != session.state.stats_modern {
+    if modern != session.data.modern_numbers || modern != session.state.pp_modern || session.state.stats_modern != Some(modern) {
         session.follow_rules();
     }
 }

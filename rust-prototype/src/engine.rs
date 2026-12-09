@@ -18814,6 +18814,7 @@ pub(crate) mod tests {
     /// rounded to the nearest (a half up) with Modern's, at least 1, for the same Pokemon and the same hit.
     pub(crate) fn recoil_is_rounded_down_by_firered_s_fractions_and_to_the_nearest_by_modern_s() {
         let (d, all) = data();
+        let mut a_quarter_is_not_whole = false;
         for level in 30..=45 {
             for modern in [false, true] {
                 let mut b = Battle::new(&d, 7);
@@ -18827,8 +18828,11 @@ pub(crate) mod tests {
                 let dealt = b.mons[1].stats[0] - b.mons[1].hp;
                 let recoil = if modern { ((dealt + 2) / 4).max(1) } else { (dealt / 4).max(1) };
                 assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "modern {modern}, level {level}, dealt {dealt}: {:?}", b.log);
+                a_quarter_is_not_whole |= dealt % 4 >= 2;
             }
         }
+        // The two roundings differ only when the hit's quarter is 0.5 or more over a whole number: some level of the 16 must give such a hit, or the test cannot tell the rules apart.
+        assert!(a_quarter_is_not_whole, "some hit of the 16 has dealt % 4 >= 2");
     }
 
     /// MB-8, the details switch played under both: FOLLOW ME fails outside a double battle with Modern's details and works with FireRed's.

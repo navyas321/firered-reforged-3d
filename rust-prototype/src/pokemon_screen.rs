@@ -1359,6 +1359,12 @@ pub(crate) mod tests {
             let got = ["MOVE_BITE", "MOVE_SWIFT", "MOVE_GROWL"].map(|m| category_chip(&data, data.ids[m], rules.split).map(|(word, _)| word));
             assert_eq!(got, chips, "{rules:?}");
         }
+        // Design section 6: on every move: under FireRed original none has one, under Modern each of FireRed's moves has one of the three words.
+        for (name, id) in data.ids.iter().filter(|(k, v)| k.starts_with("MOVE_") && **v != 0 && data.moves.contains_key(*k)) {
+            assert_eq!(category_chip(&data, *id, false), None, "{name} under FireRed original");
+            let word = category_chip(&data, *id, true).map(|(word, _)| word);
+            assert!(matches!(word, Some("PHYSICAL" | "SPECIAL" | "STATUS")), "{name} under Modern: {word:?}");
+        }
     }
 
     /// MOVE MEMORY (BL-3012, the rules' row): the MOVES page's bar names A as MOVE MEMORY under Modern's rule and has no A prompt under FireRed original's, for a

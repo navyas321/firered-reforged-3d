@@ -240,5 +240,8 @@ fn extra_legends() {
 
 /// STATS ST-3: the most EVs one stat can hold is FireRed's 255 with FireRed original's rules and 252 with Modern's (the last three could never add a point).
 fn the_ev_cap() {
+    // The limit the rules give, then the gain of a battle's yield through the real function: 250 EVs and a yield of 10 end at 255 under FireRed's rules and 252 under Modern's.
+    let gained = |rules: Rules| crate::engine_items::gain_evs([250, 0, 0, 0, 0, 0], [10, 0, 0, 0, 0, 0], None, 0, crate::engine_items::ev_stat_limit(rules.split));
     assert_eq!((crate::engine_items::ev_stat_limit(Rules::firered().split), crate::engine_items::ev_stat_limit(Rules::modern().split)), (255, 252));
+    assert_eq!((gained(Rules::firered())[0], gained(Rules::modern())[0]), (255, 252));
 }

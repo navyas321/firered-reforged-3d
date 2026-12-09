@@ -4941,18 +4941,21 @@ RATTATA") } else { name.to_string() };
                 ShowEvent::FaintAnimation { side: 1 },
             ];
             p.chosen(turn_beats(&ev, false, "", true));
-            let mut taken = 0;
+            let mut first = None;
             for _ in 0..1800 {
                 p.step(1. / 60., false, false);
-                taken += usize::from(p.shot.is_some());
+                if first.is_none() {
+                    first = p.shot.as_ref().map(|s| (s.side, s.target));
+                }
             }
-            (p.battle_scenes, taken)
+            (p.battle_scenes, first)
         };
-        let (modern_scenes, modern_shots) = shots(Rules::modern());
-        let (firered_scenes, firered_shots) = shots(Rules::firered());
+        let (modern_scenes, modern_first) = shots(Rules::modern());
+        let (firered_scenes, firered_first) = shots(Rules::firered());
         assert_eq!((modern_scenes, firered_scenes), (Scenes::Full, Scenes::Plain));
-        assert_eq!(firered_shots, 0, "PLAIN plays none of the added camera");
-        assert!(modern_shots > 0, "FULL's camera takes its shots");
+        assert_eq!(firered_first, None, "PLAIN plays none of the added camera");
+        // The faint's moment (MomentKind::Faint) is taken from the foe's side (side 1) looking at the side that fainted: the shot's side is 0, its target 1.
+        assert_eq!(modern_first, Some((0, 1)), "FULL's first shot is the faint's");
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
