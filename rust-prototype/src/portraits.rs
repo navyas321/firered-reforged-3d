@@ -489,8 +489,8 @@ pub(super) enum Pick {
 pub(super) fn pick(has: impl Fn(&str) -> bool, key: &str) -> Pick {
     // A shiny key (`models::worn_key` for a kind with no model) draws FireRed's front in its shiny colours (import_battle_art.py writes
     // <key>_front_shiny.png for every kind); FireRed's party icons have no shiny colours, so the icon and the letter are the kind's own.
-    let (kind, shiny) = match key.strip_suffix(super::models::SHINY) { Some(k) => (k, true), None => (key, false) };
-    let front = if shiny { super::battle_screen::shiny_front_path(kind) } else { super::battle_screen::sprite_path(kind, true) };
+    let (kind, shiny) = super::billboard::kind_and_shiny(key);
+    let front = super::billboard::picture_file(kind, super::billboard::Side::Front, shiny);
     if has(&front) {
         return Pick::Front(front);
     }
