@@ -103,6 +103,7 @@ pub(super) fn drive(
     mut field: ResMut<field_screen::Field>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
+    printer: Res<super::field_hud::BoxPrinter>,
 ) {
     if !ts.enabled() || ts.done {
         return;
@@ -214,8 +215,8 @@ pub(super) fn drive(
         }
         Stage::Open => {
             // The box as the hud's printer last drew it (this runs before the hud in the frame).
-            let printing = firered_native_prototype::talk::field_printing();
-            let (on_box, letters) = firered_native_prototype::talk::field_progress();
+            let printing = printer.printing();
+            let (on_box, letters) = printer.progress();
             ts.seen_printing |= printing;
             // Printed: seen printing and no longer, or the whole page on the box at once (INSTANT).
             let whole = letters > 0 && on_box == letters;
@@ -308,6 +309,7 @@ pub(super) fn capture(
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
     time: Res<Time>,
+    printer: Res<super::field_hud::BoxPrinter>,
 ) {
     if !ts.enabled() || ts.done {
         return;
@@ -335,7 +337,7 @@ pub(super) fn capture(
         "x": p.x, "y": p.y, "window": [size.x, size.y],
         "stepping": field.actors.stepping(who), "facing_off_deg": off,
         "dialogue": s.game.dialogue.is_some(),
-        "printing": firered_native_prototype::talk::field_printing(), "box_letters": firered_native_prototype::talk::field_progress(),
+        "printing": printer.printing(), "box_letters": printer.progress(),
         "text_speed": firered_native_prototype::talk::speed_label(firered_native_prototype::talk::speed()),
     }));
     ts.taken += 1;

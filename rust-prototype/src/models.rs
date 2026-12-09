@@ -2132,7 +2132,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -2153,9 +2153,9 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
-    // The person a script is speaking for, while the field's box prints the page they say (talk.rs: FireRed's printer, run by the hud; this
+    // The person a script is speaking for, while the field's box prints the page they say (field_hud::BoxPrinter, run by the hud; this
     // reads the box as the last frame drew it).
-    let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), firered_native_prototype::talk::field_printing());
+    let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), printer.printing());
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }

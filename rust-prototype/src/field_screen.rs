@@ -1706,7 +1706,10 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
     // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
     let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
-        if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default().into_iter().map(|l| (l, Some(firered_native_prototype::engine::SPEECH_ID))).collect() }
+        // One person's text is one string: each page but the last goes on to the next (engine::continues_string).
+        let pages = if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
+        let last = pages.len().saturating_sub(1);
+        pages.into_iter().enumerate().map(|(i, l)| (l, Some(if i < last { firered_native_prototype::engine::SPEECH_ID } else { firered_native_prototype::engine::SPEECH_LAST_ID }))).collect()
     };
     let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
     let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
@@ -2935,7 +2938,7 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
 /// One frame of the item storage while its script waits: an answered list goes on, a read line is acknowledged, the quantity takes the
 /// arrows (a held key repeats: menu_repeat.rs), and a list with a line for each row shows the one under the cursor. True when the
 /// storage has been left.
-fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>) -> Result<bool, String> {
+fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, keys: &ButtonInput<KeyCode>, printing: bool) -> Result<bool, String> {
     use firered_native_prototype::item_pc::{Out, Press};
     let Some(mut flow) = field.item_pc.take() else { return Ok(true) };
     let Session { data, state, .. } = &mut *session;
@@ -2961,7 +2964,8 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
             }
         }
         Out::Message(_) => {
-            if pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
+            // The storage's message is printed at TEXT SPEED; a press while it prints only speeds it up (field_hud::BoxPrinter).
+            if !printing && pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ShiftLeft, KeyCode::Backspace]) {
                 flow.ack(state);
             }
         }
@@ -3239,7 +3243,7 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>),
+    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
@@ -4025,8 +4029,10 @@ pub(super) fn update(
         }
         return;
     }
+    // text.c: a press while the box prints its page only speeds the printer up (field_hud::BoxPrinter); the page turns on a press once it
+    // is printed (TextPrinterWaitWithDownArrow / WaitForAorBPress after IsTextPrinterActive is false).
     let advance =
-        !started && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+        !started && !printer.printing() && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     let result = (|| -> Result<(), String> {
         tick_result?;
         // D-570(2): the card of the end credits holds the script until its time is up and the player presses on.
@@ -4296,7 +4302,7 @@ pub(super) fn update(
                 }
                 // The player's PC (item_pc.rs): its lists are asked one after another, each answered by the player, until TURN OFF.
                 Host::Special { ref name, .. } if name == "BedroomPC" || name == "PlayerPC" => {
-                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys)? {
+                    if !item_pc_step(&mut field, &mut simulation, &mut session, &keys, printer.printing())? {
                         return Ok(());
                     }
                     // TURN OFF: what the player did in it (the items he stored or took) is his work, kept if the script is abandoned.
@@ -6134,6 +6140,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .init_resource::<super::boxes_screen::BoxesScreen>()
     .init_resource::<super::screens_up::ScreensUp>()
+    .init_resource::<super::field_hud::BoxPrinter>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -7355,6 +7362,7 @@ mod trainer_battle_tests {
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -7440,6 +7448,7 @@ mod trainer_battle_tests {
         .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<crate::boxes_screen::BoxesScreen>()
         .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -7471,6 +7480,96 @@ mod trainer_battle_tests {
         let data: Vec<Cell> = app.world().resource::<Simulation>().world.map("pallet").npcs.iter().filter(|n| n.local_id == who).map(|n| n.at).collect();
         assert_ne!(stands, home, "he stands away from his home");
         assert_eq!(data, vec![stands], "the world's data has him where he stands");
+    }
+    /// TEXT SPEED (text.c RENDER_STATE_HANDLE_CHAR, then TextPrinterWaitWithDownArrow): Pallet Town's fat man's own script, through the field's
+    /// own update, shows his two pages; while the box's printer (field_hud::BoxPrinter, the one the hud prints with) is printing his first
+    /// page at MID, a press does not turn it; once the printer is done with it, a press turns it to his second page.
+    #[test]
+    fn a_press_while_the_page_prints_does_not_turn_it() {
+        use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        game.map = "pallet".into();
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .insert_resource(crate::roaming::Roamers::new(1))
+        .insert_resource(crate::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::evolution_screen::Evolution>()
+        .init_resource::<crate::script_music::ScriptMusic>()
+        .insert_resource(crate::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<crate::boxes_screen::BoxesScreen>()
+        .init_resource::<crate::screens_up::ScreensUp>()
+        .init_resource::<crate::field_hud::BoxPrinter>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        // His script, as a talk to him starts it (the actor's own script name from the map's data).
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            let script = field.actors.actors.iter().find(|a| a.object.script.contains("FatMan")).expect("the fat man").object.script.clone();
+            let vm = Vm::start(&field.data, &script).expect("his script");
+            field.vm = Some(vm);
+        }
+        app.world_mut().resource_mut::<Simulation>().game.script_locked = true;
+        // The script runs to its message and waits on it (Host::WaitMessage).
+        while !matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage)) {
+            assert!(app.world().resource::<Field>().vm.is_some(), "his script ended without waiting on a message: {}", app.world().resource::<Session>().error);
+            app.update();
+        }
+        let pages = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, pages, i)| (pages.clone(), *i)).expect("his message is on the box");
+        assert_eq!(pages, (vec!["Technology is incredible!".to_string(), "You can now store and recall items\nand POK\u{e9}MON as data via PC.".to_string()], 0));
+        let (pages, _) = pages;
+        let press = |app: &mut App| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            keys.press(KeyCode::Space);
+        };
+        // One game frame of his first page: the printer is printing it.
+        assert_eq!(app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>().print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false), "T");
+        assert!(app.world().resource::<crate::field_hud::BoxPrinter>().printing());
+        press(&mut app);
+        app.update();
+        let index = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, _, i)| *i);
+        assert_eq!(index, Some(0), "a press while the page prints does not turn it");
+        assert!(matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage)), "the script still waits on his message");
+        // The printer prints the rest of the page, a frame at a time, until it is done with it.
+        let mut printer = app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>();
+        while printer.printing() {
+            printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        assert_eq!(printer.progress(), (25, 25), "his whole first page is on the box");
+        press(&mut app);
+        app.update();
+        let index = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, _, i)| *i);
+        assert_eq!(index, Some(1), "a press once the page is printed turns it");
     }
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
@@ -8756,6 +8855,7 @@ mod chooser_tests {
         .init_resource::<super::super::script_music::ScriptMusic>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .init_resource::<super::super::start_menu::StartMenu>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
@@ -9363,6 +9463,7 @@ mod scripted_walk_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);
@@ -9476,6 +9577,7 @@ mod ss_anne_tests {
         .init_resource::<super::super::boxes_screen::BoxesScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(ButtonInput::<KeyCode>::default())
         .insert_resource(Time::<()>::default())
         .add_systems(Update, update);

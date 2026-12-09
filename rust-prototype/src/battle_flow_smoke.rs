@@ -602,9 +602,9 @@ pub(super) fn drive(
             shot(&mut c, sm, "trainer-prize-waits".into());
         }
     }
-    // TEXT SPEED: a picture of the box is taken only once its line is printed (the printer's own done state, talk::printing); the 30-frame
+    // TEXT SPEED: a picture of the box is taken only once its line is printed (the battle printer's own done state, talk::battle_printing); the 30-frame
     // counts below (older than TEXT SPEED) start only then.
-    let printed = !firered_native_prototype::talk::printing();
+    let printed = !firered_native_prototype::talk::battle_printing();
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));

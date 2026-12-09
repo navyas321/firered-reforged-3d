@@ -40,45 +40,24 @@ fn printer_speed(speed: u8) -> Option<u32> {
     SPEEDS[usize::from(setting(speed))].1.map(|delay| delay - 1)
 }
 
-/// What the boxes are doing now, for the parts that must agree with them: the TEXT SPEED in force (set by the game each frame from the rule),
-/// whether the field's box or the battle's is still printing a line, and how far the field's page is printed. A smoke's picture of a box waits
-/// for `printing()` to be false (the printer's own done state).
+/// What the battle's box is doing now, for the parts that must agree with it: the TEXT SPEED in force (set by the game each frame from the
+/// rule) and whether the battle's message box is still printing a line. A smoke's picture of the battle box waits for `battle_printing()` to be
+/// false (the printer's own done state). The field's box keeps its printer in the game's field_hud::BoxPrinter.
 static SPEED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(MID_SETTING);
-static FIELD_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static BATTLE_PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static FIELD_SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static FIELD_LETTERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub fn set_speed(speed: u8) {
     SPEED.store(speed, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn speed() -> u8 {
     SPEED.load(std::sync::atomic::Ordering::Relaxed)
 }
-/// The field's box this frame: printing or not, and the letters on it of the page's letters.
-pub fn set_field(printing: bool, shown: usize, letters: usize) {
-    FIELD_PRINTING.store(printing, std::sync::atomic::Ordering::Relaxed);
-    FIELD_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
-    FIELD_LETTERS.store(letters, std::sync::atomic::Ordering::Relaxed);
-}
 /// The battle's message box this frame: printing or not.
 pub fn set_battle_printing(now: bool) {
     BATTLE_PRINTING.store(now, std::sync::atomic::Ordering::Relaxed);
 }
-/// Whether the field's box is still printing a line: a press then only speeds it up (text.c), it never turns the page.
-pub fn field_printing() -> bool {
-    FIELD_PRINTING.load(std::sync::atomic::Ordering::Relaxed)
-}
-/// The letters on the field's box and the page's letters.
-pub fn field_progress() -> (usize, usize) {
-    (FIELD_SHOWN.load(std::sync::atomic::Ordering::Relaxed), FIELD_LETTERS.load(std::sync::atomic::Ordering::Relaxed))
-}
-/// The same for the battle's message box.
+/// Whether the battle's message box is still printing a line: a press then only speeds it up (text.c), it never answers the page.
 pub fn battle_printing() -> bool {
     BATTLE_PRINTING.load(std::sync::atomic::Ordering::Relaxed)
-}
-/// Whether a box is still printing a line.
-pub fn printing() -> bool {
-    field_printing() || battle_printing()
 }
 
 /// RenderText's answers that matter here (text.h RENDER_PRINT, RENDER_FINISH, RENDER_REPEAT, RENDER_UPDATE).

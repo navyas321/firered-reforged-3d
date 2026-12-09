@@ -1451,6 +1451,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<screens_up::ScreensUp>()
+        .init_resource::<field_hud::BoxPrinter>()
         .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
         .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
@@ -1763,7 +1764,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
+    (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -2264,7 +2265,7 @@ fn input(
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
-    if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !firered_native_prototype::talk::field_printing() {
+    if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !printer.printing() {
         s.controls.interact = true;
     }
     let held = |a, b| i32::from(keys.pressed(a) || keys.pressed(b));
@@ -2452,7 +2453,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
-    (time, keys, replay, mut typed, mut message): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, Local<firered_native_prototype::talk::Typed>, Local<(u64, Vec<String>)>),
+    (time, keys, replay, mut printer): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, ResMut<field_hud::BoxPrinter>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2537,23 +2538,15 @@ fn hud(
     firered_native_prototype::talk::set_speed(speed);
     let body = match s.game.dialogue.as_ref().filter(|_| !p.menu) {
         Some((_, pages, i)) => {
-            let (serial, last) = &mut *message;
-            if *last != *pages {
-                *serial += 1;
-                last.clone_from(pages);
-            }
             // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            let printed = typed.show(*serial, *i, &body[..said], dt, speed, new_press, held);
-            let (on_box, letters) = typed.progress();
-            firered_native_prototype::talk::set_field(!typed.done(), on_box, letters);
+            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
             if box_of_a_line { printed } else { body }
         }
         None => {
-            message.1.clear();
-            firered_native_prototype::talk::set_field(false, 0, 0);
+            printer.clear();
             body
         }
     };
