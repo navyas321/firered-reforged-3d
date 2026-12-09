@@ -1726,6 +1726,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # FireRed's in the south wall, and a rock fill sealed it).
     exit_cut = set()
     if cave:
+        cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}      # the floors of a cave: a warp to one is no way out
         for e in world_fit.cave_exits(fm, maps, cave_maps):
             walls = set().union(*(terrain.wall_cells(md['rec']['m'], md['root'], e['cells']) for md in md_list))
             exit_cut |= walls
