@@ -176,7 +176,17 @@ impl Typed {
         self.cycles %= CYCLES_PER_FRAME;
         self.run(message, page_no, page, frames as u32, speed, new_press, held)
     }
-    /// Whether the printer is done with the page (IsTextPrinterActive false).
+    /// The GBA cycles of `dt` seconds of the game's clock, as the printer counts them (`Typed::show`).
+pub fn cycles_of(dt: f32) -> u64 {
+    (f64::from(dt) * CYCLES_PER_SEC).round() as u64
+}
+
+/// The whole game frames in `cycles` GBA cycles.
+pub fn frames_in(cycles: u64) -> u64 {
+    cycles / CYCLES_PER_FRAME
+}
+
+/// Whether the printer is done with the page (IsTextPrinterActive false).
     pub fn done(&self) -> bool {
         self.done
     }
