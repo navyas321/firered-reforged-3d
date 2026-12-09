@@ -83,15 +83,16 @@ def whole_model(d, texdir, out):
     return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
 
 def cut_material(mdl, texdir, out, material, first_along_x=None):
-    """Every triangle of one material in an area model, as a piece standing on y=0 (BL-3047 W1: Route 1's
-    signpost, which the area import drops, is placed on FireRed's sign cells instead). With
+    """Every triangle of one material (or of each of a tuple of materials) in an area model, as a piece standing on y=0 (BL-3047 W1:
+    Route 1's signpost, which the area import drops, is placed on FireRed's sign cells instead). With
     `first_along_x`, only the first mesh of that material running along x at least that long (one fence
     section)."""
+    names = {material} if isinstance(material, str) else set(material)
     m = gfbmdl.load(mdl)
     tris = []
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
-        if not any(m['materials'][p['material']]['name'] == material for p in mesh['polys']):
+        if not any(m['materials'][p['material']]['name'] in names for p in mesh['polys']):
             continue
         n, cols = decode_vertices(mesh)
         if first_along_x is not None:
@@ -100,16 +101,25 @@ def cut_material(mdl, texdir, out, material, first_along_x=None):
                 continue
         nr = norms(cols, n)
         for poly in mesh['polys']:
-            if m['materials'][poly['material']]['name'] != material:
+            if m['materials'][poly['material']]['name'] not in names:
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 tris.append((poly['material'], (f[t], f[t + 1], f[t + 2]), cols, nr))
-    assert tris, material + ' not found'
+    assert tris, '%s not found' % sorted(names)
     ps = [t[2][0][v] for t in tris for v in t[1]]
     xs, ys, zs = [p[0] for p in ps], [p[1] for p in ps], [p[2] for p in ps]
     piece_from_tris(m, texdir, tris, out, ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
     return dict(triangles=len(tris), size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
+
+def area_tex(field, work, area):
+    """The pictures of a Let's Go area (the BNTX of its <area>.gfpak), exported once into work/tex/<area>."""
+    d = os.path.join(work, 'tex', area)
+    if not os.path.isdir(d):
+        for _, data in gfpak.read(os.path.join(field, area + '.gfpak')):
+            if data[:4] == b'BNTX':
+                bntx.export(data, d)
+    return d
 
 def one_tree(mdl, texdir, out, materials, near):
     """Split the clustered tree mesh into single trees by connectivity + proximity, keep the one nearest `near`."""
@@ -190,6 +200,18 @@ def main(romfs, out):
     # model has none (Route 1)
     manifest['fence'] = dict(path='letsgo/kit/fence.glb', source='area02/town001_00 fence01_01_area02',
                              **cut_material(mdl, area, os.path.join(kit, 'fence.glb'), 'fence01_01_area02', first_along_x=300))
+    # stills11-caves-no-exits: a cave the kit draws (no Let's Go model of its own: Lost Cave, Navel Rock, Mt. Ember, Icefall Cave) shows its
+    # ways as Let's Go does: its own cave ladder (the one Diglett's Cave's entrance room stands in its hole, r011d01/r011d0102_00, material
+    # ladder001_r023d01) on FireRed's ladder cells, and its own cave mouth (the one Route 2 sets in its rock, area03/road002_2_00, materials
+    # cavegate01_01_com and cavegate01_02_com) at FireRed's cave doors and arrow-warp ways out (world_fill::kit_cave_ways).
+    lfiles = gfpak.read(os.path.join(field, 'r011d01', 'r011d0102_00.gfpak'))
+    manifest['ladder'] = dict(path='letsgo/kit/ladder.glb', source='r011d01/r011d0102_00 ladder001_r023d01',
+                              **cut_material(max(lfiles, key=lambda f: len(f[1]))[1], area_tex(field, work, 'r011d01'),
+                                             os.path.join(kit, 'ladder.glb'), 'ladder001_r023d01'))
+    mfiles = gfpak.read(os.path.join(field, 'area03', 'road002_2_00.gfpak'))
+    manifest['cave_mouth'] = dict(path='letsgo/kit/cave_mouth.glb', source='area03/road002_2_00 cavegate01_01_com cavegate01_02_com',
+                                  **cut_material(max(mfiles, key=lambda f: len(f[1]))[1], area_tex(field, work, 'area03'),
+                                                 os.path.join(kit, 'cave_mouth.glb'), ('cavegate01_01_com', 'cavegate01_02_com')))
     # ground textures for tiles
     for name in ('grass01_com', 'soil01_com', 'cliff01_com', 'rock01_com'):
         shutil.copy2(os.path.join(area, name + '.png'), os.path.join(kit, name + '.png'))

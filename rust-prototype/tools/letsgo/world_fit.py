@@ -164,11 +164,28 @@ def tile_face(tile, opening):
     return {'down': (x, z + 0.5), 'up': (x, z - 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[opening]
 
 
+# FireRed's arrow warps (pokefirered include/constants/metatile_behaviors.h:74-77): MB_EAST_ARROW_WARP 0x62, MB_WEST_ARROW_WARP 0x63,
+# MB_NORTH_ARROW_WARP 0x64, MB_SOUTH_ARROW_WARP 0x65, by the side of the cell the arrow points to.
+ARROW_WARPS = {0x62: 'right', 0x63: 'left', 0x64: 'up', 0x65: 'down'}
+
+
+def entry_face(entry, opening):
+    """The face a building's door is set on for an entry (`entries`). A door cell (a house's MB_WARP_DOOR, a cave door) is in the building's
+    front: the face is the cell's side the door opens to (`tile_face`). An arrow warp is not: the player stands ON the warp cell and is
+    warped when he walks on the way its arrow points (field_control_avatar.c:825-840 TryArrowWarp, :944-958 IsArrowWarpMetatileBehavior),
+    so the cell is ground in front of the building and the building's face is the cell's side the arrow points to (Saffron's Route 8 gate:
+    (58, 27) is MB_EAST_ARROW_WARP, its gate's west face at x 58.5, not 57.5 over the cell one walks up by)."""
+    side = entry.get('arrow')
+    return tile_face(entry['at'], side if side else opening)
+
+
 def entries(fm, maps):
     """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
     by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
     are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind)."""
     out = []
+    behaviours = fm.get('behaviors') or []
+    width = len(fm['tiles'][0])
     for w in fm['warps']:
         to = maps.get(w['map'], {})
         if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
@@ -182,6 +199,9 @@ def entries(fm, maps):
     for e in out:
         e['at'] = (sum(c[0] for c in e['cells']) / len(e['cells']), sum(c[1] for c in e['cells']) / len(e['cells']))
         e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') else 'cave')
+        # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
+        arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
+        e['arrow'] = arrows.pop() if len(arrows) == 1 else None
     return out
 
 
@@ -266,7 +286,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             continue
         tile = tiles[pairs[i]]
         fx, fz = door_face(d)
-        tx, tz = tile_face(tile, d['opening'])
+        tx, tz = entry_face(entry_rows[pairs[i]], d['opening'])
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
         report['paired'].append((d, tile))

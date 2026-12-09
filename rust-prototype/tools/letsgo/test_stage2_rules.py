@@ -331,3 +331,22 @@ def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
     assert imp.ledge_stepped is ledge_rule.ledge_stepped and imp.model_steps is ledge_rule.model_steps
     assert imp.town is ledge_rule.town and imp.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
     assert world_gaps_report.ledge_rule is ledge_rule and world_gaps_report.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
+
+
+def test_a_building_is_the_parts_under_its_own_node_not_whatever_its_box_touches():
+    # Saffron (town011_00): the dojo (town011_00_obj/bldg_kakutou) stands against the gym (town011_00_obj/bldg_gym): the gym's building takes the
+    # gym's parts only. A part directly under the object node names no building of its own: touching decides for it, as before.
+    def part(key, x0, x1, path, kind='building'):
+        return dict(key=key, kind=kind, bbox=(x0, x1, 0.0, 3.0), path=path, tris=[], centre=((x0 + x1) / 2, 1.5))
+    gym = [part((1, 0), 4.0, 7.0, 'town011_00_obj/bldg_gym/gym_wall'), part((1, 1), 4.0, 7.0, 'town011_00_obj/bldg_gym/gym_roof'),
+           part((2, 0), 4.0, 5.0, 'town011_00_obj/bldg_gym/gym_door', 'door')]
+    dojo = [part((3, 0), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_body'), part((3, 1), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_roof')]
+    shed = [part((4, 0), 7.0, 8.0, 'town011_00_obj/shed')]
+    parts = gym + dojo + shed
+    models = type('M', (), {'aparts': staticmethod(lambda r: parts), 'boxes': staticmethod(lambda r: parts)})()
+    door = dict(node='gym_door', centre=(4.5, 3.0), bbox=(4.0, 5.0, 2.9, 3.0), parts=[(2, 0)], opening='down')
+    imp._BUILDINGS.clear()
+    keep = imp.building_of(models, dict(doors=[]), door)
+    imp._BUILDINGS.clear()
+    assert keep == {(1, 0), (1, 1), (2, 0), (4, 0)}, keep
+    assert imp.building_node(dojo[0]) == 'town011_00_obj/bldg_kakutou' and imp.building_node(shed[0]) is None

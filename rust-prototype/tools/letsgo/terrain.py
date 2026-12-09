@@ -313,5 +313,19 @@ def r_band(r, z):
     return r - 0.5 <= z < r + 0.5
 
 
+def sample_lerp(res, grid, x, z):
+    """R3: the bilinear height of `sample`, written a + (b - a) t: where the samples round the point are equal it is that value exactly (sample's
+    a (1 - t) + b t can be a rounding off it). For a comparison with a height set on the grid (area_rules.sunk_parts), never for the ground itself."""
+    H, W = len(grid), len(grid[0])
+    gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
+    gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
+    x0, z0 = int(gx), int(gz)
+    x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
+    fx, fz = gx - x0, gz - z0
+    top = grid[z0][x0] + (grid[z0][x1] - grid[z0][x0]) * fx
+    bottom = grid[z1][x0] + (grid[z1][x1] - grid[z1][x0]) * fx
+    return top + (bottom - top) * fz
+
+
 from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 
