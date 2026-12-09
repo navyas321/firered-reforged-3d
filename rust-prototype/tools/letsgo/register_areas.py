@@ -442,6 +442,27 @@ def register(romfs, rows, log=print, released=None, fixed=None):
         placed[anchor['map']] = anchor
         queue.append(anchor['map'])
         expand()
+    # D-890/D-892: a cave floor of `rows` stands where Let's Go's own placement and FireRed's warps put it (cave_arrival.py), never where a score
+    # found it. The walk runs over every cave floor of the table (the shipped ones too, only to place their neighbours); only the new floors take
+    # their root from it (a shipped row never moves).
+    if any(mdl['_cave'] for mdl in models):
+        import cave_arrival
+        cave_rows = [dict(map=p['map'], model=p['model']) for p in pinned if p.get('cave')] + [dict(map=mdl['map'], model=mdl['model']) for mdl in models if mdl['_cave']]
+        other = [dict(map=p['map'], model=p['model']) for p in pinned if not p.get('cave')] + [dict(map=mdl['map'], model=mdl['model']) for mdl in models if not mdl['_cave']]
+        try:
+            arrival = cave_arrival.arrival_roots(cave_arrival.zone_warps(romfs), maps, cave_rows, other, log=log)
+        except cave_arrival.CaveArrivalError as err:
+            # A floor the walk cannot reach stops the import only if it is one of the new floors (a shipped floor the walk cannot reach is
+            # only not a neighbour to place): the error names it.
+            if err.roots is None or any(mdl['_cave'] and mdl['map'] not in err.roots for mdl in models):
+                raise
+            log(f"cave arrival: {err} (a shipped floor: left as it is)")
+            arrival = err.roots
+        for mdl in models:
+            if mdl['_cave']:
+                tx, tz, how = arrival[mdl['map']]
+                mdl['root'], mdl['how'] = (tx, tz), how
+                log(f"{mdl['map']} {mdl['model']}: root ({tx}, {tz}) by {how}")
     # CE-8: the models of one area folder share one frame, so a map drawn by several of them that no chain reached stands them all on ONE root:
     # the sharpest registration's (each one's own registration is a noisy estimate of the same root; route 12's three models differed by 8 cells).
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
