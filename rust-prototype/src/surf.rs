@@ -357,6 +357,32 @@ mod tests {
         }
     }
 
+    /// GetAdjustedInitialTransitionFlags (overworld.c 880): cruise mode puts him on foot when the map's TYPE is not MAP_TYPE_INDOOR. The
+    /// map's `indoor` flag is only how it is drawn (the scenery option flips it), so it does not decide.
+    #[test]
+    fn cruise_mode_reads_the_map_type_and_not_the_drawn_indoor_flag() {
+        let (mut w, d) = (world(), Data::source());
+        let mut cruise = holding(&d, Rules::modern());
+        cruise.events.flag_set(FLAG_SYS_CRUISE_MODE);
+        let at = w.maps.iter().position(|m| m.id == "route19").unwrap();
+        let water = {
+            let m = &w.maps[at];
+            (0..m.tiles.len() as i32)
+                .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+                .find(|c| crate::surfable_behavior(m.behavior(*c)))
+                .expect("Route 19 has water")
+        };
+        for (map_type, indoor, on_foot) in [("MAP_TYPE_OCEAN_ROUTE", true, true), ("MAP_TYPE_INDOOR", false, false)] {
+            w.maps[at].map_type = map_type.into();
+            w.maps[at].indoor = indoor;
+            let mut g = Game::new(&w, "route19");
+            g.position = water;
+            g.elevation = w.map("route19").elevation(water);
+            keep(&mut g, &w, &d, &cruise, &|_| true);
+            assert_eq!(g.surf.is_none(), on_foot, "{map_type} drawn indoor {indoor}: on foot {on_foot}");
+        }
+    }
+
     /// ForcedMovement_PushedEastByCurrent: a surfer who comes onto an eastward current is carried on at four frames a tile with no key
     /// held, until the land ahead ends it (no imported map has a current yet: Pallet's pond is made one along its middle row).
     #[test]
