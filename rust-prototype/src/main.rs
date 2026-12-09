@@ -16,7 +16,7 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod task_stack;
+mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -41,6 +41,7 @@ mod sound_proof;
 mod battle_screen;
 mod hand_back;
 mod item_flow;
+mod cpu_copies;
 mod gpu_surface;
 mod gpu_watch;
 mod battle_stage;
@@ -117,6 +118,8 @@ mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
 mod persistence;
+#[cfg(test)]
+mod rules_parity_bin;
 mod presentation;
 mod slice_start;
 mod setup_marker;
@@ -590,8 +593,6 @@ fn main() {
         firered_native_prototype::crash_log::record_panic(info);
         default_hook(info);
     }));
-    // The asset threads get their stack before anything can start a pool (task_stack: the stack overflow of the battle pictures).
-    task_stack::init();
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
     gpu_watch::mark_start(test_run(&args));
@@ -1292,7 +1293,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
-        .init_resource::<presentation::RingScenes>()
+        .init_resource::<presentation::SettledMeshes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::SceneAhead>()
@@ -1613,7 +1614,7 @@ fn main() {
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
-        .add_systems(Last, ride_smoke::shot_log)
+        .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1682,7 +1683,7 @@ fn main() {
         .add_systems(Update, ride_field::keep.before(models::update))
         .add_systems(Update, surf_field::drive.after(advance).before(models::update))
         .add_systems(Update, field_move_use::drive.after(advance).before(surf_field::drive))
-        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::widen.before(presentation::rebuild), flight_field::frame_log))
+        .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
         .insert_resource(report::game_log().clone())
@@ -1692,7 +1693,9 @@ fn main() {
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
-        .add_systems(Update, presentation::keep_instances.after(presentation::rebuild))
+        .init_resource::<models::MeshHandover>()
+        .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
+        .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
         .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
@@ -1700,12 +1703,15 @@ fn main() {
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
-        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild).before(presentation::keep_instances))
+        .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
+        .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
+        .init_resource::<cpu_copies::MeshBounds>()
+        .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))

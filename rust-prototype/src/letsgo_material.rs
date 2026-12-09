@@ -293,6 +293,10 @@ pub(super) struct LgImages {
     shown: HashSet<AssetId<Image>>,
     /// Textures already made GPU-only (BL-3287).
     gpu: HashSet<AssetId<Image>>,
+    /// Textures whose chain came in their file (`arrived_with_chain`): a `Modified` of one of these is a second read of its file that
+    /// found the first copy still in the main world. A chain `images` built on the CPU is never in it, so its `Modified` (the chain
+    /// given back) is left to `images`.
+    from_file: HashSet<AssetId<Image>>,
 }
 
 /// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
@@ -320,6 +324,73 @@ impl Drop for Timed {
 #[derive(Resource, Default)]
 pub(super) struct GlbTextures {
     files: HashMap<String, HeldFile>,
+    /// What each file's JSON chunk says, kept for the session (held-map-set): a file held again reads nothing.
+    infos: GlbInfos,
+}
+
+/// The JSON facts of each glb file (`GlbInfo`), read off the main thread and kept for the session, by path and by the file's length and
+/// modified time (a file that changed is read again). held-map-set, 12-09: with the maps drawn held and the rest let go, a crossing
+/// holds a map's files anew, and `hold_textures` read and parsed each one's JSON chunk in `PreUpdate`: 52 to 78 ms on the main thread
+/// for 15 to 47 files (t0529-792-stutter's `[SLOW] hold_textures parts: counting` lines), and again whenever a map came back. Now the
+/// read is a task on the `IoTaskPool` started the first frame the file is wanted, and `hold_textures` takes the file in the frame
+/// after it is done; the main thread only polls it, and asks the file system for the length and time.
+#[derive(Default)]
+pub(super) struct GlbInfos {
+    known: HashMap<String, (GlbStamp, GlbInfo)>,
+    reading: HashMap<String, (GlbStamp, bevy::tasks::Task<Result<GlbInfo, String>>)>,
+    /// Files whose read failed (named on stderr when it did): not taken, and not read again until they change or are let go
+    /// (`forget_failed`: a map held anew reads its files again, as before the cache).
+    failed: HashMap<String, (GlbStamp, String)>,
+    /// How many reads were started (each file once, unless it changed or its read failed).
+    pub reads: usize,
+}
+/// A file's length and modified time; a missing file has none.
+type GlbStamp = Option<(u64, Option<std::time::SystemTime>)>;
+fn glb_stamp(path: &std::path::Path) -> GlbStamp {
+    std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
+}
+impl GlbInfos {
+    /// The facts of the file at `path` (kept under `key`) when they are known for the file as it is now. Else a read is started on the
+    /// `IoTaskPool`, or one under way is polled (never waited on), and None: the caller asks again next frame.
+    pub fn get(&mut self, key: &str, path: &std::path::Path) -> Option<GlbInfo> {
+        let now = glb_stamp(path);
+        if let Some((s, info)) = self.known.get(key) {
+            if *s == now {
+                return Some(info.clone());
+            }
+        }
+        if self.failed.get(key).is_some_and(|(s, _)| *s == now) {
+            return None;
+        }
+        if let Some((s, task)) = self.reading.get_mut(key) {
+            if *s == now {
+                let read = bevy::tasks::futures::check_ready(task)?;
+                self.reading.remove(key);
+                return match read {
+                    Ok(info) => {
+                        self.known.insert(key.to_string(), (now, info.clone()));
+                        Some(info)
+                    }
+                    Err(why) => {
+                        eprintln!("[glb] ERROR {key}: {why}; its textures are not taken until it changes or its map is held anew");
+                        self.failed.insert(key.to_string(), (now, why));
+                        None
+                    }
+                };
+            }
+            // The file changed while it was read: read it again.
+            self.reading.remove(key);
+        }
+        let p = path.to_path_buf();
+        self.reads += 1;
+        self.failed.remove(key);
+        self.reading.insert(key.to_string(), (now, bevy::tasks::IoTaskPool::get().spawn(async move { glb_info(&p) })));
+        None
+    }
+    /// Lets the failed reads of files no scene holds be tried again when they are held anew.
+    pub fn forget_failed(&mut self, live: &HashSet<String>) {
+        self.failed.retain(|f, _| live.contains(f));
+    }
 }
 
 #[derive(Default)]
@@ -404,15 +475,20 @@ pub(super) fn hold_textures(
 ) {
     let _slow = Timed::new("hold_textures");
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
-    let wanted: Vec<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
     let t_count = std::time::Instant::now();
     let mut counted = 0usize;
-    for f in wanted {
-        held.files.entry(f).or_insert_with_key(|f| {
+    {
+        let GlbTextures { files, infos } = &mut *held;
+        for f in wanted {
+            if files.contains_key(&f) {
+                continue;
+            }
+            // Taken the frame its JSON facts are known (read off the main thread: `GlbInfos`).
+            let Some(info) = infos.get(&f, &super::models::asset_root().join(f.replace('\\', "/"))) else { continue };
             counted += 1;
-            let info = glb_info(&super::models::asset_root().join(f.replace('\\', "/")));
-            HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() }
-        });
+            files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
+        }
     }
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
@@ -421,6 +497,7 @@ pub(super) fn hold_textures(
     if *tick % 120 == 0 {
         let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
         held.files.retain(|f, _| live.contains(f));
+        held.infos.forget_failed(&live);
     }
     for (f, file) in held.files.iter_mut() {
         if file.tex.iter().all(Option::is_some) {
@@ -458,25 +535,28 @@ pub(super) fn hold_textures(
 
 /// What a glb file's JSON chunk says about its textures: how many there are, which its Let's Go materials name, and which of those
 /// are light ramps (a tree's second, fourth and fifth, a character's fourth: the ones `swap` clamps).
-#[derive(Default)]
-struct GlbInfo {
+#[derive(Default, Clone, Debug, PartialEq)]
+pub(super) struct GlbInfo {
     count: usize,
     named: Vec<usize>,
     ramps: Vec<usize>,
 }
-fn glb_info(path: &std::path::Path) -> GlbInfo {
+pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return GlbInfo::default() };
+    let mut f = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let size = f.metadata().map_err(|e| format!("cannot read the size of {}: {e}", path.display()))?.len();
     let mut head = [0u8; 20];
-    if f.read_exact(&mut head).is_err() || &head[0..4] != b"glTF" {
-        return GlbInfo::default();
+    f.read_exact(&mut head).map_err(|e| format!("{}: no glb header: {e}", path.display()))?;
+    if &head[0..4] != b"glTF" {
+        return Err(format!("{}: not a glb file", path.display()));
     }
-    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
-    let mut json = vec![0u8; len];
-    if f.read_exact(&mut json).is_err() {
-        return GlbInfo::default();
+    let len = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as u64;
+    if 20 + len > size {
+        return Err(format!("{}: its JSON chunk says {len} bytes, the file has {size}", path.display()));
     }
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&json) else { return GlbInfo::default() };
+    let mut json = vec![0u8; len as usize];
+    f.read_exact(&mut json).map_err(|e| format!("{}: cannot read its JSON chunk: {e}", path.display()))?;
+    let v = serde_json::from_slice::<serde_json::Value>(&json).map_err(|e| format!("{}: its JSON chunk does not parse: {e}", path.display()))?;
     let mut info = GlbInfo { count: v["textures"].as_array().map_or(0, |a| a.len()), ..default() };
     for m in v["materials"].as_array().into_iter().flatten() {
         let mut lg = &m["extras"]["lg"];
@@ -506,12 +586,12 @@ fn glb_info(path: &std::path::Path) -> GlbInfo {
             }
         }
     }
-    info
+    Ok(info)
 }
 /// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
 #[cfg(test)]
 fn glb_texture_count(path: &std::path::Path) -> usize {
-    glb_info(path).count
+    glb_info(path).map_or(0, |i| i.count)
 }
 
 fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
@@ -840,8 +920,74 @@ const MIP_JOBS: usize = 2;
 pub(super) struct MipWork(pub usize);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
-/// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
-/// Alpha-tested foliage keeps its coverage in the smaller mips.
+/// The filtering a texture with its mip chain is drawn with: linear within and between levels, 8x anisotropic; the wrap is the texture's own.
+fn chain_sampler(sampler: &ImageSampler) -> ImageSamplerDescriptor {
+    let mut d = match sampler {
+        ImageSampler::Descriptor(d) => d.clone(),
+        ImageSampler::Default => ImageSamplerDescriptor::linear(),
+    };
+    d.mag_filter = ImageFilterMode::Linear;
+    d.min_filter = ImageFilterMode::Linear;
+    d.mipmap_filter = ImageFilterMode::Linear;
+    d.anisotropy_clamp = 8;
+    d
+}
+
+/// A picture of a glTF file that arrives with its whole mip chain: every picture the importers write (tools/letsgo/mips.py, row
+/// scenery-textures-decoded). Its chain is the one `build_mips` makes and a light ramp's clamp is in the file's own sampler
+/// (gf2glb.GLB.clamp_ramps), so nothing is left to do to it on the CPU: it gets the filtering of a chain (`chain_sampler`) and is made
+/// GPU-only before the render world first takes it. Bevy moves a GPU-only asset out of the main world when it extracts it
+/// (bevy_render 0.17.3 render_asset.rs:285-290) and the render world lets the pixels go once they are written to the GPU, so they are in
+/// main memory only from the frame the file's read lands to that frame's extraction: no queue, no copy kept (they used to wait in
+/// `images`' queue at full size, 2.03 GB of the Vermilion bike smoke's scenery). The change is made untracked, in PostUpdate after Bevy
+/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A file read again (Bevy
+/// reads a file a second time when two of its labels are asked for before its first read lands, bevy_asset 0.17.3 server/mod.rs:750-763,
+/// and on a reload; `hold_textures` reads a file again when a texture was let go before it could be taken) puts a fresh copy of each
+/// picture in its place, with its pixels and both worlds' usage again, and that copy is made GPU-only the same way. In the game the first
+/// copy has left the main world at its extraction (`Assets::remove`, render_asset.rs:285-290), so the fresh copy arrives as an `Added`;
+/// where the first copy is still there (a second read in the frame of the first, or a world with no render side) it arrives as a
+/// `Modified`, which is acted on only for a picture whose chain came in its file (`LgImages::from_file`), never for a chain `images` built
+/// on the CPU and gave back (that is a `Modified` too, and its clamp may still be registered after it). A picture without its chain (a .png the game loads by its own path, or a .glb written before this
+/// row until Setup makes its group again) is `images`' to mip.
+pub(super) fn arrived_with_chain(
+    mut events: MessageReader<AssetEvent<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut lg_images: ResMut<LgImages>,
+    server: Res<AssetServer>,
+) {
+    for event in events.read() {
+        let (id, again) = match event {
+            AssetEvent::Added { id } => (id, false),
+            AssetEvent::Modified { id } => (id, true),
+            _ => continue,
+        };
+        if again && !lg_images.from_file.contains(id) {
+            continue;
+        }
+        let from_glb = server.get_path(*id).is_some_and(|p| {
+            p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
+        });
+        if !from_glb {
+            continue;
+        }
+        // Gone already: let go in the frame its file landed (nothing holds it), so there is nothing to keep out of memory.
+        let Some(image) = images.get_mut_untracked(*id) else { continue };
+        // One level: a .glb written before this row, `images`' to mip. Not in the main world: already GPU-only.
+        if image.texture_descriptor.mip_level_count < 2 || !image.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) {
+            continue;
+        }
+        image.sampler = ImageSampler::Descriptor(chain_sampler(&image.sampler));
+        image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        // Done for `images`: never queued, its clamp (if it is a ramp) came with the file, already GPU-only.
+        lg_images.done.insert(*id);
+        lg_images.clamped.insert(*id);
+        lg_images.gpu.insert(*id);
+        lg_images.from_file.insert(*id);
+    }
+}
+
+/// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture that comes without its chain (one the game loads by its own path);
+/// clamp for light ramps. Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
@@ -920,14 +1066,7 @@ pub(super) fn images(
         given += all.len();
         image.data = Some(all);
         image.texture_descriptor.mip_level_count = levels;
-        let mut d = match &image.sampler {
-            ImageSampler::Descriptor(d) => d.clone(),
-            ImageSampler::Default => ImageSamplerDescriptor::linear(),
-        };
-        d.mag_filter = ImageFilterMode::Linear;
-        d.min_filter = ImageFilterMode::Linear;
-        d.mipmap_filter = ImageFilterMode::Linear;
-        d.anisotropy_clamp = 8;
+        let mut d = chain_sampler(&image.sampler);
         if clamp || lg_images.clamp.contains(&id) {
             d.address_mode_u = ImageAddressMode::ClampToEdge;
             d.address_mode_v = ImageAddressMode::ClampToEdge;
@@ -1322,6 +1461,76 @@ mod tests {
 }
 #[cfg(test)]
 mod texture_count_tests {
+    fn glb_with(json: &[u8], path: &std::path::Path) {
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        std::fs::write(path, &glb).unwrap();
+    }
+    /// The read `get` started for `key` has ended (the IoTaskPool's thread did it; this only waits for it, the game never does). A read
+    /// that has not ended in 10 seconds fails the test, named.
+    fn read_done(infos: &super::GlbInfos, key: &str) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while infos.reading.get(key).is_some_and(|(_, task)| !task.is_finished()) {
+            assert!(std::time::Instant::now() < until, "the read of {key} did not end in 10 s");
+            std::thread::yield_now();
+        }
+    }
+    /// held-map-set (t0529-792-stutter's `[SLOW] hold_textures` lines): a glb file's JSON facts are read once, off the main thread, and
+    /// kept for the session. The first ask starts the read and answers None (nothing waits for it), the next after the read answers with
+    /// the file's facts; the file asked for again (its map held anew) is not read again; a file that changed (another length) is read
+    /// again and answers with its new facts.
+    #[test]
+    fn a_file_held_again_is_not_read_again_and_a_changed_file_is() {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let path = std::env::temp_dir().join(format!("fr3d_glb_infos_test_{}.glb", std::process::id()));
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
+        let mut infos = super::GlbInfos::default();
+        assert_eq!(infos.get("letsgo/a.glb", &path), None, "the first ask starts the read");
+        assert_eq!(infos.reads, 1);
+        read_done(&infos, "letsgo/a.glb");
+        let first = infos.get("letsgo/a.glb", &path).expect("the read is done");
+        assert_eq!(first.count, 2);
+        for _ in 0..3 {
+            assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "held again: the kept facts");
+        }
+        assert_eq!(infos.reads, 1, "a file held again is not read again");
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
+        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a changed file is read again");
+        assert_eq!(infos.reads, 2);
+        read_done(&infos, "letsgo/a.glb");
+        assert_eq!(infos.get("letsgo/a.glb", &path).expect("the second read is done").count, 5);
+        let _ = std::fs::remove_file(&path);
+        // A file that does not read (no glb header) is not taken and not read again while it stays as it is; let go and held anew
+        // (`forget_failed`, the live sweep), it is read again.
+        let bad = std::env::temp_dir().join(format!("fr3d_glb_infos_bad_{}.glb", std::process::id()));
+        std::fs::write(&bad, b"not a glb file at all").unwrap();
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert_eq!(infos.reads, 3);
+        read_done(&infos, "letsgo/bad.glb");
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None, "a failed read gives no facts");
+        assert!(infos.failed.get("letsgo/bad.glb").is_some_and(|(_, why)| why.contains("not a glb file")), "the failure is kept, named");
+        for _ in 0..3 {
+            assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        }
+        assert_eq!(infos.reads, 3, "a failed file is not read again while it stays as it is");
+        infos.forget_failed(&std::collections::HashSet::new());
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert_eq!(infos.reads, 4, "let go and held anew, it is read again");
+        // A header that asks for more JSON than the file has is a failure, not a 4 GB allocation.
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&40u32.to_le_bytes());
+        glb.extend_from_slice(&u32::MAX.to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        std::fs::write(&bad, &glb).unwrap();
+        let why = super::glb_info(&bad).expect_err("a JSON chunk past the file's end");
+        assert!(why.contains("its JSON chunk says 4294967295 bytes, the file has 20"), "{why}");
+        let _ = std::fs::remove_file(&bad);
+    }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
         let json = br#"{"asset":{"version":"2.0"},"textures":[{},{},{}]}   "#;
@@ -1352,7 +1561,7 @@ mod texture_count_tests {
         glb.extend_from_slice(json);
         let path = std::env::temp_dir().join("fr3d_texture_info_test.glb");
         std::fs::write(&path, &glb).unwrap();
-        let info = super::glb_info(&path);
+        let info = super::glb_info(&path).expect("the file reads");
         let (mut named, mut ramps) = (info.named.clone(), info.ramps.clone());
         named.sort();
         ramps.sort();
@@ -1428,5 +1637,215 @@ pub(super) fn clear_near_eye(
         } else if hidden.remove(&e) {
             *vis = Visibility::Inherited;
         }
+    }
+}
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use bevy::asset::{AssetEventSystems, AssetPlugin, LoadState, RenderAssetUsages};
+    use bevy::gltf::{Gltf, GltfLoader};
+
+    /// Every picture event the app sent, as the render world's extraction reads them.
+    #[derive(Resource, Default)]
+    struct Sent(Vec<AssetEvent<Image>>);
+    fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
+        sent.0.extend(events.read().cloned());
+    }
+
+    /// The file's two pictures, taken as the game's `hold_textures` takes a file's (PreUpdate, after Bevy hands over the loaded assets and
+    /// before it removes the ones let go; `take_texture`, so no request reads the file again), each in the frame it lands: no material
+    /// holds a ramp, so its handle from the read is let go that frame, and Bevy may hand a file's pictures over in different frames (CI
+    /// saw the two not there together), so each is taken on its own.
+    #[derive(Resource, Default)]
+    struct Held([Option<Handle<Image>>; 2]);
+    fn hold(server: Res<AssetServer>, mut held: ResMut<Held>) {
+        for (i, slot) in held.0.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = take_texture(&server, "tree.glb", i);
+            }
+        }
+    }
+
+    /// An app with Bevy's own glTF reader and asset server and the game's own systems (`images` in Update, `arrived_with_chain` in
+    /// PostUpdate after Bevy sends the asset events, as main.rs adds them), and `tree.glb` written by the importer's own writer
+    /// (gf2glb.GLB, run here through tools/letsgo/test_mips.py: a 48 x 20 cut-out leaf and a 16 x 4 ramp of a tree material; no
+    /// picture file is committed, the push guard keeps every .glb out). `how` is test_mips.py's mode: `--write` as the importers
+    /// write now, `--write-old` as they wrote before this row (PNG pictures, no chain, no clamp in the file). The file is asked for
+    /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
+    /// server/mod.rs:750-763), and the test looks in the frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a
+    /// file that is loaded) and the leaf and the ramp.
+    fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
+        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}", std::process::id(), how.trim_start_matches('-')));
+        std::fs::create_dir_all(&dir).expect("the test makes its own folder");
+        // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
+        let made = std::process::Command::new("python")
+            .args(["-I", "tools/letsgo/test_mips.py", how])
+            .arg(dir.join("tree.glb"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("python runs the importer's writer");
+        assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Image>()
+            .init_asset::<Gltf>()
+            .init_asset::<bevy::gltf::GltfNode>()
+            .init_asset::<bevy::gltf::GltfPrimitive>()
+            .init_asset::<bevy::gltf::GltfMesh>()
+            .init_asset::<bevy::gltf::GltfSkin>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Scene>()
+            .register_asset_loader(GltfLoader {
+                supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
+                custom_vertex_attributes: default(),
+                // The game's: ImagePlugin::default_nearest (main.rs).
+                default_sampler: std::sync::Arc::new(std::sync::Mutex::new(ImageSamplerDescriptor::nearest())),
+                default_use_model_forward_direction: false,
+            })
+            .init_resource::<LgImages>()
+            .init_resource::<MipWork>()
+            .init_resource::<Sent>()
+            .init_resource::<Held>()
+            .add_systems(PreUpdate, hold.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
+            .add_systems(Update, images)
+            .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
+            .add_systems(Last, record);
+        let server = app.world().resource::<AssetServer>().clone();
+        let file: Handle<Gltf> = server.load("tree.glb");
+        // The file's read ends by itself: loaded or failed.
+        while matches!(server.load_state(&file), LoadState::NotLoaded | LoadState::Loading) {
+            app.update();
+        }
+        assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
+        // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again).
+        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("each picture was taken in the frame it landed"));
+        assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
+        assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
+        (app, dir, file, leaf, ramp)
+    }
+
+    /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is
+    /// RENDER_WORLD only (the usage Bevy's extraction moves out of the main world, bevy_render 0.17.3 render_asset.rs:285-290; this app has
+    /// no render world, so the test reads the usage), it was announced once (Added, never Modified: the render world takes it once), its
+    /// chain is the game's own `build_mips` of its level 0, its filtering is the chain's (the ramp clamped by its file), and the CPU mip
+    /// queue never takes it. Then the file is read again (`AssetServer::reload`) twice: with the first copies still in the main world (each
+    /// fresh copy a `Modified`) and with them taken out first, as the game's extraction takes them (each fresh copy an `Added`); either
+    /// way each fresh copy (both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering, the ramp
+    /// clamped, by the end of the frame it arrives.
+    #[test]
+    fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write");
+        {
+            let images = app.world().resource::<Assets<Image>>();
+            let picture = images.get(&leaf).expect("the leaf is in the main world until the render world takes it");
+            assert_eq!(picture.asset_usage, RenderAssetUsages::RENDER_WORLD, "the frame it arrives, the leaf is the render world's alone");
+            let size = picture.texture_descriptor.size;
+            assert_eq!((size.width, size.height, picture.texture_descriptor.mip_level_count), (48, 20, 6));
+            let data = picture.data.clone().expect("the leaf's pixels came with it");
+            let (chain, levels) = build_mips(data[..48 * 20 * 4].to_vec(), 48, 20);
+            assert_eq!(levels, 6, "the game's chain of a 48 x 20 picture");
+            assert!(chain == data, "the file's chain is the one the game's build_mips makes from its level 0");
+            let ImageSampler::Descriptor(d) = &picture.sampler else { panic!("the leaf has its own sampler") };
+            assert_eq!((d.mag_filter, d.min_filter, d.mipmap_filter, d.anisotropy_clamp), (ImageFilterMode::Linear, ImageFilterMode::Linear, ImageFilterMode::Linear, 8));
+            assert_eq!((d.address_mode_u, d.address_mode_v), (ImageAddressMode::Repeat, ImageAddressMode::Repeat));
+            let ramp_picture = images.get(&ramp).expect("the ramp is in the main world until the render world takes it");
+            assert_eq!(ramp_picture.asset_usage, RenderAssetUsages::RENDER_WORLD, "the frame it arrives, the ramp is the render world's alone");
+            let ImageSampler::Descriptor(r) = &ramp_picture.sampler else { panic!("the ramp has its own sampler") };
+            assert_eq!((r.address_mode_u, r.address_mode_v, r.anisotropy_clamp), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge, 8));
+        }
+        let sent = &app.world().resource::<Sent>().0;
+        for (name, id) in [("leaf", leaf.id()), ("ramp", ramp.id())] {
+            assert_eq!(sent.iter().filter(|e| matches!(e, AssetEvent::Added { id: i } if *i == id)).count(), 1, "the {name} is announced once");
+            assert!(!sent.iter().any(|e| matches!(e, AssetEvent::Modified { id: i } if *i == id)), "the {name} is never changed after it arrives");
+        }
+        // The CPU mip queue: it reads the arrival in the next frame and takes nothing.
+        app.update();
+        assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
+        let lg = app.world().resource::<LgImages>();
+        assert!(lg.gpu.contains(&leaf.id()) && lg.gpu.contains(&ramp.id()));
+        // The file read again, both ways its fresh copies arrive. Each read ends by itself: with a fresh copy of both pictures, or with the
+        // file failed. (1) The first copies still in the main world (this app has no render world to take them): each fresh copy is a
+        // `Modified`. (2) As in the game, the first copies taken out of the main world first, as Bevy's extraction takes a picture that is
+        // the render world's alone (`Assets::remove`, bevy_render 0.17.3 render_asset.rs:285-290): each fresh copy is an `Added`.
+        let server = app.world().resource::<AssetServer>().clone();
+        for (how, gone_first) in [("Modified", false), ("Added", true)] {
+            if gone_first {
+                let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+                assert!(images.remove(&leaf).is_some() && images.remove(&ramp).is_some(), "the first copies were in the main world to take");
+            }
+            app.world_mut().resource_mut::<Sent>().0.clear();
+            server.reload("tree.glb");
+            let arrived = |app: &App, id: AssetId<Image>| {
+                app.world().resource::<Sent>().0.iter().any(|e| match e {
+                    AssetEvent::Modified { id: i } => !gone_first && *i == id,
+                    AssetEvent::Added { id: i } => gone_first && *i == id,
+                    _ => false,
+                })
+            };
+            while !(arrived(&app, leaf.id()) && arrived(&app, ramp.id())) && !matches!(server.load_state(&file), LoadState::Failed(_)) {
+                app.update();
+            }
+            let images = app.world().resource::<Assets<Image>>();
+            for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
+                assert!(arrived(&app, h.id()), "the second read's {name} arrived as an {how}");
+                let again = images.get(h).expect("the fresh copy is in the main world until the render world takes it");
+                assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "the second read's {name} ({how}) is the render world's alone");
+                assert!(matches!(&again.sampler, ImageSampler::Descriptor(d) if d.anisotropy_clamp == 8), "the second read's {name} ({how}) has the chain's filtering");
+            }
+            let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+            assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the second read's ramp ({how}) is clamped by its file");
+        }
+        app.update();
+        assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// A .glb written before this row (PNG pictures, one level, no clamp in the file) still goes through `images`: its chains are built on
+    /// the CPU and given back (a `Modified`, which `arrived_with_chain` leaves alone: the chain did not come in the file), so a picture
+    /// no material holds yet keeps both worlds' usage, and a light ramp a material takes after its chain came back is clamped then, and
+    /// only then made GPU-only.
+    #[test]
+    fn a_picture_written_before_its_chain_is_mipped_by_images_and_clamped_when_registered_late() {
+        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old");
+        assert_eq!(app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf arrived").texture_descriptor.mip_level_count, 1);
+        // The chains are built on the task pool and given back by `images`: this ends once both are given back, or stops by name the
+        // first frame `images` holds no work while one is not back.
+        let back = |app: &App| {
+            let lg = app.world().resource::<LgImages>();
+            lg.done.contains(&leaf.id()) && lg.done.contains(&ramp.id())
+        };
+        app.update();
+        while !back(&app) {
+            assert!(app.world().resource::<MipWork>().0 > 0, "images holds no chain to build while a picture of the file has none");
+            app.update();
+        }
+        {
+            let images = app.world().resource::<Assets<Image>>();
+            let lg = app.world().resource::<LgImages>();
+            for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
+                let picture = images.get(h).expect("the picture is in the main world");
+                assert!(picture.texture_descriptor.mip_level_count > 1, "the {name}'s chain was built");
+                assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "no material holds the {name}: it keeps both worlds' usage");
+                assert!(!lg.from_file.contains(&h.id()) && !lg.gpu.contains(&h.id()), "the {name}'s chain did not come in its file");
+            }
+            let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+            assert_eq!(r.address_mode_u, ImageAddressMode::Repeat, "the ramp is not clamped before it is registered");
+        }
+        // A material takes the ramp after its chain came back, as `register` does for the textures a field material names: held (`seen`)
+        // and to be clamped. In the next frame `images` clamps it and then, its clamp settled, makes it GPU-only.
+        {
+            let mut lg = app.world_mut().resource_mut::<LgImages>();
+            lg.seen.insert(ramp.id());
+            lg.clamp.insert(ramp.id());
+        }
+        app.update();
+        let images = app.world().resource::<Assets<Image>>();
+        let late = images.get(&ramp).expect("the ramp");
+        let ImageSampler::Descriptor(r) = &late.sampler else { panic!("the ramp has its chain's sampler") };
+        assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the ramp is clamped once registered");
+        assert_eq!(late.asset_usage, RenderAssetUsages::RENDER_WORLD, "held and clamped, the ramp is the render world's alone");
+        assert_eq!(images.get(&leaf).expect("the leaf").asset_usage, RenderAssetUsages::default(), "the leaf, held by nothing, keeps both worlds' usage");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 }

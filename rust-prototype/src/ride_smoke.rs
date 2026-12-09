@@ -641,6 +641,78 @@ fn member(session: &mut persistence::Session, species: &str) {
     session.state.party.push(m);
 }
 
+/// One `[growth]` line a second while a ride smoke runs: what could be growing without end (the PC's memory spikes of 2026-12-07: a ride smoke game
+/// reached 9 GB): the step, every entity, and each asset kind's count (images with their bytes held). A job reads these beside the process's own
+/// working set to say which one climbs.
+pub(super) fn growth_log(
+    sm: Res<RideSmoke>,
+    time: Res<Time<Real>>,
+    mut last: Local<f32>,
+    entities: Query<Entity>,
+    (meshes, images, standard, field): (Res<Assets<Mesh>>, Res<Assets<Image>>, Res<Assets<StandardMaterial>>, Res<Assets<super::letsgo_material::FieldMaterial>>),
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    scenes: Res<Assets<Scene>>,
+    kept: Res<super::cpu_copies::MeshBounds>,
+) {
+    if sm.result.is_none() || time.elapsed_secs() - *last < 1. {
+        return;
+    }
+    *last = time.elapsed_secs();
+    let bytes: usize = images.iter().map(|(_, i)| i.data.as_ref().map_or(0, Vec::len)).sum();
+    // Pixels still held in the main world by an image the render world also has (BL-3287 drops them once a texture is on the GPU), and the biggest one.
+    let (held, held_n, biggest) = images.iter().fold((0usize, 0usize, 0usize), |(b, n, big), (_, i)| {
+        let len = i.data.as_ref().map_or(0, Vec::len);
+        let main = i.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD);
+        (b + if main { len } else { 0 }, n + usize::from(main && len > 0), big.max(len))
+    });
+    // What the meshes weigh (vertex and index bytes, `mesh_mb`; `mesh_main_mb` of it kept in the main world by the asset's usage) and what the
+    // images weigh on the GPU with their mip chains (`gpu_image_mb`: size x block bytes x levels), so a process peak can be split.
+    let (mesh_all, mesh_main) = meshes.iter().fold((0usize, 0usize), |(a, m), (_, mesh)| {
+        let b = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+        (a + b, m + if mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) { b } else { 0 })
+    });
+    // Each mip level in whole texel blocks (wgpu's own sizes: `block_dimensions` and `block_copy_size`, so a block-compressed level is
+    // ceil(w / 4) x ceil(h / 4) blocks of 8 or 16 bytes, not w x h of them); a 3D texture's depth halves per level, an array's layers do not.
+    // A format with no copy size (a combined depth-stencil or Depth24Plus) is counted apart by number, never given a size it does not have.
+    let (gpu_images, gpu_uncounted) = images.iter().fold((0usize, 0usize), |(sum, uncounted), (_, i)| {
+        let d = &i.texture_descriptor;
+        let Some(block) = d.format.block_copy_size(None) else { return (sum, uncounted + 1) };
+        let (bw, bh) = d.format.block_dimensions();
+        let mut total = 0usize;
+        for level in 0..d.mip_level_count.max(1) {
+            let (w, h) = ((d.size.width >> level).max(1), (d.size.height >> level).max(1));
+            let layers = if d.dimension == bevy::render::render_resource::TextureDimension::D3 { (d.size.depth_or_array_layers >> level).max(1) } else { d.size.depth_or_array_layers };
+            total += w.div_ceil(bw) as usize * h.div_ceil(bh) as usize * layers as usize * block as usize;
+        }
+        (sum + total, uncounted)
+    });
+    println!(
+        "[growth] mesh_mb {} mesh_main_mb {} gpu_image_mb {} gpu_image_uncounted {} released {} released_mb {}",
+        mesh_all / 1_048_576,
+        mesh_main / 1_048_576,
+        gpu_images / 1_048_576,
+        gpu_uncounted,
+        kept.released,
+        kept.released_bytes / 1_048_576
+    );
+    println!(
+        "[growth] t {:.0} step {} entities {} meshes {} images {} image_mb {} main_held_mb {} main_held_n {} biggest_mb {} standard {} field {} gltf {} scenes {}",
+        time.elapsed_secs(),
+        sm.at,
+        entities.iter().count(),
+        meshes.len(),
+        images.len(),
+        bytes / 1_048_576,
+        held / 1_048_576,
+        held_n,
+        biggest / 1_048_576,
+        standard.len(),
+        field.len(),
+        gltfs.len(),
+        scenes.len()
+    );
+}
+
 /// What the picture is made of at each still (0.18.3, why a built place can draw pure sky): where the camera is and what it looks through, the clear
 /// colour, the scenery roots of the place (how many, how many hidden, how many in the camera's view), and how many meshes are in view at all.
 /// One `[shot-log]` line per still, written the frame it is asked for.
@@ -652,7 +724,7 @@ pub(super) fn shot_log(
     cameras: Query<(&Camera, &Transform, &GlobalTransform, &Projection), With<super::SceneCamera>>,
     roots: Query<(Option<&Visibility>, &ViewVisibility), Or<(With<super::presentation::LetsGoScene>, With<super::presentation::MapPiece>)>>,
     meshes: Query<(&Mesh3d, &ViewVisibility)>,
-    (mesh_assets, server): (Res<Assets<Mesh>>, Res<AssetServer>),
+    (mesh_assets, server, kept): (Res<Assets<Mesh>>, Res<AssetServer>, Res<super::cpu_copies::MeshBounds>),
 ) {
     if sm.result.is_none() || sm.shots.len() <= *seen {
         return;
@@ -664,7 +736,7 @@ pub(super) fn shot_log(
     let in_view = roots.iter().filter(|(_, v)| v.get()).count();
     let meshes_in_view = meshes.iter().filter(|(_, v)| v.get()).count();
     // In view by visibility is not drawn: a mesh whose asset has not landed (or whose dependencies, the textures, have not) draws nothing.
-    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none()).count();
+    let no_mesh = meshes.iter().filter(|(m, _)| mesh_assets.get(&m.0).is_none() && !kept.released(m.0.id())).count();
     let not_loaded = meshes.iter().filter(|(m, _)| !server.is_loaded_with_dependencies(&m.0)).count();
     eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
 }

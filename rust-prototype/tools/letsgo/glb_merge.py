@@ -1,9 +1,14 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
-merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled\nabout its origin by the point's scale); meshes,
-materials and pictures are written once (pictures shared by their bytes), and of each source's nodes only those
-that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras (gf2glb.lg_extras: `tex`,
-`cloud`) are renumbered with the rest. Standard library only.
+merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
+about its origin by the point's scale); meshes, materials and pictures are written once (pictures shared by their bytes), and
+of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
+(gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
+
+A mesh is written with the vertices its primitives use, and no others (letsgo-fills-glb-size): a fill is one or a few parts
+of a Let's Go model (gf2glb.convert skip_parts), and its primitives index into the model's whole vertex list. route2_fills.glb
+(v0.18.6) held 221 MB of vertex data of which 27 MB was distinct: 96 meshes each carried a 63,529-vertex list (3.4 MB) and
+drew 29 to 355 of its vertices. The used vertices keep their order, and the indices are renumbered to them. Standard library only.
 """
 import hashlib
 import json
@@ -50,20 +55,41 @@ class Out:
         open(path, 'wb').write(out)
 
 
+COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
+# (no matrices: a matrix of 1- or 2-byte components pads each column, so its element is not width x component; gf2glb writes none)
+WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+
+
+def accessor_values(j, b, i):
+    """The components of accessor `i` as one flat tuple, with the number per element and their struct letter. A sparse,
+    interleaved or matrix accessor, or one that runs past the end of its buffer view, is refused by name (gf2glb writes none)."""
+    a = j['accessors'][i]
+    if 'sparse' in a or 'bufferView' not in a:
+        raise ValueError('accessor %d is sparse or has no buffer view' % i)
+    if a['type'] not in WIDTH or a['componentType'] not in COMPONENT:
+        raise ValueError('accessor %d is a %s of component type %d, which is not read here' % (i, a['type'], a['componentType']))
+    v = j['bufferViews'][a['bufferView']]
+    width, ch = WIDTH[a['type']], COMPONENT[a['componentType']]
+    size = struct.calcsize('<%d%s' % (width, ch))
+    if v.get('byteStride', size) != size:
+        raise ValueError('accessor %d is interleaved (stride %d, element %d bytes)' % (i, v['byteStride'], size))
+    if a.get('byteOffset', 0) + a['count'] * size > v['byteLength']:
+        raise ValueError('accessor %d runs past the end of buffer view %d (%d elements of %d bytes from %d, the view holds %d)' % (
+            i, a['bufferView'], a['count'], size, a.get('byteOffset', 0), v['byteLength']))
+    return struct.unpack_from('<%d%s' % (a['count'] * width, ch), b, v.get('byteOffset', 0) + a.get('byteOffset', 0)), width, ch
+
+
 def _add(out, j, b):
     """Adds one source's meshes (and what they use); returns (its node list, kept node indices, node map)."""
     def raw(vi):
         v = j['bufferViews'][vi]
         return bytes(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
-    acc_map = {}
+    read_map = {}
 
-    def acc(i):
-        if i not in acc_map:
-            a = dict(j['accessors'][i])
-            a['bufferView'] = out.view(raw(a['bufferView']), j['bufferViews'][a['bufferView']])
-            out.j['accessors'].append(a)
-            acc_map[i] = len(out.j['accessors']) - 1
-        return acc_map[i]
+    def values(i):
+        if i not in read_map:
+            read_map[i] = accessor_values(j, b, i)
+        return read_map[i]
     tex_map = {}
 
     def tex(i):
@@ -103,14 +129,57 @@ def _add(out, j, b):
             out.j['materials'].append(m)
             mat_map[i] = len(out.j['materials']) - 1
         return mat_map[i]
+    packed_map = {}
+
+    def packed(i, keep):
+        """Accessor `i` with only the elements `keep` (in that order), written once per (accessor, elements)."""
+        k = (i, keep)
+        if k not in packed_map:
+            a = dict(j['accessors'][i])
+            vals, width, ch = values(i)
+            rows = [vals[e * width:(e + 1) * width] for e in keep]
+            data = struct.pack('<%d%s' % (len(rows) * width, ch), *[c for r in rows for c in r])
+            a['bufferView'] = out.view(data, j['bufferViews'][a['bufferView']])
+            a.pop('byteOffset', None)
+            a['count'] = len(rows)
+            if 'min' in a or 'max' in a:
+                a['min'] = [min(c) for c in zip(*rows)]
+                a['max'] = [max(c) for c in zip(*rows)]
+            out.j['accessors'].append(a)
+            packed_map[k] = len(out.j['accessors']) - 1
+        return packed_map[k]
+
+    def renumbered(i, remap):
+        """Index accessor `i` with each index turned into its vertex's place among the kept ones."""
+        a = dict(j['accessors'][i])
+        vals, _, ch = values(i)
+        a['bufferView'] = out.view(struct.pack('<%d%s' % (len(vals), ch), *[remap[v] for v in vals]), j['bufferViews'][a['bufferView']])
+        a.pop('byteOffset', None)
+        if 'min' in a or 'max' in a:
+            a['min'] = [min(remap[v] for v in vals)]
+            a['max'] = [max(remap[v] for v in vals)]
+        out.j['accessors'].append(a)
+        return len(out.j['accessors']) - 1
     mesh_map = {}
     for mi, mesh in enumerate(j.get('meshes', [])):
         prims = []
+        # The vertices each set of attributes is used for, by every primitive of the mesh that shares it.
+        used = {}
+        for p in mesh['primitives']:
+            if 'targets' in p:
+                raise ValueError('%s: mesh %d has morph targets, which are not kept to the vertices used' % (mesh.get('name', ''), mi))
+            key = tuple(sorted(p['attributes'].items()))
+            if 'indices' in p:
+                used.setdefault(key, set()).update(values(p["indices"])[0])
+            else:
+                used.setdefault(key, set()).update(range(j['accessors'][p['attributes']['POSITION']]['count']))
         for p in mesh['primitives']:
             q = dict(p)
-            q['attributes'] = {k: acc(v) for k, v in p['attributes'].items()}
+            keep = tuple(sorted(used[tuple(sorted(p['attributes'].items()))]))
+            q['attributes'] = {k: packed(v, keep) for k, v in p['attributes'].items()}
             if 'indices' in p:
-                q['indices'] = acc(p['indices'])
+                remap = {old: new for new, old in enumerate(keep)}
+                q['indices'] = renumbered(p['indices'], remap)
             if 'material' in p:
                 q['material'] = mat(p['material'])
             prims.append(q)

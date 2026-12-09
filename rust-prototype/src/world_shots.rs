@@ -316,7 +316,7 @@ mod tests {
     /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another.
     #[test]
     fn the_shots_files_of_the_looks_are_data_the_game_takes() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut names = std::collections::HashSet::new();
         let mut files = 0;
         for entry in std::fs::read_dir("shots").expect("shots/ holds the looks' shots files") {
@@ -370,7 +370,7 @@ mod tests {
         use firered_native_prototype::follower::{self, Scene, Trail};
         let shots = parse(r#"[{"name": "f", "map": "cerulean", "x": 22, "z": 20, "look": 0, "pitch": 0.42, "follower": "pikachu"}]"#).unwrap();
         assert_eq!(shots[0].follower.as_deref(), Some("PIKACHU"));
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "cerulean");
         let path = std::env::temp_dir().join(format!("fr3d-shot-follower-{}.json", std::process::id()));
         let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
