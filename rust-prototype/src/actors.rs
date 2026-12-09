@@ -501,6 +501,9 @@ struct Task {
     cut: bool,
     /// The step is a jump (MOVEMENT_ACTION_JUMP_2_*): the person is lifted over it (`crate::jump_rise`).
     jump: bool,
+    /// The step is a hop in place (MOVEMENT_ACTION_JUMP_IN_PLACE_*, JUMP_TYPE_HIGH): the person is lifted by FireRed's high jump table
+    /// (`hop_lift`).
+    hop: bool,
     /// MOVEMENT_ACTION_LOCK_FACING_DIRECTION is in force (facingDirectionLocked): a walk moves the person but leaves the way they face,
     /// until MOVEMENT_ACTION_UNLOCK_FACING_DIRECTION.
     locked: bool,
@@ -698,6 +701,7 @@ impl Actors {
                 native: None,
                 cut: false,
                 jump: false,
+                hop: false,
                 locked: false,
             });
             if id == 0xff {
@@ -715,7 +719,7 @@ impl Actors {
     /// it faces, at walking pace (16 frames a tile), the look having proved the way free.
     pub fn approach(&mut self, id: u16, steps: u8) {
         if let Some(a) = self.object(id) {
-            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, locked: false });
+            a.task = Some(Task { pc: 0, remaining: 0, duration: 0, from: a.at, to: a.at, native: Some(steps), cut: false, jump: false, hop: false, locked: false });
         }
     }
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
@@ -1011,9 +1015,20 @@ impl Actors {
     pub fn player_pace(&self) -> Option<f32> {
         self.player.as_ref().filter(|t| t.remaining > 0).and_then(|t| step_pace(t.from, t.to, t.duration))
     }
-    /// How high the script's own movement lifts the player now (a jump over a ledge), 0 on the ground.
+    /// How high the script's own movement lifts the player now (a jump over a ledge, a hop in place), 0 on the ground.
     pub fn player_rise(&self) -> f32 {
-        self.player.as_ref().filter(|t| t.duration > 0 && t.remaining > 0).map_or(0., |t| crate::jump_rise(t.jump, 1. - f32::from(t.remaining) / f32::from(t.duration)))
+        self.player.as_ref().filter(|t| t.duration > 0 && t.remaining > 0).map_or(0., |t| {
+            if t.hop { hop_lift(t.duration - t.remaining) } else { crate::jump_rise(t.jump, 1. - f32::from(t.remaining) / f32::from(t.duration)) }
+        })
+    }
+    /// How high a person's hop in place (MOVEMENT_ACTION_JUMP_IN_PLACE_*) lifts them now, in tiles; 0 when they are not hopping.
+    pub fn hop_of(&self, id: u16) -> f32 {
+        self.actors
+            .iter()
+            .find(|a| a.object.local_id == id && a.present)
+            .and_then(|a| a.task.as_ref())
+            .filter(|t| t.hop && t.remaining > 0)
+            .map_or(0., |t| hop_lift(t.duration - t.remaining))
     }
     pub fn player_display(&self, game: &Game) -> Option<[f32; 2]> {
         self.player
@@ -1156,6 +1171,7 @@ fn step(
         }
         t.native = Some(n - 1);
         t.jump = false;
+        t.hop = false;
         t.from = *at;
         t.to = at.offset(*face);
         // The frame that starts the step is its first: 16 frames a tile, as WALK_NORMAL's.
@@ -1179,6 +1195,9 @@ fn step(
         // MOVEMENT_ACTION_JUMP_2_DOWN/UP/LEFT/RIGHT (event_object_movement.c 5816-5880: InitJumpRegular with
         // JUMP_DISTANCE_FAR): two cells in DoJumpSpriteMovement's 32 frames (one pixel a frame), below.
         0x14..=0x17 => (Some(action - 0x14), 32, true),
+        // MOVEMENT_ACTION_JUMP_IN_PLACE_DOWN/UP/LEFT/RIGHT (event_object_movement.c 6878-6944: InitJumpRegular with JUMP_DISTANCE_IN_PLACE,
+        // JUMP_TYPE_HIGH): turned that way, lifted, and back on the same cell after DoJumpSpriteMovement's 16 frames (9089-9120).
+        0x52..=0x55 => (Some(action - 0x52), 16, false),
         0x18..=0x1c => (None, 1 << (action - 0x18), false),
         0x1d..=0x20 => (Some(action - 0x1d), 8, true),
         0x21..=0x24 => (Some(action - 0x21), 32, false),
@@ -1249,6 +1268,7 @@ fn step(
         t.cut = false;
     }
     t.jump = (0x14..=0x17).contains(&action);
+    t.hop = (0x52..=0x55).contains(&action);
     t.duration = frames;
     t.remaining = frames;
     Ok(false)
@@ -1325,6 +1345,17 @@ pub fn check(world: &World) -> Result<(), String> {
         return Err("Actor template restore failed".into());
     }
     Ok(())
+}
+
+/// sJumpY_High (event_object_movement.c 9051-9054): JUMP_TYPE_HIGH's lift in pixels (y2, up is negative), one entry a frame of
+/// DoJumpSpriteMovement's 16 for a hop in place (JUMP_DISTANCE_IN_PLACE: no shift, 9089-9120).
+pub const JUMP_Y_HIGH: [i8; 16] = [-4, -6, -8, -10, -11, -12, -12, -12, -11, -10, -9, -8, -6, -4, 0, 0];
+
+/// The lift of a hop in place `frame` frames into it (DoJumpSpriteMovement: y2 = sJumpY_High[sTimer], then sTimer++), in tiles: a tile is
+/// 16 pixels. The hop lasts the table's 16 frames (a task's `duration`), and the callers ask only while it runs, so `frame` is 0 to 15; any
+/// other frame is a fault and panics on the index.
+pub fn hop_lift(frame: u16) -> f32 {
+    -f32::from(JUMP_Y_HIGH[usize::from(frame)]) / 16.
 }
 
 #[cfg(test)]
@@ -1665,13 +1696,28 @@ mod tests {
         assert_eq!(shown, 61, "60 frames shown");
     }
 
+    /// A movement action FireRed has and the runner does not build ends the movement with "Unported original movement action", which
+    /// `own_words::unported_fault` counts as a fault, so a smoke run that reaches one fails (field_screen::end_early).
+    #[test]
+    fn an_unbuilt_movement_action_is_a_fault_a_smoke_fails_on() {
+        let scripts = Scripts::source();
+        // MOVEMENT_ACTION_JUMP_SPECIAL_DOWN (0x46, include/constants/event_object_movement.h 158): no script of the game uses it and
+        // the runner does not build it. The step reads it from the archive's own bytes.
+        let pc = scripts.bytes.iter().position(|&b| b == 0x46).expect("a 0x46 byte in the script archive") as u32;
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+        let (mut at, mut face) = (Cell(5, 5), NORTH);
+        let error = step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap_err();
+        assert_eq!(error, "Unported original movement action 0x46");
+        assert!(crate::own_words::unported_fault(&error), "a smoke run that reaches it fails");
+    }
+
     /// S-4 (Viridian City's scripts use jump_2_down): a far jump moves two cells in DoJumpSpriteMovement's 32 frames.
     #[test]
     fn a_far_jump_moves_two_cells_in_32_frames() {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, locked: false };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
@@ -1680,6 +1726,39 @@ mod tests {
         }
         assert_eq!((at, face), (Cell(5, 7), SOUTH));
         assert_eq!(frames, 1 + 32, "the jump's 32 frames after the step that starts it");
+    }
+
+    /// MOVEMENT_ACTION_JUMP_IN_PLACE_* (the Cape Brink tutor's hops): the person turns to the way it names, hops on its own cell and is lifted for
+    /// DoJumpSpriteMovement's 16 frames (event_object_movement.c 6878-6944, 9089-9120).
+    #[test]
+    fn a_jump_in_place_stays_on_its_cell_turned_and_lifted_for_16_frames() {
+        // JUMP_Y_HIGH is the decompilation's sJumpY_High, read from event_object_movement.c, entry for entry.
+        let c = std::fs::read_to_string("reference/pokefirered/src/event_object_movement.c").expect("the decomp's event_object_movement.c");
+        let table = &c[c.find("static const s8 sJumpY_High[] = {").expect("sJumpY_High")..];
+        let table = &table[table.find('{').unwrap() + 1..table.find('}').unwrap()];
+        let decomp: Vec<i8> = table.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| v.parse().unwrap()).collect();
+        assert_eq!(decomp, JUMP_Y_HIGH.to_vec());
+        // The lift the people (`hop_of`) and the player (`player_rise`) are drawn with on each frame of the real movement: sJumpY_High's
+        // entries in order, in tiles (16 pixels a tile).
+        let want: Vec<f32> = decomp.iter().map(|&y| -f32::from(y) / 16.).collect();
+        let scripts = Scripts::source();
+        for (label, face) in [("Movement_JumpInPlaceDown", SOUTH), ("Movement_JumpInPlaceUp", NORTH), ("Movement_JumpInPlaceLeft", WEST), ("Movement_JumpInPlaceRight", EAST)] {
+            let pc = scripts.labels[label];
+            let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None, cut: false, jump: false, hop: false, locked: false };
+            let (mut at, mut turned) = (Cell(5, 5), if face == SOUTH { NORTH } else { SOUTH });
+            let (mut frames, mut lifts) = (0, Vec::new());
+            while !step(&mut t, &scripts, &mut at, &mut turned, SOUTH, Cell(0, 0)).unwrap() {
+                frames += 1;
+                assert!(frames <= 1 + 16, "{label}: the hop runs past its 16 frames");
+                assert!(t.hop && !t.jump, "{label}: a hop, not a ledge's jump");
+                if t.remaining > 0 {
+                    lifts.push(hop_lift(t.duration - t.remaining));
+                }
+            }
+            assert_eq!((at, turned), (Cell(5, 5), face), "{label}");
+            assert_eq!(frames, 1 + 16, "{label}: the hop's 16 frames after the step that starts it");
+            assert_eq!(lifts, want, "{label}: the lift on each of the hop's frames");
+        }
     }
 
     /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands

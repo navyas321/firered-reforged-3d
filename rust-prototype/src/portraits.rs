@@ -21,7 +21,9 @@ pub const LAYER_BASE: usize = 24;
 pub(super) const SIZE: u32 = 512;
 /// How far the camera stands from its aim (orthographic: only the direction matters).
 pub(super) const STAND_OFF: f32 = 20.;
-const LIGHT_LUX: f32 = 3000.;
+pub(super) const LIGHT_LUX: f32 = 3000.;
+/// Where a picture's light stands from the model it lights: above, to the left and in front.
+pub(super) const LIGHT_FROM: Vec3 = Vec3::new(-3., 6., 4.);
 /// The whole drawn model fills this share of the picture (its longer side), centred.
 pub(super) const FILL: f32 = 0.86;
 /// The first pass draws the resting bounds at this share, leaving room for the pose.
@@ -261,7 +263,7 @@ pub(super) fn box_feed(
 const TRAINER: &str = "red";
 
 /// Where portrait `i` stands, far from every map.
-fn origin(i: usize) -> Vec3 {
+pub(super) fn origin(i: usize) -> Vec3 {
     Vec3::new(3000. + i as f32 * 20., 0., 3000.)
 }
 
@@ -335,7 +337,7 @@ impl Portraits {
             let light = c
                 .spawn((
                 DirectionalLight { illuminance: LIGHT_LUX, shadows_enabled: false, ..default() },
-                Transform::from_translation(at + Vec3::new(-3., 6., 4.)).looking_at(at, Vec3::Y),
+                Transform::from_translation(at + LIGHT_FROM).looking_at(at, Vec3::Y),
                 layer,
             ))
                 .id();
