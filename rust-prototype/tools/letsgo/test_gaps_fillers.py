@@ -1,6 +1,6 @@
 """D-716: the gaps report's fillers (tools/world_gaps_report.py `fillers`, the mirror of world_fill.rs `fillers`) give each blocked
 cell nothing covers its kind, in the game's order, on FireRed's real world.json (data/world.json as tools/make_data.ps1 makes it,
-or FIRERED_WORLD_JSON; skipped without it).
+or FIRERED_WORLD_JSON; skipped without it on a builder's PC, a failure in CI).
 usage: python test_gaps_fillers.py   (or pytest)
 """
 import os
@@ -17,6 +17,8 @@ def maps():
     try:
         return register_areas.world()
     except FileNotFoundError as e:
+        if os.environ.get('GITHUB_ACTIONS'):
+            raise      # CI makes data/world.json (make_data.ps1) before this runs: missing there is a broken run, never a skip
         try:
             import pytest
             pytest.skip('no FireRed world.json: %s' % e)
