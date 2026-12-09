@@ -9241,7 +9241,13 @@ pub(crate) mod chooser_tests {
                 f.hm_use.is_some() || f.fx.is_some() || f.dotted_door
             };
             assert!(busy(&app), "the use began (modern {modern})");
+            // The use's own length: the Pokemon's scene ends at field_move::END frames (field_move::over) and the door opens in that frame's
+            // update (field_screen `dotted_door`); Modern first takes two frames for its line (field_move_use::drive: armed, then the press).
+            let steps = firered_native_prototype::field_move::END as usize + if modern { 2 } else { 0 };
+            let mut frames = 0;
             while busy(&app) {
+                assert!(frames < steps, "CUT at the Dotted Hole's door: the use was not over after {frames} frames, its own length {steps} (modern {modern})");
+                frames += 1;
                 if modern {
                     // the line waits for a press (field_move_use::drive), then the scene runs
                     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
