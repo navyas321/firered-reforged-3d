@@ -12706,7 +12706,7 @@ mod tests {
     }
 
     /// GRAVITY's onDisableMove (moves.ts 7817-7823) at the chooser: with GRAVITY up, a foe that knows SPLASH, JUMP KICK and TACKLE chooses TACKLE on every
-    /// seed (never a refusal, never the banned moves), and a foe that knows only banned moves struggles; the player's menu says no to a banned one.
+    /// seed (never a refusal, never the banned moves), and a foe that knows only banned moves struggles; the player's menu (`move_refusal`) says no to a banned move and yes to another.
     #[test]
     fn a_foe_never_chooses_a_move_gravity_disables() {
         let (d, all) = data();
@@ -12729,6 +12729,12 @@ mod tests {
         let said = said_since(&b, 0);
         assert!(said.iter().any(|l| l.starts_with("Foe ") && l.ends_with(" used STRUGGLE!")), "{said:?}");
         assert!(!said.iter().any(|l| l.contains("because of gravity")), "{said:?}");
+        // The player's menu: SPLASH is refused with the canceller's line, GROWL is not.
+        let (mut b, _) = engine_battle(&d, &all, 4, &["MOVE_SPLASH", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.split = true;
+        b.gravity_turns = 5;
+        assert_eq!(b.move_refusal(0, 0), Some("BULBASAUR can't use SPLASH because of gravity!".to_string()));
+        assert_eq!(b.move_refusal(0, 1), None);
     }
 
     /// GRAVITY's onModifyMove (moves.ts 7832-7837): a move METRONOME calls is stopped as the user's own would be. METRONOME draws FLY:
