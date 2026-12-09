@@ -2611,9 +2611,9 @@ mod tests {
             (45, 33), (46, 33), (47, 33), (4, 39), (5, 39), (6, 39),
         ];
         let w = world();
-        let built = built_maps(&w);
-        assert!(built.iter().any(|m| m.source == "PowerPlant"), "the Power Plant is built");
-        for m in built {
+        let rooms_built = built_maps(&w);
+        assert!(rooms_built.iter().any(|m| m.source == "PowerPlant"), "the Power Plant is built");
+        for m in rooms_built {
             let p = plan(m);
             let (mut open_wall, mut blocked_floor) = (Vec::new(), Vec::new());
             for z in 0..m.height() as i32 {
