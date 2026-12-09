@@ -796,6 +796,21 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
 
+class DrawnFirst(unittest.TestCase):
+    def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
+        """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is
+        a pinned (shipped) room."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        pinned = set(load("room-plans-released.json")["rooms"])
+        try:
+            import import_letsgo_rooms as R  # needs the importer's own packages
+        except ImportError as e:
+            self.skipTest(str(e))
+        self.assertEqual(len(R.DRAWN_FIRST), 6)
+        for name in R.DRAWN_FIRST:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, pinned, name)
+
 
 if __name__ == "__main__":
     unittest.main()

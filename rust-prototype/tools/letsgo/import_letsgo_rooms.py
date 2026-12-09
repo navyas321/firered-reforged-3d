@@ -300,8 +300,10 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
-# RC-11i / RC-19: a piece scaled below this is left out of its room (the game shows its cells as blocks); at or above it, it is drawn.
-DRAWN_BOUND = 0.5
+# 0.20.0 rooms-kanto-rest (D-903): the rooms this row builds. Only they take the rule "a piece the room draws before one it leaves out"; every room that
+# shipped before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
+# rooms-drawn-piece-first-changes-six-shipped-picks).
+DRAWN_FIRST = ("PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance")
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
 
@@ -2276,7 +2278,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
-                nearest = None
+                nearest, nearest_drawn = None, False
                 names = table["kinds"][kind].get("parts", {}).get(room["building"], [])
                 # RC-11k: a group of one kind that is not a rectangle is first offered ONE piece over its bounding box,
                 # accepted when its own footprint leaves every walkable cell in and around the box at most a tenth
@@ -2408,11 +2410,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
-                            # RC-19: the nearest in size of the first place with a candidate, a piece the room draws (scaled no
-                            # further than DRAWN_BOUND) before any below it: a part that would be left out never takes the place
-                            # of one the room can show (Silph Co. 2F and 3F's plants, the 12-09 read).
-                            if nearest is None or (nearest[1] == place and (scale < DRAWN_BOUND, cost) < (nearest[0][6] < DRAWN_BOUND, nearest[0][0])):
-                                nearest = (item, place)
+                            # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
+                            # draws (squeeze's own `fits`: the room shows it, or leaves it out and shows its cells as blocks) before one it leaves
+                            # out. Every other room keeps the plain nearest as shipped.
+                            drawn = info["class"] in ("wall", "cover", "cushion") or sq[2]
+                            if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if name in DRAWN_FIRST else (cost < nearest[0][0]))):
+                                nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
