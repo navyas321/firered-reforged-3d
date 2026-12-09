@@ -1942,7 +1942,7 @@ pub(super) fn drive(
             sm.check("RULES: the list's end, no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "rules-text-speed");
             sm.step = 611;
-            sm.wait = 10;
+            sm.since = Some(pressed_at);
         }
         // The picture above is taken first: the press moves the highlight back to PRESET in the same frame.
         611 => {
