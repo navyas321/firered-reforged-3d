@@ -465,11 +465,14 @@ pub fn board_text(rows: &[(String, String)]) -> String {
     rows.iter().map(|(mode, time)| format!("{mode}  {time}")).collect::<Vec<_>>().join("\n")
 }
 
+/// `Call::layout_offset` of the roof: LAYOUT_TRAINER_TOWER_ROOF follows the eight floors' layouts (data/layouts/layouts.json).
+pub const ROOF: u16 = 9;
+
 /// `Call::layout_offset` of a map (HOOK(TT-1 specials)): 0 the lobby, 1 to 8 the floors, 9 the roof; None for any other map.
 pub fn layout_offset(map: &str) -> Option<u16> {
     match map {
         "trainer_tower_lobby" => Some(0),
-        "trainer_tower_roof" => Some(9),
+        "trainer_tower_roof" => Some(ROOF),
         _ => map.strip_prefix("trainer_tower_").and_then(|f| f.strip_suffix('f')).and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=8).contains(n)),
     }
 }
@@ -551,10 +554,20 @@ pub fn call(env: &Env, state: &mut State, c: Call) -> Result<Out, String> {
         }
         func::CLEARED_FLOOR => state.tower.floor_cleared(),
         func::GET_FLOOR_CLEARED => {
-            // So the player can walk back down through cleared floors to the lobby's nurse and mart.
-            let f = need_floor()?;
+            // GetFloorAlreadyCleared (src/trainer_tower.c 759-767), so the player can walk back down through cleared floors to the lobby's
+            // nurse and mart. It asks for no floor: it reads CURR_FLOOR.floorIdx, floors[mapLayoutId - LAYOUT_TRAINER_TOWER_1F]. The roof
+            // runs it too (TrainerTower_OnFrame's TrainerTower_EventScript_EnterFloor, data/scripts/trainer_tower.inc 74-87), where that
+            // is floors[8], one past the state's MAX_TRAINER_TOWER_FLOORS: the byte lies just past the state's AllocZeroed block. In the
+            // field's heap AllocInternal splits a free block with 32 bytes or more to spare (src/malloc.c 64-89), so the bytes there are
+            // the next block's header (struct MemBlock, bool16 flag first), whose second byte is 0. So 9 <= 0 is false and the roof
+            // answers TRUE.
+            let floor_idx = match floor {
+                Some(f) => f.floor_idx,
+                None if c.layout_offset == ROOF => 0,
+                None => return Err("This function is called on one of the Tower's floors or its roof".to_string()),
+            };
             let r = state.tower.record();
-            let open = u16::from(r.floors_cleared) == c.layout_offset - 1 && c.layout_offset <= u16::from(f.floor_idx);
+            let open = u16::from(r.floors_cleared) + 1 == c.layout_offset && c.layout_offset <= u16::from(floor_idx);
             out.result = Some(u16::from(!open));
         }
         func::START_CHALLENGE => state.tower.start(sets, c.arg5),
@@ -651,8 +664,9 @@ mod tests {
             assert_eq!(w.call(&mut state, func::GET_FLOOR_CLEARED, 0, floor).result, Some(1));
         }
         assert_eq!(state.tower.record().floors_cleared, 8);
-        // The roof.
+        // The roof. Its ON_FRAME asks ttower_isfloorcleared too: TRUE there (floors[8] is read past the state: GET_FLOOR_CLEARED).
         assert_eq!(w.call(&mut state, func::INIT_FLOOR, 0, 9).result, Some(3));
+        assert_eq!(w.call(&mut state, func::GET_FLOOR_CLEARED, 0, ROOF).result, Some(1));
         state.tower.tick(60.);
         assert_eq!(w.call(&mut state, func::GET_OWNER_STATE, 0, 9).result, Some(0));
         let prize = w.call(&mut state, func::GIVE_PRIZE, 0, 9);

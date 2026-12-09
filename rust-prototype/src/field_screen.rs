@@ -3860,7 +3860,7 @@ pub(super) fn update(
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             let forced = firered_native_prototype::encounter::forced_movement(behavior);
             let mut poison_script = false;
-            if session.state.rules().poison_in_field() && !forced {
+            if session.state.field_poison_on(forced) {
                 let poison = match {
                     let Session { data, state, .. } = &mut *session;
                     state.field_poison_step(data, secret_base)
@@ -7151,7 +7151,7 @@ mod sighting_turn_tests {
 }
 
 #[cfg(test)]
-mod trainer_battle_tests {
+pub(crate) mod trainer_battle_tests {
     use super::*;
 
     /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
@@ -7672,7 +7672,7 @@ mod trainer_battle_tests {
     /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
     /// Key Stone (MG-13a: the first Mega the player sees).
     #[test]
-    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+    pub(crate) fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
             std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
@@ -7880,6 +7880,7 @@ mod trainer_battle_tests {
         let mut screen = super::super::battle_screen::Screen::new(false);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         screen.battle.spikes[1] = 3;
+        screen.battle.hazard_order[1].push("spikes".into());
         field.trainer_bench[0].hp = 1;
         let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
@@ -8177,7 +8178,7 @@ mod trainer_battle_tests {
     /// below level 100 half of a battler's EXP. and the EVs, with one line; a fainted one and a level 100 one get
     /// nothing; a held EXP. SHARE does nothing. OFF and no item held: only the one that battled gains.
     #[test]
-    fn the_exp_share_row_shares_with_the_whole_team() {
+    pub(crate) fn the_exp_share_row_shares_with_the_whole_team() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let run = |on: bool| {
             let mut game = firered_native_prototype::Game::new(&world, "route1");
@@ -8325,7 +8326,7 @@ fainted!", None);
     /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
     /// seeds and the same foe.
     #[test]
-    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+    pub(crate) fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
         use firered_native_prototype::battle::{Battle, Mon};
         use firered_native_prototype::core::Rules;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -8344,24 +8345,42 @@ fainted!", None);
         let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
         let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
         (near.hp, near.status) = (1, 2);
-        let criticals = |session: &mut Session, rules: Rules| {
+        // A thrown POKe BALL (4) at this foe, by Modern's catch formula (research catch-formula-modern.md CT-6b, CT-6d; battle.rs modern_shakes): the value
+        // a = (3 most HP - 2 HP) * catch rate * the ball (4096 for a POKe BALL) / (3 most HP), times 10 / 10 for a level over 13 and 25 / 10 asleep;
+        // the critical chance is floor(min(255, a / 4096) * P / 6) with P by the kinds caught (301 to 450: 1.5, 451 to 600: 2, over 600: 2.5), and the
+        // capture is critical when the throw's first draw, taken modulo 256, is under it.
+        let (max_hp, hp, catch_rate) = (u64::from(near.stats[0]), u64::from(near.hp), 80u64);
+        let a = (3 * max_hp - 2 * hp) * catch_rate * 4096 / (3 * max_hp) * 10 * 25 / 100;
+        assert!(a < 255 * 4096, "below the certain catch, so the critical draw is made: a = {a}");
+        let p = match kinds {
+            301..=450 => 1.5,
+            451..=600 => 2.0,
+            _ => 2.5,
+        };
+        let chance = ((a as f64 / 4096.0).min(255.0) * p / 6.0).floor() as u16;
+        assert!(chance > 0, "MODERN has a chance at {kinds} kinds: {chance}");
+        let criticals = |session: &mut Session, rules: Rules| -> Vec<(bool, bool)> {
             session.state.rules = Some(rules);
             (0..200u32)
-                .filter(|seed| {
-                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                .map(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, seed);
                     set_catch_rules(&mut b, context, &session.state);
                     assert_eq!(b.modern_catch, rules.catch_formula());
+                    let draw = b.rng.clone().next() % 256;
                     let _ = b.catch(4).unwrap();
-                    b.log.iter().any(|l| l == "A critical capture!")
+                    (b.log.iter().any(|l| l == "A critical capture!"), draw < chance)
                 })
-                .count()
+                .collect()
         };
-        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
-        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // MODERN: each of the 200 throws is a critical capture exactly when its draw is under the chance.
+        for (seed, (critical, expected)) in criticals(&mut session, Rules::modern()).into_iter().enumerate() {
+            assert_eq!(critical, expected, "MODERN, seed {seed}: chance {chance} of 256");
+        }
+        assert!(criticals(&mut session, Rules::firered()).into_iter().all(|(critical, _)| !critical), "FIRERED: none");
         // The row alone: a Modern preset with FIRERED's catch is Custom.
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
-        assert_eq!(criticals(&mut session, custom), 0);
+        assert!(criticals(&mut session, custom).into_iter().all(|(critical, _)| !critical), "the row alone: FireRed's catch, no critical capture");
     }
 }
 
@@ -8385,7 +8404,7 @@ mod button_wait_tests {
 /// ones the player's presses reach (`Team::press`, `Evolution::advance_trade`). No window: the game's parts without the part that
 /// draws them.
 #[cfg(test)]
-mod chooser_tests {
+pub(crate) mod chooser_tests {
     use super::*;
     use super::super::evolution_screen::{self, Evolution};
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
@@ -9056,7 +9075,7 @@ mod chooser_tests {
     /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
     /// kind that is not the one asked for is refused too, and nothing changes.
     #[test]
-    fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
+    pub(crate) fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
         use firered_native_prototype::{core::Rules, forms};
         const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
         let mut app = app_in("CeruleanCity_House1", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
@@ -11852,10 +11871,10 @@ mod seeker_tests {
 /// The BADGE STAT BOOSTS row reaches the battle: with a badge held, a Modern game tells the battle of none and FireRed original of it
 /// (the flags the TRAINER CARD reads); the row turned ON in Modern gives them.
 #[cfg(test)]
-mod badge_row_tests {
+pub(crate) mod badge_row_tests {
     use super::*;
     #[test]
-    fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
+    pub(crate) fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
         let data = firered_native_prototype::core::Data::source();
         let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
         state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
@@ -11865,6 +11884,25 @@ mod badge_row_tests {
         assert_eq!(badge_bits(&state), 1, "FireRed original: BOULDERBADGE counts");
         state.rules = Some(firered_native_prototype::core::Rules { badge_boost: Some(true), ..firered_native_prototype::core::Rules::modern() });
         assert_eq!(badge_bits(&state), 1, "the row ON in Modern gives it");
+    }
+}
+
+/// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
+/// under Modern and neither under FireRed original, with the trainer's level from its class.
+#[cfg(test)]
+pub(crate) mod ai_row_tests {
+    use super::*;
+    pub(crate) fn the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows() {
+        use firered_native_prototype::ai_smart::level_of_class;
+        let data = firered_native_prototype::core::Data::source();
+        let battle_data = firered_native_prototype::battle::Data::source();
+        for (rules, smart) in [(firered_native_prototype::core::Rules::modern(), true), (firered_native_prototype::core::Rules::firered(), false)] {
+            let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+            state.rules = Some(rules);
+            let mut battle = firered_native_prototype::battle::Battle::new(&battle_data, 1);
+            set_ai(&mut battle, &state, Some("LEADER"));
+            assert_eq!((battle.smart_ai.smart_trainers, battle.smart_ai.sensible_wild, battle.smart_ai.level), (smart, smart, level_of_class("LEADER")), "{rules:?}");
+        }
     }
 }
 

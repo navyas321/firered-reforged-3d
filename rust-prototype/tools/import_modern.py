@@ -421,6 +421,9 @@ def fire_move_row(sid, row):
     # The failcopycat flag (COUNTER, PROTECT, METRONOME, ... among FireRed's moves): COPYCAT reads it under Modern (moves.ts copycat onHit).
     if re.search(r'\bfailcopycat: 1', flags_of(row)):
         through['fails_copycat'] = True
+    # The metronome flag (moves.ts metronome onHit: `move.flags['metronome']` with isNonstandard empty or 'Unobtainable'): METRONOME draws only these under Modern.
+    if re.search(r'\bmetronome: 1', flags_of(row)) and (field(row, 'isNonstandard') or 'null').strip('"') in ('null', 'Unobtainable'):
+        through['metronome'] = True
     return {
         **through,
         'showdown': sid,
