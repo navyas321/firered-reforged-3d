@@ -210,8 +210,9 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
     }
-    // FireRed's behaviour names a counter, whatever its metatile looks like: MB_COUNTER (metatile_behaviors.h 0x80) is the cell one talks
-    // across (field_control_avatar.c GetInteractedObjectEventScript: on MetatileBehavior_IsCounter it takes the person one cell beyond). The Saffron gates' long side counters are
+    // FireRed's behaviour names a counter, whatever its metatile looks like: MB_COUNTER (metatile_behaviors.h:91, 0x80) is the cell one talks
+    // across (field_control_avatar.c:432-446 GetInteractedObjectEventScript: on MetatileBehavior_IsCounter, metatile_behavior.c:390-396, it
+    // takes the person one cell beyond). The Saffron gates' long side counters are
     // metatile 28d of generic_building_2, which the kind table, by its picture, calls a gatehouse wall.
     if map.behavior(c) == crate::MB_COUNTER {
         return CellKind::Kind("counter".to_string());

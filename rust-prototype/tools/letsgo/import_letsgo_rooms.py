@@ -93,7 +93,8 @@ def building_of(folder):
 
 # ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
 
-# MB_COUNTER (pokefirered include/constants/metatile_behaviors.h): the cell one talks across to the person behind it.
+# MB_COUNTER (pokefirered include/constants/metatile_behaviors.h:91; MetatileBehavior_IsCounter, src/metatile_behavior.c:390-396; used by
+# GetInteractedObjectEventScript, src/field_control_avatar.c:432-446): the cell one talks across to the person behind it.
 MB_COUNTER = 0x80
 
 
