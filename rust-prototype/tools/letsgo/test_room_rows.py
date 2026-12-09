@@ -24,23 +24,24 @@ def test_the_rules_by_name_and_by_tileset():
         m('PowerPlant', ['secondary/power_plant']),
         m('SixIsland_House', ['secondary/generic_building_2']),
         m('TrainerTower_1F', ['secondary/trainer_tower']),
+        m('TrainerTower_Roof', ['secondary/trainer_tower']),
         dict(source='OneIsland_Harbor', indoor=True, tilesets=['primary/general', 'secondary/island_harbor']),
         dict(source='SSAnne_1F_Room1', indoor=True, tilesets=['primary/general', 'secondary/ss_anne']),
         m('Route1', [], indoor=False),
     ]
     rows = {r['map']: r for r in M.generate(maps, {}, RULES)}
     assert set(rows) == {'CeladonCity_Gym', 'ViridianCity_PokemonCenter_1F', 'ThreeIsland_PokemonCenter_1F', 'SilphCo_Elevator', 'PowerPlant', 'SixIsland_House',
-                         'TrainerTower_1F', 'OneIsland_Harbor'}
+                         'TrainerTower_1F', 'TrainerTower_Roof', 'OneIsland_Harbor'}
     assert rows['CeladonCity_Gym']['letsgo'] == 't007gym/t007gym01_00' and rows['CeladonCity_Gym']['rule'] == 'gym'
     assert rows['ViridianCity_PokemonCenter_1F']['letsgo'] == 't002pc01/t002pc01_00'
     assert rows['ThreeIsland_PokemonCenter_1F']['letsgo'] == 't009pc01/t009pc01_00' and rows['ThreeIsland_PokemonCenter_1F']['rule'].startswith('tileset')
     assert rows['SilphCo_Elevator']['letsgo'] == 't011r04/t011r0401_00'
     assert rows['PowerPlant']['letsgo'] == 'r010r01/r010r0101_00' and 'names' in rows['PowerPlant']['status']
     assert rows['SixIsland_House']['building'] == 'house' and 'status' not in rows['SixIsland_House']
-    # rooms-sevii-by-rule: the Trainer Tower's floors take Silph Co's room by their tileset (its metatiles have kinds now) and keep the
-    # tileset's wait: built, their stairs stood over the cells one arrives on (find rooms-sevii-trainer-tower).
-    assert rows['TrainerTower_1F']['letsgo'] == 't011r04/t011r0401_00' and rows['TrainerTower_1F']['rule'] == 'tileset:secondary/trainer_tower'
-    assert 'not built yet' in rows['TrainerTower_1F']['status']
+    # rooms-sevii-by-rule (design SEVII-look-by-rule.md SR-3): the Trainer Tower's floors keep Silph Co's room by their tileset, now built
+    # (its metatiles have kinds); its roof takes the Celadon Dept. Store's roof by name.
+    assert rows['TrainerTower_1F']['letsgo'] == 't011r04/t011r0401_00' and rows['TrainerTower_1F']['rule'] == 'tileset:secondary/trainer_tower' and 'status' not in rows['TrainerTower_1F']
+    assert rows['TrainerTower_Roof']['letsgo'] == 't007r05/t007r0506_00' and rows['TrainerTower_Roof']['rule'] == 'named' and 'status' not in rows['TrainerTower_Roof']
     # rooms-sevii-harbours-rc (SR-3): a harbour (primary/general + secondary/island_harbor) takes the Saffron gate, Let's Go's hall with a
     # counter, by its secondary tileset; primary/general keeps every other map without a generated row (the S.S. ANNE's are by hand).
     h = rows['OneIsland_Harbor']
