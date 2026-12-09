@@ -98,7 +98,9 @@ fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &s
                 let cursor = app.world().resource::<Field>().choice().unwrap().cursor();
                 Some(if cursor < row { KeyCode::ArrowDown } else if cursor > row { KeyCode::ArrowUp } else { KeyCode::Space })
             }
-            // A line is turned when the box has printed its page: the game's own signal (text.c: a press during the print only speeds it up).
+            // A is pressed as the game takes it (the `advance` rule of `update`: the page turns on a press once the box has printed it, and never on
+            // the frame its text started). This app does not run the HUD's printer system, so `printing()` is false here and A is pressed each frame;
+            // `key` clears every key first, so each press is a fresh edge, and `said` samples after every frame, so no line is missed.
             None => (!app.world().resource::<super::super::field_hud::BoxPrinter>().printing()).then_some(KeyCode::Space),
         };
         if list == Some(KeyCode::Space) && rows.is_some() {
