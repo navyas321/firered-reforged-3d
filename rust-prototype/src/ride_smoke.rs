@@ -706,7 +706,7 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
-/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
+/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, whose models all load first). The only count left in the tour: a map whose files never finish loading ends the run's wait for it, named (a picture is never taken early).
 const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
