@@ -572,9 +572,8 @@ if ($RunOne) {
     $s = Read-Json $Spec
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
-    Set-Content -LiteralPath (Join-Path $s.dir 'playtest-run.pid') -Value "$PID" -Encoding ascii
     # What an earlier run of this folder left is never read as this run's.
-    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.(json|pid)|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
     foreach ($p in $s.env.PSObject.Properties) {
         if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
@@ -1113,7 +1112,7 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
         $cur = Read-Json $idx
         $all = if ($cur) { @($cur) } else { @() }
@@ -1440,13 +1439,11 @@ function Invoke-Round {
             }
         }
         if ($started.Count) {
-            $limit = ($RunTimeout + 600)
-            $null = Wait-Job -Job @($started | ForEach-Object { $_.job }) -Timeout $limit
+            # No limit on the wait for the jobs: a job waits for a game slot and for the start gate as long as it takes (run-smoke.ps1), and the game's own run
+            # is timed by run-smoke's -TimeoutSeconds ($timeout above) only from the moment it holds a slot and has started. A limit here counted the wait for a
+            # slot as run time and could stop a job that had not started its game.
+            $null = Wait-Job -Job @($started | ForEach-Object { $_.job })
             foreach ($s in $started) {
-                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id)) and the game it started"
-                    $pidFile = Join-Path "$($s.spec.dir)" 'playtest-run.pid'
-                    if (Test-Path -LiteralPath $pidFile) { $jp = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim(); if ($jp -match '^\d+$') { & taskkill.exe /PID $jp /T /F | Out-Null } }
-                    Stop-Job -Job $s.job }
                 $null = Receive-Job -Job $s.job -ErrorAction SilentlyContinue
                 Remove-Job -Job $s.job -Force
             }
