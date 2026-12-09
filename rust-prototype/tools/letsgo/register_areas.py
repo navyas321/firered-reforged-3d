@@ -227,12 +227,15 @@ def search(r, fm, cave):
     tx0, tx1 = span(mx0, mx1, w)
     tz0, tz1 = span(mz0, mz1, h)
     best = None
-    for tx in np.arange(math.floor(tx0), tx1 + 1e-9, 1.0):
-        for tz in np.arange(math.floor(tz0), tz1 + 1e-9, 1.0):
+    # A cave model's own grid: its vertices lie on multiples of 100 units, one cell, and FireRed's cell edges lie at k - 0.5, so a cave's root
+    # is a whole cell plus a half on both axes (Mt. Moon 1F (-0.5, -0.5), Rock Tunnel (-5.5, -5.5)): no finer step is the model's own.
+    lo_x, lo_z = (math.floor(tx0) + 0.5, math.floor(tz0) + 0.5) if cave else (math.floor(tx0), math.floor(tz0))
+    for tx in np.arange(lo_x, tx1 + 1e-9, 1.0):
+        for tz in np.arange(lo_z, tz1 + 1e-9, 1.0):
             s = score(r, fm, (tx, tz), cave)
             if best is None or s > best[0] + 1e-12:
                 best = (s, tx, tz)
-    for _ in range(2):
+    for _ in range(0 if cave else 2):
         s0, bx, bz = best
         for dx in np.arange(-1.0, 1.0 + 1e-9, 0.25):
             for dz in np.arange(-1.0, 1.0 + 1e-9, 0.25):
@@ -269,7 +272,7 @@ def settle(r, fm, start, cave, reach=SETTLE):
             s = score(r, fm, (sx + dx, sz + dz), cave)
             if s > best[0] + 1e-12:
                 best = (s, sx + dx, sz + dz)
-    for _ in range(2):
+    for _ in range(0 if cave else 2):  # a cave's root stays on the model's own cell grid (see search)
         _, bx, bz = best
         for dx in np.arange(-1.0, 1.0 + 1e-9, 0.25):
             for dz in np.arange(-1.0, 1.0 + 1e-9, 0.25):
