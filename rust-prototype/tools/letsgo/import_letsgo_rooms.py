@@ -1918,8 +1918,8 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
 
 
 class RoomRun:
-    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models it has
-    read. Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
+    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models read
+    for the room it is making (`cache`, emptied as each room begins: a room's files depend on that room alone). Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
     pictures several rooms share (a floor or wall of one Let's Go room) are not copied there: `make_rooms` returns them as `copies`, for one process to
     copy after, so no two processes write one file."""
 
@@ -1976,6 +1976,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
+        # A room is made from models read for it alone. A model kept from an earlier room carried what that room worked out (the
+        # objects it split or joined, numbered by how many there were; the parts it narrowed; its candidates), so a room's pieces
+        # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
+        # other rooms (rooms-pool-memory-each). Its memory is let go with it.
+        cache.clear()
         if announce:
             announce(name)
         if room.get("scene"):
