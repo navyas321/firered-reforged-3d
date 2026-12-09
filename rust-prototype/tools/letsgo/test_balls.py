@@ -38,6 +38,10 @@ def test_ball_keys_match_the_stage():
     # FireRed's item numbers (include/constants/items.h): MASTER 1, ULTRA 2, GREAT 3, POKE 4, PREMIER 12.
     for number, key in ((1, 'ball_master'), (2, 'ball_ultra'), (3, 'ball_great'), (4, 'ball_poke'), (12, 'ball_premier')):
         assert re.search(r'\b%d\s*=>\s*"%s"' % (number, key), m.group(1)) or number == 4, (number, key)
+    # Brilliant Diamond's seven (include/constants/items.h: SAFARI 5, NET 6, DIVE 7, NEST 8, REPEAT 9, TIMER 10, LUXURY 11): each item
+    # number draws its own model, number by number, as bdsp_balls.BALLS names them.
+    for number, kind in bdsp_balls.BALLS:
+        assert re.search(r'\b%d\s*=>\s*Some\("ball_%s"\)' % (number, kind), m.group(1)), (number, kind)
 
 
 def test_every_ball_pack_is_a_thing_pack():
