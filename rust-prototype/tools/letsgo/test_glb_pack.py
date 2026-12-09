@@ -11,7 +11,7 @@ import tempfile
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bntx, gf2glb  # noqa: E402
+import bntx, gf2glb, mips  # noqa: E402
 
 
 class OldGLB(gf2glb.GLB):
@@ -42,6 +42,9 @@ class OldGLB(gf2glb.GLB):
         return len(self.j['accessors']) - 1
 
     def save(self, path):
+        # as next/0.17.0 wrote it after #793 (scenery-textures-decoded): the used textures only, the light ramps clamped, one buffer
+        self.keep_used_textures()
+        mips.clamp_ramps(self.j)
         while len(self.bin) % 4: self.bin.append(0)
         self.j['buffers'] = [dict(byteLength=len(self.bin))]
         js = json.dumps(self.j, separators=(',', ':')).encode()
@@ -74,6 +77,42 @@ def test_the_file_is_the_bytes_the_old_glb_wrote():
         g.save(path)
         outs.append(open(path, 'rb').read())
     assert outs[0] == outs[1]
+
+
+def test_a_picture_with_its_mip_chain_and_a_clamped_ramp_are_the_bytes_the_one_buffer_wrote():
+    """#793 x #759: a picture goes in as a KTX2 file with its whole mip chain (mips.picture through view) and a light ramp's sampler is
+    clamped at save (mips.clamp_ramps): written as pieces, the file is the one #793's single buffer wrote, byte for byte."""
+    from PIL import Image
+    d = tempfile.mkdtemp()
+    pictures = []
+    for name, size in (('base_col', (16, 8)), ('ramp_lym', (32, 4)), ('unused', (8, 8))):
+        im = Image.new('RGBA', size)
+        im.putdata([((x * 37 + y * 11) % 256, (x * 5) % 256, (y * 70) % 256, 255 - x) for y in range(size[1]) for x in range(size[0])])
+        pictures.append(os.path.join(d, name + '.png'))
+        im.save(pictures[-1])
+    outs = []
+    for cls in (OldGLB, gf2glb.GLB):
+        g = cls()
+        fill(g, b'\x89PNG\x00')
+        base, ramp, _ = (g.image(p) for p in pictures)
+        g.j['materials'].append(dict(name='lit', pbrMetallicRoughness=dict(baseColorTexture=dict(index=base)),
+                                     extras=dict(lg=dict(kind=3, tex=[base, ramp, -1, -1, -1]))))      # kind 3: slot 1 is a light ramp
+        path = os.path.join(d, cls.__name__ + '.glb')
+        g.save(path)
+        outs.append(open(path, 'rb').read())
+    assert outs[0] == outs[1]
+    data = outs[1]
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[28 + n:]
+    assert [im['mimeType'] for im in j['images']] == [mips.MIME] * 3 and len(j['textures']) == 2, 'every picture as KTX2; the two used textures'
+    for im in j['images']:
+        v = j['bufferViews'][im['bufferView']]
+        assert mips.is_ktx2(binary[v['byteOffset']:v['byteOffset'] + v['byteLength']]), im['name']
+    v = j['bufferViews'][j['images'][0]['bufferView']]
+    assert [lv.shape[:2] for lv in mips.levels_of(binary[v['byteOffset']:v['byteOffset'] + v['byteLength']])] == [(8, 16), (4, 8), (2, 4), (1, 2), (1, 1)], 'the whole chain'
+    ramp_tex = j['textures'][j['materials'][0]['extras']['lg']['tex'][1]]
+    assert j['samplers'][ramp_tex['sampler']]['wrapS'] == mips.CLAMP_TO_EDGE == j['samplers'][ramp_tex['sampler']]['wrapT']
 
 
 def test_a_view_given_a_bytearray_keeps_what_it_was_given():
