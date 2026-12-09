@@ -742,13 +742,16 @@ def main(argv=None):
     asked = seam_queries(plan, maps)
     for i in order:
         m = maps[i]
-        tris_of, boxes_of, mats_of = {}, {}, {}
+        tris_of, boxes_of, body_of, mats_of = {}, {}, {}, {}
         if i in lg:
             per_scene = [world_fit.glb_triangles(os.path.join(a.assets, s['path']), materials=True) for s in scenery[i]['scenes']]
             mats = [t for scene in per_scene for t in scene]
             mats_of[i] = [(si, t[0], t[1], t[2]) for si, scene in enumerate(per_scene) for t in scene]
             tris_of[i] = [(p, t) for p, _, t in mats]
+            # The importer's heights['buildings'] (what the game's bush_spot keeps clear of) holds every building box, a cave mouth's too;
+            # the cells a building covers are its body's only (CM-1: a cave mouth is no building's body), as the importer reads them.
             boxes_of[i] = world_fit.building_boxes(mats)
+            body_of[i] = world_fit.body_boxes(list(zip(scenery[i]['scenes'], per_scene)))
             del per_scene, mats
         gaps.update(edge_gaps(m, asked.get(i, ()), tris_of, scenery, heights_of.get(i)))
         trees = heights_of[i].trees if i in lg else ()
@@ -771,7 +774,7 @@ def main(argv=None):
         if i in lg:
             area = area_cover(tris_of[i], heights_of[i])
             open_samples |= area_cover(tris_of[i], heights_of[i], overhead=True)
-            lines = world_fit.line_pieces(m, tris_of[i]) | world_fit.building_cells(m, boxes_of[i])
+            lines = world_fit.line_pieces(m, tris_of[i]) | world_fit.building_cells(m, body_of[i])
             for x, z in lines:
                 area |= rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
             share = share_by_tile(area)
