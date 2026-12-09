@@ -153,6 +153,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      # "true" only when cargo check itself found the code does not compile (never for a setup step that failed or a timeout)
+      compile_error: ${{ steps.check.outputs.compile_error }}
     defaults:
       run:
         shell: pwsh
@@ -184,23 +187,13 @@ jobs:
           Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
           "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
 
-      # As the build caches: a push (the working line's, main's) reads and saves, a pull request only reads.
-      - name: Cache the compile check's output (a push reads and saves)
-        if: ${{ github.event_name == 'push' }}
-        uses: actions/cache@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/check
-          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-          restore-keys: |
-            rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      - name: Read the compile check's cache (a pull request and a run by hand read, never save)
+      # Every run reads the check cache; only a push to the working line (next/**) saves one (the step after the check). The size
+      # budget: GitHub keeps 10 GB of caches per repository and drops the entry used least recently when a save goes over it. The two
+      # build caches hold about 9.1 GB, so ONE check entry (about 0.35 GB, the working line's) fits beside them; main, tags and pull
+      # requests save none, so no check entry pushes a build cache out. A new line branch's first push saves its own entry; the old
+      # line's, no longer read, is the one dropped first.
+      - name: Read the compile check's cache
         id: check-cache
-        if: ${{ github.event_name != 'push' }}
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
@@ -232,16 +225,33 @@ jobs:
           if ($LASTEXITCODE) { $failed += 'Setup, every target' }
           Pop-Location
           $matched = '${{ steps.check-cache.outputs.cache-matched-key }}'
-          $line = "Compile check: $(if ($failed) { 'FAILED: ' + ($failed -join '; ') } else { 'every target compiles' }); cache $(if ('${{ github.event_name }}' -eq 'push') { 'read and saved by this push' } elseif ($matched) { "read ($matched)" } else { 'NOT read (everything checked from scratch)' })."
+          $line = "Compile check: $(if ($failed) { 'FAILED: ' + ($failed -join '; ') } else { 'every target compiles' }); cache $(if ($matched) { "read ($matched)" } else { 'NOT read (everything checked from scratch)' })."
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          if ($failed) { throw "does not compile: $($failed -join '; ')" }
+          if ($failed) {
+            # The one signal stop-on-compile-error acts on.
+            "compile_error=true" >> $env:GITHUB_OUTPUT
+            throw "does not compile: $($failed -join '; ')"
+          }
+
+      # A push to the working line saves the check cache (see the budget above), unless it read an entry with this very key.
+      - name: Save the compile check's cache (a push to next/** only)
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/next/') && steps.check-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/check
+          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
 
   # When the code does not compile, the run stops: "windows" is cancelled. A job of its own, so compile-check itself ends as failed
-  # (a job that cancels its own run ends as cancelled, and the run's page would not say which check failed).
+  # (a job that cancels its own run ends as cancelled, and the run's page would not say which check failed). Only cargo check's own
+  # verdict stops it: a setup step of compile-check that failed (pacman, rustup, pip, the data) or its time limit leaves "windows" running.
   stop-on-compile-error:
     needs: compile-check
-    if: ${{ failure() && needs.compile-check.result == 'failure' }}
+    if: ${{ always() && needs.compile-check.outputs.compile_error == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
