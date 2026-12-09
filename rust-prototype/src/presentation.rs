@@ -5392,6 +5392,8 @@ mod tests {
         let plan = rooms::plan(m);
         let first_row = plan.floor.iter().map(|c| c.1).min().unwrap();
         let mut row: Vec<Cell> = plan.floor.iter().copied().filter(|c| c.1 == first_row + 2).collect();
+        // A column whose cell on the first floor row is wall: the door's column has no wall there for the old rule to lift over.
+        row.retain(|c| !m.terrain_walkable(Cell(c.0, first_row)));
         row.sort_by_key(|c| c.0);
         let at = row[row.len() / 2];
         let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
