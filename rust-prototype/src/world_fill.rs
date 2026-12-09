@@ -29,13 +29,19 @@ pub const SHOWN: f32 = 0.5;
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filler {
-    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell and for
-    /// any other blocked cell nothing of its own reaches (a building's side, a wall end).
+    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, and for a cave's
+    /// blocked cell (its released look, CAVE_BUSH_SCALE).
     Bush,
+    /// FireRed's round bush or hedge (`Map::bush_metatiles`): the kit's bush standing on its own cell, at full size, as FireRed's bush fills
+    /// its cell (D-716; lead 12-08: never shoved off it or made smaller, M1's shove is for the undergrowth of tree cells).
+    RoundBush,
     /// A section of the place's own fence, along the row or the column the fence runs in.
     Fence { along_x: bool },
     /// The place's signpost.
     Sign,
+    /// FireRed's own block: the kit's stone, a whole cell, at any size (D-716): a wall, window or roof panel, a pillar or a rock face
+    /// (`Map::stone_metatiles`).
+    Stone,
 }
 
 fn tile(m: &Map, x: i32, z: i32) -> u8 {
@@ -91,87 +97,44 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
     true
 }
 
-/// D-260: how far a kit tree's crown reaches from where it stands (tiles), by kit kind (Pallet's tree, its second kind,
-/// the small tree): where at least two thirds of the ground under it is covered, measured from the kit's own meshes
-/// (tools/world_gaps_report.py `kit_tree_samples`, yaw and size jitter included).
-pub const KIT_TREE_REACH: [f32; 3] = [0.8, 0.8, 0.55];
-/// A blocked cell's side shows what blocks it when at least this much of its band (the half of the cell nearest the
-/// edge it shares with a cell one walks on) is covered (D-260; tools/letsgo/wall_faces.py FACE_SHOWN).
-pub const FACE_SHOWN: f32 = 0.5;
-/// Samples to a tile side (tools/letsgo/world_fit.py SUB).
-const SUB: i32 = 4;
-
-/// Where each kit tree stands and how far it reaches: `tree_spot` of every even anchor no Let's Go tree stands near,
-/// with the kind `kit_tree` gives it among `kinds`.
-pub fn kit_tree_spots(m: &Map, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Vec2, f32)> {
-    let mut out = Vec::new();
-    for z in (0..m.height() as i32).step_by(2) {
-        for x in (0..m.width() as i32).step_by(2) {
-            if let Some((tx, tz)) = tree_spot(m, x, z, centred) {
-                let at = Vec2::new(tx, tz);
-                if !lg_trees.iter().any(|t| t.distance(at) < LG_TREE_NEAR) {
-                    let (_, kind) = kit_tree(x, z, kinds);
-                    out.push((at, KIT_TREE_REACH[kind.min(KIT_TREE_REACH.len() - 1)]));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// D-260: whether a blocked cell has a side that borders a cell one walks on and that the kit trees' crowns leave under
-/// FACE_SHOWN covered: one walks up to it and stops with nothing standing at the edge. Where the sample centres of the
-/// side's band lie is the importer's (`wall_faces.rect_samples`).
-pub fn bare_face(m: &Map, x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
-    [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dz)| {
-        if !matches!(tile(m, x + dx, z + dz), b'.' | b'p' | b'g' | b'f' | b'L') {
-            return false;
-        }
-        // The band: from the cell's middle to the shared edge, along the whole side.
-        let (x0, x1) = if dx > 0 { (x as f32, x as f32 + 0.5) } else if dx < 0 { (x as f32 - 0.5, x as f32) } else { (x as f32 - 0.5, x as f32 + 0.5) };
-        let (z0, z1) = if dz > 0 { (z as f32, z as f32 + 0.5) } else if dz < 0 { (z as f32 - 0.5, z as f32) } else { (z as f32 - 0.5, z as f32 + 0.5) };
-        let (mut n, mut hit) = (0, 0);
-        for sx in ((x0 + 0.5) * SUB as f32).floor() as i32..((x1 + 0.5) * SUB as f32).ceil() as i32 {
-            for sz in ((z0 + 0.5) * SUB as f32).floor() as i32..((z1 + 0.5) * SUB as f32).ceil() as i32 {
-                let p = Vec2::new((sx as f32 + 0.5) / SUB as f32 - 0.5, (sz as f32 + 0.5) / SUB as f32 - 0.5);
-                if p.x < x0 || p.x > x1 || p.y < z0 || p.y > z1 {
-                    continue;
-                }
-                n += 1;
-                hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
-            }
-        }
-        n > 0 && (hit as f32 / n as f32) < FACE_SHOWN
-    })
-}
-
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
 /// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`); `kinds`:
-/// how many kit tree kinds there are. D-260: a kit tree's cell whose crown leaves a side one meets it from bare gets the
-/// undergrowth too, as a cell nothing covers does.
+/// how many kit tree kinds there are. D-703: a blocked tree cell gets its undergrowth even where a kit tree stands over its
+/// block (outside a house, lab or sign prop), so no tree row shows air under its crowns.
 pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
-    let spots = if kit_pass { kit_tree_spots(m, lg_trees, centred, kinds) } else { Vec::new() };
     let mut out = Vec::new();
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && bare_face(m, x, z, &spots)) {
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none()) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
                 continue;
             }
             let mid = metatile(m, x, z);
-            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() {
+            // D-716: a metatile whose behaviour is a signpost IS a signboard, whatever the map's sign table says.
+            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() || m.behavior(Cell(x, z)) == firered_native_prototype::MB_SIGNPOST {
                 Filler::Sign
-            } else if super::scenery_fit::FENCES.contains(&mid) {
-                let fence = |x, z| tile(m, x, z) == b'X' && super::scenery_fit::FENCES.contains(&metatile(m, x, z));
+            } else if is_fence(m, mid) {
+                let fence = |x, z| tile(m, x, z) == b'X' && is_fence(m, metatile(m, x, z));
                 Filler::Fence { along_x: fence(x - 1, z) || fence(x + 1, z) || !(fence(x, z - 1) || fence(x, z + 1)) }
-            } else {
+            } else if is_cave(m) {
+                // A cave keeps its released look: every blocked cell of its rock is the cave's undergrowth (CAVE_BUSH_SCALE).
                 Filler::Bush
+            } else if m.stone_metatiles.contains(&mid) {
+                Filler::Stone
+            } else if m.bush_metatiles.contains(&mid) {
+                Filler::RoundBush
+            } else if is_tree(m, mid) {
+                Filler::Bush
+            } else {
+                // No kind: nothing is drawn (never a stand-in), and the census (tools/world_gaps_report.py `unclassified`) lists the cell by
+                // tileset and metatile, for its kind to be added (tools/import_world.py KIND_ANCHORS).
+                continue;
             };
             out.push((Cell(x, z), kind));
         }
@@ -200,6 +163,11 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
 /// SPILL beyond it (D-260: a fill never reaches into the cells one walks on, so the walk-through count does not
 /// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
 pub const BUSH_REACH: f32 = 0.56;
+
+/// A post or a railing: the general tileset's fence pieces (scenery_fit::FENCES) or a metatile of the map's `fence_metatiles` (D-716).
+pub fn is_fence(m: &Map, mid: u16) -> bool {
+    super::scenery_fit::FENCES.contains(&mid) || m.fence_metatiles.contains(&mid)
+}
 
 /// The most a filler's crown reaches past the edge of its cell (tiles).
 pub const SPILL: f32 = 0.22;
@@ -1044,26 +1012,98 @@ mod tests {
         assert!(seen >= 4);
     }
 
-    /// D-260: a kit tree whose crown leaves a side one meets its cell from bare gets the undergrowth too; a tree that covers
-    /// every such side, or a cell no one walks up to, does not.
+    /// D-703: every blocked tree cell of a row the kit dresses gets its undergrowth, the cells under a kit tree's crown too;
+    /// an open cell gets nothing.
     #[test]
-    fn a_kit_tree_that_leaves_a_side_bare_gets_undergrowth() {
-        // A row of trees along the top of an open lawn: one 2x2 block (cells 0..1) with a tree over its blocked cells' middle.
+    fn every_blocked_tree_cell_the_kit_dresses_gets_undergrowth() {
+        // Two rows of tree tiles over an open lawn: the kit stands a tree over each 2x2 block of them.
         let mut m = map(&["XXXXXXXX", "XXXXXXXX", "........"], vec![0x0e; 24]);
         m.tree_metatiles = Some(vec![0x0e]);
-        let spots = kit_tree_spots(&m, &[], true, 3);
-        assert_eq!(spots.len(), 4, "a tree to each 2x2 block of the two blocked rows");
-        // The tree stands between rows 0 and 1; its south side's band (row 1's lower half) is 0.5 to 1 away from it.
-        let reach = KIT_TREE_REACH[kit_tree(0, 0, 3).1];
-        assert!(bare_face(&m, 0, 1, &[(Vec2::new(0.5, 0.5), reach.min(0.4))]), "a crown that stops short leaves the side bare");
-        assert!(!bare_face(&m, 0, 1, &[(Vec2::new(0.5, 1.5), 1.2)]), "a crown over the side shows it");
-        assert!(!bare_face(&m, 0, 0, &[]), "a cell no open cell borders has no side to show");
-        // Through fillers: with the real spots, every blocked cell of the row that borders the lawn is either under a crown or filled.
         let f = fillers(&m, &|_, _| 0., true, &[], true, 3);
-        for x in 0..8 {
-            assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
+        let mut want: Vec<(Cell, Filler)> = (0..2).flat_map(|z| (0..8).map(move |x| (Cell(x, z), Filler::Bush))).collect();
+        let mut got = f.clone();
+        want.sort_by_key(|c| (c.0 .1, c.0 .0));
+        got.sort_by_key(|c| (c.0 .1, c.0 .0));
+        assert_eq!(got, want);
+    }
+
+    /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is the kit's bush on
+    /// its own cell, a post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
+    /// census lists it), and in a cave every blocked cell of its rock keeps the cave's undergrowth.
+    #[test]
+    fn each_blocked_cell_draws_its_kind_and_a_cell_of_no_kind_draws_nothing() {
+        let mut m = map(&["XXXXXX"], vec![5, 1, 2, 7, 9, 238]);
+        m.bush_metatiles = vec![5];
+        m.stone_metatiles = vec![7];
+        m.fence_metatiles = vec![238];
+        m.behaviors[2] = firered_native_prototype::MB_SIGNPOST;
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        let at = |x| f.iter().find(|c| c.0 == Cell(x, 0)).map(|c| c.1);
+        assert_eq!(at(0), Some(Filler::RoundBush), "a round bush is the kit's bush on its own cell");
+        assert_eq!(at(1), None, "a cell of no kind draws nothing, never a stand-in");
+        assert_eq!(at(2), Some(Filler::Sign));
+        assert_eq!(at(3), Some(Filler::Stone), "a wall panel is the block, at any size");
+        assert_eq!(at(4), None);
+        assert_eq!(at(5), Some(Filler::Fence { along_x: true }), "a post is the fence");
+        // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        let kinds: Vec<_> = f.iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (Cell(0, 0), Filler::Bush),
+                (Cell(1, 0), Filler::Bush),
+                (Cell(2, 0), Filler::Sign),
+                (Cell(3, 0), Filler::Bush),
+                (Cell(4, 0), Filler::Bush),
+                (Cell(5, 0), Filler::Fence { along_x: true }),
+            ],
+            "in a cave the signpost and the post keep their kind, every other blocked cell is the cave's undergrowth"
+        );
+    }
+
+    /// The lead's ruling on #660 (12-08, M1 gives way): Cerulean's two round bushes the census found bare, (21, 6) and (34, 12), are FireRed's
+    /// round bush (the general tileset's metatile 5) in the real world data, and the filler there is the kit's bush on its own cell
+    /// (`Filler::RoundBush`, drawn at the cell's centre at full size), never the undergrowth that `bush_spot` shoves clear of a building.
+    #[test]
+    fn ceruleans_round_bushes_fill_their_own_cells() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let cerulean = world.maps.iter().find(|m| m.id == "cerulean").expect("Cerulean City");
+        for cell in [Cell(21, 6), Cell(34, 12)] {
+            assert_eq!(tile(cerulean, cell.0, cell.1), b'X', "{cell:?} blocks walking");
+            assert_eq!(metatile(cerulean, cell.0, cell.1), 5, "{cell:?} is FireRed's round bush");
+            assert!(cerulean.bush_metatiles.contains(&5), "the importer found the round bush's kind");
+            let f = fillers(cerulean, &|_, _| 0.0, false, &[], false, 3);
+            assert_eq!(f.iter().find(|c| c.0 == cell).map(|c| c.1), Some(Filler::RoundBush), "{cell:?}");
         }
-        assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+    }
+
+    /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block,
+    /// and the general tileset's round bush (5) and post (238) are a bush and a fence only where the map's primary tileset is the general one.
+    /// A number is a kind by its picture, not by the number: the Cerulean tileset's 736 and 740 draw the general tileset's wall pieces 60 and
+    /// 63 tile for tile (metatiles.bin), so Route 4 has them as the block, and its 737 and 739, its own pictures no anchor draws, are none.
+    #[test]
+    fn the_world_data_has_the_kinds_the_importer_found() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let celadon = world.maps.iter().find(|m| m.tilesets.iter().any(|t| t == "secondary/celadon_city")).expect("a Celadon-tileset map");
+        for panel in [736, 737, 738, 739, 740, 761] {
+            assert!(celadon.stone_metatiles.contains(&panel), "{panel} is a wall panel of the Celadon tileset");
+        }
+        let route4 = world.maps.iter().find(|m| m.id == "route4").expect("route4");
+        assert_eq!(route4.tilesets, ["primary/general", "secondary/cerulean_city"]);
+        assert!(route4.stone_metatiles.contains(&736) && route4.stone_metatiles.contains(&740), "the general wall pieces' pictures");
+        assert!(!route4.stone_metatiles.contains(&737) && !route4.stone_metatiles.contains(&739), "Cerulean's own pictures no anchor draws");
+        // A primary anchor is matched in maps of its own primary tileset alone.
+        for m in &world.maps {
+            if m.tilesets.first().is_some_and(|t| t != "primary/general") {
+                for (kind, list) in [("stone", &m.stone_metatiles), ("bush", &m.bush_metatiles), ("fence", &m.fence_metatiles)] {
+                    assert!(list.iter().all(|&n| n >= 640), "{}: a primary/general {kind} anchor matched in tileset {:?}", m.id, m.tilesets);
+                }
+            } else if !m.indoor {
+                assert!(m.bush_metatiles.contains(&5) && m.fence_metatiles.contains(&238), "{}: the general round bush and post", m.id);
+            }
+        }
     }
 
     #[test]
@@ -1103,6 +1143,7 @@ mod tests {
             "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": cells, "behaviors": vec![0; cells.len()],
             "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
             "encounter_types": vec![0; cells.len()], "allow_running": true, "source": "test", "width": w,
+            "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [],
         });
         serde_json::from_value(json).expect("a made-up map")
     }
@@ -1111,12 +1152,13 @@ mod tests {
     #[test]
     fn a_blocked_cell_nothing_shows_gets_what_blocks_it() {
         // Row 0: a tree block at x 0-1 (drawn from its anchor 0,0), a tree cell at x 3 whose anchor (2,0) is not a
-        // tree, an open cell at x 2. Row 1: a plain blocked cell at x 0 (a stone is drawn), open elsewhere.
+        // tree, an open cell at x 2. Row 1: a blocked wall cell at x 0 (a stone is drawn), open elsewhere.
         let tree = 0x0e | 1 << 10;
-        let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        let mut m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        m.stone_metatiles = vec![0x50];
         let none = |_: i32, _: i32| 0.;
-        // D-260: the tree stands over the block's middle; the block's cell (1, 0) has an open side its crown leaves bare, so it gets undergrowth too.
-        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
+        // D-703: FireRed draws a tree on every blocked tree tile: the kit tree stands over the block's middle and each of its blocked tree cells has its undergrowth, never a stone.
+        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(0, 0), Filler::Bush), (Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
         assert_eq!(fillers(&m, &none, true, &near, false, 3).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
@@ -1127,7 +1169,7 @@ mod tests {
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush)]);
+        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(0, 0), Filler::Bush), (Cell(1, 0), Filler::Bush)]);
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false, 3).len(), 4);
     }

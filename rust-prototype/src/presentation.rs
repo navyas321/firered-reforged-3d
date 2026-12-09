@@ -103,9 +103,9 @@ pub(super) struct Art {
     /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
     kit_fence: Option<(Handle<Scene>, f32)>,
     kit_grass_piece: Handle<Scene>,
-    /// Undergrowth for a blocked cell nothing else shows (world_fill, WR-3): Let's Go's small tree, when the
-    /// import has it.
-    kit_bush: Option<Handle<Scene>>,
+    /// Undergrowth for a blocked cell nothing else shows and FireRed's round bush (world_fill, WR-3, D-716): Let's Go's small tree,
+    /// which Setup's kit import always writes (import_letsgo_kit.py `tree3`), loaded like every other kit piece.
+    kit_bush: Handle<Scene>,
     /// A ledge's lip (WR-5): the light rounded rim along its upper edge.
     kit_lip: Handle<StandardMaterial>,
     kit_flower: Handle<Scene>,
@@ -523,11 +523,7 @@ pub(super) fn setup(
                 .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
         },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
-        kit_bush: {
-            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
-            file.exists().then(|| scene("letsgo/kit/tree3.glb"))
-        },
+        kit_bush: scene("letsgo/kit/tree3.glb"),
         // 0.17.1: a ledge's lip is Let's Go's own: the ground's grass turned over the rock's edge (the pale cream rim was the game's).
         kit_lip: materials.add(StandardMaterial {
             base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
@@ -1980,20 +1976,26 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
+            Filler::Stone => {
+                c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                    Transform::from_translation(at + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2.) + origin())
+                        .with_scale(Vec3::new(0.98, super::world_fill::KIT_BLOCK_HIGH, 0.98))));
+            }
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
                 let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
-                match (cave, &a.kit_bush) {
-                    // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE).
-                    (true, Some(bush)) => piece(c, bush, at, seed, super::world_fill::CAVE_BUSH_SCALE * size, 0.01),
-                    (true, None) => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
-                    // Let's Go's small tree at 0.48: about a tile across, so neighbours meet and none leaves its cell.
-                    (false, Some(bush)) => piece(c, bush, at, seed, super::world_fill::BUSH_SCALE * size, 0.01),
-                    (false, None) => piece(c, &a.kit_tree, at, seed, 0.3 * size, 0.01),
-                }
+                // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
+                // across, so neighbours meet and none leaves its cell.
+                let scale = if cave { super::world_fill::CAVE_BUSH_SCALE } else { super::world_fill::BUSH_SCALE };
+                piece(c, &a.kit_bush, at, seed, scale * size, 0.01);
+            }
+            // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
+            Filler::RoundBush => {
+                let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
+                piece(c, &a.kit_bush, at, seed, super::world_fill::BUSH_SCALE, 0.01);
             }
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {

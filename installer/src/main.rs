@@ -172,6 +172,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
     };
     let letsgo = match (arg_value(args, "--letsgo"), arg_value(args, "--keys")) {
         (None, None) => None,
+        (None, Some(_)) if arg_value(args, "--bdsp").is_some() => None,
         (Some(game), Some(keys)) => {
             let game = files::identify_nsp(&PathBuf::from(game));
             let update = arg_value(args, "--update").map(|u| files::identify_nsp(&PathBuf::from(u)));
@@ -183,6 +184,27 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         }
         _ => return write(false, vec![("Let's Go files".into(), "Failed".into(), "--letsgo and --keys go together".into())]),
     };
+    // Brilliant Diamond (0.20.0): --bdsp <game.nsp> [--bdsp-update <update.nsp>], with the same --keys file as Let's Go.
+    let bdsp = match (arg_value(args, "--bdsp"), arg_value(args, "--keys")) {
+        (None, _) => None,
+        (Some(_), None) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "--bdsp needs --keys".into())]),
+        (Some(game), Some(keys)) => {
+            let game = files::identify_nsp(&PathBuf::from(game));
+            let update = arg_value(args, "--bdsp-update").map(|u| files::identify_nsp(&PathBuf::from(u)));
+            let keys = files::identify_keys(&PathBuf::from(keys));
+            match (game, update.transpose(), keys) {
+                (Ok(game), Ok(update), Ok(keys)) => match install::Bdsp::checked(game, update, keys) {
+                    Ok(bd) => Some(bd),
+                    Err(e) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), e)]),
+                },
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), e)]),
+            }
+        }
+    };
+    // Its models join Let's Go's (the game reads the models folder only when Let's Go's are there): Let's Go comes first.
+    if bdsp.is_some() && letsgo.is_none() && !dir.join("assets/models/slice-models.json").is_file() {
+        return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first)".into())]);
+    }
     let shortcuts = !flag("--no-shortcuts");
     let plan = install::Plan {
         dir: dir.clone(),
@@ -190,9 +212,10 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         desktop: shortcuts,
         rom,
         letsgo,
+        bdsp,
         // D-424: files handed to a window-less run make only what is not current for them (handing the same files
         // again makes nothing); `--again` asks for the whole import once more, as choosing a file in the window does.
-        again: install::Again { firered: flag("--again"), letsgo: flag("--again") },
+        again: install::Again { firered: flag("--again"), letsgo: flag("--again"), bdsp: flag("--again") },
         fullscreen: flag("--fullscreen").then_some(true),
         source,
     };

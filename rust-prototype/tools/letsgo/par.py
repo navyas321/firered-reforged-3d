@@ -11,10 +11,15 @@ the PC's other work with them). `MemoryGate` decides it from memory measured in 
 the most a worker process has held, read from the workers, and the commit free on the PC at the moment a unit would start.
 """
 import concurrent.futures
+import concurrent.futures.process
 import multiprocessing
 import os
 import queue
 import sys
+
+
+class WorkerDied(RuntimeError):
+    """A process of the pool ended while units were left: it could not start (its own error is above it in the log) or it crashed."""
 
 
 def workers(units=None, memory_each=0):
@@ -208,7 +213,10 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     `memory`: a unit is handed to a worker only when MemoryGate lets it start (the first alone, then by the most a worker has held),
     so at most `n` run at once and fewer when the PC's memory would not hold them; else `n` run at once from the start.
     `started(i, unit)` is called, in this process, as unit i is handed to a worker (in the units' order); `finished(i, unit,
-    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here."""
+    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here; a worker process
+    that ends while units are left (the executor's BrokenProcessPool) stops it with `WorkerDied`, naming each process and its exit code.
+    Python 3.12 (Setup's embedded Python, make_payload.py; CI) raises that by itself. Python 3.10's executor can wait for ever instead
+    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12."""
     units = list(units)
     n = workers(len(units)) if n is None else min(n, max(1, len(units)))
     results = [None] * len(units)
@@ -222,31 +230,58 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if finished:
                 finished(i, unit, results[i])
         return results
-    if memory:
-        return _run_gated(func, units, n, started, finished, initializer, initargs, results)
-    with pool(n, initializer, initargs) as ex:
-        futures = {}
-        for i, unit in enumerate(units):
-            if started:
-                started(i, unit)
-            futures[ex.submit(func, unit)] = i
-        try:
-            for fut in concurrent.futures.as_completed(futures):
-                i = futures[fut]
-                results[i] = fut.result()
-                if finished:
-                    finished(i, units[i], results[i])
-        except BaseException:
-            for fut in futures:
-                fut.cancel()
-            raise
+    # A worker is started with this process's sys.path (multiprocessing spawn's preparation data) and imports this module by name to
+    # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
+    # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
+    # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
+    here = os.path.dirname(os.path.abspath(__file__))
+    added = here not in sys.path
+    if added:
+        sys.path.insert(0, here)
+    try:
+        if memory:
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results)
+        # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
+        # so a broken pool can name them.
+        seen = {}
+        with pool(n, initializer, initargs) as ex:
+            futures = {}
+            try:
+                for i, unit in enumerate(units):
+                    if started:
+                        started(i, unit)
+                    futures[ex.submit(func, unit)] = i
+                    seen.update(ex._processes)
+                for fut in concurrent.futures.as_completed(futures):
+                    i = futures[fut]
+                    results[i] = fut.result()
+                    if finished:
+                        finished(i, units[i], results[i])
+            except concurrent.futures.process.BrokenProcessPool as e:
+                for fut in futures:
+                    fut.cancel()
+                raise _died(seen, e) from e
+            except BaseException:
+                for fut in futures:
+                    fut.cancel()
+                raise
+    finally:
+        if added:
+            sys.path.remove(here)
     return results
+
+
+def _died(seen, e):
+    """The WorkerDied for a broken pool: the processes that have ended, by their exit codes (the executor may still be stopping the others)."""
+    ended = [(pid, p.exitcode) for pid, p in sorted(seen.items()) if p.exitcode is not None]
+    return WorkerDied('a worker process of the pool ended with units left (%s): it could not start or it crashed; its own '
+                      'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
 def _run_gated(func, units, n, started, finished, initializer, initargs, results):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
-    gate, procs, futures, nxt = MemoryGate(), {}, {}, 0
+    gate, procs, futures, nxt, seen = MemoryGate(), {}, {}, 0, {}
     try:
         with pool(n, initializer, initargs, pids) as ex:
             try:
@@ -261,6 +296,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         if started:
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
+                        seen.update(ex._processes)
                         nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
                     done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
@@ -271,6 +307,10 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         gate.measure(peak)
                         if finished:
                             finished(i, units[i], results[i])
+            except concurrent.futures.process.BrokenProcessPool as e:
+                for fut in futures:
+                    fut.cancel()
+                raise _died(seen, e) from e
             except BaseException:
                 for fut in futures:
                     fut.cancel()
