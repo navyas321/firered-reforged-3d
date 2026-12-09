@@ -293,7 +293,7 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
         let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
         // A person a later version moved to another map or took out (the two Alolan traders left the Cerulean Center for the badge house
-        // in 0.18.0) is a saved template for an object the map no longer has: `Actors::load` gives a template to the object it names and
+        // in 0.17.5) is a saved template for an object the map no longer has: `Actors::load` gives a template to the object it names and
         // to no other, so it holds nothing the game can use. It is left out; every template that remains is still checked.
         templates.retain(|t| {
             let known = definitions.objects.iter().any(|o| o.local_id == t.local_id);
@@ -1159,8 +1159,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The saves on the owner's PC written before 0.18.0 (D-922, D-923): then the two Alolan traders stood in the Cerulean Center, so the
-    /// saves hold a template for each (ids 210 and 211 in `cerulean_center`), and from 0.18.0 they stand in the badge house
+    /// The saves on the owner's PC written before 0.17.5 (D-922, D-923): then the two Alolan traders stood in the Cerulean Center, so the
+    /// saves hold a template for each (ids 210 and 211 in `cerulean_center`), and from 0.17.5 they stand in the badge house
     /// (`cerulean_house1`, 469a72a97). A saved person the map no longer has is left out at load; v0.19.2 refused the whole save for it
     /// ("Invalid saved actor template"): SAVE 2, SAVE 3 and the AUTOSAVE showed CAN'T BE READ. Each: its card (place, badges, time).
     const OWNER_SAVES: [(&str, &str, usize, u64); 4] = [
