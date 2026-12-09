@@ -16,6 +16,7 @@ import tempfile
 
 import area_rules
 import gf2glb
+import mips
 import scenery_kinds
 import terrain
 import world_fit
@@ -242,7 +243,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004):
             if tex is not None:
                 image = j['images'][j['textures'][tex['index']]['source']]
                 view = j['bufferViews'][image['bufferView']]
-                png = os.path.join(tmp, 'walk%d.png' % n)
+                png = os.path.join(tmp, 'walk%d%s' % (n, '.ktx2' if image.get('mimeType') == mips.MIME else '.png'))
                 open(png, 'wb').write(b[start + view.get('byteOffset', 0):start + view.get('byteOffset', 0) + view['byteLength']])
         mi = g.material(mat, png, False, True)
         rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)

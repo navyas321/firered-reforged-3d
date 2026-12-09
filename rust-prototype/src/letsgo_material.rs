@@ -840,8 +840,57 @@ const MIP_JOBS: usize = 2;
 pub(super) struct MipWork(pub usize);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
-/// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture; clamp for light ramps.
-/// Alpha-tested foliage keeps its coverage in the smaller mips.
+/// The filtering a texture with its mip chain is drawn with: linear within and between levels, 8x anisotropic; the wrap is the texture's own.
+fn chain_sampler(sampler: &ImageSampler) -> ImageSamplerDescriptor {
+    let mut d = match sampler {
+        ImageSampler::Descriptor(d) => d.clone(),
+        ImageSampler::Default => ImageSamplerDescriptor::linear(),
+    };
+    d.mag_filter = ImageFilterMode::Linear;
+    d.min_filter = ImageFilterMode::Linear;
+    d.mipmap_filter = ImageFilterMode::Linear;
+    d.anisotropy_clamp = 8;
+    d
+}
+
+/// A picture of a glTF file that arrives with its whole mip chain: every picture the importers write (tools/letsgo/mips.py, row
+/// scenery-textures-decoded). Its chain is the one `build_mips` makes and a light ramp's clamp is in the file's own sampler
+/// (gf2glb.GLB.clamp_ramps), so nothing is left to do to it on the CPU: it gets the filtering of a chain (`chain_sampler`) and is made
+/// GPU-only before the render world first takes it. Bevy moves a GPU-only asset out of the main world when it extracts it
+/// (bevy_render 0.17.3 render_asset.rs:285-290) and the render world lets the pixels go once they are written to the GPU, so they are in
+/// main memory only from the frame the file's read lands to that frame's extraction: no queue, no copy kept (they used to wait in
+/// `images`' queue at full size, 2.03 GB of the Vermilion bike smoke's scenery). The change is made untracked, in PostUpdate after Bevy
+/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A picture without its
+/// chain (a .png the game loads by its own path) is `images`' to mip.
+pub(super) fn arrived_with_chain(
+    mut events: MessageReader<AssetEvent<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut lg_images: ResMut<LgImages>,
+    server: Res<AssetServer>,
+) {
+    for event in events.read() {
+        let AssetEvent::Added { id } = event else { continue };
+        let from_glb = server.get_path(*id).is_some_and(|p| {
+            p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
+        });
+        if !from_glb {
+            continue;
+        }
+        let Some(image) = images.get_mut_untracked(*id) else { continue };
+        if image.texture_descriptor.mip_level_count < 2 || !image.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD) {
+            continue;
+        }
+        image.sampler = ImageSampler::Descriptor(chain_sampler(&image.sampler));
+        image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        // Done for `images`: never queued, its clamp (if it is a ramp) came with the file, already GPU-only.
+        lg_images.done.insert(*id);
+        lg_images.clamped.insert(*id);
+        lg_images.gpu.insert(*id);
+    }
+}
+
+/// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture that comes without its chain (one the game loads by its own path);
+/// clamp for light ramps. Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
@@ -920,14 +969,7 @@ pub(super) fn images(
         given += all.len();
         image.data = Some(all);
         image.texture_descriptor.mip_level_count = levels;
-        let mut d = match &image.sampler {
-            ImageSampler::Descriptor(d) => d.clone(),
-            ImageSampler::Default => ImageSamplerDescriptor::linear(),
-        };
-        d.mag_filter = ImageFilterMode::Linear;
-        d.min_filter = ImageFilterMode::Linear;
-        d.mipmap_filter = ImageFilterMode::Linear;
-        d.anisotropy_clamp = 8;
+        let mut d = chain_sampler(&image.sampler);
         if clamp || lg_images.clamp.contains(&id) {
             d.address_mode_u = ImageAddressMode::ClampToEdge;
             d.address_mode_v = ImageAddressMode::ClampToEdge;
@@ -1428,5 +1470,100 @@ pub(super) fn clear_near_eye(
         } else if hidden.remove(&e) {
             *vis = Visibility::Inherited;
         }
+    }
+}
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use bevy::asset::{AssetEventSystems, AssetPlugin, LoadState, RenderAssetUsages};
+    use bevy::gltf::{Gltf, GltfLoader};
+
+    /// Every picture event the app sent, as the render world's extraction reads them.
+    #[derive(Resource, Default)]
+    struct Sent(Vec<AssetEvent<Image>>);
+    fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
+        sent.0.extend(events.read().cloned());
+    }
+
+    /// Row scenery-textures-decoded, through Bevy's own glTF reader and asset server and the game's own systems: a file written by the
+    /// importer's own writer (gf2glb.GLB, run here through tools/letsgo/test_mips.py --write: a 48 x 20 cut-out leaf and a 16 x 4 ramp of a
+    /// tree material; no picture file is committed, the push guard keeps every .glb out) arrives with each picture's chain. In the frame it arrives the picture is GPU-only (Bevy's extraction then moves it out
+    /// of the main world, bevy_render 0.17.3 render_asset.rs:285-290, and the render world lets it go once uploaded), it was announced once
+    /// (Added, never Modified: one extraction, one upload), its chain is the game's own `build_mips` of its level 0, its filtering is the
+    /// chain's (the ramp clamped by its file), and the CPU mip queue never takes it.
+    #[test]
+    fn a_picture_that_comes_with_its_chain_leaves_the_main_world_at_its_first_extraction() {
+        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the test makes its own folder");
+        // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
+        let made = std::process::Command::new("python")
+            .args(["-I", "tools/letsgo/test_mips.py", "--write"])
+            .arg(dir.join("tree.glb"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("python runs the importer's writer");
+        assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Image>()
+            .init_asset::<Gltf>()
+            .init_asset::<bevy::gltf::GltfNode>()
+            .init_asset::<bevy::gltf::GltfPrimitive>()
+            .init_asset::<bevy::gltf::GltfMesh>()
+            .init_asset::<bevy::gltf::GltfSkin>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Scene>()
+            .register_asset_loader(GltfLoader {
+                supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
+                custom_vertex_attributes: default(),
+                // The game's: ImagePlugin::default_nearest (main.rs).
+                default_sampler: std::sync::Arc::new(std::sync::Mutex::new(ImageSamplerDescriptor::nearest())),
+                default_use_model_forward_direction: false,
+            })
+            .init_resource::<LgImages>()
+            .init_resource::<MipWork>()
+            .init_resource::<Sent>()
+            .add_systems(Update, images)
+            .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
+            .add_systems(Last, record);
+        let server = app.world().resource::<AssetServer>().clone();
+        let leaf: Handle<Image> = server.load(GltfAssetLabel::Texture(0).from_asset("tree.glb"));
+        let ramp: Handle<Image> = server.load(GltfAssetLabel::Texture(1).from_asset("tree.glb"));
+        // The file's read ends by itself: loaded or failed, and the test looks in the frame it lands.
+        while matches!(server.load_state(&leaf), LoadState::NotLoaded | LoadState::Loading) {
+            app.update();
+        }
+        assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
+        assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
+        {
+            let images = app.world().resource::<Assets<Image>>();
+            let picture = images.get(&leaf).expect("the leaf is in the main world until the render world takes it");
+            assert_eq!(picture.asset_usage, RenderAssetUsages::RENDER_WORLD, "the frame it arrives, the leaf is the render world's alone");
+            let size = picture.texture_descriptor.size;
+            assert_eq!((size.width, size.height, picture.texture_descriptor.mip_level_count), (48, 20, 6));
+            let data = picture.data.clone().expect("the leaf's pixels came with it");
+            let (chain, levels) = build_mips(data[..48 * 20 * 4].to_vec(), 48, 20);
+            assert_eq!(levels, 6, "the game's chain of a 48 x 20 picture");
+            assert!(chain == data, "the file's chain is the one the game's build_mips makes from its level 0");
+            let ImageSampler::Descriptor(d) = &picture.sampler else { panic!("the leaf has its own sampler") };
+            assert_eq!((d.mag_filter, d.min_filter, d.mipmap_filter, d.anisotropy_clamp), (ImageFilterMode::Linear, ImageFilterMode::Linear, ImageFilterMode::Linear, 8));
+            assert_eq!((d.address_mode_u, d.address_mode_v), (ImageAddressMode::Repeat, ImageAddressMode::Repeat));
+            let ramp_picture = images.get(&ramp).expect("the ramp is in the main world until the render world takes it");
+            assert_eq!(ramp_picture.asset_usage, RenderAssetUsages::RENDER_WORLD, "the frame it arrives, the ramp is the render world's alone");
+            let ImageSampler::Descriptor(r) = &ramp_picture.sampler else { panic!("the ramp has its own sampler") };
+            assert_eq!((r.address_mode_u, r.address_mode_v, r.anisotropy_clamp), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge, 8));
+        }
+        let sent = &app.world().resource::<Sent>().0;
+        for (name, id) in [("leaf", leaf.id()), ("ramp", ramp.id())] {
+            assert_eq!(sent.iter().filter(|e| matches!(e, AssetEvent::Added { id: i } if *i == id)).count(), 1, "the {name} is announced once");
+            assert!(!sent.iter().any(|e| matches!(e, AssetEvent::Modified { id: i } if *i == id)), "the {name} is never changed after it arrives");
+        }
+        // The CPU mip queue: it reads the arrival in the next frame and takes nothing.
+        app.update();
+        assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
+        let lg = app.world().resource::<LgImages>();
+        assert!(lg.gpu.contains(&leaf.id()) && lg.gpu.contains(&ramp.id()));
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 }
