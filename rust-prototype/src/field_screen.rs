@@ -8332,7 +8332,7 @@ fainted!", None);
         // The row alone: a Modern preset with FIRERED's catch is Custom.
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
-        assert_eq!(criticals(&mut session, custom), 0);
+        assert!(criticals(&mut session, custom).into_iter().all(|(critical, _)| !critical), "the row alone: FireRed's catch, no critical capture");
     }
 }
 
