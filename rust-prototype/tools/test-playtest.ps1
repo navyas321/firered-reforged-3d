@@ -456,6 +456,24 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode5 = $LASTEXITCODE
     Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"
     $env:FR3D_PLAYTEST_DIR = $keepDir; $env:FR3D_PLAYTEST_STANDIN = $keepStand; $env:FR3D_GAME_DATA = $keepData
+
+    # -Census reads world_gaps_report.py's json (12-09: the tour's census threw "Cannot index into a null array" on a map whose census is {}).
+    # A stand-in report program in the tree writes the report's own rows: census {} for a map not drawn from Let's Go, every class 'ADEF'
+    # for one that is. The groups become world-look records; a census missing a class stops the run, named. -CensusMax 0: no captures.
+    @'
+import json, sys
+out = sys.argv[sys.argv.index('--json') + 1]
+json.dump(json.loads(open(sys.argv[0][:-3] + '.rows.json').read()), open(out, 'w'))
+'@ | Set-Content -Encoding ascii (Join-Path $tools 'world_gaps_report.py')
+    $rows = Join-Path $tools 'world_gaps_report.rows.json'
+    '{"maps": {"beta_cave": {"census": {}}, "alpha_town": {"census": {"A": [{"first": [3, 4], "cells": 2, "tiles": [[3, 4], [4, 4]]}], "D": [], "E": [], "F": [{"first": [7, 1], "cells": 1, "tiles": [[7, 1]]}]}}}}' | Set-Content -Encoding ascii $rows
+    $cOut = Run-Playtest @('-Census', '-CensusMax', '0')
+    $recs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue') -Recurse -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { "$($_.signature)" -match '^world-look\|(alpha_town|beta_cave)\|' })
+    $sigs = @($recs | ForEach-Object { "$($_.signature)" } | Sort-Object)
+    Check ($cOut -match 'census: 2 groups of touching cells' -and ($sigs -join ';') -eq 'world-look|alpha_town|A|3,4;world-look|alpha_town|F|7,1') "-Census files one world-look record per group of a counted map and none for a map whose census is {} ($($sigs -join ';'))"
+    '{"maps": {"alpha_town": {"census": {"A": [], "D": [], "F": []}}}}' | Set-Content -Encoding ascii $rows
+    $cOut2 = Run-Playtest @('-Census', '-CensusMax', '0')
+    Check ($cOut2 -match 'census of alpha_town has no class E') "-Census stops, naming the map and the class, on a census that lacks a class"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
