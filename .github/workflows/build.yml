@@ -1,9 +1,12 @@
-name: Build and release
+name: Tests on every change, releases on a tag
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
 # the setup program (installer/), and smoke-tests an unattended install and uninstall.
 # No ROM, BIOS or Let's Go files are used or published.
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
+#   (and, when it built the game in release, the game exe it built and tested, kept 7 days: the game-exe artifact)
+# - an everyday pull request whose check runs the quick profile builds no release game exe: game-exe.yml builds it, only while
+#   the pull request carries the label game-exe (orch-tools/fetch-ci-exe.ps1 adds it)
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
@@ -16,7 +19,7 @@ name: Build and release
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
 #   words and pictures (README, docs, notes)        the wording and licence checks, no build
 #   a README line a test reads (its table, box ...)  the tests that read it
-#   the game's source or tests                       the game's tests in the quick profile; no Setup
+#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe)
 #   Setup's own source                               Setup's tests and build; no game
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
@@ -217,7 +220,7 @@ jobs:
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
+          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
           $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
@@ -527,9 +530,25 @@ jobs:
           cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
           if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
-      - name: Test the game (quick profile, no game exe; an everyday pull request)
+      - name: Test the game (quick profile; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
+
+      # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
+      # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
+      # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
+      # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
+      - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        with:
+          name: game-exe
+          path: ci-exe/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}

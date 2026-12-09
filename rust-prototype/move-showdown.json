@@ -1,0 +1,51 @@
+{
+ "about": "Effect sprites named by Pokemon Showdown's battle animation of each move FireRed has no script for (names and counts only), made by tools/showdown_sprites.py from smogon/pokemon-showdown-client at ce010f8d7c2a526368797e381a5be6b12f23a17b; never edited by hand.",
+ "client_commit": "ce010f8d7c2a526368797e381a5be6b12f23a17b",
+ "moves": {
+  "MOVE_CIRCLE_THROW": {
+   "showdown": "circlethrow",
+   "drawn_by": "circlethrow",
+   "sprites": {
+    "wisp": 2,
+    "rightchop": 1
+   }
+  },
+  "MOVE_DOUBLE_HIT": {
+   "showdown": "doublehit",
+   "drawn_by": "xattack",
+   "sprites": {
+    "wisp": 2
+   }
+  },
+  "MOVE_FORCE_PALM": {
+   "showdown": "forcepalm",
+   "drawn_by": "forcepalm",
+   "sprites": {
+    "rightchop": 3
+   }
+  },
+  "MOVE_LOW_SWEEP": {
+   "showdown": "lowsweep",
+   "drawn_by": "lowkick",
+   "sprites": {
+    "foot": 1
+   }
+  },
+  "MOVE_PLAY_ROUGH": {
+   "showdown": "playrough",
+   "drawn_by": "playrough",
+   "sprites": {
+    "fist": 1,
+    "mudwisp": 3,
+    "foot": 1,
+    "heart": 3,
+    "mistball": 2
+   }
+  },
+  "MOVE_ROCK_CLIMB": {
+   "showdown": "rockclimb",
+   "drawn_by": "contactattack",
+   "sprites": {}
+  }
+ }
+}
