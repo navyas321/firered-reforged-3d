@@ -3707,9 +3707,12 @@ pub(super) fn effects(
 #[derive(Component)]
 pub(super) struct LetsGoScene(pub String, pub usize);
 /// C32 (#742): the meshes of Let's Go scenes already moved in place by their map's correction (`settle_scene`): a mesh one entity of its
-/// scene draws is moved once, by whichever instance of the scene is made first, and never again.
+/// scene draws is moved once, by whichever instance of the scene is made first, and never again. And the box of what each shared mesh
+/// draws, kept once a scene that read it has settled whole (settle-after-release): a scene made again moves its things by it, so it reads
+/// only the meshes it moves; a settled lone mesh or a shared one with a kept box may have had its main-world bytes let go once it was on
+/// the GPU (#732, `cpu_copies`).
 #[derive(Resource, Default)]
-pub(super) struct SettledMeshes(pub std::collections::HashSet<AssetId<Mesh>>);
+pub(super) struct SettledMeshes(pub std::collections::HashSet<AssetId<Mesh>>, pub HashMap<AssetId<Mesh>, (Vec3, Vec3)>);
 /// C32 (#742): a Let's Go scene of a map the harmonic correction moved (`models::Heights::moved`, `Scenery::fit_edges`) stood on the ground as
 /// it was before; once the scene's entities are made, every vertex of its meshes is moved up by the correction under it, in the map's frame
 /// (`settle_positions`). It is the same field the ground took, so what stood on the ground (the path's stones, rocks, tufts, a building's
@@ -3737,14 +3740,15 @@ pub(super) fn settle_scene(
     };
     match settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
         Ok(Some(r)) => eprintln!(
-            "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of their data before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole",
+            "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of the meshes moved in place before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole",
             scene.0, scene.1, r.meshes, r.bytes_before as f32 / 1048576., r.bytes_after as f32 / 1048576., r.assets_before, r.assets_after, r.in_place, r.whole
         ),
         Ok(None) => {}
         Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
     }
 }
-/// C32 (#742): what `settle` did to one scene, measured: the mesh assets its entities draw and their bytes before and after, the
+/// C32 (#742): what `settle` did to one scene, measured: the mesh assets its entities draw, the bytes of those it moved in place this time
+/// before and after (settle-after-release: a mesh already settled is not read), the
 /// count of `Assets<Mesh>` before and after (a copy would raise it), and how many meshes moved in place and things moved whole.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SettleReport {
@@ -3795,9 +3799,12 @@ pub(super) fn settle(
     for (_, id) in &found {
         *uses.entry(*id).or_default() += 1;
     }
+    // Only the meshes this instance moves in place are read (a lone mesh not settled yet): a settled one, or a shared one whose box is
+    // kept, may be on the GPU only.
+    let to_move: Vec<AssetId<Mesh>> = uses.iter().filter(|(id, n)| **n == 1 && !settled.0.contains(*id)).map(|(id, _)| *id).collect();
     let mut bytes_before = 0usize;
-    for id in uses.keys() {
-        bytes_before += mesh_bytes(meshes.get(*id).ok_or_else(|| format!("mesh {id:?}, drawn by the scene, is not in Assets<Mesh>"))?);
+    for id in &to_move {
+        bytes_before += mesh_bytes(meshes.get(*id).ok_or_else(|| format!("mesh {id:?}, drawn by the scene and not settled yet, is not in Assets<Mesh>"))?);
     }
     // Pass 1: where each drawn entity stands and what moves. A mesh one entity draws is moved in place; the things drawn by shared
     // meshes, by their glTF node (the parent of their parts): the box they draw in the map's frame, and each part with the frame of its
@@ -3812,10 +3819,11 @@ pub(super) fn settle(
             alone.push((e, id, to_map));
             continue;
         }
-        let (lo, hi) = match boxes.get(&id) {
+        let (lo, hi) = match boxes.get(&id).or_else(|| settled.1.get(&id)) {
             Some(b) => *b,
             None => {
-                let b = drawn_box(meshes.get(id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?).map_err(|why| format!("mesh {id:?}, drawn by {e:?}: {why}"))?;
+                let b = drawn_box(meshes.get(id).ok_or_else(|| format!("mesh {id:?}, shared and with no box kept, is not in Assets<Mesh>"))?)
+                    .map_err(|why| format!("mesh {id:?}, drawn by {e:?}: {why}"))?;
                 boxes.insert(id, b);
                 b
             }
@@ -3831,7 +3839,7 @@ pub(super) fn settle(
         // The frame the part's own transform is in (its parent's).
         thing.2.push((e, to_map * own.inverse()));
     }
-    for (_, id, _) in &alone {
+    for id in &to_move {
         let m = meshes.get(*id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?;
         if !matches!(m.attribute(Mesh::ATTRIBUTE_POSITION), Some(bevy::mesh::VertexAttributeValues::Float32x3(_))) {
             return Err(format!("mesh {id:?} has no Float32x3 positions to move"));
@@ -3859,8 +3867,10 @@ pub(super) fn settle(
         }
         whole += 1;
     }
+    // The shared meshes' boxes are kept for the next instance (only once the whole scene has settled: a broken scene keeps none).
+    settled.1.extend(boxes);
     let mut bytes_after = 0usize;
-    for id in uses.keys() {
+    for id in &to_move {
         bytes_after += mesh_bytes(meshes.get(*id).ok_or_else(|| format!("mesh {id:?} left Assets<Mesh> while the scene was settled"))?);
     }
     Ok(Some(SettleReport { meshes: uses.len(), bytes_before, bytes_after, assets_before, assets_after: meshes.len(), in_place, whole }))
@@ -5597,6 +5607,94 @@ mod seam_tint_tests {
         assert!(e.contains("index 7 past its 3 positions"), "{e}");
         assert_eq!(ys(&world, lone), vec![0., 0., 0.], "nothing of a broken scene moves");
         assert_eq!(world.get::<Transform>(s1).unwrap().translation.y, 0.);
+    }
+    /// settle-after-release: a scene made again after the main world let its meshes' bytes go (#732's `cpu_copies::release` calls
+    /// `remove_untracked` once a mesh is on the GPU) settles with no error. The ground's correction slopes (0.1 a sample along x), so a
+    /// wrong box would move the shared things by another amount: they end exactly where the first instance's did, by the box kept then
+    /// (equal to `drawn_box` of the mesh), and the lone mesh is not moved again or read. A scene that fails after reading a box keeps no
+    /// box; a lone mesh never settled and gone from `Assets<Mesh>` is still an error.
+    #[test]
+    fn a_scene_made_again_after_its_meshes_bytes_went_settles_by_the_kept_boxes() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        fn tri(points: Vec<[f32; 3]>) -> Mesh {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+                .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+        }
+        fn world() -> World {
+            let mut world = World::new();
+            let mut scenery = super::models::Scenery::default();
+            let mut h = super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+            h.moved = (0..36).map(|k| (k % 6) as f32 * 0.1).collect();
+            scenery.heights.insert("route1".into(), h);
+            world.insert_resource(scenery);
+            world.insert_resource(super::SettledMeshes::default());
+            world.insert_resource(Assets::<Mesh>::default());
+            world
+        }
+        // A scene: a lone mesh, and a mesh two glTF nodes' parts share (the second node 1 along z and 1 along x).
+        fn scene(world: &mut World, lone: &Handle<Mesh>, shared: &Handle<Mesh>) -> (Entity, [Entity; 2]) {
+            let root = world.spawn((super::LetsGoScene("route1".into(), 0), Transform::default())).id();
+            let node_a = world.spawn((Transform::default(), ChildOf(root))).id();
+            let node_b = world.spawn((Transform::from_xyz(1., 0., 1.), ChildOf(root))).id();
+            world.spawn((Transform::default(), ChildOf(node_a), Mesh3d(lone.clone())));
+            let s1 = world.spawn((Transform::default(), ChildOf(node_a), Mesh3d(shared.clone()))).id();
+            let s2 = world.spawn((Transform::default(), ChildOf(node_b), Mesh3d(shared.clone()))).id();
+            (root, [s1, s2])
+        }
+        fn run(world: &mut World, root: Entity) -> Result<Option<super::SettleReport>, String> {
+            world
+                .run_system_once(
+                    move |mut c: Commands,
+                          roots: Query<&super::LetsGoScene>,
+                          children: Query<&Children>,
+                          mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                          drawn: Query<&Mesh3d>,
+                          scenery: Res<super::models::Scenery>,
+                          mut meshes: ResMut<Assets<Mesh>>,
+                          mut settled: ResMut<super::SettledMeshes>| {
+                        let scene = roots.get(root).unwrap();
+                        super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled)
+                    },
+                )
+                .unwrap()
+        }
+        let mut w = world();
+        let lone = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]]));
+        let shared = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]]));
+        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap();
+        let (root, [s1, s2]) = scene(&mut w, &lone, &shared);
+        let first = run(&mut w, root).expect("the first instance settles").expect("route1 was moved");
+        assert_eq!((first.in_place, first.whole), (1, 2), "{first:?}");
+        let at = |w: &World, e: Entity| w.get::<Transform>(e).unwrap().translation;
+        let (y1, y2) = (at(&w, s1), at(&w, s2));
+        assert!((y1.y - y2.y).abs() > 0.05, "the slope moves the two things by different amounts: {y1} {y2}");
+        assert_eq!(w.resource::<super::SettledMeshes>().1.get(&shared.id()), Some(&want_box), "the shared mesh's box is kept");
+        // The bytes go (as cpu_copies::release does, once the meshes are on the GPU), and the scene is made again.
+        w.resource_mut::<Assets<Mesh>>().remove_untracked(lone.id());
+        w.resource_mut::<Assets<Mesh>>().remove_untracked(shared.id());
+        let (again, [t1, t2]) = scene(&mut w, &lone, &shared);
+        let second = run(&mut w, again).expect("a scene made again after its meshes' bytes went settles").expect("route1 was moved");
+        assert_eq!((second.in_place, second.whole, second.bytes_before, second.bytes_after), (0, 2, 0, 0), "{second:?}");
+        assert_eq!((at(&w, t1), at(&w, t2)), (y1, y2), "the shared things end exactly where the first instance's did");
+        // A scene that fails after reading a box (its lone mesh has no positions to move) keeps no box and settles nothing.
+        let mut w = world();
+        let empty = w.resource_mut::<Assets<Mesh>>().add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        let shared = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]]));
+        let (root, _) = scene(&mut w, &empty, &shared);
+        let e = run(&mut w, root).expect_err("a lone mesh with no positions is an error");
+        assert!(e.contains("no Float32x3 positions"), "{e}");
+        let kept = w.resource::<super::SettledMeshes>();
+        assert!(kept.0.is_empty() && kept.1.is_empty(), "a broken scene keeps no box and settles no mesh");
+        // A lone mesh never settled and gone from Assets<Mesh> is still a fault.
+        let never = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]]));
+        w.resource_mut::<Assets<Mesh>>().remove_untracked(never.id());
+        let (root, _) = scene(&mut w, &never, &shared);
+        let e = run(&mut w, root).expect_err("a lone mesh never settled and not in Assets<Mesh> is an error");
+        assert!(e.contains("not settled yet, is not in Assets<Mesh>"), "{e}");
     }
     /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
     /// edge the blend gives that tint itself (equal, not nearly equal).
