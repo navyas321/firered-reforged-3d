@@ -115,7 +115,8 @@ pub(super) struct Weather {
 }
 
 /// The screens that leave the field in FireRed (their own main callback: the battle, the BAG, POKEMON, the POKeDEX, the TRAINER CARD, the
-/// boxes, the town map, the HALL OF FAME, the Hall of Fame's record, an evolution). The way back from each is CB2_ReturnToField, whose
+/// boxes, the town map, the HALL OF FAME, the Hall of Fame's record, an evolution, OPTION: start_menu.c 531-532 and option_menu.c 511).
+/// The way back from each is CB2_ReturnToField, whose
 /// ResumeMap (overworld.c 2103-2119) starts the weather again (StartWeather, then the weather's InitAll).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct LeftTheField<'w> {
@@ -129,6 +130,8 @@ pub(super) struct LeftTheField<'w> {
     hall: Res<'w, super::hall_of_fame_screen::HallOfFameScreen>,
     fame: Res<'w, super::fame_screen::FameScreen>,
     evolution: Res<'w, super::evolution_screen::Evolution>,
+    /// OPTION is up (`Preferences::menu`, set by the start menu's OPTION).
+    prefs: Res<'w, super::Preferences>,
 }
 
 impl LeftTheField<'_> {
@@ -143,6 +146,7 @@ impl LeftTheField<'_> {
             || self.hall.blocks_field()
             || self.fame.blocks_field()
             || self.evolution.blocks_field()
+            || self.prefs.menu
     }
 }
 
