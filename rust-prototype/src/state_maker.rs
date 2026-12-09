@@ -814,6 +814,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The islands' Center as the played game leaves it (BUG-48bc5fcc, BUG-0c4286c8): the P01 seed made from the real route file and loaded as
+    /// LOAD GAME loads it holds BILL's "head back to KANTO" scene done (OneIsland_PokemonCenter_1F/scripts.inc 482-485: the scene at 3, BILL
+    /// hidden there; CinnabarIsland/scripts.inc 72-75: BILL removed on Cinnabar, LOSTELLE home), so walking into the Center no longer plays his
+    /// ferry to Cinnabar; P02 made over it holds CELIO's 5 (scripts.inc 321), from which the Seagallop offers Four to Seven Island (seagallop.inc
+    /// 3); the P09 seed holds his 6 and LORELEI gone from her house (scripts.inc 278-279).
+    #[test]
+    fn the_island_seeds_hold_the_one_island_center_as_the_played_game_leaves_it() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("islands");
+        let make = |id: &str, out: &Path, from: Option<&Path>| {
+            let spec = format!("playtest-route.json#{id}");
+            let mut args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            if let Some(f) = from {
+                args.extend(["--from".to_string(), f.to_str().unwrap().to_string()]);
+            }
+            assert_eq!(run(&args, &world, &intro), Some(0), "make {id}");
+        };
+        let open = |p: &Path| {
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(p.to_path_buf(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            session
+        };
+        let scene = firered_constant("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F");
+        let p01 = dir.join("p01.json");
+        make("P01", &p01, None);
+        let s = open(&p01);
+        let ev = &s.state.events;
+        assert_eq!(ev.var_get(scene), Ok(3));
+        assert_eq!(ev.var_get(firered_constant("VAR_MAP_SCENE_CINNABAR_ISLAND")), Ok(4));
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL")), "BILL has left One Island's Center");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_CINNABAR_BILL")), "removeobject LOCALID_CINNABAR_BILL sets his flag");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE")));
+        assert!(!ev.flag_get(firered_constant("FLAG_HIDE_LOSTELLE_IN_HER_HOME")), "LOSTELLE is home");
+        let p02 = dir.join("p02.json");
+        make("P02", &p02, Some(&p01));
+        assert_eq!(open(&p02).state.events.var_get(scene), Ok(5));
+        let p09 = dir.join("p09.json");
+        make("P09", &p09, None);
+        let s = open(&p09);
+        assert_eq!(s.state.events.var_get(scene), Ok(6));
+        assert!(s.state.events.flag_get(firered_constant("FLAG_HIDE_LORELEI_IN_HER_HOUSE")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn firered_constant(name: &str) -> u16 {
         firered_constants()[name] as u16
     }

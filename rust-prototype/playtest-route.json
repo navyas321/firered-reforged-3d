@@ -765,20 +765,33 @@
           "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
           "number": "0x4071",
           "value": 4,
-          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 482 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
-        }
+          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 485 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+        },
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 3,
+          "note": "BILL's 'We should head back to KANTO' scene sets 3 (OneIsland_PokemonCenter_1F/scripts.inc 483); at 2 his scene plays again whenever the player walks into the Center (P02's stop, BUG-48bc5fcc: CELIO's talk turned into BILL's ferry to Cinnabar)"
+        },
+        {"kind": "flag", "name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
-          {"name": "FLAG_GOT_HM06", "number": "0x2EF"}
+          {"name": "FLAG_GOT_HM06", "number": "0x2EF"},
+          {"name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"},
+          {"name": "FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE", "number": "0x075"},
+          {"name": "FLAG_HIDE_LOSTELLE_IN_HER_HOME", "number": "0x076", "state": "clear"}
         ],
         "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 3},
           {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 4}
         ],
         "items": [
           {"item": "ITEM_HM06", "quantity": 1}
         ],
+        "removed": [["cinnabar_island", 3]],
         "place": {"map": "cinnabar_island"},
         "healed_at": "one_island_center"
       }
@@ -923,7 +936,14 @@
           "note": "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
         },
         {"kind": "flag", "name": "FLAG_GOT_RUBY", "number": "0x2DD"},
-        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
+        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 5,
+          "note": "CELIO sets 5 as he gives the RAINBOW PASS (OneIsland_PokemonCenter_1F/scripts.inc 321); the Seagallop's sailors offer Four to Seven Island only from 5 on (seagallop.inc 3, 24, 65: P03's stop, BUG-0c4286c8)"
+        }
       ],
       "makes": {
         "flags": [
@@ -931,7 +951,8 @@
           {"name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2}
+          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2},
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 5}
         ],
         "items": [
           {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
@@ -1060,14 +1081,25 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+        {"kind": "flag", "name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 6,
+          "note": "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 30)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+          {"name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 6}
+        ],
         "items": [],
         "place": {"map": "one_island_center"},
         "healed_at": "one_island_center"
