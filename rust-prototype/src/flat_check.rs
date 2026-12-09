@@ -81,7 +81,12 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
 /// trigger as `save_to_disk`, is one row): a capture asked for after this count is in once the count has grown, and then a missing file is
 /// a failed save, not one still to come. A second picture of the same name is told from the first by the count.
 pub fn captures(file: &std::path::Path) -> Result<usize, String> {
-    PICTURES.lock().map(|v| v.iter().filter(|(f, _, _)| f == file).count()).map_err(|e| format!("the pictures list is poisoned: {e}"))
+    PICTURES.lock().map(|v| captures_in(&v, file)).map_err(|e| format!("the pictures list is poisoned: {e}"))
+}
+
+/// The rows of `file` in a pictures list (`captures` reads the game's own list through it).
+pub fn captures_in(list: &[(PathBuf, usize, usize)], file: &std::path::Path) -> usize {
+    list.iter().filter(|(f, _, _)| f == file).count()
 }
 
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {

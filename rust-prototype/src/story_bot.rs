@@ -477,7 +477,7 @@ mod tests {
     use firered_native_prototype::{Cell, Game, Input, World, EAST, SOUTH};
 
     fn world() -> World {
-        World::load(&crate::game_data("world.json")).unwrap()
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
 
     fn tick(g: &mut Game, w: &World, d: Option<Cell>) {
@@ -536,14 +536,17 @@ mod tests {
         assert!(arrow_at(Cell(1, 1), 0., false).is_err(), "no arrow gives a diagonal with diagonals off");
     }
 
-    /// A capture is told from an earlier one of the same name by the count of captures (flat_check::record rows).
+    /// A capture is told from an earlier one of the same name by the count of its rows in the pictures list (`flat_check::captures_in`, the
+    /// count `captures` reads from the game's own list): a second picture of a name is one more row, and other names do not count.
     #[test]
     fn a_second_capture_of_a_name_is_told_from_the_first() {
-        let file = std::path::Path::new("../captures/bot_story-bot-test-second-capture.png");
-        let before = crate::flat_check::captures(file).unwrap();
-        crate::flat_check::record(file, None, 0, 0, crate::flat_check::Kind::World);
-        assert_eq!(crate::flat_check::captures(file).unwrap(), before + 1);
-        crate::flat_check::record(file, None, 0, 0, crate::flat_check::Kind::World);
-        assert_eq!(crate::flat_check::captures(file).unwrap(), before + 2);
+        let file = std::path::Path::new("../captures/bot_a.png");
+        let row = |f: &str| (std::path::PathBuf::from(f), 50usize, crate::flat_check::FLAT_BELOW);
+        let mut list = vec![row("../captures/bot_b.png")];
+        assert_eq!(crate::flat_check::captures_in(&list, file), 0);
+        list.push(row("../captures/bot_a.png"));
+        assert_eq!(crate::flat_check::captures_in(&list, file), 1);
+        list.push(row("../captures/bot_a.png"));
+        assert_eq!(crate::flat_check::captures_in(&list, file), 2, "the second capture of the name is one more row");
     }
 }
