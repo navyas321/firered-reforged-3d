@@ -194,10 +194,14 @@ impl StageState {
 }
 
 /// The arc's table of distances (BC-3): the distance of the eye from what the wide view looks at, as a multiple of the home distance, at
-/// every `ARC_STEP` degrees from home to `far`, the least that keeps every battler whole at that place of the arc.
+/// every `ARC_STEP` degrees from the arc's start (`near`) to `far` past it, the least that keeps every battler whole at that place of the arc
+/// and RED clear of them (`red_clear`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct ArcTable {
-    /// How far the arc goes (BC-4); 0: none, the distance breathes instead.
+    /// Where the arc starts, in degrees from home (BC-27): the first place of the arc at which RED is clear without backing away; 0 when
+    /// there is none (the distances are then backed away as little as RED needs).
+    pub near: f32,
+    /// How far the arc goes past `near` (BC-4); 0: none, the distance breathes instead.
     pub far: f32,
     /// What the arc was measured over (the rise of the eye goes by it).
     pub range: f32,
@@ -965,11 +969,14 @@ fn half_width(height: f32) -> f32 {
 /// Where a standing Pokemon's left and right edges fall across the screen (0 the left edge, 1 the right) seen from `eye` towards `look`,
 /// in a window of the shape the game is in.
 fn screen_across(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Option<(f32, f32)> {
+    screen_across_reach(eye, look, feet, height, half_width(height))
+}
+/// `screen_across` for a body whose reach sideways is known (a person's).
+fn screen_across_reach(eye: Vec3, look: Vec3, feet: Vec3, height: f32, reach: f32) -> Option<(f32, f32)> {
     let forward = (look - eye).normalize_or_zero();
     let right = forward.cross(Vec3::Y).normalize_or_zero();
     let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
     let (w, h) = window_size();
-    let reach = half_width(height);
     let mut span = (f32::MAX, f32::MIN);
     for p in [feet - right * reach, feet + right * reach, feet + Vec3::Y * height - right * reach, feet + Vec3::Y * height + right * reach] {
         let v = p - eye;
@@ -1314,6 +1321,58 @@ fn least_back(eye: Vec3, aim: Vec3, subjects: &[(Vec3, f32)], cards: Option<&Car
     (at, centre(at, aim, subjects), hi)
 }
 
+/// BC-27 (owner's 1.0 look fault: "the player's head and cap fill the left third of every battle frame"): seen from `eye` towards `look`,
+/// RED's top stays under the cards (the line `fits` keeps the battlers under) and his box on the screen overlaps no battler's box (the
+/// battlers are the subject: he may stand beside them, never over them). A RED with a point behind the eye is not in the picture: clear.
+fn red_clear(eye: Vec3, look: Vec3, red: &Body, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> bool {
+    let (Some((top, bottom)), Some((x0, x1))) = (screen_span(eye, look, red.feet, red.height), screen_across_reach(eye, look, red.feet, red.height, red.radius)) else {
+        return true;
+    };
+    let line = cards.map_or(SAFE_TOP, |c| c.top_for(x0, x1));
+    top >= line
+        && subjects.iter().all(|(feet, h)| match (screen_span(eye, look, *feet, *h), screen_across(eye, look, *feet, *h)) {
+            (Some((bt, bb)), Some((bx0, bx1))) => !(x0 < bx1 && bx0 < x1 && top < bb && bt < bottom),
+            _ => true,
+        })
+}
+
+/// The least distance (a multiple of `home`'s, from `from` on) at which every battler is whole (`fits`) and RED is clear (`red_clear`), the
+/// view centred on the battlers: backed away in `main_view`'s steps (as far as `main_view` itself goes), the last step searched as
+/// `least_back` does. None when no distance in that reach clears him.
+fn least_clear(home: Vec3, aim: Vec3, from: f32, subjects: &[(Vec3, f32)], red: &Body, cards: Option<&CardColumns>) -> Option<(Vec3, Vec3, f32)> {
+    let at = |k: f32| {
+        let e = aim + (home - aim) * k;
+        (e, centre(e, aim, subjects))
+    };
+    let good = |k: f32| {
+        let (e, l) = at(k);
+        fits(e, l, subjects, cards) && red_clear(e, l, red, subjects, cards)
+    };
+    if good(from) {
+        let (e, l) = at(from);
+        return Some((e, l, from));
+    }
+    let mut hi = from;
+    let mut found = false;
+    for _ in 0..24 {
+        hi *= 1.07;
+        if good(hi) {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut lo = (hi / 1.07).max(from);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.;
+        if good(mid) { hi = mid } else { lo = mid }
+    }
+    let (e, l) = at(hi);
+    Some((e, l, hi))
+}
+
 /// The table of the arc (BC-3, BC-4) for the battlers `subjects` (feet, height) and the standing `people` (RED first, then the foe's): at
 /// every sample the wide view is backed away until every battler stands whole inside the safe zone (and, in a double, below the cards);
 /// the arc ends before the first sample at which a person or another battler stands between the eye and a battler's body, or the foe's
@@ -1323,34 +1382,58 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let aim = layout.aim();
     let samples = (range / battle_camera::ARC_STEP).round() as usize;
     let bodies: Vec<Body> = subjects.iter().map(|(f, h)| Body::new(*f, *h, None)).chain(people.iter().copied()).collect();
-    let made: Vec<(bool, f32)> = (0..=samples)
-        .map(|n| {
-            let degrees = n as f32 * battle_camera::ARC_STEP;
-            let home = arc_eye(layout, degrees, range);
-            let (eye, look, k) = least_back(home, aim, subjects, cards);
-            let mut ok = k.is_finite() && fits(eye, look, subjects, cards);
-            // Nothing stands between the eye and a battler's body (a person or another battler).
-            for (i, (feet, h)) in subjects.iter().enumerate() {
-                for (j, o) in bodies.iter().enumerate() {
-                    if j != i && [0.15, 0.5, 0.95].iter().any(|f| o.blocks(eye, *feet + Vec3::Y * h * f)) {
-                        ok = false;
-                    }
+    let red = people.first();
+    // A place of the arc is good when every battler is whole, nothing stands between the eye and a battler's body (a person or another
+    // battler), and the foe's person (the second of the people) does not stand with his head under a card.
+    let good = |eye: Vec3, look: Vec3, k: f32| {
+        let mut ok = k.is_finite() && fits(eye, look, subjects, cards);
+        for (i, (feet, h)) in subjects.iter().enumerate() {
+            for (j, o) in bodies.iter().enumerate() {
+                if j != i && [0.15, 0.5, 0.95].iter().any(|f| o.blocks(eye, *feet + Vec3::Y * h * f)) {
+                    ok = false;
                 }
             }
-            // The foe's person (the second of the people) does not stand with his head under a card.
-            if let Some(foe) = people.get(1) {
-                let top = cards.map_or(SAFE_TOP, |c| screen_across(eye, look, foe.feet, foe.height).map_or(SAFE_TOP, |(x0, x1)| c.top_for(x0, x1)));
-                ok &= screen_span(eye, look, foe.feet, foe.height).is_some_and(|(t, _)| t >= top);
-            }
-            (ok, k)
+        }
+        if let Some(foe) = people.get(1) {
+            let top = cards.map_or(SAFE_TOP, |c| screen_across(eye, look, foe.feet, foe.height).map_or(SAFE_TOP, |(x0, x1)| c.top_for(x0, x1)));
+            ok &= screen_span(eye, look, foe.feet, foe.height).is_some_and(|(t, _)| t >= top);
+        }
+        ok
+    };
+    // Each place: (good at the battlers' least distance, RED clear there, that distance).
+    let homes: Vec<Vec3> = (0..=samples).map(|n| arc_eye(layout, n as f32 * battle_camera::ARC_STEP, range)).collect();
+    let made: Vec<(bool, bool, f32)> = homes
+        .iter()
+        .map(|home| {
+            let (eye, look, k) = least_back(*home, aim, subjects, cards);
+            (good(eye, look, k), red.is_none_or(|r| red_clear(eye, look, r, subjects, cards)), k)
         })
         .collect();
-    // On the world the ground may end it sooner (BC-8: the frame's `arc_room`).
+    // On the world the ground may end it sooner (BC-8: the frame's `arc_room`, from home).
     let room = battle_strip::arc_room();
-    let far = battle_camera::far_end(range, |degrees| degrees <= room && made.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
+    // BC-27: RED is kept clear by turning along the arc first (to the right he slides out of the picture, D2): the arc starts at its first
+    // place where he is clear at the battlers' own distance. With no such place the arc keeps its start at home and each place is backed
+    // away as little as RED needs (the battlers are the subject: never further).
+    let (near_n, dist_at): (usize, Vec<(bool, f32)>) = match made.iter().position(|m| m.0 && m.1) {
+        Some(n0) => (n0, made[n0..].iter().map(|m| (m.0 && m.1, m.2)).collect()),
+        None => (
+            0,
+            homes
+                .iter()
+                .zip(&made)
+                .map(|(home, m)| match red.map(|r| least_clear(*home, aim, m.2, subjects, r, cards)) {
+                    Some(Some((eye, look, k))) => (good(eye, look, k), k),
+                    Some(None) => (false, m.2),
+                    None => (m.0, m.2),
+                })
+                .collect(),
+        ),
+    };
+    let near = near_n as f32 * battle_camera::ARC_STEP;
+    let far = battle_camera::far_end(range - near, |degrees| near + degrees <= room && dist_at.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
     let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
-    let dist: Vec<f32> = made.iter().take(keep).map(|m| m.1).collect();
-    ArcTable { far, range, dist: battle_camera::raise_to_neighbours(&dist) }
+    let dist: Vec<f32> = dist_at.iter().take(keep).map(|m| m.1).collect();
+    ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist) }
 }
 
 /// The wide view at `degrees` of the arc (BC-1, BC-3): the eye at the table's distance (`breath` more of it), looking at the point the
@@ -1358,7 +1441,8 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
 pub(super) fn arc_view(table: &ArcTable, layout: Layout, degrees: f32, breath: f32, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
     let aim = layout.aim();
     let degrees = degrees.clamp(0., table.far);
-    let home = arc_eye(layout, degrees, table.range.max(1.));
+    // The arc runs from its start (`near`, BC-27); its table is read from there.
+    let home = arc_eye(layout, table.near + degrees, table.range.max(1.));
     let eye = aim + (home - aim) * (battle_camera::table_at(&table.dist, degrees) * (1. + breath));
     (eye, centre(eye, aim, subjects))
 }
@@ -2529,6 +2613,53 @@ mod tests {
     /// (below the cards in a double) and no body stands between the eye and it; the distance changes by under 4 percent between
     /// neighbouring samples; and sixty seconds of the arc at 60 frames a second never turn the eye faster than 3 degrees a second nor
     /// move it faster than 0.4 m a second.
+    /// BC-27, the owner's 1.0 look fault (proof-0260's o1/o3 stills: "the player's head and cap fill the left third of every battle frame"):
+    /// for a small pair (BULBASAUR 0.7 m against CATERPIE 0.36 m) and a big one (CHARIZARD 1.98 m against ONIX 2.2 m), the heights the import
+    /// wrote (v0.18.6's slice-models.json), with and without the foe's trainer, at every place of the arc RED's top is under the cards and his
+    /// box overlaps no battler's, and every battler is whole. The battlers stay the subject: the big pair turns along the arc instead (its
+    /// start is past home, where he is clear at the battlers' own least distance); the small pair, clear nowhere on the arc at that distance,
+    /// is backed away only as far as he needs (one percent nearer he is over a battler or under the cards).
+    #[test]
+    fn red_never_stands_over_a_battler_nor_under_the_cards_on_the_arc() {
+        let layout = Layout::SINGLE.local();
+        let aim = layout.aim();
+        for (name, heights) in [("BULBASAUR/CATERPIE", [0.7_f32, 0.36]), ("CHARIZARD/ONIX", [1.98, 2.2])] {
+            for people_n in [1, 2] {
+                let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+                let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), 1.7, Some(PERSON_RADIUS))).collect();
+                let red = &people[0];
+                let table = arc_table(layout, &subjects, &people, None);
+                let what = format!("{name} people {people_n}: near {} far {} dist {:?}", table.near, table.far, table.dist);
+                assert!(!table.dist.is_empty(), "{what}");
+                for n in 0..table.dist.len() {
+                    let degrees = n as f32 * battle_camera::ARC_STEP;
+                    let (eye, look) = arc_view(&table, layout, degrees, 0., &subjects);
+                    assert!(fits(eye, look, &subjects, None), "{what}: a battler is cut at {degrees} degrees past the start");
+                    assert!(red_clear(eye, look, red, &subjects, None), "{what}: RED over a battler or under the cards at {} degrees", table.near + degrees);
+                }
+                // Home at the battlers' least distance: RED is not clear there (the fault, as the stills show it).
+                let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
+                assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
+                let start = arc_eye(layout, table.near, table.range);
+                let (es, ls, least) = least_back(start, aim, &subjects, None);
+                if name.starts_with("CHARIZARD") {
+                    // Turned, not backed: the arc starts where he is clear at the battlers' own least distance.
+                    assert!(table.near > 0. && red_clear(es, ls, red, &subjects, None), "{what}: the arc does not start where RED is clear");
+                } else {
+                    // Clear nowhere on the arc at the battlers' distance: the start stays home, backed away as little as he needs.
+                    assert_eq!(table.near, 0., "{what}");
+                    let (_, _, k) = least_clear(start, aim, least, &subjects, red, None).unwrap_or_else(|| panic!("{what}: no distance clears RED"));
+                    assert!(k > least, "{what}: backed away {k} against the battlers' {least}");
+                    let nearer = aim + (start - aim) * (k / 1.01);
+                    let nl = centre(nearer, aim, &subjects);
+                    assert!(!(fits(nearer, nl, &subjects, None) && red_clear(nearer, nl, red, &subjects, None)), "{what}: 1% nearer than {k} is still clear");
+                    // The table's start is that distance, raised to its neighbour's only (BC-3).
+                    assert!(table.dist[0] >= k && table.dist[0] <= table.dist.get(1).copied().unwrap_or(k).max(k), "{what}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_arc_keeps_every_battler_whole_and_moves_slowly() {
         let (w, h) = window_size();
