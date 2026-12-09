@@ -69,13 +69,15 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
     put('sMarkerTiles', right, 0xB000)
     pool = struct.pack('<I', 0x08000000 + 0xB000) + struct.pack('<I', 0x08000000 + 0x100)
     put('CreatePokedexAreaMarkers', b'\x00\x00' * 8 + pool, 0xC000)
-    # sKantoDexTiles: tile 1 solid colour 5, tile 5 a frame edge whose last two rows are colour 5 too (the bottom edge, flipped, is what a marker meets).
+    # sKantoDexTiles: tile 1 solid colour 5, tile 5 a frame edge whose last two rows are colour 5 too (the bottom edge, flipped, is what a marker meets),
+    # tile 15 (BG1's, the one the markers show through) solid colour 12: the red is read from it, not assumed.
     edge = b''.join(bytes([0x33] * 4) if y < 6 else bytes([0x55] * 4) for y in range(8))
-    put('sKantoDexTiles', lz_stored(bytes(32) + bytes([0x55] * 32) + bytes(96) + edge), 0xE000)
+    dex_tiles = lambda red_tile: lz_stored(bytes(32) + bytes([0x55] * 32) + bytes(96) + edge + bytes(32 * 9) + red_tile)
+    put('sKantoDexTiles', dex_tiles(bytes([0xCC] * 32)), 0xE000)
     put('sBlitTiles_WideEllipse', b''.join(tile(i, 'right') for i in range(22)), 0xD000)
     record = pokedex_area_art(bytes(rom), where, out)
     assert sorted(p.name for p in out.iterdir()) == sorted(ns['AREA_FILES'])
-    assert record['red'] == [(14 * 2 % 32) * 255 // 31, (14 * 3 % 32) * 255 // 31, (14 * 5 % 32) * 255 // 31]
+    assert record['red'] == [(12 * 2 % 32) * 255 // 31, (12 * 3 % 32) * 255 // 31, (12 * 5 % 32) * 255 // 31]
     # A map: tile i of the file is the i-th tile of the window, row by row (Kanto's 12 by 9).
     w, h, px = pixels((out / 'pokedex_area_kanto.png').read_bytes())
     assert (w, h) == (96, 72)
@@ -94,10 +96,18 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
     w, h, px = pixels((out / 'pokedex_area_unknown.png').read_bytes())
     assert (w, h) == (88, 16)
     assert px[0][0] == colour(0 + 0 + 0 + 1)[:3] + (255,) and px[0][4][3] == 0 and px[0][5][3] == 0, 'the right half of every tile is colour 0: clear'
-    # The two colours: the markers' red (colour 14) and the layer under a marker past a map's edge (colour 5: BG3's tile 1).
+    # The two colours: the markers' red (tile 15's one colour, 12) and the layer under a marker past a map's edge (colour 5: BG3's tile 1).
     w, h, px = pixels((out / 'pokedex_area_colours.png').read_bytes())
-    assert (w, h) == (2, 1) and px[0][0] == colour(14)[:3] + (255,) and px[0][1] == colour(5)[:3] + (255,)
+    assert (w, h) == (2, 1) and px[0][0] == colour(12)[:3] + (255,) and px[0][1] == colour(5)[:3] + (255,)
     assert record['backdrop'] == list(colour(5)[:3])
+    # A tile 15 of two colours is no one red: the import stops with that named.
+    rom[0xE000:0xE000 + len(dex_tiles(bytes(32)))] = dex_tiles(bytes([0xCC] * 16 + [0xDD] * 16))
+    try:
+        pokedex_area_art(bytes(rom), where, out)
+    except AssertionError as e:
+        assert 'BG1 tile 15' in str(e) and '[12, 13]' in str(e), str(e)
+    else:
+        raise AssertionError('a two-colour tile 15 was taken as the red')
 
 
 if __name__ == '__main__':

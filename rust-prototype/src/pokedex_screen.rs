@@ -57,6 +57,13 @@ pub(super) fn area_line(map_name: &str) -> String {
 /// The tabs, in order. AREA is FireRed's own page of the kind highlighted: where on the Town Map it lives.
 pub(super) const TABS: [&str; 3] = ["LIST", "FOUND HERE", "AREA"];
 
+/// The tab Q or E goes to from `tab`, and the one its prompt names: the next tab, passing over AREA while the kind highlighted has not been
+/// seen (FireRed opens a kind's page, and so its AREA page, only for a kind seen: pokedex_screen.c 1621).
+pub(super) fn next_tab(tab: usize, highlighted_seen: bool) -> usize {
+    let next = (tab + 1) % TABS.len();
+    if next == 2 && !highlighted_seen { (next + 1) % TABS.len() } else { next }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct PokedexScreen {
     pub open: bool,
@@ -192,13 +199,7 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
     let mut steps = if up { -1i32 } else if down { 1 } else { 0 };
     let fresh = !repeat.repeated;
     if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
-        let mut tab = (dex.tab + 1) % TABS.len();
-        // FireRed opens a kind's page, and so its AREA page, only for a kind seen (pokedex_screen.c 1621): the AREA tab is passed over while
-        // the kind highlighted has not been seen.
-        if tab == 2 && !seen(dex.cursor) {
-            tab = (tab + 1) % TABS.len();
-        }
-        dex.tab = tab;
+        dex.tab = next_tab(dex.tab, seen(dex.cursor));
         return;
     }
     // FOUND HERE is the place the player stands in; the list and AREA move over the kinds.
@@ -324,7 +325,8 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
     if dex.tab == 0 && known.len() > 1 {
         prompts.push(p(if pad_ui { pad.name(Gb::North) } else { "X" }, "FORM"));
     }
-    prompts.push(p(&tab_keys, TABS[(dex.tab + 1) % TABS.len()]));
+    // The prompt names the tab the key goes to: never AREA for a kind not seen (next_tab).
+    prompts.push(p(&tab_keys, TABS[next_tab(dex.tab, seen || caught)]));
     prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
         seen: st.pokedex.count(false, national),
@@ -495,7 +497,9 @@ pub(super) fn draw(
     // The AREA tab: where the highlighted kind lives (FireRed shows it for a kind seen or caught; the others read AREA UNKNOWN).
     if shown.tab == 2 {
         let known = highlighted.filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
-        let page = known.map_or_else(|| Ok(Default::default()), |id| {
+        // The AREA tab is reached only for a kind seen (next_tab, and Up or Down on it go to kinds seen): an unseen kind here is a named
+        // error, never a page FireRed does not have.
+        let page = known.ok_or_else(|| format!("the AREA page of No. {:03}, a kind not seen: FireRed opens it only for a kind seen (pokedex_screen.c 1621)", shown.cursor_number)).and_then(|id| {
             let name = session.data.species_id_name(id);
             let st = &session.state;
             // GetStarterSpecies: the roamer that counts is the one paired with the starter.
@@ -652,6 +656,25 @@ mod tests {
         json.as_object_mut().unwrap().remove("looks");
         let old: firered_native_prototype::core::Pokedex = serde_json::from_value(json).unwrap();
         assert!(old.looks.is_empty() && old.seen(1) == st.pokedex.seen(1));
+    }
+
+    /// The tab key's prompt names the tab the key goes to: from FOUND HERE, AREA for a kind seen and LIST for one not seen (next_tab, the
+    /// rule the key itself follows), on a real save's POKeDEX through the screen's own `shown`.
+    #[test]
+    fn the_tab_prompt_names_area_only_for_a_kind_seen() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let pad = super::super::gamepad::Pad::default();
+        let pidgey = session.data.ids["SPECIES_PIDGEY"];
+        let at = dex_list(&session.data, false).iter().position(|(_, id)| *id == pidgey).expect("PIDGEY in the Kanto list");
+        let dex = PokedexScreen { tab: 1, cursor: at, ..Default::default() };
+        let tab_prompt = |session: &persistence::Session| shown(&dex, session, false, &pad, ("", "route1", None, &[])).prompts.iter().find(|(keys, _)| keys == "Q / E").map(|(_, tab)| tab.clone());
+        assert!(!session.state.pokedex.seen(pidgey));
+        assert_eq!(tab_prompt(&session).as_deref(), Some("LIST"), "not seen: E passes over AREA, and the prompt says so");
+        session.state.pokedex.set_seen(pidgey, 0).unwrap();
+        assert_eq!(tab_prompt(&session).as_deref(), Some("AREA"), "seen: E goes to AREA");
+        assert_eq!((next_tab(1, false), next_tab(1, true), next_tab(2, true), next_tab(0, false)), (0, 2, 0, 1));
     }
 
     #[test]

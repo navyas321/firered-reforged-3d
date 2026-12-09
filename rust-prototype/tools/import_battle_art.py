@@ -274,7 +274,7 @@ def town_map_symbols(path):
 # ---- the POKeDEX's area map (pokedex_screen.c DexScreen_DrawMonAreaPage, pokedex_area_markers.c) ---------------------------------------------------
 # The area screen draws Kanto's map (12 by 9 tiles) and the seven islands' (4 by 3, or 4 by 4 tiles) as windows over BG2, and marks where a kind lives
 # with markers: sprites of the object window (the shapes of sMarkerTiles' 37 tiles) through which BG1, one red tile (tile 15 of the Pokedex's own
-# tiles, colour 14), shows, blended 12/16 over 8/16 of the map. All of it is the player's own file's: the maps' tiles (4 bits a pixel, LZ77) with
+# tiles, one colour of the file's palette), shows, blended 12/16 over 8/16 of the map. All of it is the player's own file's: the maps' tiles (4 bits a pixel, LZ77) with
 # the Pokedex palette (sKantoDexPalette, palette 0), the 37 marker tiles (the sMarkerTiles that CreatePokedexAreaMarkers loads), and the 88 by 16 ellipse behind
 # "AREA UNKNOWN" (sBlitTiles_WideEllipse, not compressed). Pictures are PNG; the markers' sheet is one column of 37 tiles, a clear pixel where the shape
 # has none.
@@ -283,7 +283,7 @@ AREA_MAPS=(('kanto','sTilemap_AreaMap_Kanto',12,9),('island_1','sTilemap_AreaMap
     ('island_6','sTilemap_AreaMap_SixIsland',4,4),('island_7','sTilemap_AreaMap_SevenIsland',4,4))
 AREA_FILES=tuple(f'pokedex_area_{n}.png' for n,*_ in AREA_MAPS)+('pokedex_area_markers.png','pokedex_area_unknown.png','pokedex_area_colours.png')
 AREA_MARKER_TILES=37
-AREA_RED=14   # the colour of the BG1 tile 15 the markers show through
+AREA_RED_TILE=15   # the BG1 tile the markers show through (CreatePokedexAreaMarkers fills BG1 with tile 15 of sKantoDexTiles): one colour, read from it
 def pokedex_area_art(rom,symbols,out):
     """The area screen's pictures as PNG files in `out`; `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
     def one(name):
@@ -320,19 +320,22 @@ def pokedex_area_art(rom,symbols,out):
     # "AREA UNKNOWN"'s ellipse (BlitBitmapRectToWindow: window.c 321-334 passes colour key 0, so its colour 0 pixels are not blitted): 88 by 16 pixels, 11 by 2 tiles.
     ellipse=tiles(rom[one('sBlitTiles_WideEllipse'):one('sBlitTiles_WideEllipse')+0x2C0])
     pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2,True))
-    # The two colours the screen needs besides the pictures: the red of the BG1 tile the markers show through (colour 14), and what a marker past a
+    # The two colours the screen needs besides the pictures: the red of the BG1 tile the markers show through (tile 15, one colour), and what a marker past a
     # map window's edge is blended over: BG3, which DexScreen_DrawMonAreaPage fills with tile 1 everywhere (pokedex_screen.c 931) and frames at tile
     # rows 2 to 17 with tile 1 inside (3000-3019: interior rows 3 to 16, the bottom edge row 17 is tile 5 flipped vertically), from sKantoDexTiles
     # under BG palette 0 (sKantoDexPalette, 927). A marker reaches only the interior (ROUTE_25's top rows) and the bottom edge's first two rows
     # (the Tanoby chambers'), so the layer under it is tile 1 and tile 5's last two rows: read from the file, and asserted to be one colour.
     bg=tiles(lz(rom,one('sKantoDexTiles')))
+    reds={bg[AREA_RED_TILE][i] for i in range(64)}
+    assert len(reds)==1,f'BG1 tile {AREA_RED_TILE}, the one the markers show through, is not one colour: {sorted(reds)}'
+    red=reds.pop()
     under={bg[1][i] for i in range(64)}|{bg[5][y*8+x] for y in (6,7) for x in range(8)}
     assert len(under)==1,f'the layer under the markers is not one colour: {sorted(under)}'
-    pictures['pokedex_area_colours.png']=png(2,1,[colour(palette[AREA_RED])+colour(palette[(back:=under.pop())])])
+    pictures['pokedex_area_colours.png']=png(2,1,[colour(palette[red])+colour(palette[(back:=under.pop())])])
     assert tuple(pictures)==AREA_FILES
     out.mkdir(parents=True,exist_ok=True)
     for name,data in pictures.items():(out/name).write_bytes(data)
-    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[AREA_RED])[:3]],backdrop=[c for c in colour(palette[back])[:3]],
+    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[red])[:3]],backdrop=[c for c in colour(palette[back])[:3]],
         files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
 # ---- area map end ------------------------------------------------------------------------------------------------------------------------------
 
