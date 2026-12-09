@@ -28,7 +28,7 @@ name: Tests on every change, releases on a tag
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
 #   this workflow or its scripts                     everything
-# A release pull request, a tag, a push and a run by hand run everything in the full release build.
+# A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
 
 on:
   push:
@@ -715,8 +715,8 @@ jobs:
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
 
-      # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
-      # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
+      # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
+      # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
       # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
       # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
@@ -730,6 +730,23 @@ jobs:
           path: ci-exe/
           retention-days: 7
           if-no-files-found: error
+
+      # A push to the line saves the build cache that full pull requests read. It is complete only when the test programs and Setup are compiled
+      # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
+      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs)
+        if: ${{ steps.version.outputs.lean == 'true' }}
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked --bin firered-native-prototype --no-run
+          if ($LASTEXITCODE) { throw 'the game''s release tests did not compile' }
+          cargo test --release --no-default-features --locked --test readme_facts --no-run
+          if ($LASTEXITCODE) { throw 'the README table test did not compile' }
+          Push-Location ../installer
+          cargo test --release --locked --no-run
+          if ($LASTEXITCODE) { throw 'the setup tests did not compile' }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'setup build failed' }
+          Pop-Location
 
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}
