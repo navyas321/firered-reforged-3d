@@ -1,7 +1,7 @@
 //! The story smoke's ninth piece (0.18.0 play test, route legs S01 to S03 of design/PLAYTEST-0.18.0.md): the Sevii Islands' first visit, between
 //! BLAINE's VOLCANOBADGE and GIOVANNI. It starts from the state the seventh half leaves (`FR3D_STORY_FROM=<the state>` with
 //! `FR3D_STORY_AFTER=BILL's offer on Cinnabar Island: the ferry is not sailing yet`) and plays as every half does: keys only, each beat known from
-//! what the game shows (the map the player stands on, the BAG, a trainer beaten, a line said), never from a variable and nothing set by hand. The
+//! what the game shows (the map the player stands on, the BAG, a trainer beaten) or, where the game shows nothing, a flag or scene variable of the decomp's own script, and nothing set by hand. The
 //! witnesses that are a flag or a scene variable, as ARTICUNO's is, are named where they stand and cite the decomp's script: the METEORITE handed over, the bikers gone,
 //! LOSTELLE rescued, MOLTRES fought (a wild battle leaves nothing else to see); no beat is known from the words of a line, which any other line could repeat.
 //!
@@ -13,7 +13,7 @@
 //! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (to Vermilion again). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
-use super::story_smoke::{Act, Beat, Seen, all_beaten_on, has_item};
+use super::story_smoke::{Act, Beat, all_beaten_on, has_item};
 
 /// A beat that is a way into a map, walked on foot.
 macro_rules! into {
@@ -26,7 +26,7 @@ macro_rules! into {
 const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
 /// VAR_MAP_SCENE_THREE_ISLAND (vars.h 175): ThreeIsland scripts.inc 260 sets it to 4 once the bikers are beaten and gone.
 const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
-/// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 151 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
+/// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 152 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
 const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
 /// FLAG_RESCUED_LOSTELLE (flags.h 700): ThreeIsland_BerryForest scripts.inc 35 sets it once LOSTELLE's HYPNO is fought and the berry is hers.
 const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3;
