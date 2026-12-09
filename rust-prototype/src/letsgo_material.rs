@@ -719,6 +719,20 @@ pub(super) fn swap(
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
+        match lg_blend(lg) {
+            Ok(None) => {}
+            Ok(Some((mode, colour_added_whole))) => {
+                std.alpha_mode = mode;
+                if colour_added_whole {
+                    std.base_color.set_alpha(0.);
+                }
+            }
+            Err(e) => {
+                error!("{path}: {e}: the mesh is not drawn");
+                c.entity(entity).insert((LgSeen, Visibility::Hidden));
+                continue;
+            }
+        }
         // Use the importer's cutout threshold as the material's own Mask cutoff, so
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
@@ -775,6 +789,22 @@ fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
         c.entity(entity).insert(Visibility::Hidden);
+    }
+}
+
+/// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
+/// the material's own blend state (tools/letsgo/bdsp_eyes.py BLEND_STATES). `add` is Unity's (SrcAlpha, One): AlphaMode::Add, colour times
+/// alpha added. `add_one` is (One, One), the colour added whole: AlphaMode::Premultiplied with the material's alpha 0 (the `true`), so the
+/// colour is added and nothing behind is dimmed. No key: the glTF alpha mode as written. Any other value is an error, named.
+fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String> {
+    match &lg["blend"] {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(s) => match s.as_str() {
+            "add" => Ok(Some((AlphaMode::Add, false))),
+            "add_one" => Ok(Some((AlphaMode::Premultiplied, true))),
+            other => Err(format!("extras.lg.blend {other:?} is not a blend the importer writes")),
+        },
+        other => Err(format!("extras.lg.blend {other} is not a blend name")),
     }
 }
 
@@ -1308,6 +1338,23 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
+    /// name it does not write is an error, never a silent plain blend.
+    #[test]
+    fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
+        use bevy::prelude::AlphaMode;
+        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
+        let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(names, ["add", "add_one"]);
+        let built: Vec<_> = names.iter().map(|n| super::lg_blend(&serde_json::json!({ "blend": n })).unwrap().unwrap()).collect();
+        assert_eq!(built, [(AlphaMode::Add, false), (AlphaMode::Premultiplied, true)]);
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "premultiplied" })).is_err(), "no battle material is premultiplied");
+        assert_eq!(super::lg_blend(&serde_json::json!({ "kind": 8 })), Ok(None));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "multiply" })).unwrap_err().contains("\"multiply\""));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": 2 })).is_err());
+    }
 
     /// S-12: the fade runs every frame the camera or RED moves; it must never write a field material (a changed material
     /// asset is prepared again by the renderer, 10 ms a frame on Route 4: measured 15.33 ms against 5.12 ms). Its one write
