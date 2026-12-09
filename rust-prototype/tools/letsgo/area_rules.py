@@ -486,6 +486,21 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
     about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
+    samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+    free = set(free)
+    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
+    return cells, dy
+
+
+def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0):
+    """Every cell, one walks on or not, that a building placed as `placed_cells` places it covers half or more of with its standing
+    triangles: its footprint on FireRed's grid, by the same measure (field-footprints.json)."""
+    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+    return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
+
+
+def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz):
+    """The standing samples of a placed building by cell, and its dy (`placed_cells`)."""
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     dy = sill_dy(parts, src_face, dst_face, k, ground, low)
@@ -503,9 +518,7 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
                 # maps batch 1: a roof or a porch the report counts (a whole triangle standing above a quarter tile, not wholly above head height)
                 for sx, sz in world_fit.tri_samples(t):
                     samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-    free = set(free)
-    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
-    return cells, dy
+    return samples, dy
 
 
 PIN_SCALES = (0.95, 0.9, 0.85)      # D-595: a door-placed building is scaled down along ONE axis about its door face, by at most 15%
@@ -555,11 +568,8 @@ def building_clusters(parts, strict=False):
     return list(out.values())
 
 
-def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
-    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
-    batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
-    are drawn with a `walk` material and stand over the cells one walks on all the same."""
-    import numpy as np
+def _cover_points(cluster, ground, strict):
+    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`)."""
     pts = []
     for p in cluster:
         for n, tri in p['tris']:
@@ -571,6 +581,25 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
                 # what the report counts against an open cell: standing above a quarter tile, not wholly above head height
                 pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.tri_samples(tri)]
+    return pts
+
+
+def cover_cells(cluster, ground, strict=False):
+    """Every cell, one walks on or not, that a cluster of building parts covers by `_cover`'s measure as it stands (more than half of the
+    cell's samples): its footprint on FireRed's grid (field-footprints.json)."""
+    count = {}
+    for x, z in set(_cover_points(cluster, ground, strict)):
+        c = (math.floor(x + 0.5), math.floor(z + 0.5))
+        count[c] = count.get(c, 0) + 1
+    return sorted(c for c, n in count.items() if n > world_fit.SUB ** 2 / 2)
+
+
+def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
+    """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
+    batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
+    are drawn with a `walk` material and stand over the cells one walks on all the same."""
+    import numpy as np
+    pts = _cover_points(cluster, ground, strict)
     if not pts:
         return None
     pts = np.array(sorted(set(pts)), dtype=float)

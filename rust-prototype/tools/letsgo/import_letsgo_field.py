@@ -1152,7 +1152,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
         if not parts:
             continue
         src = world_fit.door_face(d)
-        dst = world_fit.tile_face(entry['at'], d['opening'])
+        dst = world_fit.entry_face(entry, d['opening'])
         tried.append((rec, d, keep, parts, src, dst))
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
@@ -1249,7 +1249,7 @@ def tree_fits(md, aparts, fm, ground, log, mid):
     return [moved.get(p['key'], p) for p in aparts]
 
 
-def footprint_fits(md, aparts, placed, fm, ground, log, mid):
+def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
     each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
@@ -1259,12 +1259,17 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid):
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
     moved = {}
     free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
-    for cluster in area_rules.building_clusters(free_parts, strict=map_generation(mid) == 4):
-        f = area_rules.footprint_fit(cluster, fm, ground, free, strict=map_generation(mid) == 4)
+    strict = map_generation(mid) == 4
+    for cluster in area_rules.building_clusters(free_parts, strict=strict):
+        f = area_rules.footprint_fit(cluster, fm, ground, free, strict=strict)
         if f is None:
+            if footprints is not None:
+                footprints.append(cluster_footprint(cluster, ground, strict))
             continue
         box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
         if f['after'] > 0:
+            if footprints is not None:
+                footprints.append(cluster_footprint(cluster, ground, strict))
             log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
                 f'(best leaves {f["after"]}): left as it is, for a stand-in decision (SF-14)')
             continue
@@ -1274,7 +1279,50 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid):
             md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx) / SCALE, (f['cz'] - tz) / SCALE)
         log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} fitted to its footprint: moved ({f["dx"]:+.1f}, {f["dz"]:+.1f}) '
             f'scale x {f["kx"]:.2f} z {f["kz"]:.2f}; cells one walks on under its walls {f["before"]} -> 0 (SF-14)')
+        if footprints is not None:
+            footprints.append(cluster_footprint([moved[p['key']] for p in cluster], ground, strict))
     return [moved.get(p['key'], p) for p in aparts]
+
+
+# field-footprints.json (saffron-footprint-fit, lead 12-09): the cells each building of a map covers as the importer leaves it, the way
+# room-plans.json holds the room builder's plans. The importer writes a map's record with FR3D_WRITE_FIELD_FOOTPRINTS=1 and otherwise
+# checks it: a map the file holds whose buildings stand anywhere else stops the import by name (the file never drifts from the code).
+# tools/letsgo/test_field_footprints.py checks the file against FireRed's own layout (world.json) in CI.
+FOOTPRINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field-footprints.json')
+
+
+def cluster_footprint(cluster, ground, strict):
+    """A building no door places, as it stands (`footprint_fits`): its building nodes and the cells it covers (area_rules.cover_cells)."""
+    nodes = sorted({building_node(p) or '/'.join((p.get('path') or '').split('/')[:2]) for p in cluster})
+    return dict(nodes=nodes, cells=[list(c) for c in area_rules.cover_cells(cluster, ground, strict)])
+
+
+def check_footprints(mid, record, log=print, path=None):
+    """Writes (FR3D_WRITE_FIELD_FOOTPRINTS) or checks the map's record in field-footprints.json. A map the file holds whose record differs
+    stops the import, naming the map and the first building that differs; a map the file does not hold is not checked."""
+    path = path or FOOTPRINTS
+    doc = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else dict(maps={})
+    if os.environ.get('FR3D_WRITE_FIELD_FOOTPRINTS'):
+        doc['maps'][mid] = record
+        doc['maps'] = dict(sorted(doc['maps'].items()))
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(doc, f, indent=1, sort_keys=True)
+            f.write('\n')
+        log(f'{mid}: field-footprints.json written ({len(record["buildings"])} building(s) on entries, {len(record["clusters"])} other)')
+        return
+    want = doc['maps'].get(mid)
+    if want is None:
+        return
+    if want != record:
+        for key in ('buildings', 'clusters'):
+            a, b = want.get(key, []), record.get(key, [])
+            for i in range(max(len(a), len(b))):
+                if i >= len(a) or i >= len(b) or a[i] != b[i]:
+                    raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says: {key}[{i}] is '
+                                     f'{b[i] if i < len(b) else "missing"}, the file has {a[i] if i < len(a) else "missing"} '
+                                     f'(made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
+        raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says')
+    log(f'{mid}: the buildings stand where field-footprints.json says ({len(record["buildings"])} on entries, {len(record["clusters"])} other)')
 
 
 def table_order():
@@ -1592,6 +1640,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    footprints = dict(buildings=[], clusters=[])
     area_rules.STRICT_PLACED = map_generation(mid) == 4
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
@@ -1635,6 +1684,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
         report['buildings'].append(b)
+        fp_parts = [p for p in models.aparts(rec) if p['key'] in pl['keep']]
+        fp_axis = pl.get('axis') or (1.0, 1.0)
+        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
         placed_buildings.append((rec, set(pl['keep'])))
         if not mine:
             report['standins'].append(b)
@@ -1711,7 +1764,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
-            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid)
+            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints['clusters'])
             aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
@@ -2171,6 +2224,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         # MC-2, MC-3: what a cave's rules did, listed for the proof (a cave only: no other map's file changes, MC-8).
         entry['fit'].update(ladders=ladders_kept, warps_without_ladder=report.get('warps_without_ladder', []),
                             closed_ledges=sorted(list(c) for c in closed))
+    footprints['clusters'].sort(key=lambda c: (c['cells'][:1], c['nodes']))
+    check_footprints(mid, footprints, log)
     log(f'{mid}: done; {culled_total} thing(s) taken off walkable cells; {len(report["standins"])} building(s) stood on '
         f'entries without a door; {sum(1 for f in heights["fill"] if f["source"] is None)} blocking cell(s) with no thing '
         f'of their kind to fill them')

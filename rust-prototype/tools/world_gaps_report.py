@@ -836,11 +836,12 @@ def main(argv=None):
                     e.update(door=arrival['face'], kit=True, kind='arrival', doorway=arrival['span'], tiles_off=0.0, approach_open=True)
                 elif found:
                     # SF-4: the door stands on its entry, the warp cells side by side into one map being one entry.
-                    at = next((e_['at'] for e_ in world_fit.entries(m, maps) if tuple(wp['at']) in e_['cells']), tuple(wp['at']))
-                    d = min(found, key=lambda p: math.hypot(world_fit.door_face(p)[0] - world_fit.tile_face(at, p['opening'])[0],
-                                                            world_fit.door_face(p)[1] - world_fit.tile_face(at, p['opening'])[1]))
+                    # (the face the importer sets the door on: an arrow warp's is the side its arrow points to, world_fit.entry_face)
+                    at = next((e_ for e_ in world_fit.entries(m, maps) if tuple(wp['at']) in e_['cells']), dict(at=tuple(wp['at'])))
+                    d = min(found, key=lambda p: math.hypot(world_fit.door_face(p)[0] - world_fit.entry_face(at, p['opening'])[0],
+                                                            world_fit.door_face(p)[1] - world_fit.entry_face(at, p['opening'])[1]))
                     fx, fz = world_fit.door_face(d)
-                    tx, tz = world_fit.tile_face(at, d['opening'])
+                    tx, tz = world_fit.entry_face(at, d['opening'])
                     e.update(door=[round(fx, 2), round(fz, 2)], opening=d['opening'], face=[tx, tz],
                              tiles_off=round(math.hypot(fx - tx, fz - tz), 2))
                 else:
