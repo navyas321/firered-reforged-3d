@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gfpak, gfbmdl, scenery_kinds  # noqa: E402
+import game_data, gfpak, gfbmdl, scenery_kinds  # noqa: E402
 from gf2glb import decode_vertices  # noqa: E402
 
 TABLE = os.path.join(HERE, 'letsgo_roots.json')
@@ -53,9 +53,13 @@ def lane_maps():
 SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
+def world_path():
+    """FireRed's world.json: the game's one data set (FR3D_GAME_DATA), else this tree's data folder."""
+    return game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+
+
 def world():
-    path = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
-    return {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    return {m['id']: m for m in json.load(open(world_path(), encoding='utf-8'))['maps']}
 
 
 def load_model(romfs, area, name):

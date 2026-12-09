@@ -164,7 +164,7 @@ def test_a_model_that_draws_two_maps_takes_the_root_of_the_map_made():
     assert not ra.carry(dict(model='road024_00', map='route24'), placed, maps)        # another model: its own root (chain, then settle)
     # the committed table agrees: every model that draws two maps has one place, in whichever map it is read
     table = ra.json.load(open(ra.TABLE, encoding='utf-8'))['models']
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = ra.world_path()
     if os.path.exists(world):
         real = ra.world()
         by = {}
