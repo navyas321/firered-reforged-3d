@@ -185,6 +185,11 @@ pub(super) struct Field {
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
     pub(super) hof_pc: bool,
+    /// The PC's HALL OF FAME row was taken (hof_pc.c HallOfFamePCBeginFade): when its screen (or its line) is done the PC's list is asked again
+    /// (ReshowPCMenuAfterHallOfFamePC: CreatePCMenu and the startup prompt), and its answer is the script's.
+    pub(super) hof_reshow: bool,
+    /// HallOfFamePCBeginFade's fade to black is running: the HALL OF FAME's PC screen opens when it is over (Task_WaitFadeAndSetCallback).
+    pub(super) hof_fade: bool,
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
@@ -205,6 +210,9 @@ pub(super) struct Field {
     before_game: Option<firered_native_prototype::Game>,
     before_actors: Option<Actors>,
     actor_time: f64,
+    /// The field's game frames so far: one for each pass of the update's TICK_HZ loop. The field's weather (Task_WeatherMain, a task of the
+    /// overworld's frame) runs on exactly these (`weather_screen::step`).
+    pub(super) game_frames: u64,
     pub(super) script_label: String,
     /// Why the last script ended early (end_early), for the tests that ask.
     pub(super) ended_because: String,
@@ -452,6 +460,7 @@ impl Field {
             before_game: None,
             before_actors: None,
             actor_time: 0.,
+            game_frames: 0,
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
@@ -481,6 +490,8 @@ impl Field {
             town_map_fly: None,
             hall_of_fame: 0,
             hof_pc: false,
+            hof_reshow: false,
+            hof_fade: false,
             flash_use: false,
             sweet_use: None,
             teleport_use: None,
@@ -2786,6 +2797,10 @@ pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered
     let label = field.script_label.clone();
     field.ended_because = error.to_string();
     eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    // A smoke run that reaches a thing FireRed has and the game neither builds nor lists as closed fails: the panic leaves no result file.
+    if super::smoke_report::in_smoke() && firered_native_prototype::own_words::unported_fault(error) {
+        panic!("a smoke reached an unported original thing at {label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1);
+    }
     // A release build shows no console: the cause is kept in crash-log.txt beside the saves (the time, version, map and the last input
     // are the entry's own), so the next stop names it.
     firered_native_prototype::crash_log::record("script ended early", &format!("{label}: {error} (map {}, cell {}, {})", game.map, game.position.0, game.position.1));
@@ -3005,6 +3020,33 @@ impl FieldMoveFx {
         Self { flying: true, ..Self::new(slot, species, move_id, target) }
     }
 }
+/// HallOfFamePCBeginFade's wait (hof_pc.c Task_WaitFadeAndSetCallback): while its fade to black runs the script waits; when it is over the
+/// HALL OF FAME's PC screen is asked for (`hall_of_fame`), and the script waits on it as before.
+pub(super) fn hof_pc_waits(field: &mut Field) -> bool {
+    if !field.hof_fade {
+        return false;
+    }
+    if !field.fade.active() {
+        field.hof_fade = false;
+        field.hall_of_fame = 1;
+    }
+    true
+}
+
+/// ReshowPCMenuAfterHallOfFamePC (hof_pc.c): back from the HALL OF FAME's screen the PC's list is asked again under FireRed's startup prompt
+/// ("Which PC should be accessed?") as the screen fades in from black, and the player's pick is what the script's `waitstate` ends with.
+fn reshow_pc_menu(field: &mut Field, simulation: &mut Simulation, session: &mut Session) -> Result<(), String> {
+    session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 255)?;
+    let at = field.data.labels.get("Text_AccessWhichPC").copied().ok_or("the PC's startup prompt (Text_AccessWhichPC) is not in the script archive")?;
+    let prompt = field.data.text(at)?.to_string();
+    simulation.game.dialogue = Some((field.speaker.clone(), vec![prompt], 0));
+    field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
+    field.choice = Some(firered_native_prototype::pc_menu::menu(&session.state));
+    field.choice_answer = None;
+    field.waiting = Some(Host::Choice(Request::PcMenu));
+    Ok(())
+}
+
 /// A stand-in for something the game does not have yet: one plain line, read before the script goes on.
 fn stand_in(field: &mut Field, simulation: &mut Simulation, line: &str) {
     simulation.game.dialogue = Some((field.name.clone(), vec![line.into()], 0));
@@ -3189,7 +3231,7 @@ pub(super) fn sweet_keep_player(
 
 /// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
 #[derive(Component)]
-pub(super) struct ScentPlain(Handle<StandardMaterial>);
+pub(super) struct ScentPlain(pub(super) Handle<StandardMaterial>);
 
 /// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
 /// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
@@ -3434,6 +3476,7 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            field.game_frames += 1;
             // The player's own effect at a warp: a frame a tick, his hands held until it is over.
             if field.warp_fx.is_some() {
                 let mut facing = simulation.game.facing;
@@ -4240,8 +4283,11 @@ pub(super) fn update(
                     }
                 }
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
-                    if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                    if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
+                    }
+                    if std::mem::take(&mut field.hof_reshow) {
+                        return reshow_pc_menu(&mut field, &mut simulation, &mut session);
                     }
                 }
                 // `waitmoncry`: until the cry has sounded.
@@ -4702,9 +4748,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::WaitState => {
-                        if field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
+                        if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                             field.waiting = Some(Host::WaitState);
                             return Ok(());
+                        }
+                        if std::mem::take(&mut field.hof_reshow) {
+                            return reshow_pc_menu(&mut field, &mut simulation, &mut session);
                         }
                     }
                     // scrcmd.c ScrCmd_animateflash: AnimateFlash(level) from the level the map itself is at (the flag FldEff_UseFlash set
@@ -4888,17 +4937,17 @@ pub(super) fn update(
                             item_pc_show(&mut field, &mut simulation, &session);
                             return Ok(());
                         }
-                        // The PC's HALL OF FAME row (only after the game is cleared): the teams recorded, newest first (hall_of_fame_screen.rs), then its
-                        // own exit's answer, 4 (LOG OFF); with none recorded one line stands in. tools/test_script_coverage.py lists the stand-in.
+                        // The PC's HALL OF FAME row (hof_pc.c, hall_of_fame.c Task_HofPC_CopySaveData): the teams recorded, newest first
+                        // (hall_of_fame_screen.rs); with no record the screen's own line (gText_HOFCorrupted) is read and A leaves. Either way the
+                        // PC's list is asked again when it is done (`hof_reshow`, ReshowPCMenuAfterHallOfFamePC), not answered for the player.
                         "HallOfFamePCBeginFade" => {
-                            session.state.events.var_set(firered_native_prototype::choice_list::VAR_RESULT, 4)?;
-                            if session.state.hall_of_fame.is_empty() {
-                                stand_in(&mut field, &mut simulation, "No team is recorded in the HALL OF FAME yet.");
-                            } else {
-                                // The record screen (hall_of_fame_screen.rs); the script's waitstate holds until it is closed.
-                                field.hall_of_fame = 1;
-                                field.hof_pc = true;
-                            }
+                            // hof_pc.c HallOfFamePCBeginFade: the screen fades to black, then the HALL OF FAME's PC screen opens
+                            // (hall_of_fame_screen.rs: the records, or with none FireRed's corrupted-data line until A); the script's
+                            // waitstate holds through all of it (`hof_pc_waits`).
+                            field.hof_reshow = true;
+                            field.hof_pc = true;
+                            field.hof_fade = true;
+                            field.fade.start(super::script_music::FADE_TO_BLACK, 0);
                             return Ok(());
                         }
                         // FireRed's DoSSAnneDepartureCutscene (ss_anne.c): the horn at once, then the ship slides out on the task's frames
@@ -5641,9 +5690,12 @@ pub(super) fn update(
                             session.state.events.var_set(destination.unwrap_or(0x800d), firered_native_prototype::link_answers::LINKUP_FAILED)?;
                         }
                         // What follows a link that was made (SetCableClubWarp, DoCableClubWarp, the Union Room's own task and the trade's reset), and
-                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerBag copy between FireRed's live party and bag
-                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do.
-                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerBag" => {}
+                        // the copies of the team and the bag a link keeps (SavePlayerParty, LoadPlayerParty, LoadPlayerBag copy between FireRed's live party and bag
+                        // and the save block's: this game keeps one of each, saved as a whole): no link is made, so nothing is left to do. The wireless
+                        // monitor's screen (ShowWirelessCommunicationScreen, cable_club.inc 1076-1089) comes only after IsWirelessAdapterConnected
+                        // says TRUE, which it never does here.
+                        "SetCableClubWarp" | "DoCableClubWarp" | "RunUnionRoom" | "Script_ResetUnionRoomTrade" | "SavePlayerParty" | "LoadPlayerParty" | "LoadPlayerBag"
+                        | "ShowWirelessCommunicationScreen" => {}
                         // The minigames of the Joyful Game Corner ask only about the team and the bag (behind the Wireless Adapter, which is never there).
                         "IsPokemonJumpSpeciesInParty" => {
                             let yes = firered_native_prototype::link_answers::pokemon_jump_species_in_party(&session.data, &session.state.party);
@@ -7927,18 +7979,18 @@ pub(crate) mod trainer_battle_tests {
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
         assert!(field.blocked.contains("PalletTown_EventScript_Test"));
     }
-    /// Review row 9: a place reachable but not built (the Easy Chat screen) ends with the plain
-    /// "closed for now" line, never the story's line and never nothing.
+    /// Review row 9: a place reachable but not built (the braille cursor, EventScript_BrailleCursorWaitButton's
+    /// `special BrailleCursorToggle`, event_scripts.s 1313) ends with the plain "closed for now" line, never the story's line and never nothing.
     #[test]
     fn an_unbuilt_place_says_it_is_closed_for_now() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut field = Field::new(0);
-        field.script_label = "Common_ShowEasyChatScreen".into();
+        field.script_label = "EventScript_BrailleCursorWaitButton".into();
         field.before = Some(session.state.clone());
         game.script_locked = true;
-        end_early(&mut field, &session, &mut game, "Unported original special: ShowEasyChatScreen");
+        end_early(&mut field, &session, &mut game, "Unported original special: BrailleCursorToggle");
         assert!(!game.script_locked && !field.active());
         assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![firered_native_prototype::own_words::CLOSED_FOR_NOW_LINE.to_string()]));
     }
@@ -10493,6 +10545,94 @@ mod songs_reach_the_music_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The field's weather through the field's own update, one TICK_HZ game frame at a time (weather_screen::step and shade_plain after it,
+    /// as main.rs runs them):
+    /// - Viridian Forest (WEATHER_SHADE) is met in its shade at once (FadeInScreenWithWeather: gammaIndex 3): the world's factor takes off
+    ///   48/256 (the normal table's 208/256), the actors' nothing (the alt table); the kit's piece wears the field shader, another piece does not.
+    /// - `setweather 0` / `doweather` (what HO-OH's scene does on Navel Rock's summit) clears it by None_Init's delay 0, a step a frame:
+    ///   32/256, 16/256, 0; the kit's piece wears its own material again; the script's weather belongs to this map.
+    /// - The Pokemon Tower's fog floor is met in the full fog (FogHorizontal_InitAll: 12/16 over 8/16) and the script's weather of the map
+    ///   left is gone (SetSavedWeatherFromCurrMapHeader); the fog layer follows the player as he is drawn, a sixteenth of a cell a pixel; the
+    ///   next map without fog has none from its first frame.
+    #[test]
+    fn the_weather_runs_in_the_fields_frames_and_meets_each_map_as_firered_starts_it() {
+        use firered_native_prototype::weather as w;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let find = |weather: &str, name: &str| world.maps.iter().find(|m| m.weather == weather && m.id.contains(name)).unwrap_or_else(|| panic!("{name}")).id.clone();
+        let (forest, tower) = (find(w::SHADE, "viridian_forest"), find(w::FOG, "pokemon_tower"));
+        let dir = songs("weather", &[]);
+        let mut a = app(&world, &forest, world.map(&forest).spawn, Cell(0, 1), &dir, &[], false);
+        let kit = crate::weather_screen::tests::add(&mut a);
+        let other = a.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let piece = a.world_mut().spawn(MeshMaterial3d(kit.clone())).id();
+        let mark = a.world_mut().spawn(MeshMaterial3d(other)).id();
+        let step = |a: &mut App| {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ runs its loop once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            let before = a.world().resource::<Field>().game_frames;
+            frame(a, false);
+            assert_eq!(a.world().resource::<Field>().game_frames, before + 1);
+        };
+        let worn = |a: &App, e: Entity| a.world().get::<MeshMaterial3d<crate::letsgo_material::FieldMaterial>>(e).is_some();
+        step(&mut a);
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::new(48. / 256., 0., 0., 0.), "the forest is met in its shade");
+        assert!(worn(&a, piece) && !worn(&a, mark), "the kit's piece is in the field shader, the other piece is not");
+        for _ in 0..30 {
+            step(&mut a);
+        }
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "the shade holds");
+        // HO-OH's setweather 0 / doweather.
+        a.world_mut().resource_mut::<Session>().state.weather = Some(0);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            step(&mut a);
+            seen.push(crate::weather_screen::tests::shade(&a).x);
+        }
+        assert_eq!(seen, [32. / 256., 16. / 256., 0., 0.]);
+        step(&mut a);
+        assert!(!worn(&a, piece), "the kit's piece wears its own material again");
+        assert_eq!(a.world().get::<MeshMaterial3d<StandardMaterial>>(piece).map(|m| m.0.id()), Some(kit.id()));
+        assert_eq!(a.world().resource::<Session>().state.weather_map, forest, "the script's weather is this map's");
+        // The fog's floor.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = tower.clone();
+            s.game.position = world.map(&tower).spawn;
+        }
+        step(&mut a);
+        let state = &a.world().resource::<Session>().state;
+        assert_eq!((state.weather, state.weather_map.as_str()), (None, ""), "the map left takes its script's weather with it");
+        let fog = crate::weather_screen::tests::fog(&a);
+        assert!(fog.shown() && (fog.blend.eva, fog.blend.evb) == w::FOG_BLEND, "met in the full fog: {fog:?}");
+        assert_eq!(crate::weather_screen::tests::shade(&a), Vec4::ZERO);
+        let (look, place) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10., 0., 4.));
+        assert_eq!(look.truncate().truncate(), Vec2::new(12. / 16., 8. / 16.));
+        assert_eq!(place.y, w::fog_offset_y(-64.));
+        let (_, moved) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10. + 1. / 16., 0., 4.));
+        assert_eq!(w::fog_pos_x(place.x - 1., 0), moved.x, "a sixteenth of a cell to the right moves the fog a pixel to the left");
+        // A battle on the fog's floor and back: CB2_ReturnToField's ResumeMap (overworld.c 2103-2119) starts the weather again, so the fog is
+        // FogHorizontal_InitAll's once more, not where it had run to.
+        for _ in 0..40 {
+            step(&mut a);
+        }
+        assert_ne!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "the fog has run on since the arrival");
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = true;
+        frame(&mut a, false);
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = false;
+        frame(&mut a, false);
+        assert_eq!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "back from the battle the fog starts again as FogHorizontal_InitAll leaves it");
+        // And off the fog's floor: no fog from the first frame.
+        {
+            let mut s = a.world_mut().resource_mut::<Simulation>();
+            s.game.map = forest.clone();
+            s.game.position = world.map(&forest).spawn;
+        }
+        step(&mut a);
+        assert!(!crate::weather_screen::tests::fog(&a).shown(), "the fog is gone with the map");
+        assert_eq!(crate::weather_screen::tests::shade(&a).x, 48. / 256., "and the forest is met in its shade again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
     /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
     /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
@@ -10550,13 +10690,17 @@ mod pc_back_out_tests {
     use super::super::team_screen::Team;
     use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
 
-    #[test]
-    fn b_backs_out_of_every_level_of_the_pc() {
+    /// The PC of the Viridian Center with one Pokemon on the team and `flags` set, its script (EventScript_PC) started, the screens
+    /// the PC opens running in main.rs's order.
+    fn pc_app(flags: &[u16]) -> App {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = Game::new(&world, "viridian_center");
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
+        for flag in flags {
+            session.state.events.flag_set(*flag);
+        }
         game.pending_script = Some(("EventScript_PC".into(), String::new()));
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
@@ -10603,6 +10747,7 @@ mod pc_back_out_tests {
         .init_resource::<super::super::ride_field::SelectPicker>()
         .init_resource::<super::super::town_map_screen::TownMapScreen>()
         .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
+        .init_resource::<super::super::hand_back::HandBack>()
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::evolution_screen::Evolution>()
         .init_resource::<super::super::report::ReportScreen>()
@@ -10614,56 +10759,131 @@ mod pc_back_out_tests {
         .add_message::<bevy::window::CursorMoved>()
         .add_systems(
             Update,
-            (super::super::choice_screen::controls, super::super::boxes_screen::controls, update, super::super::input).chain(),
+            (super::super::hand_back::new_frame, super::super::choice_screen::controls, super::super::boxes_screen::controls, super::super::hall_of_fame_screen::controls, update, super::super::input).chain(),
         );
         app.world_mut().spawn((Window::default(), bevy::window::CursorOptions::default(), bevy::window::PrimaryWindow));
+        app
+    }
 
-        // One frame with `keys` pressed (and nothing else), or none.
-        fn frame(app: &mut App, keys: &[KeyCode]) {
-            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
-            {
-                let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-                input.reset_all();
-                for k in keys {
-                    input.press(*k);
-                }
+
+    // One frame with `keys` pressed (and nothing else), or none.
+    fn frame(app: &mut App, keys: &[KeyCode]) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            for k in keys {
+                input.press(*k);
             }
-            app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
-            app.update();
         }
-        // The controller's button as the game's own context turns it into keys, for the screen that is up.
-        fn pad(app: &mut App, button: Gb) {
-            let keys = {
-                let w = app.world();
-                let ctx = super::super::gamepad::context(
-                    &w.resource::<Preferences>(),
-                    &w.resource::<Simulation>(),
-                    &w.resource::<super::super::battle_screen::Screen>(),
-                    &w.resource::<Field>(),
-                    &w.resource::<Session>(),
-                    &w.resource::<super::super::start_menu::StartMenu>(),
-                    &w.resource::<super::super::launcher::Launcher>(),
-                    &w.resource::<super::super::boxes_screen::BoxesScreen>(),
-                    false,
-                );
-                super::super::gamepad::button_keys(ctx, button)
-            };
-            assert!(!keys.is_empty(), "{button:?} does something on this screen");
-            frame(app, &keys);
+        app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
+        app.update();
+    }
+    // The controller's button as the game's own context turns it into keys, for the screen that is up.
+    fn pad(app: &mut App, button: Gb) {
+        let keys = {
+            let w = app.world();
+            let ctx = super::super::gamepad::context(
+                &w.resource::<Preferences>(),
+                &w.resource::<Simulation>(),
+                &w.resource::<super::super::battle_screen::Screen>(),
+                &w.resource::<Field>(),
+                &w.resource::<Session>(),
+                &w.resource::<super::super::start_menu::StartMenu>(),
+                &w.resource::<super::super::launcher::Launcher>(),
+                &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                false,
+            );
+            super::super::gamepad::button_keys(ctx, button)
+        };
+        assert!(!keys.is_empty(), "{button:?} does something on this screen");
+        frame(app, &keys);
+        frame(app, &[]);
+    }
+    // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
+    fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
+        for _ in 0..3000 {
+            if done(app) {
+                return;
+            }
+            let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
+            frame(app, if reading { &[KeyCode::Space] } else { &[] });
             frame(app, &[]);
         }
-        // Until `done` holds (the script's lines are passed with A), at most 3000 frames.
-        fn until(app: &mut App, what: &str, done: fn(&App) -> bool) {
-            for _ in 0..3000 {
-                if done(app) {
-                    return;
-                }
-                let reading = app.world().resource::<Simulation>().game.dialogue.is_some();
-                frame(app, if reading { &[KeyCode::Space] } else { &[] });
-                frame(app, &[]);
-            }
-            panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+        panic!("never reached: {what}; waiting on {}", app.world().resource::<Field>().waiting_on());
+    }
+
+    /// The PC's HALL OF FAME row with no record, through the PC's own script (EventScript_PC, special HallOfFamePCBeginFade, hof_pc.c):
+    /// the screen fades to black and FireRed's corrupted-data screen opens (hall_of_fame.c 969-982, gText_HOFCorrupted from strings.c);
+    /// B, the D-pad and the other keys do nothing, A alone leaves (Task_HofPC_ExitOnButtonPress); then the PC's list is asked again under
+    /// Text_AccessWhichPC as the screen fades in from black (ReshowPCMenuAfterHallOfFamePC), and its B logs off.
+    #[test]
+    fn the_hall_of_fame_row_with_no_record_shows_the_corrupted_line_then_the_pc_list_again() {
+        const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+        let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
+        assert!(app.world().resource::<Session>().state.hall_of_fame.is_empty());
+        // SOMEONE'S PC, the player's PC, PROF. OAK's PC, HALL OF FAME, LOG OFF: the game cleared, five rows (pc_menu::rows,
+        // CreatePCMenuWindow); row 3 answers 3, EventScript_AccessHallOfFame.
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 5);
+        until(&mut app, "the PC's list", menu_up);
+        assert_eq!(app.world().resource::<Field>().choice().unwrap().rows[3].left, "HALL OF FAME");
+        for _ in 0..3 {
+            frame(&mut app, &[KeyCode::ArrowDown]);
+            frame(&mut app, &[]);
         }
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        let hof = |a: &App| {
+            let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
+            (s.open, s.corrupted, s.pc)
+        };
+        // HallOfFamePCBeginFade (hof_pc.c 23-29): the fade to black starts and the script waits on it (Task_WaitFadeAndSetCallback); the
+        // screen does not open while the fade runs.
+        until(&mut app, "the fade to black of HallOfFamePCBeginFade", |a| a.world().resource::<Field>().hof_fade);
+        assert!(app.world().resource::<Field>().fade.active(), "the fade to black runs");
+        for _ in 0..3000 {
+            if !app.world().resource::<Field>().fade.active() {
+                break;
+            }
+            assert!(app.world().resource::<Field>().hof_fade, "the wait on the fade holds while it runs");
+            assert!(!hof(&app).0, "the screen does not open during the fade to black");
+            assert!(app.world().resource::<Field>().active(), "the script waits during the fade");
+            frame(&mut app, &[]);
+        }
+        assert!(!app.world().resource::<Field>().fade.active(), "the fade to black never ended");
+        until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
+        assert_eq!(hof(&app), (true, true, true), "the PC's screen with no record: the corrupted-data line");
+        assert!(app.world().resource::<Field>().fade.is_held(), "the field stays black under the screen");
+        assert!(app.world().resource::<Field>().active(), "the script waits on the screen");
+        for k in [KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            frame(&mut app, &[k]);
+            frame(&mut app, &[]);
+            assert_eq!(hof(&app), (true, true, true), "{k:?} does not leave: A alone does");
+        }
+        // The line the screen shows is FireRed's own.
+        let strings = std::fs::read_to_string("reference/pokefirered/src/strings.c").expect("the decomp's strings.c");
+        let line = strings.lines().find(|l| l.contains("gText_HOFCorrupted[]")).expect("gText_HOFCorrupted");
+        let line = &line[line.find("_(\"").unwrap() + 3..line.rfind("\")").unwrap()];
+        assert_eq!(super::super::hall_of_fame_screen::CORRUPTED_LINE, line.replace("\\n", "\n"));
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        assert!(!hof(&app).0, "A leaves");
+        // ReshowPCMenuAfterHallOfFamePC: the list again, under the startup prompt, fading in from black.
+        assert!(menu_up(&app), "the PC's list is asked again");
+        let prompt = {
+            let field = app.world().resource::<Field>();
+            field.data.text(field.data.labels["Text_AccessWhichPC"]).unwrap().to_string()
+        };
+        assert_eq!(app.world().resource::<Simulation>().game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![prompt]));
+        assert!(app.world().resource::<Field>().fade.active(), "the screen fades in from black");
+        // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
+
+    #[test]
+    fn b_backs_out_of_every_level_of_the_pc() {
+        let mut app = pc_app(&[]);
         let boxes = |a: &App| a.world().resource::<super::super::boxes_screen::BoxesScreen>().open;
         let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 3);
 
