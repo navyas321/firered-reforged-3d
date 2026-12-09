@@ -27,11 +27,17 @@ pub mod swim;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod pokedex_area;
+pub mod pokedex_area_tables;
 pub mod legend;
 pub mod mew_truck;
 pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
+pub mod easy_chat_flow;
+pub mod easy_chat_gfx;
+pub mod joypad;
+pub mod palette_fade;
 pub mod link_answers;
 pub mod tower_sets;
 pub mod trainer_tower;
@@ -87,6 +93,7 @@ pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
+pub mod item_picture;
 pub mod intro;
 pub mod item_use;
 pub mod itemfinder;
@@ -97,6 +104,7 @@ pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod pokerus;
+pub mod rules_rows;
 pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
@@ -135,6 +143,7 @@ pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
+pub mod weather;
 pub mod card_stars;
 pub mod safari;
 #[cfg(test)]
@@ -461,6 +470,9 @@ pub struct Map {
     /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
     #[serde(default)]
     pub map_type: String,
+    /// FireRed's map header weather (WEATHER_NONE, SUNNY, SHADE, FOG_HORIZONTAL...): weather.rs reads it. Empty in an import from before it.
+    #[serde(default)]
+    pub weather: String,
     pub allow_running: bool,
     /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
     /// here. Read from each map's own data by the import; an import from before it has false everywhere.
@@ -670,6 +682,15 @@ pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
+/// SV-7: the secondary tilesets drawn under the open sky, whatever the map type (tools/letsgo/stand_in.py SKY_TILESETS).
+pub const OPEN_SKY_TILESETS: [&str; 5] = [
+    "secondary/sevii_islands_123",
+    "secondary/sevii_islands_45",
+    "secondary/sevii_islands_67",
+    "secondary/berry_forest",
+    "secondary/viridian_forest",
+];
+
 impl Map {
     /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
     /// types reads its indoor flag.
@@ -678,6 +699,13 @@ impl Map {
             return !self.indoor;
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
+    /// SV-7: closed over, with no sky and the light of a room or a cave: a room (FireRed's indoor mark), or a place under the
+    /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
+    /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
+    pub fn closed_over(&self) -> bool {
+        self.indoor
+            || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
@@ -903,6 +931,7 @@ impl Map {
             allow_escaping: false,
             allow_cycling: false,
             requires_flash: false,
+            weather: String::new(),
             region_section: String::new(),
             music: 0,
             props: vec![],
@@ -1234,6 +1263,11 @@ impl Game {
     }
     pub fn busy(&self) -> bool {
         self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
+    }
+    /// He is in continuous movement (CheckMovementInputNotOnBike): a new direction now moves him at once instead of turning him in place.
+    /// It ends on the first tick that reads no direction (`tick`).
+    pub fn continuous(&self) -> bool {
+        self.continuous
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
@@ -1760,6 +1794,25 @@ mod tests {
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");
+    }
+    /// SV-7: the sky goes by the tileset: under the ground on a cave's tileset is closed over, on the islands' outdoor one it is
+    /// not (Mt. Ember's summit), a room always is, and the open air never is.
+    #[test]
+    fn under_the_ground_on_an_outdoor_tileset_has_sky() {
+        let mut m = Map::test_grid(1, 1, |_| false);
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        m.tilesets = vec!["primary/general".into(), "secondary/cave".into()];
+        assert!(m.closed_over());
+        m.tilesets[1] = "secondary/sevii_islands_123".into();
+        assert!(!m.closed_over());
+        m.indoor = true;
+        assert!(m.closed_over());
+        m.indoor = false;
+        m.tilesets[1] = "secondary/cave".into();
+        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
+            m.map_type = kind.into();
+            assert!(!m.closed_over(), "{kind}");
+        }
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water
@@ -3646,3 +3699,5 @@ mod data_file_tests {
 
 #[cfg(test)]
 mod puzzle_tests;
+#[cfg(test)]
+mod rules_parity;

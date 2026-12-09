@@ -187,8 +187,6 @@ while ($pending.Count -or $running) {
             $row.started = $r.started
             $row.slot_waited_s = $r.slot_waited_s
             if ($r.slot_waited_s -gt 0) { $line += ", waited $($r.slot_waited_s) s for a slot" }
-            $row.device_lost_retries = [int]$r.device_lost_retries
-            if ($r.device_lost_retries -gt 0) { $line += ', started again once after the graphics device was lost at start (BL-3081)' }
             $row.folder = Split-Path $r.run_dir -Leaf
             $row.result = $row.folder + '/' + (Split-Path $r.result_file -Leaf)
             $line += ' (' + $r.build_stamp + ')'

@@ -24,7 +24,9 @@ pub(super) const SIZE: u32 = 512;
 const FRAMES: u32 = 30;
 /// How far the camera stands from its aim (orthographic: only the direction matters).
 pub(super) const STAND_OFF: f32 = 20.;
-const LIGHT_LUX: f32 = 3000.;
+pub(super) const LIGHT_LUX: f32 = 3000.;
+/// Where a picture's light stands from the model it lights: above, to the left and in front.
+pub(super) const LIGHT_FROM: Vec3 = Vec3::new(-3., 6., 4.);
 /// The whole drawn model fills this share of the picture (its longer side), centred.
 pub(super) const FILL: f32 = 0.86;
 /// The first pass draws the resting bounds at this share, leaving room for the pose.
@@ -262,7 +264,7 @@ pub(super) fn box_feed(
 const TRAINER: &str = "red";
 
 /// Where portrait `i` stands, far from every map.
-fn origin(i: usize) -> Vec3 {
+pub(super) fn origin(i: usize) -> Vec3 {
     Vec3::new(3000. + i as f32 * 20., 0., 3000.)
 }
 
@@ -334,7 +336,7 @@ impl Portraits {
             let light = c
                 .spawn((
                 DirectionalLight { illuminance: LIGHT_LUX, shadows_enabled: false, ..default() },
-                Transform::from_translation(at + Vec3::new(-3., 6., 4.)).looking_at(at, Vec3::Y),
+                Transform::from_translation(at + LIGHT_FROM).looking_at(at, Vec3::Y),
                 layer,
             ))
                 .id();
@@ -487,11 +489,14 @@ pub(super) enum Pick {
 }
 
 pub(super) fn pick(has: impl Fn(&str) -> bool, key: &str) -> Pick {
-    let front = super::battle_screen::sprite_path(key, true);
+    // A shiny key (`models::worn_key` for a kind with no model) draws FireRed's front in its shiny colours (import_battle_art.py writes
+    // <key>_front_shiny.png for every kind); FireRed's party icons have no shiny colours, so the icon and the letter are the kind's own.
+    let (kind, shiny) = super::billboard::kind_and_shiny(key);
+    let front = super::billboard::picture_file(kind, super::billboard::Side::Front, shiny);
     if has(&front) {
         return Pick::Front(front);
     }
-    let icon = icon_path(key);
+    let icon = icon_path(kind);
     if has(&icon) { Pick::Icon(icon) } else { Pick::Letter }
 }
 
@@ -858,6 +863,25 @@ mod tests {
         assert_eq!(pick(icon_only, "chikorita"), Pick::Icon("battle/chikorita_icon.png".into()));
         assert_eq!(pick(|_| false, "chikorita"), Pick::Letter, "no file at all is today's look: the letter");
         assert_eq!(pick(icon_only, "bulbasaur"), Pick::Letter, "another kind's icon is not this kind's");
+    }
+
+    /// A shiny Pokemon whose look has no model shows FireRed's front picture in its shiny colours (FireRed's summary does), not the
+    /// plain one: the key keeps its shiny suffix when no model is held (`worn_key_in`), and `pick` reads <kind>_front_shiny.png.
+    #[test]
+    fn a_shiny_kind_with_no_model_shows_its_shiny_front() {
+        use std::collections::HashSet;
+        let held: HashSet<String> = ["bulbasaur", "bulbasaur_shiny", "pikachu"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::super::models::worn_key_in(Some(&held), "chikorita".into(), true), "chikorita_shiny", "no model: the shiny key stays");
+        assert_eq!(super::super::models::worn_key_in(Some(&held), "bulbasaur".into(), true), "bulbasaur_shiny", "a shiny model is worn");
+        assert_eq!(super::super::models::worn_key_in(Some(&held), "pikachu".into(), true), "pikachu", "a model with no shiny one: the kind's own model");
+        assert_eq!(super::super::models::worn_key_in(Some(&held), "chikorita".into(), false), "chikorita");
+        let files = |f: &str| f == "battle/chikorita_front.png" || f == "battle/chikorita_front_shiny.png" || f == "battle/chikorita_icon.png";
+        assert_eq!(pick(files, "chikorita_shiny"), Pick::Front("battle/chikorita_front_shiny.png".into()));
+        assert_eq!(pick(files, "chikorita"), Pick::Front("battle/chikorita_front.png".into()));
+        let plain_only = |f: &str| f == "battle/chikorita_front.png" || f == "battle/chikorita_icon.png";
+        assert_eq!(pick(plain_only, "chikorita_shiny"), Pick::Icon("battle/chikorita_icon.png".into()), "no shiny front: the icon (FireRed's icons have no shiny colours), never the plain front");
+        // SQUIRTLE's plain front is battle/squirtle.png (the first ten's names); its shiny front follows the rule.
+        assert_eq!(pick(|f| f == "battle/squirtle_front_shiny.png", "squirtle_shiny"), Pick::Front("battle/squirtle_front_shiny.png".into()));
     }
 
     /// Owner 2026-12-07: moving a Pokemon (box move, party SELECT switch) flashed its 3D picture to the 2D one while the set

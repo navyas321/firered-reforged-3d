@@ -1,12 +1,14 @@
 //! The boxes (BL-3011; design 0.6.0-growing-team section 4): one screen, the party on the left and the
 //! shown box as a 6 by 5 grid on the right, one field for the cursor (left of the grid's first column is the
-//! party). A on a Pokémon: MOVE, SUMMARY, WITHDRAW (in a box) or DEPOSIT (in the party), RELEASE, CANCEL. MOVE picks it up;
+//! party). A on a Pokémon: MOVE, SUMMARY, ITEM, WITHDRAW (in a box) or DEPOSIT (in the party), RELEASE, CANCEL. MOVE picks it up;
 //! A puts it down on an empty place or swaps it with the one there; B puts it back; LB / RB (Q / E) change
 //! the box, also while one is held. B with nothing held goes back to the POKéMON screen. The last Pokémon
 //! that can fight never leaves the party, a full party refuses WITHDRAW and a full box DEPOSIT, with
 //! FireRed's lines. SUMMARY is the POKéMON screen's Summary of that Pokémon (a boxed one too); up and down there step through the
 //! box's Pokémon (the party's, for a party place) and B comes back to the one it stopped on. RELEASE asks "Release this POKéMON?"
-//! (YES or NO, FireRed's lines) and never lets the last Pokémon that can fight go. Opened from the POKéMON screen (Y, or X on the keyboard), the boxes keep a Pokémon's
+//! (YES or NO, FireRed's lines) and never lets the last Pokémon that can fight go. ITEM is the PC's item menu for the Pokémon
+//! (pokemon_storage_system_data.c 1809-1856 SetMenuTextsForItem): GIVE for one holding nothing (the BAG picks the item), TAKE for one
+//! holding an item (it goes back into the BAG), neither for an EGG, TAKE not for a MAIL. Opened from the POKéMON screen (Y, or X on the keyboard), the boxes keep a Pokémon's
 //! HP, status and PP (N-4); the Pokémon Center's PC, FireRed's way, comes with its own step.
 use super::persistence::Session;
 use super::ui_icons::{Icon, Icons};
@@ -15,6 +17,7 @@ use super::ui_tokens::{self as t, Accent, Fonts};
 use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::prelude::*;
 use firered_native_prototype::core::{Data, State, BoxRefusal, Pokemon, ReleaseAt, IN_BOX_COUNT, TOTAL_BOXES_COUNT};
+use firered_native_prototype::held_items::{self, At};
 use std::collections::VecDeque;
 
 const COLS: usize = 6;
@@ -62,17 +65,64 @@ pub(super) fn step(at: Place, d: Dir) -> Place {
 }
 
 /// The action buttons for a Pokémon at a place (FireRed's words).
-pub(super) fn actions(at: Place) -> [&'static str; 5] {
+pub(super) fn actions(at: Place) -> [&'static str; 6] {
     match at {
-        Place::Party(_) => ["MOVE", "SUMMARY", "DEPOSIT", "RELEASE", "CANCEL"],
-        Place::Box(_) => ["MOVE", "SUMMARY", "WITHDRAW", "RELEASE", "CANCEL"],
+        Place::Party(_) => ["MOVE", "SUMMARY", "ITEM", "DEPOSIT", "RELEASE", "CANCEL"],
+        Place::Box(_) => ["MOVE", "SUMMARY", "ITEM", "WITHDRAW", "RELEASE", "CANCEL"],
     }
 }
 
 const MOVE: usize = 0;
 const SUMMARY: usize = 1;
-const STORE: usize = 2;
-const RELEASE: usize = 3;
+const ITEM: usize = 2;
+const STORE: usize = 3;
+const RELEASE: usize = 4;
+
+/// Where the cursor's Pokémon stands for the item rules.
+fn item_at(box_id: usize, at: Place) -> At {
+    match at {
+        Place::Party(i) => At::Party(i),
+        Place::Box(k) => At::Box(box_id, k),
+    }
+}
+
+/// The ITEM menu's words (SetMenuTextsForItem, pokemon_storage_system_data.c 1809-1856, not moving an item): GIVE for a Pokémon holding
+/// nothing; for one holding an item, TAKE (FireRed's BAG word: the item into the BAG) unless it is a MAIL, then INFO; and CANCEL. An EGG (or an
+/// empty place) has none. FireRed's TAKE (the item into the hand, for MOVE ITEMS) is not built: the owner's ITEM button puts it in the BAG.
+pub(super) fn item_words(data: &Data, state: &State, at: At) -> Vec<&'static str> {
+    match (held_items::mon_at(state, at), held_items::held_at(state, at)) {
+        (None | Some(true), _) => Vec::new(),
+        (Some(false), None) => vec!["GIVE", "CANCEL"],
+        (Some(false), Some(item)) if held_items::is_mail(data, item) => vec!["INFO", "CANCEL"],
+        (Some(false), Some(_)) => vec!["TAKE", "INFO", "CANCEL"],
+    }
+}
+
+/// TAKE (Task_ItemToBag, pokemon_storage_system_tasks.c 1480-1520): the item goes into the BAG with SE_SELECT and "Placed item in the BAG.",
+/// or SE_FAILURE and "The BAG is full."; either line closes on A, B or the D-pad. The menu offers TAKE only to a holder, so a Pokémon holding
+/// nothing here is an error, not a line.
+fn take_item(screen: &mut BoxesScreen, data: &Data, state: &mut State, at: At) -> Result<(), String> {
+    let (sound, line) = match held_items::take_at(data, state, at) {
+        held_items::Take::NotHolding => return Err(format!("TAKE in the boxes found nothing held at {at:?}: the ITEM menu offers TAKE only to a holder.")),
+        held_items::Take::BagFull(_) => ("menu.refuse", held_items::PC_BAG_FULL_LINE),
+        held_items::Take::Took(_) => ("menu.confirm", held_items::PLACED_IN_BAG_LINE),
+    };
+    super::sound_device::ask(sound);
+    screen.line = Some(line.to_string());
+    screen.pad_closes = true;
+    Ok(())
+}
+
+/// INFO (Task_ShowItemInfo, pokemon_storage_system_tasks.c 1570-1610): SE_WIN_OPEN, the held item's description (PrintItemDescription,
+/// pokemon_storage_system_misc.c 1139-1150), and SE_WIN_OPEN again when A, B or the D-pad closes it.
+fn item_info(screen: &mut BoxesScreen, data: &Data, state: &State, at: At) -> Result<(), String> {
+    let item = held_items::held_at(state, at).ok_or_else(|| format!("INFO in the boxes found nothing held at {at:?}: the ITEM menu offers INFO only to a holder."))?;
+    super::sound_device::ask("menu.open");
+    screen.line = Some(super::bag_screen::item_description(data, item, false));
+    screen.pad_closes = true;
+    screen.close_sound = Some("menu.open");
+    Ok(())
+}
 
 /// FireRed's lines for RELEASE (strings.c gText_ReleaseThisPokemon, gText_PkmnWasReleased, gText_ByeByePkmn).
 pub(super) const RELEASE_ASK: &str = "Release this POKéMON?";
@@ -138,10 +188,22 @@ pub(super) struct BoxesScreen {
     pub held: Option<(usize, Place)>,
     pub actions: Option<usize>,
     pub line: Option<String>,
+    /// The line closes on the D-pad too, not only A or B (Task_ItemToBag and Task_ShowItemInfo read A_BUTTON | B_BUTTON | DPAD_ANY).
+    pub pad_closes: bool,
+    /// The sound the line asks for when it closes (INFO's window: SE_WIN_OPEN as it slides out).
+    pub close_sound: Option<&'static str>,
     /// The lines after the one in `line`, said one by one with A or B (RELEASE's "Bye-bye").
     pub later: VecDeque<String>,
     /// "Release this POKéMON?" with YES highlighted when true (FireRed starts on NO).
     pub release: Option<bool>,
+    /// ITEM was chosen: the small menu's highlighted word (GIVE or TAKE, CANCEL); the action list stays under it, on ITEM.
+    pub item_menu: Option<usize>,
+    /// GIVE was chosen for this Pokémon: the BAG opens to pick the item (bag_screen.rs, `pc_give`) and the boxes come back with `resume`.
+    pub want_bag: Option<At>,
+    /// The BAG is up to pick GIVE's item: the boxes are put away but still hold the keys from the screens under them (FireRed has no
+    /// screen under the BAG here: FreePokeStorageData, then GoToBagMenu(ITEMMENULOCATION_PCBOX), pokemon_storage_system_tasks.c), until
+    /// `resume`.
+    pub bag_pick: bool,
     /// SUMMARY was chosen: `controls` opens the summary screen for the Pokémon at the cursor.
     want_summary: bool,
     /// The Summary is open over the boxes.
@@ -158,17 +220,47 @@ pub(super) struct BoxesScreen {
 
 impl Default for BoxesScreen {
     fn default() -> Self {
-        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, later: VecDeque::new(), release: None, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
+        Self { open: false, just_closed: false, box_id: 0, cursor: Place::Party(0), held: None, actions: None, line: None, pad_closes: false, close_sound: None, later: VecDeque::new(), release: None, item_menu: None, want_bag: None, bag_pick: false, want_summary: false, view: None, keep: true, choosing: false, picked: None, root: None, drawn: None, shown: Shown::default() }
     }
 }
 
 impl BoxesScreen {
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_closed
+        self.open || self.just_closed || self.bag_pick
     }
     /// The Summary is up over the boxes (the POKéMON screen has the keys then).
     pub fn viewing(&self) -> bool {
         self.view.is_some()
+    }
+    /// Whether the boxes answer this frame's A (`menu.confirm`) or B (`menu.back`) with their own sound, or with none, so menu_sounds
+    /// plays no SE_SELECT for it. Read before the keys are (menu_sounds::update runs ahead of `controls`).
+    /// - ITEM's menu: FireRed's HandleMenuInput (pokemon_storage_system_data.c 2122-2156) plays nothing for A; each answer plays its own
+    ///   (Task_OnSelectedMon, pokemon_storage_system_tasks.c 1037-1048: Task_ItemToBag SE_SELECT or SE_FAILURE, Task_ShowItemInfo SE_WIN_OPEN,
+    ///   GIVE2 and CANCEL none). B there is HandleMenuInput's SE_SELECT, menu_sounds' own.
+    /// - A on ITEM in the list opens that menu with SE_SELECT (Task_OnSelectedMon state 0, 941), asked by `press_a`; an EGG has no menu
+    ///   and A does nothing (SetSelectionMenuTexts is FALSE, pokemon_storage_system_data.c 1252).
+    /// - TAKE's and INFO's lines close on A, B or the D-pad with no SE_SELECT (Task_ItemToBag 1505-1520; Task_ShowItemInfo 1593-1598 plays
+    ///   SE_WIN_OPEN, asked by `controls` as the line's `close_sound`).
+    pub fn answers_itself(&self, hook: &str) -> bool {
+        if !self.open || self.view.is_some() {
+            return false;
+        }
+        if self.line.is_some() {
+            return self.pad_closes && matches!(hook, "menu.confirm" | "menu.back");
+        }
+        if self.release.is_some() {
+            return false;
+        }
+        hook == "menu.confirm" && (self.item_menu.is_some() || self.actions == Some(ITEM))
+    }
+    /// The BAG picked (or B went back): the boxes are back as they were. GIVE says nothing (GiveChosenBagItem,
+    /// pokemon_storage_system_tasks.c 2086-2100: the item is on the Pokémon and the boxes reopen).
+    pub fn resume(&mut self) {
+        self.open = true;
+        self.bag_pick = false;
+        self.actions = None;
+        self.item_menu = None;
+        self.line = None;
     }
     pub fn open_from_menu(&mut self) {
         self.open_keeping(true);
@@ -312,8 +404,15 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
     let choose = pressed(&[KeyCode::Space, KeyCode::Enter]);
     let back = pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]);
     if screen.line.is_some() {
-        if choose || back {
+        let pad = screen.pad_closes && pressed(&[KeyCode::ArrowUp, KeyCode::KeyW, KeyCode::ArrowDown, KeyCode::KeyS, KeyCode::ArrowLeft, KeyCode::KeyA, KeyCode::ArrowRight, KeyCode::KeyD]);
+        if choose || back || pad {
             screen.line = screen.later.pop_front();
+            if screen.line.is_none() {
+                screen.pad_closes = false;
+                if let Some(sound) = screen.close_sound.take() {
+                    super::sound_device::ask(sound);
+                }
+            }
         }
         return;
     }
@@ -328,6 +427,50 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
             if yes {
                 let Session { data, state, .. } = &mut *session;
                 release_here(screen, data, state);
+            }
+        }
+        return;
+    }
+    // ITEM's small menu: up and down choose, A answers, B goes back to the action list (on ITEM).
+    if let Some(sel) = screen.item_menu {
+        let at = item_at(screen.box_id, screen.cursor);
+        let words = item_words(&session.data, &session.state, at);
+        if words.is_empty() {
+            // The menu opens only for a Pokémon that is not an EGG (`item_words`): one open with no words is a broken rule.
+            screen.item_menu = None;
+            session.error = format!("The boxes' ITEM menu was open at {at:?} with no words: it opens only for a Pokémon that is not an EGG.");
+            return;
+        }
+        let n = words.len();
+        if pressed(&[KeyCode::ArrowUp, KeyCode::KeyW]) {
+            screen.item_menu = Some((sel + n - 1) % n);
+        } else if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
+            screen.item_menu = Some((sel + 1) % n);
+        } else if back {
+            screen.item_menu = None;
+        } else if choose {
+            screen.item_menu = None;
+            match words.get(sel).copied() {
+                Some("GIVE") => {
+                    screen.actions = None;
+                    screen.want_bag = Some(at);
+                }
+                Some("TAKE") => {
+                    screen.actions = None;
+                    let Session { data, state, error, .. } = &mut *session;
+                    if let Err(e) = take_item(screen, data, state, at) {
+                        *error = e;
+                    }
+                }
+                Some("INFO") => {
+                    screen.actions = None;
+                    let Session { data, state, error, .. } = &mut *session;
+                    if let Err(e) = item_info(screen, data, state, at) {
+                        *error = e;
+                    }
+                }
+                Some("CANCEL") => {}
+                other => session.error = format!("The boxes' ITEM menu answered {other:?} at {at:?}: its words are {words:?}."),
             }
         }
         return;
@@ -435,6 +578,17 @@ fn press_a(screen: &mut BoxesScreen, data: &Data, state: &mut State) -> Result<(
                 screen.want_summary = true;
                 Ok(None)
             }
+            // ITEM opens its small menu over the list with SE_SELECT (Task_OnSelectedMon state 0, pokemon_storage_system_tasks.c 941); an
+            // EGG has none: A does nothing and the list stays on ITEM, with no sound (SetSelectionMenuTexts FALSE, pokemon_storage_system_data.c
+            // 1252).
+            (ITEM, at) => {
+                screen.actions = Some(ITEM);
+                if !item_words(data, state, item_at(box_id, at)).is_empty() {
+                    super::sound_device::ask("menu.confirm");
+                    screen.item_menu = Some(0);
+                }
+                Ok(None)
+            }
             (STORE, Place::Party(i)) => state.deposit(data, i, box_id, screen.keep).map(Result::err),
             (STORE, Place::Box(k)) => state.withdraw(data, box_id, k, screen.keep).map(Result::err),
             // RELEASE asks first; the last Pokémon that can fight is refused before the question.
@@ -504,7 +658,10 @@ pub(super) fn draw(
         slots: shown_box.iter().map(|s| s.as_ref().map(boxed_name)).collect(),
         cursor: Some(screen.cursor),
         held: screen.held,
-        actions: screen.actions.map(|sel| (actions(screen.cursor).iter().map(|s| s.to_string()).collect(), sel)),
+        actions: match screen.item_menu {
+            Some(sel) => Some((item_words(data, st, item_at(screen.box_id, screen.cursor)).iter().map(|s| s.to_string()).collect(), sel)),
+            None => screen.actions.map(|sel| (actions(screen.cursor).iter().map(|s| s.to_string()).collect(), sel)),
+        },
         line: screen.line.clone().unwrap_or_default(),
         release: screen.release,
         prompts,
@@ -637,8 +794,22 @@ pub(super) fn draw(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// BOXES FROM THE MENU (N-4, the rules' row): the BOXES key on the POKeMON screen opens the boxes under Modern's rule and does nothing under FireRed
+    /// original's (`team_screen::boxes_key_opens` is the gate the screen asks with the row's own value), and the boxes the PC opens keep a Pokemon's
+    /// condition under Modern's and heal as FireRed's PC does under FireRed original's.
+    pub(crate) fn the_boxes_open_from_the_menu_only_under_the_boxes_from_the_menu_row() {
+        use super::super::team_screen::{boxes_key_opens, Mode};
+        use firered_native_prototype::core::Rules;
+        for (rules, opens) in [(Rules::modern(), true), (Rules::firered(), false)] {
+            assert_eq!(boxes_key_opens(&Mode::List, None, true, rules.boxes_from_menu), opens, "{rules:?}");
+            let mut screen = BoxesScreen::default();
+            screen.open_keeping(rules.boxes_from_menu);
+            assert!(screen.open && screen.keep == opens, "{rules:?}");
+        }
+    }
 
     /// The navigation table: every edge of the party and the grid.
     #[test]
@@ -832,9 +1003,9 @@ mod tests {
         let session = app.world().resource::<Session>();
         assert_eq!(session.state.party.iter().map(|m| m.species).collect::<Vec<_>>(), party_before, "the party is back as it was");
         assert!(!session.party_lent && screen(&app) == Place::Box(9) && !app.world().resource::<BoxesScreen>().viewing());
-        // RELEASE (the fourth word) asks, NO is the first answer, YES takes it with FireRed's two lines.
+        // RELEASE (the fifth word) asks, NO is the first answer, YES takes it with FireRed's two lines.
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
@@ -842,7 +1013,7 @@ mod tests {
         key(&mut app, Some(KeyCode::Space));
         assert!(app.world().resource::<Session>().state.storage.boxes[0][9].is_some(), "NO keeps it");
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
@@ -862,12 +1033,311 @@ mod tests {
         }
         app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Party(0);
         key(&mut app, Some(KeyCode::Space));
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut app, Some(KeyCode::ArrowDown));
         }
         key(&mut app, Some(KeyCode::Space));
         assert_eq!(app.world().resource::<BoxesScreen>().line.as_deref(), Some("That's your last POKéMON!"));
         assert_eq!(app.world().resource::<Session>().state.party.len(), 1);
         assert!(app.world().resource::<BoxesScreen>().release.is_none());
+    }
+
+    /// The owner's ask (12-05): "a button for item give take as well". Through the keys and the screens' own systems in main.rs's order
+    /// (menu_sounds, hand_back, menu_repeat, the PC, the boxes, the POKéMON screen, the BAG), the boxes opened as the owner opens them: X on the
+    /// POKéMON screen. Every sound check is what the player hears (menu_sounds' SE_SELECTs and the screens' own sounds, by FireRed's names).
+    /// The POKéMON screen under the boxes never reads a key meant for the boxes or their BAG (FireRed has no screen under the BAG here:
+    /// GoToBagMenu ITEMMENULOCATION_PCBOX): after every GIVE, and after B in the BAG, it is open on its list, on the same card.
+    /// - A on a boxed Pokémon, down to ITEM, A opens its small menu with SE_SELECT (Task_OnSelectedMon 941); B goes back with one SE_SELECT.
+    /// - GIVE (A, no sound: GIVE2) opens the BAG on the ITEMS pocket; a key item there is refused with "The BICYCLE can't be held." and no
+    ///   sound of its own, B leaves the line up silently and A closes it (Task_WaitAButtonAndCloseContextMenu); A on the POTION puts it on the
+    ///   Pokémon with no line (GiveChosenBagItem). SELECT and X neither move nor sort in this BAG (item_menu.c 1059).
+    /// - ITEM is then TAKE, INFO, CANCEL. INFO plays SE_WIN_OPEN alone at both ends; TAKE plays SE_SELECT alone with "Placed item in the BAG.",
+    ///   or SE_FAILURE alone with "The BAG is full." when its stack is at 999; both lines close silently on the D-pad or B.
+    /// - A MAIL holder gets INFO, CANCEL; on an EGG, A on ITEM does nothing and makes no sound; a party place does the same through the same
+    ///   keys, and B in the BAG gives nothing. Every BAG count is exact.
+    #[test]
+    fn item_gives_and_takes_for_a_boxed_and_a_party_pokemon() {
+        use super::super::bag_screen::{self, BagScreen, Mode as BagMode};
+        use super::super::sound_device::{self, SoundPlayer};
+        use firered_native_prototype::held_items::{self as hi, At};
+        use firered_native_prototype::sound::{Request, song_name};
+        use firered_native_prototype::sound_hooks::{Sound, lookup};
+        use firered_native_prototype::{core::OtId, Game};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = Game::new(&world, "viridian_center");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let data = Data::source();
+        let (potion, mail, bicycle) = (data.ids["ITEM_POTION"], data.ids["ITEM_ORANGE_MAIL"], data.ids["ITEM_BICYCLE"]);
+        let mut m = Pokemon::create(&data, &mut session.state.rng, data.ids["SPECIES_PIDGEY"], 7, 31, None, OtId::Player, session.state.trainer_id).unwrap();
+        m.held_item = 0;
+        session.state.storage.boxes[0][3] = Some(m.clone().into());
+        session.state.party = vec![m.clone()];
+        let mut egg: firered_native_prototype::core::BoxPokemon = m.clone().into();
+        egg.is_egg = true;
+        session.state.storage.boxes[0][4] = Some(egg);
+        let mut mailer: firered_native_prototype::core::BoxPokemon = m.into();
+        mailer.held_item = mail;
+        session.state.storage.boxes[0][5] = Some(mailer);
+        {
+            let State { bag, events, .. } = &mut session.state;
+            assert!(bag.add(&data, events, potion, 3));
+            assert!(bag.add(&data, events, bicycle, 1));
+        }
+        assert_eq!(bag_screen::items(&session, 0), vec![(potion, 3)], "the ITEMS pocket holds 3 POTIONs and nothing else");
+        assert_eq!(bag_screen::items(&session, 1), vec![(bicycle, 1)], "the KEY ITEMS pocket holds the BICYCLE and nothing else");
+        let free = firered_native_prototype::free::Controller::new(&game);
+        let mut app = App::new();
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free,
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .init_resource::<BoxesScreen>()
+        .init_resource::<BagScreen>()
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::ride_field::RideAsk>()
+        .init_resource::<super::super::escape_scene::EscapeScene>()
+        .init_resource::<super::super::fishing_scene::FishingScene>()
+        .init_resource::<super::super::itemfinder_scene::ItemfinderScene>()
+        .init_resource::<super::super::vs_seeker_scene::VsSeekerScene>()
+        .init_resource::<super::super::start_menu::StartMenu>()
+        .init_resource::<super::super::fame_screen::FameScreen>()
+        .init_resource::<super::super::trainer_card::TrainerCard>()
+        .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+        .init_resource::<super::super::launcher::Launcher>()
+        .init_resource::<super::super::gamepad::Pad>()
+        .init_resource::<super::super::menu_repeat::MenuRepeat>()
+        .insert_resource(Time::<bevy::time::Real>::default())
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::field_screen::Field::new(0))
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .init_resource::<super::super::battle_director::Director>()
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        .insert_resource(ButtonInput::<KeyCode>::default());
+        app.add_systems(
+            Update,
+            (super::super::menu_sounds::update, super::super::hand_back::new_frame, super::super::menu_repeat::repeat, pc, controls, super::super::team_screen::controls, bag_screen::controls).chain(),
+        );
+        // On this thread, so the sounds the screens ask for are this test's own (sound_device::take_asked_here).
+        app.edit_schedule(Update, |s| {
+            s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+        });
+        fn key(app: &mut App, k: KeyCode) {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(k);
+            app.update();
+        }
+        // A frame with no key: menu_sounds hears the last key's move here (it compares what is selected, frame to frame).
+        fn idle(app: &mut App) {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            app.update();
+        }
+        // What the player heard since the last call, by FireRed's names: menu_sounds' requests to the player, then the screens' own asks.
+        fn heard(app: &mut App) -> Vec<&'static str> {
+            let mut out: Vec<&'static str> = app
+                .world_mut()
+                .resource_mut::<SoundPlayer>()
+                .sounds
+                .take_requests()
+                .into_iter()
+                .map(|r| match r {
+                    Request::Effect(n) => song_name(n).unwrap_or_else(|| panic!("effect {n} has no FireRed name")),
+                    other => panic!("menu_sounds asked for {other:?}"),
+                })
+                .collect();
+            out.extend(sound_device::take_asked_here().into_iter().map(|h| match lookup(h) {
+                Some(Sound::Effect(name)) => name,
+                other => panic!("{h} is {other:?}, not an effect"),
+            }));
+            out
+        }
+        // One key, then a quiet frame: exactly what that key made heard.
+        fn press(app: &mut App, k: KeyCode) -> Vec<&'static str> {
+            idle(app);
+            heard(app);
+            key(app, k);
+            idle(app);
+            heard(app)
+        }
+        let screen = |app: &App| {
+            let s = app.world().resource::<BoxesScreen>();
+            (s.actions, s.item_menu, s.want_bag, s.line.clone())
+        };
+        let potions = |app: &App| bag_screen::items(app.world().resource::<Session>(), 0);
+        let held_box = |app: &App, k: usize| app.world().resource::<Session>().state.storage.boxes[0][k].as_ref().unwrap().held_item;
+        let words = |app: &App, at: At| {
+            let s = app.world().resource::<Session>();
+            item_words(&s.data, &s.state, at)
+        };
+        let bag_state = |app: &App| {
+            let b = app.world().resource::<BagScreen>();
+            (b.open, b.pocket, b.pc_give)
+        };
+        // The POKéMON screen under the boxes: open, on its list, its card and nothing picked up.
+        let team = |app: &App| {
+            let t = app.world().resource::<super::super::team_screen::Team>();
+            (t.open, t.mode.clone(), t.cursor, t.picked)
+        };
+        let team_list = (true, super::super::team_screen::Mode::List, 0, None);
+        // A on the Pokémon (the list), down twice to ITEM, A: four SE_SELECTs (the list's A, two cursor moves, and the ITEM menu's opening).
+        let open_item = |app: &mut App| {
+            idle(app);
+            heard(app);
+            key(app, KeyCode::Space);
+            key(app, KeyCode::ArrowDown);
+            key(app, KeyCode::ArrowDown);
+            key(app, KeyCode::Space);
+            idle(app);
+            heard(app)
+        };
+        let select4 = vec!["SE_SELECT"; 4];
+        // GIVE through the BAG: the boxes step aside, the BAG opens on ITEMS for this Pokémon, and A on the POTION gives it without a word.
+        // `refuse_first`: the BICYCLE (KEY ITEMS) is tried first and refused.
+        let give_potion = |app: &mut App, at: At, refuse_first: bool| {
+            assert_eq!(open_item(app), select4, "A on ITEM opens its menu with one SE_SELECT");
+            assert_eq!(screen(app), (Some(2), Some(0), None, None), "A on ITEM opens its menu over the list, on GIVE");
+            assert_eq!(press(app, KeyCode::Space), Vec::<&str>::new(), "GIVE plays nothing (GIVE2, Task_GiveItemFromBag)");
+            assert_eq!(bag_state(app), (true, 0, Some(at)), "GIVE opens the BAG on the ITEMS pocket to pick for this Pokémon");
+            assert!(!app.world().resource::<BoxesScreen>().open, "the boxes step aside for the BAG");
+            // SELECT (MOVE) and X (SORT) do nothing in this BAG: the list is as it was and nothing is lifted.
+            let before = (bag_screen::items(app.world().resource::<Session>(), 0), app.world().resource::<Session>().state.bag.meta.sort[0]);
+            key(app, super::super::team_screen::SELECT_KEY);
+            key(app, KeyCode::KeyX);
+            assert_eq!(app.world().resource::<BagScreen>().moving, None, "SELECT lifts nothing in the PC's BAG");
+            assert_eq!((bag_screen::items(app.world().resource::<Session>(), 0), app.world().resource::<Session>().state.bag.meta.sort[0]), before, "X sorts nothing");
+            assert_eq!(bag_state(app), (true, 0, Some(at)), "and the BAG is still picking");
+            if refuse_first {
+                // KEY ITEMS: the BICYCLE can't be held (Task_ItemContext_PcBoxGive, item_menu.c 1760-1764: Task_PrintItemCantBeHeld). The
+                // line has no sound of its own (the list's A is SE_SELECT); B does nothing; A closes it with SE_SELECT and the pick goes on.
+                key(app, KeyCode::ArrowRight);
+                assert_eq!(bag_state(app), (true, 1, Some(at)), "right goes to KEY ITEMS");
+                assert_eq!(press(app, KeyCode::Space), vec!["SE_SELECT"], "A on the BICYCLE: the list's SE_SELECT and nothing more");
+                let refused = BagMode::Message("The BICYCLE can't be held.".to_string());
+                assert_eq!(app.world().resource::<BagScreen>().mode, refused, "\"The BICYCLE can't be held.\"");
+                assert_eq!(press(app, KeyCode::Backspace), Vec::<&str>::new(), "B on the refusal plays nothing");
+                assert_eq!(app.world().resource::<BagScreen>().mode, refused, "and leaves it up");
+                assert_eq!(press(app, KeyCode::Space), vec!["SE_SELECT"], "A closes the refusal with SE_SELECT");
+                assert_eq!(app.world().resource::<BagScreen>().mode, BagMode::List, "the list is back");
+                assert_eq!(bag_state(app), (true, 1, Some(at)), "and the BAG is still picking");
+                assert_eq!(bag_screen::items(app.world().resource::<Session>(), 1), vec![(bicycle, 1)], "the BICYCLE stays in the BAG");
+                key(app, KeyCode::ArrowLeft);
+                assert_eq!(bag_state(app), (true, 0, Some(at)), "left goes back to ITEMS");
+            }
+            assert_eq!(press(app, KeyCode::Space), vec!["SE_SELECT"], "A on the POTION: the list's SE_SELECT, and GIVE says nothing");
+            assert_eq!(bag_state(app), (false, 0, None), "A on the POTION closes the BAG");
+            assert!(app.world().resource::<BoxesScreen>().open, "the boxes are back");
+            assert_eq!(screen(app), (None, None, None, None), "GIVE says nothing (GiveChosenBagItem)");
+            assert_eq!(app.world().resource::<Session>().error, "", "the give was not refused");
+            assert_eq!(team(app), team_list, "the POKéMON screen under the boxes read none of the BAG's keys");
+        };
+        // The POKéMON screen from the start menu, then X: the boxes open over it (BL-3011), on the party's first place.
+        app.world_mut().resource_mut::<super::super::team_screen::Team>().open_at(false);
+        assert!(app.world().resource::<Session>().state.rules().boxes_from_menu);
+        key(&mut app, KeyCode::KeyX);
+        assert!(app.world().resource::<BoxesScreen>().open, "X on the POKéMON screen opens the boxes");
+        assert_eq!(team(&app), team_list);
+        app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Box(3);
+        assert_eq!(actions(Place::Box(3))[2], "ITEM");
+        assert_eq!(words(&app, At::Box(0, 3)), vec!["GIVE", "CANCEL"], "one holding nothing: GIVE, CANCEL");
+        // Down and up in the menu: SE_SELECT for each move. B (either key) goes back to the list on ITEM with one SE_SELECT.
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::ArrowDown), vec!["SE_SELECT"], "a move in the ITEM menu plays SE_SELECT");
+        assert_eq!(screen(&app), (Some(2), Some(1), None, None), "down to CANCEL");
+        assert_eq!(press(&mut app, KeyCode::ArrowUp), vec!["SE_SELECT"]);
+        assert_eq!(press(&mut app, KeyCode::Backspace), vec!["SE_SELECT"], "B plays one SE_SELECT (HandleMenuInput)");
+        assert_eq!(screen(&app), (Some(2), None, None, None), "B goes back to the list, on ITEM");
+        key(&mut app, KeyCode::ShiftLeft);
+        assert_eq!(screen(&app), (None, None, None, None));
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::ShiftLeft), vec!["SE_SELECT"], "the pad's B plays the same one SE_SELECT");
+        assert_eq!(screen(&app), (Some(2), None, None, None));
+        key(&mut app, KeyCode::ShiftLeft);
+        give_potion(&mut app, At::Box(0, 3), true);
+        assert_eq!((held_box(&app, 3), potions(&app)), (potion, vec![(potion, 2)]), "the POTION is held, and the BAG went from 3 to 2");
+        // Now it holds one: TAKE, INFO, CANCEL.
+        assert_eq!(words(&app, At::Box(0, 3)), vec!["TAKE", "INFO", "CANCEL"], "one holding an item: TAKE, INFO, CANCEL");
+        // INFO: SE_WIN_OPEN alone, the description; the D-pad closes it with SE_WIN_OPEN alone, and the cursor stays.
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::ArrowDown), vec!["SE_SELECT"]);
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_WIN_OPEN"], "INFO opens with SE_WIN_OPEN alone (Task_ShowItemInfo)");
+        let described = bag_screen::item_description(&data, potion, false);
+        assert_eq!(screen(&app), (None, None, None, Some(described.clone())), "INFO says the POTION's description");
+        assert_eq!(press(&mut app, KeyCode::ArrowDown), vec!["SE_WIN_OPEN"], "the D-pad closes INFO with SE_WIN_OPEN alone");
+        assert_eq!(screen(&app), (None, None, None, None), "the D-pad closes INFO");
+        assert_eq!(app.world().resource::<BoxesScreen>().cursor, Place::Box(3), "the closing press does not move the cursor");
+        assert_eq!(held_box(&app, 3), potion, "INFO changes nothing");
+        // TAKE: into the BAG with SE_SELECT alone and "Placed item in the BAG."; the D-pad closes it silently.
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_SELECT"], "TAKE plays SE_SELECT alone (Task_ItemToBag)");
+        assert_eq!(screen(&app), (None, None, None, Some(hi::PLACED_IN_BAG_LINE.to_string())), "TAKE says the PC's line");
+        assert_eq!((held_box(&app, 3), potions(&app)), (0, vec![(potion, 3)]), "the POTION is back in the BAG: 2 to 3");
+        assert_eq!(press(&mut app, KeyCode::ArrowLeft), Vec::<&str>::new(), "the D-pad closes TAKE's line with no sound");
+        assert_eq!(screen(&app), (None, None, None, None), "the D-pad closes TAKE's line");
+        assert_eq!(app.world().resource::<BoxesScreen>().cursor, Place::Box(3));
+        // The BAG full: the POTIONs at 999, TAKE plays SE_FAILURE alone, says "The BAG is full.", and the item stays held.
+        give_potion(&mut app, At::Box(0, 3), false);
+        {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            let State { bag, events, .. } = &mut session.state;
+            assert!(bag.add(&data, events, potion, 997));
+        }
+        assert_eq!(potions(&app), vec![(potion, 999)]);
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_FAILURE"], "TAKE with no room plays SE_FAILURE alone");
+        assert_eq!(screen(&app), (None, None, None, Some(hi::PC_BAG_FULL_LINE.to_string())), "TAKE with no room says the PC's line");
+        assert_eq!((held_box(&app, 3), potions(&app)), (potion, vec![(potion, 999)]), "the POTION stays held and the BAG is unchanged");
+        assert_eq!(press(&mut app, KeyCode::Backspace), Vec::<&str>::new(), "B closes the line with no sound");
+        assert_eq!(screen(&app), (None, None, None, None), "B closes the line");
+        // A MAIL holder: INFO, CANCEL; INFO says the MAIL's description.
+        assert_eq!(words(&app, At::Box(0, 5)), vec!["INFO", "CANCEL"], "a MAIL holder: INFO, CANCEL");
+        app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Box(5);
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_WIN_OPEN"]);
+        assert_eq!(screen(&app), (None, None, None, Some(bag_screen::item_description(&data, mail, false))), "INFO on the MAIL");
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_WIN_OPEN"]);
+        assert_eq!(screen(&app), (None, None, None, None));
+        assert_eq!(held_box(&app, 5), mail);
+        // An EGG has no item menu: A on ITEM does nothing and plays nothing (three SE_SELECTs: the list's A and two moves); the list stays on ITEM.
+        app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Box(4);
+        assert_eq!(words(&app, At::Box(0, 4)), Vec::<&str>::new());
+        assert_eq!(open_item(&mut app), vec!["SE_SELECT"; 3], "A on ITEM for an EGG plays nothing");
+        assert_eq!(screen(&app), (Some(2), None, None, None), "an EGG gets no item menu, and the list stays on ITEM");
+        key(&mut app, KeyCode::ShiftLeft);
+        assert_eq!(screen(&app), (None, None, None, None));
+        // A party place goes through the same keys. B in the BAG first: back to the boxes, nothing given.
+        app.world_mut().resource_mut::<BoxesScreen>().cursor = Place::Party(0);
+        assert_eq!(open_item(&mut app), select4);
+        key(&mut app, KeyCode::Space);
+        assert_eq!(bag_state(&app), (true, 0, Some(At::Party(0))));
+        key(&mut app, KeyCode::ShiftLeft);
+        assert_eq!(bag_state(&app), (false, 0, None), "B closes the BAG");
+        assert!(app.world().resource::<BoxesScreen>().open, "and the boxes are back");
+        assert_eq!(team(&app), team_list, "B in the BAG did not reach the POKéMON screen under the boxes");
+        assert_eq!(screen(&app), (None, None, None, None));
+        assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (0, vec![(potion, 999)]), "B gives nothing");
+        give_potion(&mut app, At::Party(0), false);
+        assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (potion, vec![(potion, 998)]), "GIVE for a party place");
+        assert_eq!(open_item(&mut app), select4);
+        assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_SELECT"]);
+        assert_eq!(screen(&app), (None, None, None, Some(hi::PLACED_IN_BAG_LINE.to_string())));
+        assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (0, vec![(potion, 999)]), "TAKE for a party place");
     }
 }
