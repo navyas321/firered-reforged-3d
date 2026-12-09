@@ -37,16 +37,27 @@ use std::path::{Path, PathBuf};
 /// last slots in use (portraits::BOX_BASE + BOX_BATCH).
 const SLOT_BASE: usize = super::portraits::BOX_BASE + super::portraits::BOX_BATCH;
 
-/// The balls `balls` lists ({item key: model key}) whose model this install does not have: no row of models/slice-models.json (the
-/// catalog the game reads), or its file not on disk; each as (the model's key, the file the game looks for), in item-key order.
+/// The model catalog the game reads (models.rs), the Let's Go people's (installer notes.rs: a people group whose catalog is gone, cannot
+/// be read or has no row for a ball the item listing draws is damaged, and Setup makes it again).
+pub(super) const CATALOG: &str = "models/slice-models.json";
+
+/// The balls `balls` lists ({item key: model key}) whose model this install does not have, in item-key order, each as (the model's key,
+/// what is missing, named as it is): the catalog itself when it is gone or cannot be read, "the catalog has no row for <key>", or the file
+/// its row names when that is not on the disk. Nothing is made up: a ball with no row has no file to name.
 pub(super) fn missing_models(assets: &Path, balls: &BTreeMap<String, String>) -> Vec<(String, String)> {
-    let rows: Vec<serde_json::Value> = std::fs::read_to_string(assets.join("models/slice-models.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let rows: Option<Vec<serde_json::Value>> = match std::fs::read_to_string(assets.join(CATALOG)) {
+        Ok(t) => serde_json::from_str(&t).ok(),
+        Err(_) => None,
+    };
+    let Some(rows) = rows else {
+        return balls.values().map(|key| (key.clone(), CATALOG.to_string())).collect();
+    };
     balls
         .values()
         .filter_map(|key| match rows.iter().find(|r| r["key"] == key.as_str()).and_then(|r| r["file"].as_str()) {
             Some(file) if assets.join(file).is_file() => None,
             Some(file) => Some((key.clone(), file.to_string())),
-            None => Some((key.clone(), format!("models/{key}/{key}.glb"))),
+            None => Some((key.clone(), format!("{CATALOG} (no row for {key})"))),
         })
         .collect()
 }
@@ -55,7 +66,12 @@ pub(super) fn missing_models(assets: &Path, balls: &BTreeMap<String, String>) ->
 pub(super) fn missing_files(assets: &Path, listings: &Listings) -> Vec<String> {
     let mut files = listings.gaps(assets);
     if let Some(view) = &listings.view {
-        files.extend(missing_models(assets, &view.balls).into_iter().map(|(_, f)| f));
+        for (_, f) in missing_models(assets, &view.balls) {
+            // The catalog gone is one file, named once, however many balls it leaves without a model.
+            if !files.contains(&f) {
+                files.push(f);
+            }
+        }
     }
     files
 }
@@ -195,9 +211,17 @@ mod tests {
         let balls = BTreeMap::from([("poke_ball".to_string(), "ball_poke".to_string()), ("master_ball".into(), "ball_master".into())]);
         std::fs::write(root.join("models/slice-models.json"), r#"[{"key": "ball_poke", "file": "models/ball_poke/ball_poke.glb"}]"#).unwrap();
         // Item-key order (the listing is a BTreeMap): master_ball before poke_ball.
-        assert_eq!(missing_models(&root, &balls), [("ball_master".to_string(), "models/ball_master/ball_master.glb".to_string()), ("ball_poke".into(), "models/ball_poke/ball_poke.glb".into())]);
+        assert_eq!(
+            missing_models(&root, &balls),
+            [("ball_master".to_string(), "models/slice-models.json (no row for ball_master)".to_string()), ("ball_poke".into(), "models/ball_poke/ball_poke.glb".into())]
+        );
         std::fs::write(root.join("models/ball_poke/ball_poke.glb"), b"glb").unwrap();
-        assert_eq!(missing_models(&root, &balls), [("ball_master".to_string(), "models/ball_master/ball_master.glb".to_string())]);
+        assert_eq!(missing_models(&root, &balls), [("ball_master".to_string(), "models/slice-models.json (no row for ball_master)".to_string())]);
+        // The catalog itself not Setup's JSON, then gone: it is what is named, for each ball.
+        std::fs::write(root.join("models/slice-models.json"), b"[{").unwrap();
+        assert_eq!(missing_models(&root, &balls), [("ball_master".to_string(), CATALOG.to_string()), ("ball_poke".into(), CATALOG.into())]);
+        std::fs::remove_file(root.join("models/slice-models.json")).unwrap();
+        assert_eq!(missing_models(&root, &balls), [("ball_master".to_string(), CATALOG.to_string()), ("ball_poke".into(), CATALOG.into())]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -230,7 +254,7 @@ mod tests {
         let world = app.world_mut();
         assert_eq!(world.query::<&Camera>().iter(world).count(), 0, "no camera draws a ball that has no model");
         let pictures = world.resource::<ItemPictures>();
-        assert_eq!(missing_files(&root, &pictures.listings), ["models/ball_poke/ball_poke.glb"]);
+        assert_eq!(missing_files(&root, &pictures.listings), ["models/slice-models.json (no row for ball_poke)"]);
         let data = firered_native_prototype::core::Data::source();
         let id = data.ids["ITEM_POKE_BALL"];
         let shown = super::super::bag_draw::item_image(&server, Some(pictures), &data, id).expect("a picture, not the drawn family one");
@@ -250,6 +274,14 @@ mod tests {
         let centre = Vec3::new(3600., super::super::battle_stage::BALL_RADIUS, 3000.);
         let t = camera_at(&view, centre);
         let back = t.translation - centre;
+        // Exactly: the camera turned as Let's Go's camera is (its turn made whole again), standing back along its own +Z by the ball's
+        // distance, whose f32 is pinned by item_picture's the_ball_stands_where_its_outline_spans_the_fill (1050700099 at radius 0.0423).
+        let turn = Quat::from_array(view.rotation).normalize();
+        assert_eq!(super::super::battle_stage::BALL_RADIUS, 0.0423);
+        let distance = firered_native_prototype::item_picture::ball_distance(super::super::battle_stage::BALL_RADIUS, view.fov, view.fill);
+        assert_eq!(distance.to_bits(), 1_050_700_099);
+        assert_eq!(t.rotation, turn);
+        assert_eq!(t.translation, centre + turn * Vec3::Z * distance);
         assert_eq!(back.x, 0.);
         assert!(back.z > 0., "on the ball's front (+Z, its button)");
         assert!(back.y > 0., "above it (Let's Go's turn, 2 asin(0.043625) = 5.0007 degrees about x; test_letsgo_items.py reads it)");

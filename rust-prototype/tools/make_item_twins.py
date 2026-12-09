@@ -4,7 +4,8 @@ recorded rename table, never by the English name at run time).
 usage: python tools/make_item_twins.py <Let's Go RomFS root>      (run by hand when the game gains items; the table is committed and read by
                                                                    import_letsgo_items.py and the game's src/item_picture.rs test)
 
-The game's items are FireRed's (data/core.json, by constant: ITEM_POTION) and the ones it adds (src/mega.rs, src/added_items.rs). A Let's Go
+The game's items are FireRed's (data/core.json, by constant: ITEM_POTION) and the ones it adds (the KEY STONE and the Mega Stones of data/modern.json
+`mega_forms`, the items src/added_items.rs declares). A Let's Go
 item is a line of bin/message/English/common/itemname.dat, its number the line. An item is the Let's Go item whose English name, letters and
 digits only, is its constant's (ITEM_HYPER_POTION and "Hyper Potion"), or the Let's Go name RENAMED records for it: the items Let's Go renamed.
 A TM or HM is never matched (the same number teaches another move). Every row is checked against the file it was read from; a RENAMED item
@@ -41,13 +42,19 @@ def plain(s):
 
 
 def constants():
-    """Every item constant of the game: FireRed's and the ones it adds."""
+    """Every item constant of the game: FireRed's (data/core.json `items`), the KEY STONE and the 15 Mega Stones (data/modern.json `mega_forms`,
+    each form's `stone`; the KEY STONE is mega.rs `KEY_STONE`), and the items src/added_items.rs declares (its `pub const NAME: &str = "ITEM_..."`
+    lines: the game's own data, never a test's strings)."""
     items = json.load(open(os.path.join(ROOT, 'data', 'core.json'), encoding='utf-8'))['items']
     out = [v['itemId'] for k, v in sorted(items.items(), key=lambda kv: int(kv[0])) if v['itemId'] != 'ITEM_NONE']
-    for f in ('mega.rs', 'added_items.rs'):
-        for c in re.findall(r'"(ITEM_[A-Z0-9_]+)"', open(os.path.join(ROOT, 'src', f), encoding='utf-8').read()):
-            if not c.startswith('ITEM_TYPE_') and c not in out:
-                out.append(c)
+    declared = re.compile(r'^pub const [A-Z0-9_]+: &str = "(ITEM_[A-Z0-9_]+)";', re.M)
+    added = declared.findall(open(os.path.join(ROOT, 'src', 'mega.rs'), encoding='utf-8').read())
+    forms = json.load(open(os.path.join(ROOT, 'data', 'modern.json'), encoding='utf-8'))['mega_forms']
+    added += sorted({f['stone'] for f in forms.values()})
+    added += declared.findall(open(os.path.join(ROOT, 'src', 'added_items.rs'), encoding='utf-8').read())
+    for c in added:
+        if c not in out:
+            out.append(c)
     return out
 
 
@@ -84,14 +91,19 @@ def main():
     names = messages(os.path.join(sys.argv[1], 'bin', 'message', 'English', 'common', 'itemname.dat'))
     files = I.sarc_files(open(os.path.join(sys.argv[1], 'bin', 'app', 'icon_item', 'itemdummy.arc'), 'rb').read())
     drawn = {I.item_number(t['name']) for t in bntx.textures(next(v for k, v in files.items() if k.endswith('.bntx')))}
-    rows = twins(names, constants(), drawn)
-    head = dict(source="Let's Go bin/message/English/common/itemname.dat; written by tools/make_item_twins.py", renamed=RENAMED)
+    consts = constants()
+    rows = twins(names, consts, drawn)
+    # The game's items with no Let's Go line or picture (TMs and HMs aside: never matched), recorded so the game's test can tell a forgotten
+    # item from one Let's Go does not have.
+    paired = {r['firered'] for r in rows}
+    none = [c for c in consts if c not in paired and not re.fullmatch(r'ITEM_(TM|HM)\d+', c)]
+    head = dict(source="Let's Go bin/message/English/common/itemname.dat; written by tools/make_item_twins.py", renamed=RENAMED, none=none)
     text = json.dumps(head, indent=1, ensure_ascii=False)[:-2] + ',\n "items": [\n' + ',\n'.join(
         '  ' + json.dumps(r, ensure_ascii=False) for r in rows) + '\n ]\n}\n'
     assert json.loads(text) == dict(head, items=rows)
     with open(os.path.join(HERE, 'letsgo', 'item_twins.json'), 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
-    print('item twins: %d of %d items' % (len(rows), len(constants())))
+    print('item twins: %d of %d items; %d with no Let\'s Go line or picture' % (len(rows), len(consts), len(none)))
 
 
 if __name__ == '__main__':

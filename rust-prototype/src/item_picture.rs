@@ -87,28 +87,54 @@ struct FireRedFile {
     items: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
-/// Whether Setup made `group` into `folder` (the folder's import.json holds its note, installer notes.rs).
-fn made(assets: &Path, folder: &str, group: &str) -> bool {
-    let notes: serde_json::Value = std::fs::read_to_string(assets.join(folder).join("import.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    notes.as_array().into_iter().flatten().any(|n| n["group"] == group)
+/// A file of the install: None when it is not there, its text when it is read. Any other failure to read it (a file that is there and
+/// cannot be read) is the error, never taken for "not there".
+fn read_file(path: &Path) -> Result<Option<String>, std::io::Error> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether Setup made `group` into `folder` (the folder's import.json holds its note, installer notes.rs): false with no import.json; an
+/// import.json that is there and cannot be read or is not Setup's JSON is the error (which groups it notes is not known).
+fn made(assets: &Path, folder: &str, group: &str) -> Result<bool, ()> {
+    match read_file(&assets.join(folder).join("import.json")) {
+        Ok(None) => Ok(false),
+        Ok(Some(t)) => serde_json::from_str::<serde_json::Value>(&t).map(|notes| notes.as_array().into_iter().flatten().any(|n| n["group"] == group)).map_err(|_| ()),
+        Err(_) => Err(()),
+    }
 }
 
 impl Listings {
     /// The listings of the install whose assets folder is `assets`. A listing that is there is read whether or not a note says so (an
-    /// install from before the notes); one that is not there is `Unreadable` when a note says Setup made it, else `NotMade`.
+    /// install from before the notes); one that is there and cannot be read or parsed is `Unreadable`; one that is not there is `Unreadable`
+    /// when a note says Setup made it (or the note itself cannot be read: then which groups were made is not known), else `NotMade`.
     pub fn read(assets: &Path) -> Self {
-        let text = |f: &str| std::fs::read_to_string(assets.join(f)).ok();
-        let (letsgo, view) = match text(LETSGO_LISTING).map(|t| serde_json::from_str::<LetsGoFile>(&t)) {
-            Some(Ok(l)) => (Listing::Lists(l.items.into_iter().map(|(k, i)| (k, i.file)).collect()), Some(l.ball_view)),
-            Some(Err(_)) => (Listing::Unreadable(LETSGO_LISTING.into()), None),
-            None if made(assets, "letsgo_items", "letsgo_items") => (Listing::Unreadable(LETSGO_LISTING.into()), None),
-            None => (Listing::NotMade, None),
+        let (letsgo, view) = match read_file(&assets.join(LETSGO_LISTING)) {
+            Ok(Some(t)) => match serde_json::from_str::<LetsGoFile>(&t) {
+                Ok(l) => (Listing::Lists(l.items.into_iter().map(|(k, i)| (k, i.file)).collect()), Some(l.ball_view)),
+                Err(_) => (Listing::Unreadable(LETSGO_LISTING.into()), None),
+            },
+            Err(_) => (Listing::Unreadable(LETSGO_LISTING.into()), None),
+            Ok(None) => match made(assets, "letsgo_items", "letsgo_items") {
+                Ok(false) => (Listing::NotMade, None),
+                Ok(true) => (Listing::Unreadable(LETSGO_LISTING.into()), None),
+                Err(()) => (Listing::Unreadable("letsgo_items/import.json".into()), None),
+            },
         };
-        let firered = match text(FIRERED_LISTING).map(|t| serde_json::from_str::<FireRedFile>(&t)) {
-            Some(Ok(l)) => Listing::Lists(l.items.into_keys().map(|k| { let f = format!("items/icons/{k}.png"); (k, f) }).collect()),
-            Some(Err(_)) => Listing::Unreadable(FIRERED_LISTING.into()),
-            None if made(assets, "items", "firered_items") => Listing::Unreadable(FIRERED_LISTING.into()),
-            None => Listing::NotMade,
+        let firered = match read_file(&assets.join(FIRERED_LISTING)) {
+            Ok(Some(t)) => match serde_json::from_str::<FireRedFile>(&t) {
+                Ok(l) => Listing::Lists(l.items.into_keys().map(|k| { let f = format!("items/icons/{k}.png"); (k, f) }).collect()),
+                Err(_) => Listing::Unreadable(FIRERED_LISTING.into()),
+            },
+            Err(_) => Listing::Unreadable(FIRERED_LISTING.into()),
+            Ok(None) => match made(assets, "items", "firered_items") {
+                Ok(false) => Listing::NotMade,
+                Ok(true) => Listing::Unreadable(FIRERED_LISTING.into()),
+                Err(()) => Listing::Unreadable("items/import.json".into()),
+            },
         };
         Listings { letsgo, firered, view }
     }
@@ -215,7 +241,19 @@ mod tests {
         let data = crate::core::Data::source();
         let table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/item_twins.json"))).unwrap();
         let rows = table["items"].as_array().unwrap();
-        assert_eq!(rows.len(), 232);
+        assert_eq!(rows.len(), 238);
+        // Every item of the game's data is a row or is recorded as having no Let's Go line or picture (`none`, written by the same tool): a
+        // forgotten item (12-09: six Mega Stones the old tool missed) fails here by name. TMs and HMs are never matched.
+        let none: Vec<&str> = table["none"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(none.len(), 30);
+        let named: std::collections::HashSet<&str> = rows.iter().map(|r| r["firered"].as_str().unwrap()).chain(none.iter().copied()).collect();
+        let tm_hm = |c: &str| (c.starts_with("ITEM_TM") || c.starts_with("ITEM_HM")) && c.len() > 7 && c[7..].bytes().all(|b| b.is_ascii_digit());
+        for item in data.items.values() {
+            let constant = item.fields.get("itemId").and_then(|v| v.as_str()).expect("every item of the game's data has its itemId");
+            if constant != "ITEM_NONE" && !tm_hm(constant) {
+                assert!(named.contains(constant), "{constant}: neither a row of item_twins.json nor in its `none` list (run tools/make_item_twins.py)");
+            }
+        }
         for r in rows {
             let constant = r["firered"].as_str().unwrap();
             let id = data.ids[constant];
@@ -264,6 +302,13 @@ mod tests {
         // Gone, with Setup's note saying it made the group: the same.
         std::fs::remove_file(root.join("letsgo_items/items.json")).unwrap();
         std::fs::write(root.join("letsgo_items/import.json"), r#"[{"group": "letsgo_items", "recipe": 1, "rows": ["letsgo_items-1"]}]"#).unwrap();
+        assert_eq!(Listings::read(&root).letsgo, Listing::Unreadable(LETSGO_LISTING.into()));
+        // Gone, with a note that is not Setup's JSON: which groups it notes is not known, so the note is named, never "not made".
+        std::fs::write(root.join("letsgo_items/import.json"), b"[{").unwrap();
+        assert_eq!(Listings::read(&root).letsgo, Listing::Unreadable("letsgo_items/import.json".into()));
+        // A listing that is a folder (there, and cannot be read as a file): named, never "not made".
+        std::fs::remove_file(root.join("letsgo_items/import.json")).unwrap();
+        std::fs::create_dir_all(root.join("letsgo_items/items.json")).unwrap();
         assert_eq!(Listings::read(&root).letsgo, Listing::Unreadable(LETSGO_LISTING.into()));
         let _ = std::fs::remove_dir_all(&root);
     }

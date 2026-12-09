@@ -411,10 +411,24 @@ fn files_missing(dir: &Path, r: &Recipe) -> bool {
         }),
         "firered_items" => !manifest("items/icons/icons.json")
             .is_some_and(|m| m["items"].as_object().is_some_and(|items| items.keys().all(|key| assets.join(format!("items/icons/{key}.png")).is_file()))),
-        "letsgo_pokemon" | "letsgo_people" => manifest("models/slice-models.json").is_some_and(|m| {
-            let pokemon = r.group == "letsgo_pokemon";
-            m.as_array().into_iter().flatten().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()))
-        }),
+        // The people's group also misses a ball model the item listing draws (its view's `balls`) when the models' catalog has no row for
+        // it, or is gone or cannot be read (the game's rule: item_balls.rs `missing_models` names the catalog then).
+        "letsgo_pokemon" | "letsgo_people" => match manifest("models/slice-models.json") {
+            None => {
+                r.group == "letsgo_people"
+                    && manifest("letsgo_items/items.json").is_some_and(|items| items["ball_view"]["balls"].as_object().is_some_and(|b| !b.is_empty()))
+            }
+            Some(m) => {
+                let pokemon = r.group == "letsgo_pokemon";
+                let rows: Vec<&serde_json::Value> = m.as_array().into_iter().flatten().collect();
+                let files_gone = rows.iter().filter(|e| e.get("dex").is_some() == pokemon).any(|e| gone(e["file"].as_str()) || gone(e["shiny_file"].as_str()));
+                let ball_without_row = !pokemon
+                    && manifest("letsgo_items/items.json").is_some_and(|items| {
+                        items["ball_view"]["balls"].as_object().into_iter().flatten().any(|(_, key)| !rows.iter().any(|e| e["key"] == *key))
+                    });
+                files_gone || ball_without_row
+            }
+        },
         _ => false,
     }
 }
