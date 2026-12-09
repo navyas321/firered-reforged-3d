@@ -215,6 +215,39 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+    # -Rerun -Leg sets a reached leg back to not-run, keeps its start, clears its beats, and says so in the note and the log.
+    # The row carries what a played leg leaves (a resume point, a bug, an outside count); -Rerun must clear each of them.
+    $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k2set = @($tt.rows) | Where-Object { $_.id -eq 'K02' }
+    foreach ($kv in @(@('resume_state', 'states/K02.resume.json'), @('resume_after', 'beat-3'), @('bug', 'BUG-test0001'), @('outside_count', 2), @('owner_pid', 4242), @('commit', '0123456789abcdef'), @('runs', 3))) {
+        if ($k2set.PSObject.Properties[$kv[0]]) { $k2set.($kv[0]) = $kv[1] } else { $k2set | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
+    }
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $k2before = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    $rr = Run-Playtest @('-Rerun', '-Leg', 'K02', '-Reason', 'a newer build')
+    $k2after = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2before.state -eq 'reached' -and $k2after.state -eq 'not-run') "-Rerun -Leg sets a reached leg back to not-run ($($k2before.state) -> $($k2after.state))"
+    Check (@($k2after.reached_beats).Count -eq 0 -and "$($k2after.start_state)" -eq "$($k2before.start_state)" -and "$($k2after.note)" -match 'was reached' -and "$($k2after.note)" -match 'a newer build') '-Rerun clears the beats, keeps the start, and says why in the note'
+    Check ((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'playtest.log')) -match 'K02 set back to not-run \(was reached') '-Rerun writes playtest.log'
+    Check ($null -eq $k2after.resume_state -and $null -eq $k2after.resume_after -and $null -eq $k2after.bug -and [int]$k2after.outside_count -eq 0 -and [int]$k2after.owner_pid -eq 0) "-Rerun clears the resume point, the bug, the owner and the outside count ($($k2after.resume_state) $($k2after.bug) $($k2after.outside_count) $($k2after.owner_pid))"
+    Check ("$($k2after.note)" -match 'was reached on 01234567, runs 3') "-Rerun's note names the state, the build and the runs it had ($($k2after.note))"
+    # A row that is running now (its owner is a live process: this test) is refused, and left as it was.
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3set = @($tt.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3was = "$($k3set.state)"
+    $k3set.state = 'running'
+    if ($k3set.PSObject.Properties['owner_pid']) { $k3set.owner_pid = $PID } else { $k3set | Add-Member -NotePropertyName owner_pid -NotePropertyValue $PID }
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $rrun = Run-Playtest @('-Rerun', '-Leg', 'K03')
+    $k3now = @((Get-Content -Raw $tp | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K03' }
+    Check ($rrun -match 'K03 is running now' -and $k3now.state -eq 'running') "-Rerun of a running row is refused and leaves it running ($($k3now.state))"
+    $tt = Get-Content -Raw $tp | ConvertFrom-Json
+    $k3set = @($tt.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3set.state = $k3was; $k3set.owner_pid = 0
+    [IO.File]::WriteAllText($tp, ($tt | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    $rx = Run-Playtest @('-Rerun', '-Leg', 'K99')
+    Check ($rx -match 'no row K99') '-Rerun of an unknown leg is refused by name'
 
     # A leg whose start leg has no beats yet (K18 starts from S03) starts from the nearest written leg's end state and beat (K05 from K03's).
     $r3 = Run-Playtest @('-Round', '-Only', 'K03')
