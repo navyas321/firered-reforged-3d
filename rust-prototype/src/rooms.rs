@@ -3260,11 +3260,15 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         let cells = |v: &[(i32, i32)]| v.iter().map(|&(x, z)| Cell(x, z)).collect::<Vec<_>>();
-        let moved: [(&str, &str, Vec<Cell>, Side); 9] = [
+        let moved: [(&str, &str, Vec<Cell>, Side); 13] = [
             ("TrainerTower_1F", "stairs up", cells(&[(13, 5), (14, 5), (13, 6), (14, 6), (13, 7), (14, 7)]), Side::East),
             ("TrainerTower_1F", "stairs down", cells(&[(2, 5), (3, 5), (2, 6), (3, 6), (2, 7), (3, 7)]), Side::East),
             ("CeladonCity_GameCorner", "stairs down", cells(&[(16, 2), (17, 2), (16, 3), (17, 3), (16, 4), (17, 4)]), Side::West),
             ("PokemonMansion_1F", "stairs up", cells(&[(11, 12), (12, 12), (11, 13), (12, 13), (11, 14), (12, 14)]), Side::West),
+            ("PokemonMansion_2F", "stairs up", cells(&[(10, 2), (11, 2), (10, 3), (11, 3), (10, 4), (11, 4)]), Side::West),
+            ("PokemonMansion_2F", "stairs up", cells(&[(10, 13), (11, 13), (10, 14), (11, 14), (10, 15), (11, 15)]), Side::West),
+            ("PokemonMansion_2F", "stairs up", cells(&[(35, 21), (36, 21), (35, 22), (36, 22), (35, 23), (36, 23)]), Side::West),
+            ("PokemonMansion_B1F", "stairs up", cells(&[(35, 28), (36, 28), (35, 29), (36, 29), (35, 30), (36, 30)]), Side::West),
             ("SSAnne_1F_Corridor", "stairs", cells(&[(1, 7), (1, 8), (2, 8), (1, 9), (2, 9)]), Side::East),
             ("RocketHideout_B3F", "stairs", cells(&[(13, 17), (14, 17), (13, 18), (14, 18), (13, 19), (14, 19)]), Side::East),
             ("PokemonTower_1F", "stairs", cells(&[(19, 8), (20, 8), (19, 9), (20, 9), (19, 10), (20, 10)]), Side::West),
