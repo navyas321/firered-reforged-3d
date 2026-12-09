@@ -1705,14 +1705,20 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     let player = session.state.player_name();
     // Each line with the id of FireRed's string it is, where it has one: the director waits for a button after the lines
     // whose string says so (a page break in its text), and starts the win music at the trainer's defeat line.
-    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<&'static str>)> {
+    let script_text = |field: &Field, address: u32| -> Vec<(String, Option<String>)> {
         // One person's text is one string: each page but the last goes on to the next (engine::continues_string).
         let pages = if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
         let last = pages.len().saturating_sub(1);
-        pages.into_iter().enumerate().map(|(i, l)| (l, Some(if i < last { firered_native_prototype::engine::SPEECH_ID } else { firered_native_prototype::engine::SPEECH_LAST_ID }))).collect()
+        pages.into_iter().enumerate().map(|(i, l)| (l, Some(if i < last { firered_native_prototype::engine::SPEECH_ID } else { firered_native_prototype::engine::SPEECH_LAST_ID }.to_string()))).collect()
     };
-    let oak = |id: &'static str| firered_native_prototype::engine::string_pages(id, player).into_iter().map(move |l| (l, Some(id)));
-    let mut lines: Vec<(String, Option<&'static str>)> = Vec::new();
+    // OAK's strings page by page as engine::say_oak says them: a page followed by "\\p" carries the page mark (it goes on in its string), the
+    // last one the string's own id.
+    let oak = |id: &'static str| {
+        let pages = firered_native_prototype::engine::string_pages(id, player);
+        let last = pages.len().saturating_sub(1);
+        pages.into_iter().enumerate().map(move |(i, l)| (l, Some(if i < last { firered_native_prototype::engine::page_id(id) } else { id.to_string() })))
+    };
+    let mut lines: Vec<(String, Option<String>)> = Vec::new();
     match battle.battle.winner {
         Some(0) => {
             // A trainer's next Pokemon is still to come (next_foe sends it in).
@@ -1720,12 +1726,12 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 return;
             }
             if let Some(trainer) = trainer {
-                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1")));
+                lines.push((firered_native_prototype::engine::trainer_end_line(true, player, &field.trainer_label), Some("STRINGID_PLAYERDEFEATEDTRAINER1".to_string())));
                 lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
                 let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
                 let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                 if mode != firered_native_prototype::master_trainers::DUEL_MODE {
-                    lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY")));
+                    lines.push((format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)), Some("STRINGID_PLAYERGOTMONEY".to_string())));
                 }
                 if battle.battle.first_battle {
                     lines.extend(oak("gText_WinEarnsPrizeMoney"));
@@ -1742,17 +1748,19 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 }
             } else {
                 if mode != firered_native_prototype::master_trainers::DUEL_MODE {
-                    lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT")));
+                    lines.push((format!("{player} is out of\nusable POKéMON!"), Some("STRINGID_PLAYERWHITEOUT".to_string())));
                 }
                 if trainer.is_some() {
-                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER")));
+                    lines.push((firered_native_prototype::engine::trainer_end_line(false, player, &field.trainer_label), Some("STRINGID_PLAYERLOSTAGAINSTENEMYTRAINER".to_string())));
                 }
             }
         }
         _ => return,
     }
     field.end_said = true;
-    battle.battle.say_all(lines);
+    for (text, id) in lines {
+        battle.battle.say(text, id.as_deref());
+    }
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -7570,6 +7578,20 @@ pub(crate) mod trainer_battle_tests {
         app.update();
         let index = app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, _, i)| *i);
         assert_eq!(index, Some(1), "a press once the page is printed turns it");
+        // The hud prints his second page in the same frame, the press still JOY_NEW there and held after: that press was the first page's
+        // answer, so it speeds nothing up (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow took it). Held alone, his second page's
+        // letters come at MID's 4 frames each.
+        let mut printer = app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>();
+        let mut new_press = true;
+        while printer.progress().0 < 1 {
+            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, std::mem::take(&mut new_press), true);
+        }
+        let mut frames = 0;
+        while printer.progress().0 < 2 {
+            printer.print(&pages, 1, &pages[1], FRAME_SECS, MID_SETTING, false, true);
+            frames += 1;
+        }
+        assert_eq!(frames, 4, "held alone after the page-turning press: MID's 4 frames a letter");
     }
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the

@@ -754,9 +754,17 @@ const RETURN_FADE_SECS: f32 = 0.3;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
-/// 507-509), page by page, each waiting for the button.
-pub(super) fn oak_first_battle_start(player: &str) -> Vec<String> {
-    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"].iter().flat_map(|id| firered_native_prototype::engine::string_pages(id, player)).collect()
+/// 507-509), page by page, each waiting for the button; each page with whether its own string goes on after it (all but a string's last page:
+/// one string is one printer, text.c RENDER_STATE_CLEAR).
+pub(super) fn oak_first_battle_start(player: &str) -> Vec<(String, bool)> {
+    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"]
+        .iter()
+        .flat_map(|id| {
+            let pages = firered_native_prototype::engine::string_pages(id, player);
+            let last = pages.len().saturating_sub(1);
+            pages.into_iter().enumerate().map(move |(i, page)| (page, i < last))
+        })
+        .collect()
 }
 
 /// A battle's opening lines in FireRed's words, before "Go! {mon}!": a trainer's sText_Trainer1WantsToBattle and
@@ -817,7 +825,7 @@ fn opening_waits(trainer: bool, i: usize) -> bool {
 /// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399) with the Pokemon coming out of its ball, then
 /// `after` (OAK in the first battle), then the buttons. A trainer's last opening line has its Pokemon come out of its
 /// ball too.
-pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
+pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[(String, bool)]) -> Vec<Beat> {
     start_beats_staged(opening, own, after, opening.len() > 1)
 }
 
@@ -825,12 +833,12 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
 /// picture; then a trainer's battle (`staged`: its trainer is on the stage) is drawn in by the wipe with the foe's trainer alone
 /// in its pose, the versus shot while "would like to battle!" is up, and the close and the mid shots of its throw; a wild
 /// battle (or a trainer's with none on the stage) fades the white off to the battle's main view.
-pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String], staged: bool) -> Vec<Beat> {
+pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[(String, bool)], staged: bool) -> Vec<Beat> {
     start_beats_entering(opening, own, after, staged, false)
 }
 
 /// The opening beats; `walks_in`: the player's Pokemon is the follower beside him and walks in with no ball and no "Go!" line.
-pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[String], staged: bool, walks_in: bool) -> Vec<Beat> {
+pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(String, bool)], staged: bool, walks_in: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
     let trainer = trainer_opening(opening);
     if staged && trainer {
@@ -850,7 +858,9 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[Strin
         beats.push(if trainer && i + 1 == opening.len() {
             Beat::LineOut(l.clone(), 1)
         } else if opening_waits(trainer, i) || (ghost_opening(opening) && !(opening.len() == 3 && i == 1)) {
-            Beat::Page(l.clone(), false)
+            // Without the SILPH SCOPE, "The GHOST appeared!" and "Darn! The GHOST can't be ID'd!" are one string, sText_GhostAppearedCantId
+            // (battle_message.c 384): its first page goes on to its second.
+            Beat::Page(l.clone(), ghost_opening(opening) && opening.len() == 2 && i == 0)
         } else {
             Beat::Line(l.clone())
         });
@@ -862,7 +872,7 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[Strin
     } else if !own.is_empty() {
         beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     }
-    beats.extend(after.iter().map(|l| Beat::Page(l.clone(), false)));
+    beats.extend(after.iter().map(|(l, goes_on)| Beat::Page(l.clone(), *goes_on)));
     beats.push(Beat::Choose);
     beats
 }
@@ -2783,7 +2793,7 @@ pub(super) fn run(
         let own = if screen.battle.safari.is_some() { String::new() } else if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
-        let after: Vec<String> = if screen.battle.first_battle {
+        let after: Vec<(String, bool)> = if screen.battle.first_battle {
             oak_first_battle_start(player)
         } else {
             Vec::new()
@@ -4024,6 +4034,22 @@ fainted!".into(), id: None },
     fn oak_waits_for_the_button_and_a_plain_line_does_not() {
         let after = oak_first_battle_start("RED");
         assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
+        // One string is one printer: every page but each string's last goes on (gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling).
+        let ends: Vec<usize> = ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"]
+            .iter()
+            .scan(0, |at, id| {
+                *at += firered_native_prototype::engine::string_pages(id, "RED").len();
+                Some(*at - 1)
+            })
+            .collect();
+        for (i, (page, goes_on)) in after.iter().enumerate() {
+            assert_eq!(*goes_on, !ends.contains(&i), "page {i} ({page:?}) goes on in its string exactly when it is not a string's last");
+        }
+        // The ghost's opening without the SILPH SCOPE is one string of two pages; with it, the unveiling's lines are strings of their own.
+        let ghost = start_beats_from(&ghost_opening_lines(false), "Charmander", &[]);
+        assert!(ghost.iter().any(|b| matches!(b, Beat::Page(l, true) if l == GHOST_APPEARED)), "{ghost:?}");
+        let unveiled = start_beats_from(&ghost_opening_lines(true), "Charmander", &[]);
+        assert!(!unveiled.iter().any(|b| matches!(b, Beat::Page(_, true))), "{unveiled:?}");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
         // "Wild PIDGEY appeared!" waits too (its FireRed string holds a page wait): one press passes it.

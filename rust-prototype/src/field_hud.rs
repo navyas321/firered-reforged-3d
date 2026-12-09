@@ -29,6 +29,8 @@ pub(super) struct BoxPrinter {
     /// Which message is on the box: one script text, its pages as the field gave them, is one message with one printer (AddTextPrinter).
     serial: u64,
     pages: Vec<String>,
+    /// The page of the message on the box.
+    index: usize,
     /// The printer is still printing the page (IsTextPrinterActive), and the letters on the box of the page's letters; nothing while no
     /// dialogue is shown.
     printing: bool,
@@ -49,11 +51,15 @@ impl BoxPrinter {
     /// message. Returns what is on the box.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn print(&mut self, pages: &[String], index: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        // The press that turned the page was the printed page's answer (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow takes it);
+        // JOY_NEW is over by the next page's first frame, so it does not speed the next page up.
+        let turned = self.pages == pages && index != self.index;
         if self.pages != pages {
             self.serial += 1;
             self.pages = pages.to_vec();
         }
-        let printed = self.typed.show(self.serial, index, page, dt, speed, new_press, held);
+        self.index = index;
+        let printed = self.typed.show(self.serial, index, page, dt, speed, new_press && !turned, held);
         self.printing = !self.typed.done();
         self.progress = self.typed.progress();
         printed
