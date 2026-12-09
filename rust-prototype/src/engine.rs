@@ -7089,8 +7089,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // TRANSFORMed, there is none, or the user knows it already: then it jumps (fails). Else it takes MIMIC's
             // slot with at most 5 PP (the move's own if fewer), its name in gBattleTextBuff1, the slot marked mimicked.
             "mimicattackcopy" => {
-                // COPYCAT, an added move, has Showdown's failmimic flag (moves.ts 2860).
-                const FORBIDDEN: [&str; 6] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COPYCAT", MOVE_UNAVAILABLE];
+                // COPYCAT and BELCH, added moves, have Showdown's failmimic flag (moves.ts 2860 and 1205).
+                const FORBIDDEN: [&str; 7] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COPYCAT", "MOVE_BELCH", MOVE_UNAVAILABLE];
                 r.chosen_unavailable = true;
                 let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()) && may_take(b, data, m));
                 let copied = last.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !b.mons[actor].moves.contains(m));
@@ -13980,6 +13980,29 @@ mod tests {
         run_move(&mut knows, &all, 0, 0).unwrap();
         assert!(knows.log.iter().any(|l| l == "But it failed!"), "{:?}", knows.log);
         assert_eq!(knows.mons[0].mimicked, 0);
+    }
+
+    /// BELCH (an added move) has Showdown's failmimic flag (moves.ts 1205), as COPYCAT has: MIMIC after the foe's BELCH fails and copies nothing, where
+    /// the same turn after the foe's TACKLE copies it.
+    #[test]
+    fn mimic_cannot_copy_belch() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        assert!(runs_today(&all, "MOVE_MIMIC") && runs_today(&all, "MOVE_BELCH"));
+        let after = |last: &str| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MIMIC", "MOVE_GROWL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+            b.mons[1].last_move = Some(last.into());
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let belch = after("MOVE_BELCH");
+        assert!(belch.log.iter().any(|l| l == "But it failed!"), "{:?}", belch.log);
+        assert_eq!((belch.mons[0].moves[0].as_str(), belch.mons[0].mimicked), ("MOVE_MIMIC", 0));
+        let tackle = after("MOVE_TACKLE");
+        assert_eq!((tackle.mons[0].moves[0].as_str(), tackle.mons[0].mimicked), ("MOVE_TACKLE", 1), "{:?}", tackle.log);
     }
 
     /// F1 (engine-tail review): gLastMoves is written at the move's end (MOVEEND_UPDATE_LAST_MOVES 4251-4260), not
