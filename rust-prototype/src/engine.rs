@@ -9095,7 +9095,7 @@ fn mon(data: &battle::Data, species: &str, level: u16, moves: &[&str], all: &Bat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn data() -> (battle::Data, BattleData) {
@@ -17576,7 +17576,7 @@ mod tests {
     /// the target's last move used, landed or not (a foe's SPLASH, NORMAL: the user takes a type that resists it);
     /// ENDEAVOR against a target with no more HP is "It doesn't affect ...".
     #[test]
-    fn modern_details_for_follow_me_conversion_2_and_endeavor() {
+    pub(crate) fn modern_details_for_follow_me_conversion_2_and_endeavor() {
         let (d, all) = data();
         let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
         let fresh = |m: &str| {
@@ -18846,7 +18846,7 @@ mod tests {
     /// FIRE so special by type in FireRed) is physical there and the engine's; BITE likewise. A move the table
     /// lacks is not the engine's, and the engine's own path stops on it by name rather than play it as special.
     #[test]
-    fn under_the_split_the_category_is_modern_s() {
+    pub(crate) fn under_the_split_the_category_is_modern_s() {
         let (d, all) = data();
         for m in ["MOVE_FIRE_PUNCH", "MOVE_BITE", "MOVE_TACKLE"] {
             assert_eq!(battle::category(m), Some(battle::Category::Physical), "{m}");
@@ -18874,7 +18874,7 @@ mod tests {
     /// and FIGHTING half; DARK and GHOST no longer halved by STEEL; NORMAL and FIGHTING against GHOST still after the
     /// FORESIGHT separator.
     #[test]
-    fn fairy_is_modern_s_alone() {
+    pub(crate) fn fairy_is_modern_s_alone() {
         let (d, all) = data();
         let fire = type_table(&all).unwrap();
         assert!(fire.iter().all(|&(a, t, _)| a != 18 && t != 18), "FireRed's chart");
@@ -18900,7 +18900,7 @@ mod tests {
     /// MB-6 (D-303): sleep's count. FireRed's (Random() & 3) + 2 starts it at 2 to 5; with Modern's status rules 2 to
     /// 4 (Showdown random(2, 5): 1 to 3 turns asleep). SLEEP POWDER over 300 seeds each way.
     #[test]
-    fn modern_sleep_lasts_one_to_three_turns() {
+    pub(crate) fn modern_sleep_lasts_one_to_three_turns() {
         let (d, all) = data();
         let _ = DATA.set(Some(all.clone()));
         for modern in [false, true] {
@@ -18924,7 +18924,7 @@ mod tests {
     /// 115 -> 29, where FireRed's rounding down gives 19, 16, 28; DOUBLE-EDGE 33/100; STRUGGLE a quarter of the most HP
     /// (105 -> 26, harness mb2-struggle); half of what was drained, a half up; at least 1.
     #[test]
-    fn modern_recoil_and_drain_round_to_the_nearest() {
+    pub(crate) fn modern_recoil_and_drain_round_to_the_nearest() {
         for (dealt, want, firered) in [(78, 20, 19), (66, 17, 16), (115, 29, 28)] {
             assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, dealt, 105), want);
             assert_eq!(i64::from(dealt / 4), firered);
@@ -18937,12 +18937,51 @@ mod tests {
         assert_eq!(round_share(12, 1, 2), 6);
     }
 
+    /// MB-5, the battle's fractions switch played by a real turn: TAKE DOWN's recoil is a quarter of the damage dealt rounded down with FireRed's fractions and
+    /// rounded to the nearest (a half up) with Modern's, at least 1, for the same Pokemon and the same hit.
+    pub(crate) fn recoil_is_rounded_down_by_firered_s_fractions_and_to_the_nearest_by_modern_s() {
+        let (d, all) = data();
+        let mut a_quarter_is_not_whole = false;
+        for level in 30..=45 {
+            for modern in [false, true] {
+                let mut b = Battle::new(&d, 7);
+                b.flags = 3;
+                b.modern_fractions = modern;
+                b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TAKE_DOWN"], &all);
+                b.mons[1] = mon(&d, "Pidgey", level, &["MOVE_TACKLE"], &all);
+                // The same seed, so the same accuracy draw at every level: the assert says whether TAKE DOWN hit.
+                let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+                assert!(out.hit, "modern {modern}, level {level}: TAKE DOWN hit: {:?}", b.log);
+                let dealt = b.mons[1].stats[0] - b.mons[1].hp;
+                let recoil = if modern { ((dealt + 2) / 4).max(1) } else { (dealt / 4).max(1) };
+                assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "modern {modern}, level {level}, dealt {dealt}: {:?}", b.log);
+                a_quarter_is_not_whole |= dealt >= 4 && dealt % 4 >= 2;
+            }
+        }
+        // The two roundings differ only when the hit's quarter is 0.5 or more over a whole number: some level of the 16 must give such a hit, or the test cannot tell the rules apart.
+        assert!(a_quarter_is_not_whole, "some hit of the 16 has dealt % 4 >= 2");
+    }
+
+    /// MB-8, the details switch played under both: FOLLOW ME fails outside a double battle with Modern's details and works with FireRed's.
+    pub(crate) fn follow_me_fails_in_a_single_battle_only_with_modern_details() {
+        let (d, all) = data();
+        for modern in [false, true] {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.modern_details = modern;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_FOLLOW_ME"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.log.iter().any(|l| l.replace(char::from(10), " ") == "But it failed!"), modern, "modern details {modern}: {:?}", b.log);
+        }
+    }
+
     /// MB-4 (D-303): a critical hit's chance by stage. With Modern's critical hits the same stages (FOCUS ENERGY two, a
     /// high-critical move one) take 1/24, 1/8, 1/2 and always (stage 3 and up, FOCUS ENERGY with SLASH); FireRed's
     /// stay 1/16, 1/8, 1/4, 1/3. For 500 seeds each, critcalc says critical exactly when the draw is a multiple of
     /// the stage's chance.
     #[test]
-    fn critical_chances_by_stage() {
+    pub(crate) fn critical_chances_by_stage() {
         let (d, all) = data();
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
@@ -18981,7 +19020,7 @@ mod tests {
     /// through the game's reader; a null accuracy is FireRed's 0 (no draw). The battle data's moves, STRUGGLE and
     /// kinds' base stats too. THUNDER WAVE (accuracy 100 -> 90) and CURSE (??? -> GHOST) are named.
     #[test]
-    fn modern_numbers_equal_the_table() {
+    pub(crate) fn modern_numbers_equal_the_table() {
         let (d, all) = data();
         let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("modern.json")).unwrap()).unwrap();
         let modern = all.with_modern_numbers().unwrap();
@@ -19125,7 +19164,7 @@ mod tests {
     /// player's TACKLE stronger, SOULBADGE what the player takes weaker, THUNDERBADGE the player's speed 1.1 times; a
     /// foe gets none; the badges are the ones the field gives the battle (BADGE STAT BOOSTS: none given in today's games' rules).
     #[test]
-    fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
+    pub(crate) fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
         let (d, fire) = data();
         let hit = |actor: usize, badges: u8, modern: bool| {
             let mut b = Battle::new(&d, 7);
@@ -20432,7 +20471,7 @@ and found its ORAN BERRY!"), "{:?}", go(true));
     /// battle: FIRE PUNCH hits about a fifth harder, a move that is no punch (EMBER) is as it was, and under FireRed's rules the
     /// ability does nothing. The three abilities of this piece stand on the whole-built list.
     #[test]
-    fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
+    pub(crate) fn iron_fist_acts_on_a_punch_under_modern_abilities_only() {
         let (d, all) = data();
         for modern in [false, true] {
             let rules = if modern { all.with_modern_numbers().unwrap() } else { all.clone() };

@@ -5135,7 +5135,7 @@ impl Battle {
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
-    fn resolve_faint(&mut self, data: &Data, winner: usize) {
+    pub(crate) fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
@@ -6201,7 +6201,7 @@ impl Battle {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
@@ -7192,7 +7192,7 @@ mod tests {
     /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
     /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
     #[test]
-    fn the_split_asks_the_move_and_firered_original_is_unchanged() {
+    pub(crate) fn the_split_asks_the_move_and_firered_original_is_unchanged() {
         let data = Data::source();
         let missing: Vec<&String> = data.moves.iter().filter(|(_, m)| m.category.is_none()).map(|(id, _)| id).collect();
         assert!(missing.is_empty(), "battle moves with no category: {missing:?}");
@@ -7240,7 +7240,7 @@ mod tests {
     /// (ABSORB, EMBER, THUNDER SHOCK, VINE WHIP, WATER GUN, each same-type and super effective), which FireRed's
     /// order (random last, the bonus and the type rounded down) gets 1 or 2 HP wrong.
     #[test]
-    fn the_modern_formula_gives_the_simulator_s_damage() {
+    pub(crate) fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
@@ -7278,7 +7278,7 @@ mod tests {
     /// games: the six first-run critical cases' damage in the simulator's generation 9 (highest roll), which FireRed's
     /// two times overshoots in every one.
     #[test]
-    fn a_modern_critical_hit_is_one_and_a_half_times() {
+    pub(crate) fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
@@ -7301,7 +7301,7 @@ mod tests {
     /// physical hit is halved as a modifier after the type (rounded half down: 41 -> 20) with them, inside the
     /// formula without them.
     #[test]
-    fn modern_paralysis_and_burn() {
+    pub(crate) fn modern_paralysis_and_burn() {
         let data = Data::source();
         let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
@@ -7354,7 +7354,7 @@ mod tests {
     /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
     /// except on the one draw in four it errs.
     #[test]
-    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+    pub(crate) fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
         let data = Data::source();
         let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
         let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
