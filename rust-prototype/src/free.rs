@@ -669,7 +669,7 @@ impl Controller {
         game.sky_tick();
         if interact {
             // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
-            if game.sky.is_none() {
+            if game.sky.is_none() || game.dialogue.is_some() {
                 self.interact(game, world);
             }
             return;
