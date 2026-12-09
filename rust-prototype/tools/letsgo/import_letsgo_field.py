@@ -1446,7 +1446,7 @@ def tree_fits(md, aparts, fm, ground, log, mid):
     return [moved.get(p['key'], p) for p in aparts]
 
 
-def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None):
+def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
     each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
@@ -1464,6 +1464,14 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None):
                 footprints['clusters'].append(cluster_footprint(cluster, ground, strict))
             continue
         box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
+        at_entry = any(box[0] - 0.5 <= x <= box[1] + 0.5 and box[2] - 0.5 <= z <= box[3] + 0.5 for x, z in entry_cells)
+        if f['after'] > 0 and not at_entry:
+            # D-898: a cluster that stands at none of FireRed's entries is not a building (Celadon's plaza piece): it is never hidden, only listed
+            if footprints is not None:
+                footprints['clusters'].append(cluster_footprint(cluster, ground, strict))
+            log(f'{mid}: piece at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
+                f'(best leaves {f["after"]}): it stands at none of the entries of FireRed, so it is no building and is left as it is (D-898)')
+            continue
         if f['after'] > 0:
             # D-614 (saffron-footprint-fit, D-894): a building no door places (it has no door node of its own to pair with an entry) that no
             # footprint fit clears is hidden WHOLE, every part of it as one unit; the stand-in of its entry takes its place. The same rule as
@@ -1992,7 +2000,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
-            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints)
+            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
             aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
