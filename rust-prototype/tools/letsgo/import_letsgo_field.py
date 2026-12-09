@@ -1900,6 +1900,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         model_wet |= {(i // md['res'], j // md['res']) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
     dry -= model_wet
     under_bridge = bridge_cells - model_wet
+    if under_bridge:
+        log(f'{mid}: sea kept under {len(under_bridge)} bridge cell(s) (CE-3): {json.dumps(sorted(list(c) for c in under_bridge))}')
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
