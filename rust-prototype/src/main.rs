@@ -10,6 +10,7 @@ macro_rules! eprintln {
     }};
 }
 mod bag_draw;
+mod item_balls;
 mod boxes_screen;
 mod ride_field;
 mod field_fx_draw;
@@ -63,6 +64,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -168,6 +170,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -181,6 +184,7 @@ mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
 mod flat_check;
+mod sky_band;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -950,6 +954,12 @@ fn main() {
             persistence.notice = Some((line, 10.));
         }
     }
+    // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_items(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
@@ -1305,6 +1315,7 @@ fn main() {
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::SceneAhead>()
+        .init_resource::<presentation::BorderAhead>()
         .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
@@ -1413,7 +1424,7 @@ fn main() {
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
-        .add_systems(Update, gpu_watch::force)
+        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
         .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
             let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
             move || on
@@ -1445,7 +1456,8 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
-        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke))
+        // The battle looks smoke names what the render world did beside a slow frame (stutter_smoke::machine_beside).
+        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke || battle_looks))
         // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
         // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
         .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
@@ -1467,6 +1479,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<screens_up::ScreensUp>()
+        .init_resource::<field_hud::BoxPrinter>()
         .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
         .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
@@ -1570,6 +1583,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
@@ -1609,6 +1627,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
+        .init_resource::<item_balls::ItemPictures>()
+        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
@@ -1630,6 +1650,7 @@ fn main() {
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1668,6 +1689,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1712,8 +1735,12 @@ fn main() {
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
+        // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
+        // all three see it dirty and return: that frame does only the crossing, and the ahead work for the new map starts on the next one.
+        .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
@@ -1726,6 +1753,8 @@ fn main() {
         .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .init_resource::<cpu_copies::MeshBounds>()
+        .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()
         .init_resource::<scenery_loaded::SceneryLoaded>()
@@ -1784,7 +1813,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
+    (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1861,8 +1890,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -2123,6 +2152,12 @@ fn input(
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
+        // TEXT SPEED: SLOW, MID, FAST, INSTANT, SLOW.
+        if pick == Some(KeyCode::IntlRo) {
+            let mut r = session.state.rules();
+            r.text_speed = Some((r.text_speed() + 1) % 4);
+            session.state.rules = Some(r);
+        }
         // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
         if pick == Some(KeyCode::NonConvert) {
             let mut r = session.state.rules();
@@ -2278,7 +2313,8 @@ fn input(
             p.pitch = 0.42;
         }
     }
-    if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+    // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
+    if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !printer.printing() {
         s.controls.interact = true;
     }
     let held = |a, b| i32::from(keys.pressed(a) || keys.pressed(b));
@@ -2466,6 +2502,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
+    (time, keys, replay, mut printer): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, ResMut<field_hud::BoxPrinter>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2542,6 +2579,26 @@ fn hud(
     } else if font.font_size != 19. || font.font != Handle::default() {
         **font = TextFont { font_size: 19., ..default() };
     }
+    // TEXT SPEED: FireRed's printer (talk.rs Typed) prints the dialogue's page a letter at a time, game frame by game frame on the
+    // field's own clock (`advance`: the game speed, or a replay's one frame an update). One script text is one message with one printer
+    // across its pages; a new text (other pages, or the box shown again) is a new printer. A hint or notice in the box widens it and
+    // shows it whole while the page's printer goes on.
+    let speed = session.state.rules().text_speed();
+    firered_native_prototype::talk::set_speed(speed);
+    let body = match s.game.dialogue.as_ref().filter(|_| !p.menu) {
+        Some((_, pages, i)) => {
+            // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
+            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
+            let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
+            let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
+            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
+            if box_of_a_line { printed } else { body }
+        }
+        None => {
+            printer.clear();
+            body
+        }
+    };
     if text.0 != body {
         text.0 = body;
     }

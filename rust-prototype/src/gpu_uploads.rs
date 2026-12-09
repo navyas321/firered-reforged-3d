@@ -71,6 +71,10 @@ impl Plugin for GpuUploadsPlugin {
         render.insert_resource(WatchMaterials(self.0 || std::env::var_os("FR3D_RIDE_SMOKE").is_some()));
         render.add_systems(Render, note_prepare.after(RenderSystems::PrepareAssets).before(RenderSystems::Queue));
         render.add_systems(ExtractSchedule, report);
+        // The ride smoke's report of the mount's draw from the render world (models::mount_render_report).
+        if std::env::var_os("FR3D_RIDE_SMOKE").is_some() {
+            render.add_systems(ExtractSchedule, super::models::mount_render_report);
+        }
         app.world_mut().resource_mut::<GpuUploads>().render_side = true;
     }
 }

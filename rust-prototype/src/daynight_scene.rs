@@ -114,6 +114,16 @@ pub(super) fn where_am_i(s: Res<Simulation>, p: Res<Preferences>, scenery: Optio
     }
 }
 
+/// The map is in the shade now (weather.rs).
+pub(super) fn weather_shade(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::shaded(&s.world.map(&s.game.map).weather, session.state.weather)
+}
+
+/// A fog drifts over the map now (weather.rs).
+pub(super) fn weather_fog(s: &Simulation, session: &persistence::Session) -> bool {
+    firered_native_prototype::weather::foggy(&s.world.map(&s.game.map).weather, session.state.weather)
+}
+
 /// Moves the game's clock while the player can walk (GAME TIME only: PC CLOCK follows the PC and ALWAYS DAY stands at noon) and works
 /// out the hour's light.
 pub(super) fn clock(
