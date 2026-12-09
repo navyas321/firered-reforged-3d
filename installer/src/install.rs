@@ -40,6 +40,9 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
+    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
+    /// touches the player's own entry.
+    pub register: bool,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
     pub again: Again,
@@ -1119,8 +1122,12 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
-    system::register_uninstall(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
-    cx.log("shortcuts and uninstall entry added");
+    if plan.register {
+        system::register_uninstall(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+        cx.log("shortcuts and uninstall entry added");
+    } else {
+        cx.log("shortcuts added; no uninstall entry (--no-register)");
+    }
     Ok(())
 }
 
@@ -1370,7 +1377,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, register: true, rom: None, letsgo: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {

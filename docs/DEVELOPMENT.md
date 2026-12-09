@@ -81,7 +81,7 @@ Command line, for tests and for Windows' Add/Remove Programs:
 
 ```
 Setup.exe --unattended --dir <folder> [--rom <gba>] [--letsgo <nsp> --keys <prod.keys> [--update <nsp>]]
-          [--no-shortcuts] [--fullscreen] --result <json>
+          [--no-shortcuts] [--no-register] [--fullscreen] --result <json>
 Setup.exe --unattended --uninstall --dir <folder> [--keep-save] --result <json>
 Setup.exe --uninstall          # opens on the remove page
 ```
