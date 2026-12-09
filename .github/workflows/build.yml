@@ -500,6 +500,10 @@ jobs:
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-tour-plan.ps1
 
+      - name: The slow tests' log keeps a failing test's whole cargo output (no compiler; a stand-in cargo)
+        if: ${{ steps.version.outputs.tools == 'true' }}
+        run: ./tools/test-run-slow-tests.ps1
+
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
         run: |
           python tools/test_release_page.py
