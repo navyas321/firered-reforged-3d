@@ -11,17 +11,23 @@ param([switch]$InPlace, [string]$Store = '')
 $ErrorActionPreference = 'Stop'
 $proto = Split-Path $PSScriptRoot -Parent
 
-function Invoke-Make([string]$root) {
+# The pinned reference checkouts (pret/pokefirered, Showdown) of a tree: cloned when missing, checked out at the pins its fetch scripts name.
+function Invoke-Fetch([string]$root) {
+    & "$root\tools\fetch-reference.ps1"
+    & "$root\tools\fetch-modern.ps1"
+}
+
+# -Fetched: the reference checkouts the importers read are already at their pins (a stage reads the tree's own, linked, see below).
+function Invoke-Make([string]$root, [switch]$Fetched) {
     Push-Location $root
     try {
-        & "$root\tools\fetch-reference.ps1"
-        & "$root\tools\fetch-modern.ps1"
+        if (-not $Fetched) { Invoke-Fetch $root }
         # A reference checkout with changes would make data CI cannot make: refused, never cached.
         foreach ($r in 'pokefirered', 'pokemon-showdown') {
             $dirty = @(git -C (Join-Path $root "reference\$r") status --porcelain)
             if ($dirty.Count) { throw "reference\$r has $($dirty.Count) changed or untracked paths (first: $($dirty[0])); the data would not be what GitHub makes" }
         }
-        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat') {
+        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille') {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
         }
@@ -70,6 +76,23 @@ function Test-Made($dir) {
 }
 if (Test-Made $out) { "FR3D_GAME_DATA=$out\data"; return }
 
+# A work folder links this tree's reference checkouts (junctions, see the stage below). Each link is removed by itself first (the link, never
+# the checkout it points at: Windows PowerShell's Remove-Item -Recurse can walk into a junction and empty the tree's checkout), then the plain
+# folder goes. A work folder of an older make_data holds real copies and no links: the plain removal takes it.
+function Remove-Work([string]$dir) {
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    foreach ($r in 'pokefirered', 'pokemon-showdown') {
+        $link = Join-Path $dir "rust-prototype\reference\$r"
+        # GetAttributes reads the link itself, never its target (a broken junction is still found). Only "not there" is let through (an older
+        # work folder without that checkout); any other failure throws here, before the recursive removal below could walk through the link.
+        # (Not [IO.Directory]::Exists: it returns false on any error, an access denied included.)
+        $a = $null
+        try { $a = [IO.File]::GetAttributes($link) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { }
+        if ($null -ne $a -and ($a -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
+
 New-Item -ItemType Directory -Force $Store | Out-Null
 # One maker at a time per hash.
 $lock = "$out.lock"
@@ -99,23 +122,24 @@ try {
     # A folder that is there but not a made one (cleaned in part, or the manifest lost) is made again.
     if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
     $work = "$out.work"
-    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    Remove-Work $work
     $stage = Join-Path $work 'rust-prototype'
     New-Item -ItemType Directory -Force $stage | Out-Null
-    # A private copy of what the importers read: the tracked files outside src and tests, and the reference checkouts when this tree has them.
+    # A private copy of the tracked files outside src and tests (what the hash is taken over). The reference checkouts are NOT copied (about
+    # 10,000 files, minutes of disk per hash, several makers at once, d716h 12-07): this tree's own are put at their pins first (the fetch
+    # scripts are this tree's, so the same pins the stage would fetch) and the stage reads them in place, through a junction each.
     foreach ($f in @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'tests/*' })) {
         $to = Join-Path $stage $f
         New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
         Copy-Item -LiteralPath (Join-Path $proto $f) -Destination $to
     }
+    Invoke-Fetch $proto
+    New-Item -ItemType Directory -Force (Join-Path $stage 'reference') | Out-Null
     foreach ($r in 'pokefirered', 'pokemon-showdown') {
-        if (Test-Path -LiteralPath (Join-Path $proto "reference\$r")) {
-            New-Item -ItemType Directory -Force (Join-Path $stage 'reference') | Out-Null
-            Copy-Item -LiteralPath (Join-Path $proto "reference\$r") -Destination (Join-Path $stage 'reference') -Recurse
-        }
+        New-Item -ItemType Junction -Path (Join-Path $stage "reference\$r") -Target (Join-Path $proto "reference\$r") | Out-Null
     }
     New-Item -ItemType Directory -Force (Join-Path $stage 'data') | Out-Null
-    Invoke-Make $stage
+    Invoke-Make $stage -Fetched
     $new = "$out.new"
     if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
     New-Item -ItemType Directory -Force $new | Out-Null
@@ -125,7 +149,7 @@ try {
     [ordered]@{ inputsHash = $h; made = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); fileCount = $files.Count; inputs = $tracked.Count; files = @($rows) } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$new\manifest.json" -Encoding ascii
     Rename-Item -LiteralPath $new -NewName $h
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Work $work
 } finally {
     Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
 }

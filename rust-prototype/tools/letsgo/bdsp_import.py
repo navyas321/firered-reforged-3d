@@ -1,16 +1,19 @@
 """Brilliant Diamond importer, the part 0.18.0 builds: models and the nine clips of kinds 152 to 386, one .glb each.
 
-usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run]
+usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain]
+       or: python -I tools/letsgo/bdsp_import.py <output folder> --nsp=<game.nsp> [--update-nsp=<update.nsp>] --keys=<prod.keys> --work=<scratch folder> [--hactool=<hactool.exe>]
 
 The RomFS root is the folder holding Data/StreamingAssets/AssetAssistant, unpacked from your own copy of Pokemon Brilliant
 Diamond (with its update 1.3.0, v393216). Needs Python 3.10+, UnityPy 1.24.2 and Pillow (bdsp_unity.py); nothing is downloaded.
 
 It is OFF by default everywhere: Setup does not run it (the recipe `bdsp_pokemon` in installer/recipes.json is disabled), and nothing
-else calls it. Writes <output>/pmNNNN.glb per kind and <output>/bdsp-report.json (per kind: the nine clips found, the roles
-missing, the materials written and left out, the decoded counts). It writes no manifest row, no portrait and no measure
-(size, floor, turn envelope): those are 0.20.0, with the eyes and the shading.
+else calls it. By default the finished stages run (bdsp_stages.py): per kind and form the normal, shiny and female looks under
+<output>/models/<key>/, the manifest <output>/models/slice-models.json merged beside any Let's Go entries, and <output>/bdsp-report.json
+(per kind and look: every material written or left out with how, the submeshes Unity does not draw, the roles with no clip; the failures).
+--plain keeps the 0.18.0 flat pmNNNN.glb output, with the same per-kind report.
 
-A kind that fails to read is listed in the report and skipped: one bad model never stops the rest (BD-10).
+A game table that cannot be read ends the run with its error before anything is written. A kind that fails to read is listed under `failed`
+in the report and the run goes on with the rest (BD-10); the run then exits 1.
 """
 import json
 import os
@@ -22,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bdsp_clips as bc
 import bdsp_reader as br
+import bdsp_stages as st
 
 
 def parse_kinds(text):
@@ -39,10 +43,108 @@ def parse_kinds(text):
     return sorted(out)
 
 
+def finish(romfs, out, kinds, catalog, bu, bb):
+    """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
+    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
+    balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
+    import bdsp_clips as bc
+    import bdsp_measure as bm
+    import import_letsgo_pokemon as lp      # drawn_height: Let's Go's size rule (D-16, D-33)
+    variants = st.choose_variants(catalog, set(kinds))
+    print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
+    # A table that cannot be read ends the run (st.TableError, or SystemExit from the reader), named: no numbers and no hit frames is not a model.
+    numbers = st.kind_numbers(catalog)
+    timing = bu.read_motion_timing(romfs)
+    print('bdsp: MotionTimingData: %d rows, fields: %s' % (len(timing), ', '.join(sorted(timing[0]))))
+    hits = st.hit_frames(timing)
+    models = os.path.join(out, 'models')
+    path = os.path.join(models, 'slice-models.json')
+    manifest = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
+    entries, failed, t0 = [], {}, time.time()
+    for problem in st.coverage_problems(kinds, {int(r['MonsNo']) for r in catalog}, variants):     # a kind or form the table lacks fails the run, named
+        failed['table'] = (failed.get('table', '') + '; ' if 'table' in failed else '') + problem
+    blends, per_kind = [], {}
+    origin_hash = bc.crc_path(br.SKELETON_ROOT)
+    for v in variants:
+        try:
+            made, clips, speed, missing, looks = {}, None, {}, [], {}
+            if st.shiny_problems(v):
+                raise ValueError('; '.join(st.shiny_problems(v)))
+            for look, row, _ in st.files_of(v):
+                try:
+                    sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                    looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
+                                       missing_roles=rep['missing_roles'])
+                    lacking = [r for r in bc.REQUIRED if r not in chosen]
+                    if lacking or not meshes:
+                        raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
+                    data, report = br.write_model(sk, meshes, materials, chosen)
+                    br.parse_glb(data)
+                except Exception as ex:
+                    raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
+                made[look] = data
+                blends += ['%s %s: %s: %s, alpha x %r' % (v['key'], look, m['material'], m.get('blend') or 'alpha', m.get('alpha_factor', 1.0))
+                           for m in rep['materials'] if m.get('blend') or 'alpha_factor' in m]
+                if look == 'normal':
+                    clips, missing = report, rep['missing_roles']
+                    speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
+            kept = st.keep_looks(made)
+            # The tables first: a kind they do not hold fails before any of its files is written (a rerun into the same folder never
+            # keeps files whose manifest entry is an older run's).
+            key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
+            if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
+                raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
+            key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
+            if key_f is not None and key_f not in hits:     # the female look takes the female row of the table: without it the run fails
+                raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
+            st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
+            folder = os.path.join(models, v['key'])
+            os.makedirs(folder, exist_ok=True)
+            for look, (data, _) in kept.items():
+                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
+                    f.write(data)
+            # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py)
+            own = bm.own_height(os.path.join(folder, v['key'] + '.glb'))
+            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
+                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own))
+            e['missing_roles'] = missing
+            entries.append(e)
+        except Exception as ex:      # BD-10: one bad kind is listed, never fatal
+            failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
+            traceback.print_exc(limit=2)
+        per_kind[v['key']] = looks
+    # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
+    ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
+    entries += ball_entries
+    failed.update(ball_failed)
+    os.makedirs(models, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
+                   blends=blends, kinds=per_kind, balls=ball_reports)
+    with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
+        json.dump(summary, f, indent=1)
+    print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
+    return 1 if failed else 0
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
+    opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
+    if opt('--nsp'):
+        # your own game files: hactool opens them into <work>/romfs first (bdsp_romfs.py); then the stages run on that folder
+        import bdsp_romfs as rf
+        if len(args) != 1 or not opt('--keys') or not opt('--work'):
+            print(__doc__)
+            return 2
+        try:
+            romfs = rf.unpack(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), opt('--hactool') or 'hactool')
+        except rf.RomfsError as e:
+            print('bdsp: ' + str(e))
+            return 1
+        args = [romfs, args[0]]
     if len(args) != 2:
         print(__doc__)
         return 2
@@ -57,6 +159,9 @@ def main(argv):
         for k in sorted(rows):
             print('  %d -> %s' % (k, json.dumps(br.bundle_names(rows[k]['AssetBundleName']))))
         return 0
+    if '--plain' not in flags:
+        import bdsp_balls
+        return finish(romfs, out, kinds, catalog, bu, bdsp_balls)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

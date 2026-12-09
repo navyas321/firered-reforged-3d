@@ -69,15 +69,36 @@ def _components(n, polys):
     return sorted(out.values(), key=min)
 
 
-def parts(m, root, decode):
+class Placed:
+    """A model's vertices placed at `root` (tx, tz, scale): each mesh's [(x, y, z) tiles], made once from its positions alone
+    (`decode_positions(mesh)` -> (n, positions), gf2glb.decode_positions) and shared by parts() and area_rules.model_parts(), which
+    otherwise each make their own from a decode of every attribute. The lists are never changed by their users."""
+
+    def __init__(self, m, root, decode_positions):
+        self.m, self.root, self.decode_positions, self.meshes = m, root, decode_positions, {}
+
+    def __call__(self, mi):
+        """(n, the placed vertices) of mesh `mi`."""
+        if mi not in self.meshes:
+            tx, tz, s = self.root
+            n, ps = self.decode_positions(self.m['meshes'][mi])
+            self.meshes[mi] = (n, [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in ps])
+        return self.meshes[mi]
+
+
+def parts(m, root, decode, placed=None):
     """Every connected part of the model: dict(group, first (its lowest vertex), path, mats, verts [(x, y, z) tiles],
-    centre (x, z)). Parts are named (group, first) as gf2glb.convert(shift=...) names them."""
+    centre (x, z)). Parts are named (group, first) as gf2glb.convert(shift=...) names them. `placed`: a Placed of the model at
+    `root`, whose vertices are used (and shared) instead of decoding each mesh here."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
-        n, cols = decode(mesh)
-        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        if placed is not None:
+            n, pos = placed(grp['mesh'])
+        else:
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
         mats = sorted({m['materials'][p['material']]['name'] or '' for p in mesh['polys']})
         path = bone_path(m, grp['bone'])
         for comp in _components(n, [p['faces'] for p in mesh['polys']]):
@@ -143,11 +164,28 @@ def tile_face(tile, opening):
     return {'down': (x, z + 0.5), 'up': (x, z - 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[opening]
 
 
+# FireRed's arrow warps (pokefirered include/constants/metatile_behaviors.h:74-77): MB_EAST_ARROW_WARP 0x62, MB_WEST_ARROW_WARP 0x63,
+# MB_NORTH_ARROW_WARP 0x64, MB_SOUTH_ARROW_WARP 0x65, by the side of the cell the arrow points to.
+ARROW_WARPS = {0x62: 'right', 0x63: 'left', 0x64: 'up', 0x65: 'down'}
+
+
+def entry_face(entry, opening):
+    """The face a building's door is set on for an entry (`entries`). A door cell (a house's MB_WARP_DOOR, a cave door) is in the building's
+    front: the face is the cell's side the door opens to (`tile_face`). An arrow warp is not: the player stands ON the warp cell and is
+    warped when he walks on the way its arrow points (field_control_avatar.c:825-840 TryArrowWarp, :944-958 IsArrowWarpMetatileBehavior),
+    so the cell is ground in front of the building and the building's face is the cell's side the arrow points to (Saffron's Route 8 gate:
+    (58, 27) is MB_EAST_ARROW_WARP, its gate's west face at x 58.5, not 57.5 over the cell one walks up by)."""
+    side = entry.get('arrow')
+    return tile_face(entry['at'], side if side else opening)
+
+
 def entries(fm, maps):
     """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
     by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
     are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind)."""
     out = []
+    behaviours = fm.get('behaviors') or []
+    width = len(fm['tiles'][0])
     for w in fm['warps']:
         to = maps.get(w['map'], {})
         if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
@@ -161,6 +199,9 @@ def entries(fm, maps):
     for e in out:
         e['at'] = (sum(c[0] for c in e['cells']) / len(e['cells']), sum(c[1] for c in e['cells']) / len(e['cells']))
         e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') else 'cave')
+        # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
+        arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
+        e['arrow'] = arrows.pop() if len(arrows) == 1 else None
     return out
 
 
@@ -245,7 +286,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             continue
         tile = tiles[pairs[i]]
         fx, fz = door_face(d)
-        tx, tz = tile_face(tile, d['opening'])
+        tx, tz = entry_face(entry_rows[pairs[i]], d['opening'])
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
         report['paired'].append((d, tile))
@@ -518,8 +559,9 @@ def fence_runs(fm):
     """FireRed's fence runs (scenery_fit::runs): rows first; a lone cell is a row unless fence goes on above or
     below it. Each run: (along_x, line, from, to)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    rails = fm.get('rails') or ()      # R17: a lane map's rails (lane_fit.rail_cells) are fence, whatever their metatile
     def fence(x, z):
-        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (fm['cells'][z * w + x] & 0x3ff) in FENCES
+        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and ((fm['cells'][z * w + x] & 0x3ff) in FENCES or (x, z) in rails)
     out = []
     for z in range(h):
         x = 0
@@ -798,6 +840,13 @@ def building_boxes(mat_tris):
             b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
         boxes.append(b)
     return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
+
+
+def body_boxes(mats_by_scene):
+    """CM-1: the ground footprints of the buildings' bodies: `building_boxes` of every scene but a cave mouth's (`mouth` in its
+    manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
+    material, triangle)])]."""
+    return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
 
 
 def building_cells(fm, boxes):

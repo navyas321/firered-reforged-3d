@@ -286,14 +286,14 @@ def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
     return drop, trunks, keep
 
 
-def firered_ground(tiles, base, res=4):
+def firered_ground(tiles, base, res=4, south=None):
     """FireRed's own ground for a route (BL-3047 option B, D-184, LS-3b): every ledge row is one step of half a
     tile, higher to the north (the side you jump from). Within a ledge row a ledge cell keeps the upper height
     up to its south edge (its terrace face), and every other cell slopes the half tile from its north edge to
     its south edge, so where the ledge does not span the route you walk round it on a ramp.
     Returns (res, grid[h*res][w*res]) in tiles, from `base` at the south edge."""
     h, w = len(tiles), len(tiles[0])
-    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row})
+    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row} if south is None else set(south))   # R24 (F4): `south` names the rows of south ledges
     grid = np.zeros((h * res, w * res), dtype=np.float32)
     for j in range(h * res):
         z = (j + 0.5) / res - 0.5
@@ -313,15 +313,19 @@ def r_band(r, z):
     return r - 0.5 <= z < r + 0.5
 
 
-def sample(res, grid, x, z):
-    """Bilinear height of a grid at tile coordinates, clamped at the edges (as models.rs Heights::at)."""
+def sample_lerp(res, grid, x, z):
+    """R3: the bilinear height of `sample`, written a + (b - a) t: where the samples round the point are equal it is that value exactly (sample's
+    a (1 - t) + b t can be a rounding off it). For a comparison with a height set on the grid (area_rules.sunk_parts), never for the ground itself."""
     H, W = len(grid), len(grid[0])
     gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
     gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
     x0, z0 = int(gx), int(gz)
     x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
     fx, fz = gx - x0, gz - z0
-    top = grid[z0][x0] * (1 - fx) + grid[z0][x1] * fx
-    bottom = grid[z1][x0] * (1 - fx) + grid[z1][x1] * fx
-    return top * (1 - fz) + bottom * fz
+    top = grid[z0][x0] + (grid[z0][x1] - grid[z0][x0]) * fx
+    bottom = grid[z1][x0] + (grid[z1][x1] - grid[z1][x0]) * fx
+    return top + (bottom - top) * fz
+
+
+from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 

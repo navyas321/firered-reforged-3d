@@ -24,6 +24,29 @@ fn walk(app: &mut App, direction: Cell, ticks: u32, said: &mut Vec<String>) {
     }
 }
 
+/// One step `direction` with the game's own tick and the field's frame between: it ends on the frame after the tick the step ends on
+/// (`Game::step_ended_at`), so the field has seen him stand on the new cell (its step, and the encounter roll of it), or on a battle or a
+/// script begun. A step the game refuses (facing that way, nothing under way, and the tick starts none) fails the test by name.
+fn step_once(app: &mut App, direction: Cell, said: &mut Vec<String>) {
+    let ended = app.world().resource::<Simulation>().game.step_ended_at;
+    loop {
+        frame(app, false);
+        said_now(app, said);
+        if battle_on(app) {
+            return;
+        }
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        if sim.game.pending_script.is_some() || sim.game.script_locked || (sim.game.step_ended_at != ended && sim.game.motion.is_none()) {
+            return;
+        }
+        let ready = sim.game.facing == direction && !sim.game.busy();
+        let at = (sim.game.map.clone(), sim.game.position);
+        sim.game.tick(&sim.world, Input { direction: Some(direction), ..Default::default() });
+        assert!(!(ready && sim.game.motion.is_none() && sim.game.step_ended_at == ended), "the step {direction:?} from {at:?} was refused");
+    }
+}
+
 /// The line on the screen now, once.
 fn said_now(app: &App, said: &mut Vec<String>) {
     if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
@@ -143,8 +166,8 @@ fn the_cycling_road_turns_back_a_walker_and_puts_a_rider_on_the_bike() {
 
 /// The slope (bike.c BikeInputHandler_Normal, BikeTransition_Downhill and _Uphill): on a pull-down tile of Route 17 a rider with no key
 /// held is taken south, four ticks a tile; DOWN does the same; any other direction, or B held with a direction, is a walk of sixteen ticks
-/// a tile the way he asked; one on foot, or a rider on an ordinary tile, is not pulled at all. (A step is its ticks and the tick that
-/// starts it.)
+/// a tile the way he asked; one on foot, or a rider on an ordinary tile, is not pulled at all. (A step is its ticks, counting the tick of the
+/// key: event_object_movement.c's Step0 moves the sprite its first frame in the frame it starts.)
 #[test]
 fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
     let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -170,12 +193,12 @@ fn the_slope_pulls_a_rider_south_and_a_walker_is_not_pulled() {
     let slope = Cell(5, 4);
     assert!(firered_native_prototype::is_pull_down(world.map("route17").behavior(slope)), "Route 17's cell {slope:?} is the slope");
     // No key: down the slope, fast. DOWN: the same.
-    assert_eq!(step(on(slope, true), Input::default()), (Cell(5, 5), 5), "no key: south in four ticks");
-    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), ..Default::default() }), (Cell(5, 5), 5), "DOWN is the same");
+    assert_eq!(step(on(slope, true), Input::default()), (Cell(5, 5), 4), "no key: south in four ticks");
+    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), ..Default::default() }), (Cell(5, 5), 4), "DOWN is the same");
     // UP: the way back is a walk (sixteen ticks a tile), also with B held; B held with DOWN walks down at that pace too.
-    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), ..Default::default() }), (slope, 17), "UP walks");
-    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), run: true, ..Default::default() }), (slope, 17), "B and UP walk too");
-    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), run: true, ..Default::default() }).1, 17, "B and DOWN: no pull, a walk");
+    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), ..Default::default() }), (slope, 16), "UP walks");
+    assert_eq!(step(on(Cell(5, 5), true), Input { direction: Some(UP), run: true, ..Default::default() }), (slope, 16), "B and UP walk too");
+    assert_eq!(step(on(slope, true), Input { direction: Some(Cell(0, 1)), run: true, ..Default::default() }).1, 16, "B and DOWN: no pull, a walk");
     // On foot nothing pulls him; off the slope a rider rides as he does.
     let mut walker = on(slope, false);
     for _ in 0..40 {
@@ -230,7 +253,7 @@ fn a_fainted_team_still_meets_the_safari_zones_pokemon() {
     }
     let mut said = Vec::new();
     for n in 0..400 {
-        walk(&mut app, if n % 2 == 0 { Cell(1, 0) } else { Cell(-1, 0) }, 24, &mut said);
+        step_once(&mut app, if n % 2 == 0 { Cell(1, 0) } else { Cell(-1, 0) }, &mut said);
         if battle_on(&app) {
             break;
         }

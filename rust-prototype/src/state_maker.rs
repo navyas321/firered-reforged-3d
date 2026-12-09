@@ -93,6 +93,10 @@ pub struct Step {
     /// The POKeDEX holds at least this many kinds caught (the lowest National numbers first).
     #[serde(default)]
     pub dex_owned: Option<u16>,
+    /// The National POKeDEX turned on, as FireRed's EnableNationalPokedex does it (event_data.c 99-105: the dex's magic, VAR_NATIONAL_DEX
+    /// 0x6258 and FLAG_SYS_NATIONAL_DEX; core.rs enable_national_pokedex). The flag alone is not "enabled" (IsNationalPokedexEnabled).
+    #[serde(default)]
+    pub national_dex: bool,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +173,7 @@ fn step_of(makes: &Makes, beat: &str) -> Step {
             taken: makes.taken.clone(),
             removed: makes.removed.clone(),
             stood_on: makes.stood_on.clone(),
+            national_dex: makes.national_dex,
             ..Step::default()
         }
     }
@@ -467,6 +472,10 @@ impl Maker<'_> {
         }
         if let Some(n) = step.dex_owned {
             self.dex_owned(n).map_err(at)?;
+        }
+        if step.national_dex && !self.session.state.national_pokedex_enabled() {
+            self.session.state.enable_national_pokedex().map_err(at)?;
+            self.changes.push("the National POKeDEX turned on".to_string());
         }
         Ok(())
     }
@@ -811,6 +820,57 @@ mod tests {
         assert!(loaded.error.is_empty() && loaded.state.events.flag_get(0x820) && loaded.state.party[0].level == 14);
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&skip)).unwrap()).unwrap();
         assert_eq!((marker["skipped_leg"].as_str(), marker["bug"].as_str()), (Some("A"), Some("BUG-12345678")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The islands' Center as the played game leaves it (BUG-48bc5fcc, BUG-0c4286c8): the P01 seed made from the real route file and loaded as
+    /// LOAD GAME loads it holds BILL's "head back to KANTO" scene done (OneIsland_PokemonCenter_1F/scripts.inc 482-485: the scene at 3, BILL
+    /// hidden there; CinnabarIsland/scripts.inc 72-75: BILL removed on Cinnabar, LOSTELLE home), so walking into the Center no longer plays his
+    /// ferry to Cinnabar; P02 made over it holds CELIO's 5 (scripts.inc 321), from which the Seagallop offers Four to Seven Island (seagallop.inc
+    /// 3); the P09 seed holds his 6 and LORELEI gone from her house (scripts.inc 278-279).
+    #[test]
+    fn the_island_seeds_hold_the_one_island_center_as_the_played_game_leaves_it() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("islands");
+        let make = |id: &str, out: &Path, from: Option<&Path>| {
+            let spec = format!("playtest-route.json#{id}");
+            let mut args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            if let Some(f) = from {
+                args.extend(["--from".to_string(), f.to_str().unwrap().to_string()]);
+            }
+            assert_eq!(run(&args, &world, &intro), Some(0), "make {id}");
+        };
+        let open = |p: &Path| {
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(p.to_path_buf(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            session
+        };
+        let scene = firered_constant("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F");
+        let p01 = dir.join("p01.json");
+        make("P01", &p01, None);
+        let s = open(&p01);
+        let ev = &s.state.events;
+        assert_eq!(ev.var_get(scene), Ok(3));
+        assert_eq!(ev.var_get(firered_constant("VAR_MAP_SCENE_CINNABAR_ISLAND")), Ok(4));
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL")), "BILL has left One Island's Center");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_CINNABAR_BILL")), "removeobject LOCALID_CINNABAR_BILL sets his flag");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE")));
+        assert!(!ev.flag_get(firered_constant("FLAG_HIDE_LOSTELLE_IN_HER_HOME")), "LOSTELLE is home");
+        // P01 made over the seed: OAK's upgrade turns the National POKeDEX on as EnableNationalPokedex does (event_data.c 99-105), so
+        // CELIO's gemstone request, which reads IsNationalPokedexEnabled (scripts.inc 207-208), comes next.
+        let p01_end = dir.join("p01-end.json");
+        make("P01", &p01_end, Some(&p01));
+        assert!(open(&p01_end).state.national_pokedex_enabled(), "the made P01 end has the National POKeDEX on, not its flag alone");
+        assert!(!open(&p01).state.national_pokedex_enabled(), "the seed before OAK's upgrade does not");
+        let p02 = dir.join("p02.json");
+        make("P02", &p02, Some(&p01_end));
+        assert_eq!(open(&p02).state.events.var_get(scene), Ok(5));
+        let p09 = dir.join("p09.json");
+        make("P09", &p09, None);
+        let s = open(&p09);
+        assert_eq!(s.state.events.var_get(scene), Ok(6));
+        assert!(s.state.events.flag_get(firered_constant("FLAG_HIDE_LORELEI_IN_HER_HOUSE")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

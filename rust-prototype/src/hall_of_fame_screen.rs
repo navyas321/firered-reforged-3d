@@ -4,6 +4,8 @@
 //! its name and level, the time played under them. The records are the game's own (core.rs `State::hall_of_fame`).
 //!
 //! The script's `waitstate` waits while the screen is up. A or B closes it; from the PC, left and right turn to the older and the newer team.
+//! From the PC with no record, FireRed's screen says its corrupted-data line (hall_of_fame.c 969-982 Task_HofPC_PrintDataIsCorrupted:
+//! "A EXIT" in the top bar, gText_HOFCorrupted in the dialogue frame) and only A leaves (Task_HofPC_ExitOnButtonPress).
 use super::persistence;
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit, Portrait};
@@ -23,6 +25,8 @@ pub(super) struct HallOfFameScreen {
     pub index: usize,
     /// Opened from the PC: the other records can be turned to.
     pub pc: bool,
+    /// Opened from the PC with no record (Task_HofPC_PrintDataIsCorrupted): FireRed's line, and A alone leaves.
+    pub corrupted: bool,
     root: Option<Entity>,
     drawn: Option<String>,
 }
@@ -52,14 +56,17 @@ pub(super) fn controls(
     if !screen.open {
         if field.hall_of_fame == 1 {
             let records = session.state.hall_of_fame.len();
-            if records == 0 {
+            if records == 0 && !field.hof_pc {
                 // Nothing recorded: the script goes on.
                 field.hall_of_fame = 0;
                 return;
             }
             screen.open = true;
             screen.pc = field.hof_pc;
-            screen.index = records - 1;
+            screen.corrupted = records == 0;
+            if records > 0 {
+                screen.index = records - 1;
+            }
             field.hall_of_fame = 2;
         }
         return;
@@ -68,6 +75,14 @@ pub(super) fn controls(
         return;
     }
     let pressed = |codes: &[KeyCode]| codes.iter().any(|k| keys.just_pressed(*k));
+    // Task_HofPC_ExitOnButtonPress: JOY_NEW(A_BUTTON) only.
+    if screen.corrupted {
+        if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+            screen.corrupted = false;
+            close(&mut screen, &mut field, &mut hand);
+        }
+        return;
+    }
     let records = session.state.hall_of_fame.len();
     if screen.pc && pressed(&[KeyCode::ArrowLeft, KeyCode::KeyA]) && screen.index > 0 {
         screen.index -= 1;
@@ -87,6 +102,39 @@ pub(super) fn controls(
 /// "3:07" for seconds played (hours and minutes, as the Trainer Card has them).
 pub(super) fn played(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 3600, seconds / 60 % 60)
+}
+
+/// gText_HOFCorrupted (strings.c 106): the HALL OF FAME's PC screen with no record.
+pub(super) const CORRUPTED_LINE: &str = "The HALL OF FAME data is\ncorrupted.";
+
+/// The PC's screen with no record (Task_HofPC_PrintDataIsCorrupted): the screen's own backdrop and header, "A EXIT" (gText_ABUTTONExit, the top
+/// bar's words, as the prompt bar every screen of this game has), and the line in a text box.
+fn draw_corrupted(c: &mut Commands, screen: &mut HallOfFameScreen, fonts: &Fonts, icons: &Icons, pad: &super::gamepad::Pad) {
+    let pad_ui = pad.shows_pad();
+    let state = format!("corrupted {pad_ui}");
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = Kit { fonts, icons, mock: false };
+    let ok = if pad_ui { pad.name(Gb::South) } else { super::prompt_keys::OK };
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, Accent::Gold, Icon::Trainer, "HALL OF FAME", |_| {});
+            root.spawn(Node { flex_grow: 1., padding: UiRect::all(px(t::MARGIN)), flex_direction: FlexDirection::Column, justify_content: JustifyContent::FlexEnd, align_items: AlignItems::Center, ..default() })
+                .with_children(|body| parts::text_box(body, &kit, None, CORRUPTED_LINE, t::TEXT_BOX_W, None));
+            parts::prompt_bar(root, &kit, &[(ok, "EXIT")]);
+        })
+        .id();
+    screen.root = Some(root);
 }
 
 /// Draws the record while the screen is open.
@@ -109,6 +157,10 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    if screen.corrupted {
+        draw_corrupted(&mut c, screen, &fonts, &icons, &pad);
+        return;
+    }
     let Some(record) = session.state.hall_of_fame.get(screen.index) else { return };
     let pictures: Vec<Portrait> =
         record.team.iter().map(|m| portraits.of_kind(&server, &models::species_form_key(&session.data, m.species, m.form))).collect();

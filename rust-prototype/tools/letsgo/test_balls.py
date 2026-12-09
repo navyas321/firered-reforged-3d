@@ -29,14 +29,19 @@ def test_clip_names_match_the_stage():
 
 def test_ball_keys_match_the_stage():
     import import_letsgo_balls as balls
+    import bdsp_balls
     src = stage_source()
-    m = re.search(r'fn ball_key\(ball: u16\) -> &\'static str \{(.*?)\n\}', src, re.S)
+    m = re.search(r'fn ball_key\(ball: u16, has: impl Fn\(&str\) -> bool\) -> &\'static str \{(.*?)\n\}', src, re.S)
     assert m, 'battle_stage.rs chooses a ball model by the ball item (ball_key)'
     keys = set(re.findall(r'"(ball_[a-z]+)"', m.group(1)))
-    assert keys == {'ball_' + kind for kind, _ in balls.BALLS}, keys
+    assert keys == {'ball_' + kind for kind, _ in balls.BALLS} | {'ball_' + kind for _, kind in bdsp_balls.BALLS}, keys
     # FireRed's item numbers (include/constants/items.h): MASTER 1, ULTRA 2, GREAT 3, POKE 4, PREMIER 12.
     for number, key in ((1, 'ball_master'), (2, 'ball_ultra'), (3, 'ball_great'), (4, 'ball_poke'), (12, 'ball_premier')):
         assert re.search(r'\b%d\s*=>\s*"%s"' % (number, key), m.group(1)) or number == 4, (number, key)
+    # Brilliant Diamond's seven (include/constants/items.h: SAFARI 5, NET 6, DIVE 7, NEST 8, REPEAT 9, TIMER 10, LUXURY 11): each item
+    # number draws its own model, number by number, as bdsp_balls.BALLS names them.
+    for number, kind in bdsp_balls.BALLS:
+        assert re.search(r'\b%d\s*=>\s*Some\("ball_%s"\)' % (number, kind), m.group(1)), (number, kind)
 
 
 def test_every_ball_pack_is_a_thing_pack():

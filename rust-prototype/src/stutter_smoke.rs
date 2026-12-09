@@ -136,8 +136,12 @@ fn render_stamp(i: usize) {
         let now = clock_ms();
         if i == 0 {
             let done = r.1;
-            if done[NSTAMP - 1] > 0. && r.0.len() < 60000 {
-                r.0.push(done);
+            if done[NSTAMP - 1] > 0. {
+                if r.0.len() < 60000 {
+                    r.0.push(done);
+                } else {
+                    RENDER_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             r.1 = [0.; NSTAMP];
         }
@@ -149,8 +153,19 @@ fn render_stamp(i: usize) {
 /// the whole PC busy), not the system's own work; a slow system with no stall beside it is the system's.
 static STALLS: std::sync::Mutex<Vec<(f32, f32)>> = std::sync::Mutex::new(Vec::new());
 const STALL_MS: f32 = 30.;
-fn start_stall_probe() {
-    let _ = std::thread::Builder::new().name("stall-probe".into()).spawn(|| loop {
+/// The render frames and the stalls past their logs' caps (60000, 20000): not kept, counted, and said in a slow frame's line.
+static RENDER_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static STALLS_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Starts the probe once per process (the stutter smoke and the battle looks smoke both ask for it).
+pub(super) fn start_stall_probe() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        clock_ms();
+        spawn_stall_probe();
+    });
+}
+fn spawn_stall_probe() {
+    std::thread::Builder::new().name("stall-probe".into()).spawn(|| loop {
         let t0 = Instant::now();
         std::thread::sleep(std::time::Duration::from_millis(2));
         let late = t0.elapsed().as_secs_f32() * 1000. - 2.;
@@ -158,10 +173,36 @@ fn start_stall_probe() {
             if let Ok(mut v) = STALLS.lock() {
                 if v.len() < 20000 {
                     v.push((clock_ms(), late));
+                } else {
+                    STALLS_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
         }
+    })
+    .expect("the stall probe's thread could not be started");
+}
+/// What the machine and the render world did beside one main-world frame (`from` to `to`), for a slow frame's line in the battle looks
+/// smoke: the stall probe's lateness that overlaps the frame (a late probe: the process was not given the CPU) and the render world's
+/// frame that overlaps it most, with its slowest set (the render world runs beside the main world, bevy_render 0.17.3 pipelined_rendering.rs;
+/// `views` holds the window's next picture being asked for, `render` the submit and the present).
+pub(super) fn machine_beside(from: Instant, to: Instant) -> String {
+    let base = *RENDER_BASE.get_or_init(Instant::now);
+    let at = |i: Instant| i.saturating_duration_since(base).as_secs_f32() * 1000.;
+    let (a, b) = (at(from), at(to));
+    let stall = STALLS.lock().expect("the stall log's lock (a thread panicked holding it)").iter().filter(|(t, late)| *t > a && t - late - 2. < b).map(|(_, late)| *late).fold(0f32, f32::max);
+    let probe = if stall > 0. { format!("the stall probe was {stall:.0} ms late in it") } else { format!("the stall probe was never more than {STALL_MS:.0} ms late in it") };
+    let frames = RENDER.lock().expect("the render log's lock (a thread panicked holding it)").0.clone();
+    let overlap = |f: &[f32; NSTAMP]| (f[NSTAMP - 1].min(b) - f[0].max(a)).max(0.);
+    let render = frames.iter().filter(|f| overlap(f) > 0.).max_by(|x, y| overlap(x).total_cmp(&overlap(y))).map(|f| {
+        let (k, ms) = (0..NSTAMP - 1).map(|k| (k, f[k + 1] - f[k])).max_by(|x, y| x.1.total_cmp(&y.1)).expect("a render frame has sets");
+        format!("the render frame beside it took {:.0} ms, most in `{}` ({ms:.0} ms)", f[NSTAMP - 1] - f[0], RENDER_SETS[k])
     });
+    let dropped = (RENDER_DROPPED.load(std::sync::atomic::Ordering::Relaxed), STALLS_DROPPED.load(std::sync::atomic::Ordering::Relaxed));
+    let lost = if dropped != (0, 0) { format!(" ({} render frames and {} stalls past the logs' caps were not kept)", dropped.0, dropped.1) } else { String::new() };
+    match render {
+        Some(r) => format!("{probe}; {r}{lost}"),
+        None => format!("{probe}; no render frame was stamped beside it{lost}"),
+    }
 }
 fn stalls_csv() -> String {
     let started = STARTED_MS.lock().map_or(0., |v| *v);
@@ -494,6 +535,15 @@ pub(super) fn drive(
         }
         Step::Setup => {
             session.state.play = Some(Play::Story);
+            // A player who walks to Viridian City and Route 2 has a partner (Oak stops one who has none at Pallet Town's north edge). With no
+            // party the quick start's own prompt ("Choose your partner", slice_start::needs_starter) stayed in the box of every
+            // picture of the walk (C13, 12-06). The partner is given as the quick start gives it: EventScript_ChoseStarter.
+            // A partner that cannot be given ends the run here, by name: the walk is not taken without one.
+            if let Err(e) = super::slice_start::give(&mut session, 0) {
+                sm.check("the walk's player has a partner", false, e);
+                finish(sm, &mut exit, &session);
+                return;
+            }
             p.wild_encounters = false;
             sm.settle_until = Some(now + std::time::Duration::from_millis(6000));
             sm.live = true;
@@ -633,5 +683,80 @@ mod tests {
         let a = attributed(10., &r);
         assert!((a[0] - 6.).abs() < 1e-4 && (a[1] - 3.).abs() < 1e-4 && (a[2] - 1.).abs() < 1e-4 && a[3] == 0.);
         assert!((a.iter().sum::<f32>() - 10.).abs() < 1e-4, "every millisecond is somebody's");
+    }
+
+    #[test]
+    fn a_slow_frame_is_told_the_render_frame_and_the_stall_beside_it() {
+        // The render schedule's own stamps (render_stamp, as RenderMarks adds them), one frame whose `render` set (submit and present) is slow.
+        let from = Instant::now();
+        for i in 0..NSTAMP {
+            if i == 12 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            render_stamp(i);
+        }
+        render_stamp(0);
+        let to = Instant::now();
+        let told = machine_beside(from, to);
+        assert!(told.starts_with("the stall probe was never more than 30 ms late in it; the render frame beside it took "), "{told}");
+        assert!(told.contains(", most in `render` ("), "{told}");
+        // A probe that woke late inside the frame is named with its lateness; one that slept before the frame is not.
+        STALLS.lock().unwrap().push((clock_ms() - 1., 40.));
+        let late = machine_beside(from, Instant::now());
+        assert!(late.starts_with("the stall probe was 40 ms late in it; "), "{late}");
+        let after = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(machine_beside(after, Instant::now()).starts_with("the stall probe was never more than 30 ms late in it; no render frame was stamped beside it"));
+    }
+
+    /// C13 (12-06): the quick start's "Choose your partner" prompt stood in every picture of the walk, because the smoke's
+    /// Story game had no party while quick start was on. The smoke's own Setup step, run by `drive` on the game's real data
+    /// and with the smoke's own preferences, now leaves the player with the partner the quick start gives
+    /// (EventScript_ChoseStarter: BULBASAUR at level 5), so `needs_starter` no longer holds and the hud has no prompt to draw.
+    #[test]
+    fn the_walks_player_has_a_partner_so_the_quick_starts_prompt_is_not_up() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let session = persistence::Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let bulbasaur = *session.data.ids.get("SPECIES_BULBASAUR").expect("SPECIES_BULBASAUR");
+        // The smoke's preferences (main.rs, `stutter_smoke`): quick start on.
+        let mut prefs = Preferences::load(Default::default());
+        prefs.quick_start = true;
+        assert!(super::super::slice_start::needs_starter(&prefs, &session), "before Setup the empty party asks for a partner");
+        let mut app = App::new();
+        app.add_message::<AppExit>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            })
+            .insert_resource(session)
+            .insert_resource(prefs)
+            // The walk's own first steps; the Wait after Setup keeps `drive` from reaching the end of the script.
+            .insert_resource(StutterSmoke { result: Some(PathBuf::from("stutter-smoke-result.json")), script: vec![Step::Setup, Step::Wait(u32::MAX)], ..default() })
+            .add_systems(Update, drive);
+        app.update();
+        let sm = app.world().resource::<StutterSmoke>();
+        assert_eq!(sm.at, 1, "Setup ran and the walk went on to its next step");
+        assert!(sm.checks.is_empty(), "no check failed: {:?}", sm.checks);
+        assert!(!sm.done, "the run did not end");
+        let session = app.world().resource::<persistence::Session>();
+        let prefs = app.world().resource::<Preferences>();
+        assert_eq!(session.state.play, Some(Play::Story));
+        assert_eq!(session.state.party.len(), 1, "one partner");
+        assert_eq!((session.state.party[0].species, session.state.party[0].level), (bulbasaur, 5), "BULBASAUR at level 5, as EventScript_ChoseStarter gives it");
+        assert!(!super::super::slice_start::needs_starter(prefs, session), "with a partner the quick start's prompt is not up");
     }
 }

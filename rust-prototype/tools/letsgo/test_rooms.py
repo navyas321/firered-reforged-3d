@@ -362,8 +362,13 @@ class Rules(unittest.TestCase):
         self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
                          ["center", "mart", "gym", "gate", "house"])
 
+    def columns(self, points):
+        """A model's vertex columns as Model.mesh gives them (import_letsgo_rooms.Columns), of a mesh of these positions alone."""
+        mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=b"".join(struct.pack("<3f", *p) for p in points))
+        return self.R.Columns(mesh)
+
     def test_a_quarter_turn_makes_east_face_south(self):
-        cols = {0: [(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)])
         tris = [(0, (0, 1, 1), cols, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])]
         out = self.R.turned(tris, 1, (0.0, 0.0))
         p = out[0][2][0][0]
@@ -464,7 +469,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(squeeze_mismatches(rooms), ([], 1))
 
     def test_mirrored_keeps_faces_out(self):
-        cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)])
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
         self.assertEqual(out[0][1], (0, 2, 1))
         self.assertEqual(out[0][2][0][1][0], -2.0)
@@ -724,6 +729,94 @@ class Rules(unittest.TestCase):
         self.assertEqual(kept, [[20, 1, 2]], "the edge inboard of the model's rail is dropped, so is one right on it outside the outline (7, 0.5 is 1 from the box), the one with no rail near is kept")
         self.assertEqual(len(r.rail_edges(walk, set(), floor, [])), 3, "no rail of its own: every edge is hung")
         self.assertEqual(r.rail_edges(walk, {(20, 2)}, floor, own), [], "a piece of the plan's is never hung")
+
+
+class CounterCorner(unittest.TestCase):
+    """The v0.19.1 Setup stop (CeladonCity_DepartmentStore_3F): a counter round a corner needs its straight bar only when the game draws it.
+    A made-up room on a made-up counter piece, through the importer's own counter_bars and room_cover.straight_run."""
+
+    @staticmethod
+    def box_glb(folder, name, w, h, d):
+        """A counter piece: one box w x h x d (metres), standing on the floor, centred on x and z, with its indices (as the importer writes)."""
+        import gf2glb
+        g = gf2glb.GLB()
+        x, z = w / 2, d / 2
+        pos = [(sx * x, y, sz * z) for y in (0.0, h) for sx in (-1, 1) for sz in (-1, 1)]
+        faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+        idx = [i for f in faces for i in f]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", comp=5125, target=34963))
+        g.j["meshes"].append(dict(name="m", primitives=[prim]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        g.save(os.path.join(folder, name))
+
+    def room(self, folder, size, unbound):
+        """The 3F's counter as the plan lays it (an L: one row along z and one along x, each a `group` of the cut counter), its piece the
+        made-up box; `unbound`: the piece was scaled whole below the squeeze bound (RC-19)."""
+        self.box_glb(folder, "room_counter.glb", *size)
+        laid = [dict(kind="counter", cells=[[0, 8], [0, 9], [0, 10]], group=[1.92, 3.92], side="east"),
+                dict(kind="counter", cells=[[1, 10], [2, 10]], group=[1.92, 3.92], side="south")]
+        art = {"path": "letsgo/rooms/room_counter.glb", "size": list(size)}
+        if unbound:
+            art["unbound"] = 0.19
+        return laid, {"letsgo": "x", "pieces": {"counter": art}}
+
+    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_stops(self):
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        u = (4.826, 0.722, 3.597)          # the 3F's counter piece's size: a U, no straight slab within 1.6 across (straight_run cuts none)
+        folder = tempfile.mkdtemp()
+        # Left out (unbound, the room not released): the game draws no counter there (models.rs), so no corner: the import goes on.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertTrue(R.left_out(entry["pieces"]["counter"], released=False))
+        R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
+        self.assertFalse(os.path.exists(os.path.join(folder, "room_counter_run.glb")))
+        # The same piece in a released room: the game keeps it and draws it, so its open corner stops the import.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=True))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=True)
+        self.assertEqual(str(stop.exception), "rooms: CeladonCity_DepartmentStore_3F: the counter round a corner has no straight bar "
+                         "(room_cover.straight_run cut none from room_counter.glb): its corner would stay open")
+        # Drawn (fits within the bound) with no bar to cut: stops, named.
+        laid, entry = self.room(folder, u, unbound=False)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=False))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertIn("rooms: Some_Room: the counter round a corner has no straight bar", str(stop.exception))
+        # Drawn with a straight part: its bar is cut (the 0.8 slab round the middle of its long side, as deep and high as the piece).
+        laid, entry = self.room(folder, (2.0, 0.7, 0.6), unbound=False)
+        R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertEqual(entry["pieces"]["counter"]["run"], {"path": "letsgo/rooms/room_counter_run.glb", "size": [0.8, 0.7, 0.6]})
+        # A left-out counter with no corner but blocking cells to cover keeps the old path: a bar where one can be cut, no stop where none.
+        laid, entry = self.room(folder, u, unbound=True)
+        R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
+
+class DrawnFirst(unittest.TestCase):
+    def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
+        """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is
+        a pinned (shipped) room."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        pinned = set(load("room-plans-released.json")["rooms"])
+        try:
+            import import_letsgo_rooms as R  # needs the importer's own packages
+        except ImportError as e:
+            self.skipTest(str(e))
+        self.assertEqual(len(R.DRAWN_FIRST), 6)
+        # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
+        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
+        if os.path.exists(recipes):
+            import re
+            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
+        for name in R.DRAWN_FIRST:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, pinned, name)
 
 
 if __name__ == "__main__":
