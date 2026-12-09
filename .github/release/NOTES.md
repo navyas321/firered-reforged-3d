@@ -6,38 +6,29 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.19.0
+### What's new in 0.19.1
 
-- In Modern double battles, POWER TRICK swaps ATTACK and DEFENSE, COPYCAT repeats the last move used, AFTER YOU lets a battler move next, and QUASH sends a move to the end of the turn.
-- SWEET SCENT reddens the screen and calls a wild Pokemon, TELEPORT takes you to the last Pokemon Center you healed at, and SOFTBOILED shares a fifth of CHANSEY's HP.
-- Punches such as MACH PUNCH, FOCUS PUNCH and POWER-UP PUNCH now throw a fist as FireRed draws them, and 52 moves get a picture closer to the original.
-- Battles: GRAVITY, TAILWIND, TRICK ROOM, WONDER ROOM and MAGIC ROOM work as in the newer games (Gravity grounds fliers and boosts accuracy; Tailwind doubles speed; Trick Room flips the order; Magic Room switches off held items).
-- Twelve more modern moves work in battle (Spiky Shield to Aqua Ring); Rapid Spin clears each new hazard
-- Ten more modern moves work in battle, including HEAL PULSE, VENOM DRENCH, HEALING WISH and MAGNET RISE.
-- The game keeps far less scenery mesh data in memory once it is on the graphics card: the Vermilion bike ride peaked at 15.3 GB (was about 19)
-- Where two maps meet, the ground lines up exactly with no step or seam, and the scenery on the edited ground moves with it
-- A play test started part-way through the story now wakes at the right Pokemon Center after a loss, not back at home.
-- The README opens on Pallet Town by day with CHARMANDER following; Trainer Card and Setup pictures join the grid
-- Every door into a building now shows its door, mat, stairs or broken wall; the build fails if one is missing.
-- How-far table counts an area's story as played only once the play test has played it
-- Builds now come from GitHub: CI uploads the game exe for every PR, and builders fetch it instead of building on the PC.
-- Fields, grass and trees draw again in builds since the Sweet Scent change (no published release had the fault).
-- The README now says what 0.19.0 adds: TELEPORT, SOFTBOILED, MILK DRINK and SWEET SCENT from a Pokemon's card, and most newer moves in Modern battles.
-- Nothing changes in the game; everyday changes no longer build a game exe nobody needs, so CI is faster.
-- Play tests no longer start a game without a free slot, so the test PC no longer runs out of memory.
-- Play test runs no longer get stopped while still waiting their turn to start the game.
-- Pokemon and people models take less than half the memory their pictures did (3854 of 9168 MB).
-- Stepping onto the Trainer Tower roof no longer cuts its script short; the roof plays on as in FireRed.
-- Scenery, room, people and Pokemon pictures load with their smaller sizes already made, so the game no longer keeps a full-size copy of each in memory (about 3 GB less on long routes)
-- A save made under one rule preset now loads under the other with the team's stats and HP worked out for the rules in force
-- MIMIC can no longer copy BELCH or CELEBRATE, as in Showdown
-- Spikes, Stealth Rock, Sticky Web and Toxic Spikes now hit a switched-in Pokemon in the order they were laid
-- Under the Modern rules METRONOME now calls only the moves Showdown's METRONOME can call
-- Under the Modern rules, BRIGHT POWDER and LAX INCENSE now cut accuracy in Showdown's order
-- Under the Modern rules accuracy and evasion stages now use Showdown's numbers
-- The old man's catching lesson now shows only BAG, POKeMON and RUN, without your own moves or ball count
-- The old man's catching lesson shows FIGHT, BAG, POKeMON and RUN, as FireRed's does
-- A shiny Pokemon with no 3D model shows FireRed's shiny picture in the menus and on the field
-- Scenery on edited ground stays in place when you go through a door and come back
+- The Easy Chat screen works as FireRed's does: words by group or A to Z for your profile, and the questionnaire's passphrase
+- Shady forests and the fog of Pokemon Tower and the Lost Cave are there as in FireRed, and come back right after a battle, the BAG or OPTION
+- Every scripted moment in FireRed either works or says plainly it is closed; the Icefall Cave no longer ends the story early
+- In the PC's boxes, ITEM gives, takes and shows a Pokemon's held item with FireRed's words and sounds
+- The play test can tour just the maps a fix touched
+- Kanto towns keep Let's Go's own streets with raised ledges and no pits
+- Loading many Pokemon and people models at once no longer overflows the loading threads' stack (the crash in the stutter check)
+- The Sevii Islands' outdoor maps and caves take Let's Go's look, built by rule from its own pieces, with the sea around the islands
+- A showcase video take films RED walking Route 25 with PIKACHU from the first frame
+- Test pictures of a place wait until the camera has arrived, and a trainer's walk-up is pictured at each moment
+- The Mart counter closes around the clerk at its corner, and the Pokemon Center's back wall has no gap beside the plant
+- The stutter check compares a build with the one players have instead of a 4 ms rule; the bicycle check runs only on a real install copy
+- The story bot takes its pictures only once a place is fully drawn, turns in place without walking into warps, and can turn the camera around the player
+- RED stands up properly after getting off the bicycle
+- The stutter walk's player has a partner, so the Choose your partner prompt no longer sits in the C13 pictures
+- The README's Viridian, LAPRAS-at-sea, battle and flying-follower pictures can be retaken on the release candidate
+- The game keeps only the places near you loaded, so it uses far less memory as you travel
+- The trees and rocks that fill the edges of each place take a tenth of the space, so places load faster
+- Going into a building and back out no longer reloads the outdoor maps, so the fade lifts as soon as the place is built
+- A lift's way out always shows its exit mat; a check now covers every lift door
+- On Six Island and at Seven Island's Trainer Tower, signs stand on the grass instead of on a raised dirt block
+- A story still is taken only after a battle's return has faded back in, so Brock's badge picture is no longer dark
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
