@@ -224,7 +224,7 @@ pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: 
 /// FV-10: the model key of a kind's form: the kind's key and `_alola` for an Alolan form (`forms::Row::key`).
 pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, species: u16, form: u8) -> String {
     let key = species_key(data, species);
-    if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
+    if form == firered_native_prototype::forms::ALOLAN { format!("{key}{}", firered_native_prototype::forms::ALOLAN_SUFFIX) } else { key }
 }
 /// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
 /// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
@@ -262,7 +262,7 @@ impl Catalog {
     /// `deoxys_attack`; a shiny model that was not made: `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
         self.0.get(key).or_else(|| {
-            let kind = key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
+            let kind = key.strip_suffix(firered_native_prototype::forms::ALOLAN_SUFFIX).or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
             self.entry(kind)
         })
     }
