@@ -57,8 +57,9 @@ fn read_cost() -> Option<Cost> {
 fn read_cost() -> Option<Cost> {
     None
 }
-/// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy, 0 to 100). The share is None
-/// when Windows' system clock did not move between the readings (GetSystemTimes counts in its own ticks): a frame that short has no share to say.
+/// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy). Both move in Windows' clock
+/// ticks (about 15.6 ms): a frame's CPU is a whole number of ticks, 0 when the process ran less than one, and the busy share of one short frame can
+/// pass 100 (a tick counted in it that began before it). The share is None when Windows' system clock did not move between the readings.
 fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
     let total = now.total - before.total;
     let busy = (total > 0).then(|| (now.busy - before.busy) as f32 / total as f32 * 100.);
@@ -896,8 +897,8 @@ pub(super) fn drive(
                     let built = made > 0 || sm.look_frame == 1;
                     // `cost` is None only on the run's first frame (no reading before it), which never has a look, or after the named failure above.
                     let spent = match cost {
-                        Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy"),
-                        Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it"),
+                        Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy (both in Windows' clock ticks, about 15.6 ms)"),
+                        Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it (in Windows' clock ticks, about 15.6 ms)"),
                         None => String::new(),
                     };
                     let line = format!(
