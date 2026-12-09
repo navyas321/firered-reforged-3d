@@ -33,13 +33,17 @@ pub struct GpuUploads {
     pub busy: bool,
     /// Materials in use by drawn meshes that the render world has not prepared (a picture of theirs is not on the GPU: `RetryNextUpdate`).
     pub unprepared: usize,
+    /// Meshes of the maps' scene files the main world has not handed to the render world yet (`models::MeshHandover`: Bevy writes every
+    /// mesh it takes in during one frame, so they are given a budget a frame).
+    pub held_back: usize,
 }
 
 impl GpuUploads {
     /// Everything the main world held when its extract number was `since` is on the GPU: two extracts later the report that follows
-    /// the prepare of that extract has come, and it says the budget was not used up and no material waits for a picture.
+    /// the prepare of that extract has come, and it says the budget was not used up and no material waits for a picture, and no mesh
+    /// is still held back by the main world.
     pub fn done_since(&self, since: u64) -> bool {
-        !self.render_side || (self.extracts >= since + 2 && !self.busy && self.unprepared == 0)
+        !self.render_side || (self.extracts >= since + 2 && !self.busy && self.unprepared == 0 && self.held_back == 0)
     }
 }
 
@@ -67,6 +71,10 @@ impl Plugin for GpuUploadsPlugin {
         render.insert_resource(WatchMaterials(self.0 || std::env::var_os("FR3D_RIDE_SMOKE").is_some()));
         render.add_systems(Render, note_prepare.after(RenderSystems::PrepareAssets).before(RenderSystems::Queue));
         render.add_systems(ExtractSchedule, report);
+        // The ride smoke's report of the mount's draw from the render world (models::mount_render_report).
+        if std::env::var_os("FR3D_RIDE_SMOKE").is_some() {
+            render.add_systems(ExtractSchedule, super::models::mount_render_report);
+        }
         app.world_mut().resource_mut::<GpuUploads>().render_side = true;
     }
 }
@@ -116,13 +124,14 @@ mod tests {
     /// its budget up counts; a rig without a render side has nothing to wait for.
     #[test]
     fn done_is_the_second_extract_after_the_assets_with_the_budget_not_used_up() {
-        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0 };
+        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
         assert!(!at(10, false).done_since(10), "the report of the extract the assets were added at has not seen them uploaded");
         assert!(!at(11, false).done_since(10), "the extract that took them in is not yet the one after their prepare");
         assert!(at(12, false).done_since(10));
         assert!(!at(12, true).done_since(10), "a budget used up may leave assets waiting");
         assert!(GpuUploads::default().done_since(1_000), "no render side: nothing to upload");
         // A material waiting for a picture (RetryNextUpdate) uses no budget, so "not busy" is not "prepared".
-        assert!(!GpuUploads { render_side: true, extracts: 12, busy: false, unprepared: 3 }.done_since(10), "materials not prepared yet");
+        assert!(!GpuUploads { render_side: true, extracts: 12, busy: false, unprepared: 3, held_back: 0 }.done_since(10), "materials not prepared yet");
+        assert!(!GpuUploads { render_side: true, extracts: 12, busy: false, unprepared: 0, held_back: 5 }.done_since(10), "meshes still held back");
     }
 }
