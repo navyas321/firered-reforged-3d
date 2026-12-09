@@ -47,7 +47,6 @@ if ($args -contains '--make-state') {
     exit 0
 }
 ("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
-if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_GPU_LOST) {
     # The graphics device lost under the game, then the swap chain's panic: the game's watch writes its minute line, the loss and the memory at
     # the loss to its error stream (gpu_watch.rs eprintln), which run-smoke keeps as story-smoke-errors.log.
@@ -67,6 +66,8 @@ if ($env:FR3D_TEST_GPU_LOST) {
     }
     exit 101
 }
+# A probe (a game the runner stops on purpose): after the loss above, so a probe whose device is lost loses it too.
+if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
     Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
