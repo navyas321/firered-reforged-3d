@@ -93,6 +93,10 @@ pub struct Step {
     /// The POKeDEX holds at least this many kinds caught (the lowest National numbers first).
     #[serde(default)]
     pub dex_owned: Option<u16>,
+    /// The National POKeDEX turned on, as FireRed's EnableNationalPokedex does it (event_data.c 99-105: the dex's magic, VAR_NATIONAL_DEX
+    /// 0x6258 and FLAG_SYS_NATIONAL_DEX; core.rs enable_national_pokedex). The flag alone is not "enabled" (IsNationalPokedexEnabled).
+    #[serde(default)]
+    pub national_dex: bool,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +173,7 @@ fn step_of(makes: &Makes, beat: &str) -> Step {
             taken: makes.taken.clone(),
             removed: makes.removed.clone(),
             stood_on: makes.stood_on.clone(),
+            national_dex: makes.national_dex,
             ..Step::default()
         }
     }
@@ -467,6 +472,10 @@ impl Maker<'_> {
         }
         if let Some(n) = step.dex_owned {
             self.dex_owned(n).map_err(at)?;
+        }
+        if step.national_dex && !self.session.state.national_pokedex_enabled() {
+            self.session.state.enable_national_pokedex().map_err(at)?;
+            self.changes.push("the National POKeDEX turned on".to_string());
         }
         Ok(())
     }
@@ -848,8 +857,14 @@ mod tests {
         assert!(ev.flag_get(firered_constant("FLAG_HIDE_CINNABAR_BILL")), "removeobject LOCALID_CINNABAR_BILL sets his flag");
         assert!(ev.flag_get(firered_constant("FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE")));
         assert!(!ev.flag_get(firered_constant("FLAG_HIDE_LOSTELLE_IN_HER_HOME")), "LOSTELLE is home");
+        // P01 made over the seed: OAK's upgrade turns the National POKeDEX on as EnableNationalPokedex does (event_data.c 99-105), so
+        // CELIO's gemstone request, which reads IsNationalPokedexEnabled (scripts.inc 207-208), comes next.
+        let p01_end = dir.join("p01-end.json");
+        make("P01", &p01_end, Some(&p01));
+        assert!(open(&p01_end).state.national_pokedex_enabled(), "the made P01 end has the National POKeDEX on, not its flag alone");
+        assert!(!open(&p01).state.national_pokedex_enabled(), "the seed before OAK's upgrade does not");
         let p02 = dir.join("p02.json");
-        make("P02", &p02, Some(&p01));
+        make("P02", &p02, Some(&p01_end));
         assert_eq!(open(&p02).state.events.var_get(scene), Ok(5));
         let p09 = dir.join("p09.json");
         make("P09", &p09, None);

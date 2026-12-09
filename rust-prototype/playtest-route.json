@@ -908,16 +908,24 @@
       "end": "OAK's lab after the credits: the POKeDEX upgraded",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
+        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"},
+        {
+          "kind": "var",
+          "name": "VAR_NATIONAL_DEX",
+          "number": "0x404E",
+          "value": 25176,
+          "note": "OAK's upgrade is EnableNationalPokedex (event_data.c 99-105: VAR_NATIONAL_DEX 0x6258 with the flag and the dex's mark); CELIO's gemstone request reads IsNationalPokedexEnabled, which needs all three (OneIsland_PokemonCenter_1F scripts.inc 207-208)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
         ],
-        "vars": [],
+        "vars": [{"name": "VAR_NATIONAL_DEX", "number": "0x404E", "value": 25176}],
         "items": [],
         "place": {"map": "lab"},
-        "healed_at": "home"
+        "healed_at": "home",
+        "national_dex": true
       }
     },
     {
@@ -995,7 +1003,8 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
+          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"},
+          {"name": "FLAG_LEARNED_YES_NAH_CHANSEY", "number": "0x2D8"}
         ],
         "vars": [],
         "items": [],
@@ -1088,7 +1097,7 @@
           "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
           "number": "0x4076",
           "value": 6,
-          "note": "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 30)"
+          "note": "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 29)"
         }
       ],
       "makes": {
@@ -1209,9 +1218,30 @@
       "end": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"}
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_LUGIA, beaten sets FLAG_LUGIA_FLEW_AWAY (NavelRock_Base scripts.inc 65, 70)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
+            {"name": "FLAG_LUGIA_FLEW_AWAY", "number": "0x2F5"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_HO_OH, beaten sets FLAG_HO_OH_FLEW_AWAY (NavelRock_Summit scripts.inc 70, 75)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
+            {"name": "FLAG_HO_OH_FLEW_AWAY", "number": "0x2F6"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_DEOXYS, beaten sets FLAG_DEOXYS_FLEW_AWAY (BirthIsland_Exterior scripts.inc 92, 97)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"},
+            {"name": "FLAG_DEOXYS_FLEW_AWAY", "number": "0x2F7"}
+          ]
+        }
       ],
       "makes": {
         "flags": [

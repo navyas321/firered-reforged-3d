@@ -95,6 +95,10 @@ pub(super) enum Act {
     /// Push the boulders of the map into its holes (0.19.0, the Seafoam Islands): the player walks to the map, then, boulder by boulder, to
     /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes.
     Push(&'static str),
+    /// Birth Island's triangle of stones (P13), touched until DEOXYS wakes: from the cell `story_smoke_after::triangle_plan` gives for the
+    /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
+    /// that leaves the stage as it was, or one that sends the puzzle back (FireRed's step caps), stops the leg, named.
+    Triangle,
 }
 
 /// Steps a Sprint takes before it is done.
@@ -438,6 +442,11 @@ pub(super) struct StorySmoke {
     lead_level: u8,
     /// Trainer battles the player lost in the beat in hand (a whiteout): each puts the beat back at its training stop, two levels past the lead's.
     losses: u8,
+    /// Act::Triangle: the plan of the eleven touches, the touches done last seen, and the stage a touch was asked at (and whether its script
+    /// has begun).
+    triangle: Option<Vec<(Cell, Cell)>>,
+    triangle_num: u16,
+    triangle_asked: Option<(u16, bool)>,
     lost: bool,
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
     finish_at: Option<u32>,
@@ -734,7 +743,7 @@ enum Toward {
     Row,
     /// A row of MORE_ROWS: the row named is not on this list, and a player looks on the next.
     More,
-    /// EXIT: no list of the ferry showed the row (MORE_TURNS turns taken); the smoke writes it down.
+    /// EXIT: no list of the ferry showed the row (MORE_TURNS turns taken); the leg stops there, named (ferry-row-missing).
     Exit,
 }
 
@@ -1186,12 +1195,21 @@ pub(super) fn drive(
             if let (Some(want), Some(list)) = (sm.pick, field.choice()) {
                 let rows: Vec<&str> = list.rows.iter().map(|r| r.left.as_str()).collect();
                 if let Some((k, toward)) = key_for_row(&rows, list.cursor(), want, sm.turns) {
-                    if k == KeyCode::Space {
-                        match toward {
-                            Toward::Row => {}
-                            Toward::More => sm.turns += 1,
-                            Toward::Exit => sm.note(format!("the list offers no row \"{want}\" on any of its pages ({rows:?}): EXIT")),
+                    // No page of the list offers the row: the leg cannot go on that way. It stops here, named, with the picture (the list is
+                    // left by EXIT as a player leaves it), not after a beat's time runs out.
+                    if toward == Toward::Exit {
+                        if !sm.faulted {
+                            let text = format!("the list offers no row \"{want}\" on any of its pages ({rows:?})");
+                            sm.note(format!("STOPPED: {text}"));
+                            sm.raise("ferry-row-missing", format!("ferry-row-missing|{}|{want}", s.game.map), text, true);
+                            crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
+                            sm.shots.push("story-stopped.png".into());
                         }
+                        keys.press(k);
+                        return;
+                    }
+                    if k == KeyCode::Space && toward == Toward::More {
+                        sm.turns += 1;
                     }
                     keys.press(k);
                     return;
@@ -1355,6 +1373,74 @@ pub(super) fn drive(
                     if sm.act_t % 600 == 1 {
                         sm.note(format!("no way by sea from {} {:?} to {map}", at.map, at.cell));
                     }
+                }
+            }
+        }
+        Act::Triangle => {
+            use firered_native_prototype::legend::{FLAG_DEOXYS_AWAKENED, VAR_NUM};
+            let map = story_smoke_after::TRIANGLE_MAP;
+            let events = &session.state.events;
+            let stop = |sm: &mut StorySmoke, c: &mut Commands, sig: String, text: String| {
+                sm.note(format!("STOPPED: {text}"));
+                sm.raise("triangle", sig, text, true);
+                crate::flat_check::shoot(c, path.with_file_name("story-stopped.png"));
+                sm.shots.push("story-stopped.png".into());
+            };
+            if sm.faulted {
+                return;
+            }
+            if events.flag_get(FLAG_DEOXYS_AWAKENED) {
+                // The eleventh touch woke DEOXYS: its battle is the script's, and the beat's flags say when it is over.
+                next(sm);
+            } else if s.game.map != map {
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else {
+                let num = match events.var_get(VAR_NUM) {
+                    Ok(n) => n,
+                    Err(e) => return stop(sm, &mut c, format!("triangle|{map}|var"), format!("VAR_DEOXYS_INTERACTION_NUM cannot be read: {e}")),
+                };
+                if sm.triangle.is_none() {
+                    match story_smoke_after::triangle_plan(&s.world) {
+                        Ok(plan) => sm.triangle = Some(plan),
+                        Err(e) => return stop(sm, &mut c, format!("triangle|{map}|plan"), e),
+                    }
+                }
+                if num < sm.triangle_num {
+                    return stop(sm, &mut c, format!("triangle|{map}|reset"), format!("the triangle went back to its start: {} touches done, now {num}", sm.triangle_num));
+                }
+                sm.triangle_num = num;
+                match sm.triangle_asked {
+                    // A was pressed at this stage: wait for its script to begin, then to end.
+                    Some((asked, false)) if asked == num => {
+                        if field.active() {
+                            sm.triangle_asked = Some((asked, true));
+                        }
+                        return;
+                    }
+                    Some((asked, true)) if asked == num => {
+                        if !field.active() {
+                            stop(sm, &mut c, format!("triangle|{map}|stayed"), format!("the touch at stage {num} left the stones where they were"));
+                        }
+                        return;
+                    }
+                    _ => sm.triangle_asked = None,
+                }
+                if field.active() {
+                    return;
+                }
+                let Some(&(spot, face)) = sm.triangle.as_ref().and_then(|plan| plan.get(usize::from(num))) else {
+                    return stop(sm, &mut c, format!("triangle|{map}|stage"), format!("no planned touch for stage {num}"));
+                };
+                match route(&s.world, &at, map, Some(spot)) {
+                    Some(way) if !way.is_empty() => keys.press(arrow(way[0], &p)),
+                    Some(_) if s.game.facing != face => keys.press(arrow(face, &p)),
+                    Some(_) => {
+                        keys.press(KeyCode::Space);
+                        sm.triangle_asked = Some((num, false));
+                    }
+                    None => stop(sm, &mut c, format!("triangle|{map}|way"), format!("no way from {:?} to the touch cell {spot:?} of stage {num}", at.cell)),
                 }
             }
         }
@@ -1978,6 +2064,8 @@ mod tests {
     fn a_ferry_s_place_is_found_on_its_page_or_left_by_exit() {
         use firered_native_prototype::seagallop::{SEVEN_ISLAND, VERMILION_CITY, destination_rows};
         const NAMES: [&str; 8] = ["VERMILION", "ONE ISLAND", "TWO ISLAND", "THREE ISLAND", "FOUR ISLAND", "FIVE ISLAND", "SIX ISLAND", "SEVEN ISLAND"];
+        // The tickets' list is written here as FireRed has it with both tickets (script_menu.c 441-446 sMultichoiceList_SeviiNavelBirth); the
+        // islands' pages are the game's own (destination_rows). own_scenes.rs's Seagallop test reads the one-ticket lists from the script.
         let tickets: Vec<String> = ["SEVII ISLANDS", "NAVEL ROCK", "BIRTH ISLAND", "EXIT"].map(String::from).to_vec();
         // The keys pressed on the lists one after another, as the game turns them: the row chosen and the turns taken.
         let sail = |origin: u16, want: &str| -> (String, u8) {
