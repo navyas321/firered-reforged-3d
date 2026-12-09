@@ -3997,7 +3997,43 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             break;
         }
     }
+    // The eye never stands inside a building of the area's Let's Go scenery (its ground footprint, `Heights::buildings`, eaves included). A
+    // building between the eye and RED is seen through and never opened (C41, cutaway.rs), so an eye inside one shows its walls smeared over
+    // the whole picture (a Pokemon Center's door with the camera turned to the north): the boom ends before the way into it. The import keeps
+    // no roof height, so the eye's whole column over the footprint counts.
+    if letsgo && !m.indoor {
+        distance = out_of_buildings(world, &around, scenery, target, direction, distance);
+    }
     distance
+}
+
+/// The Let's Go building (its map and its number in that map's `Heights::buildings`) whose ground footprint holds the point (x, z) of the
+/// current map's frame, on whichever map of `near` the point falls; none on a map not drawn from Let's Go scenery.
+pub(super) fn building_at(world: &firered_native_prototype::World, near: &[(String, Vec3)], scenery: &models::Scenery, x: f32, z: f32) -> Option<(String, usize)> {
+    let (m, _, o) = cell_anywhere(world, near, x, z)?;
+    if !scenery.scenes.contains_key(m.id.as_str()) {
+        return None;
+    }
+    let (px, pz) = (x - o.x, z - o.z);
+    let i = scenery.heights.get(m.id.as_str())?.buildings.iter().position(|b| px >= b[0] && px <= b[1] && pz >= b[2] && pz <= b[3])?;
+    Some((m.id.clone(), i))
+}
+
+/// The boom `distance` along `direction` from `target`, ended before the building its eye would stand in (`building_at`), on the boom's own
+/// 0.1 steps: back from the eye to where the boom goes into that building, less the quarter the scenery's stop keeps. The building the player
+/// himself stands under (its eaves over a door) is not one the boom can keep the eye out of, and is not counted.
+pub(super) fn out_of_buildings(world: &firered_native_prototype::World, near: &[(String, Vec3)], scenery: &models::Scenery, target: Vec3, direction: Vec3, distance: f32) -> f32 {
+    let own = building_at(world, near, scenery, target.x, target.z);
+    let at = |t: f32| {
+        let p = target + direction * t;
+        building_at(world, near, scenery, p.x, p.z).filter(|b| Some(b) != own.as_ref())
+    };
+    let Some(inside) = at(distance) else { return distance };
+    let mut t = distance;
+    while t > 0.3 && at(t - 0.1).as_ref() == Some(&inside) {
+        t -= 0.1;
+    }
+    (t - 0.25).max(0.25)
 }
 
 /// A person's head (1.15 above the feet) at map position `at`, on the DRAWN ground there: Let's Go's terrain stands above or below
@@ -4913,6 +4949,49 @@ mod tests {
         // His eye is over his head, always.
         let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
         assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
+    }
+
+    /// Viridian City's Pokemon Center (its door is the warp at (26, 26), the building FireRed's blocking cells x 24 to 28, rows 23 to 26)
+    /// drawn as a Let's Go building (its footprint with eaves, every cell covered, so the old rule faded it and kept the boom long): with the
+    /// camera turned north at the player just out of the door (26, 27) the eye never stands inside the footprint; clear_view lifts the camera
+    /// so RED stays whole; and with the camera behind him (south) the building changes nothing.
+    #[test]
+    fn the_eye_never_stands_inside_a_lets_go_building() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian");
+        let door = m.warps.iter().find(|w| w.map == "viridian_center").expect("Viridian City's warp into its Pokemon Center").at;
+        assert_eq!(door, Cell(26, 26));
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let footprint = [23.5, 28.5, 22.5, 26.5];
+        let scenery_with = |buildings: Vec<[f32; 4]>| {
+            let mut scenery = models::Scenery::default();
+            scenery.scenes.insert("viridian".into(), vec!["viridian.glb".into()]);
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = vec![1.; w * h];
+            heights.buildings = buildings;
+            scenery.heights.insert("viridian".into(), heights);
+            scenery
+        };
+        let (scenery, bare) = (scenery_with(vec![footprint]), scenery_with(vec![]));
+        let inside = |eye: Vec3| eye.x >= footprint[0] && eye.x <= footprint[1] && eye.z >= footprint[2] && eye.z <= footprint[3];
+        let target = Vec3::new(26., 1.15, 27.);
+        let north = std::f32::consts::PI;
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        // Without the footprint the faded building kept the eye inside it.
+        let old = clear_boom(&world, "viridian", &bare, true, target, boom_direction(north, 0.42));
+        assert!(inside(target + boom_direction(north, 0.42) * old), "the old boom {old} ends outside the Center");
+        // At his own pitch the boom ends before the footprint, 0.5 north of him.
+        let boom = clear_boom(&world, "viridian", &scenery, true, target, boom_direction(north, 0.42));
+        assert!(!inside(target + boom_direction(north, 0.42) * boom) && boom < MIN_BOOM, "boom {boom}");
+        // The view is lifted over him until the boom is MIN_BOOM long with the eye still out of the building.
+        let (pitch, boom) = clear_view(&world, "viridian", &scenery, true, target, north, 0.42, longest);
+        let eye = target + boom_direction(north, pitch) * boom;
+        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST + 1e-5 && !inside(eye), "pitch {pitch} boom {boom} eye {eye:?}");
+        // Behind him (south, the camera's own way) the building is not on the boom: the same view as with no building.
+        assert_eq!(
+            clear_view(&world, "viridian", &scenery, true, target, 0., 0.42, longest),
+            clear_view(&world, "viridian", &bare, true, target, 0., 0.42, longest)
+        );
     }
 
     /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:
