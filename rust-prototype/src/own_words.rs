@@ -40,14 +40,11 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// script that meets one of these original commands or specials ends with this one plain line, as the slot machines said
 /// "out of order" until they came. FireRed has no closed line of its own for any of them (its link rooms and its ferry just
 /// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
-/// NOT_YET list (but the pieces other open work builds now) is on this list.
+/// CLOSED_FOR_NOW_GROUPS (each closed thing with the decision that left it out) is on this list, and the list holds nothing else.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 6] = [
-    "warpspinenter",
+pub const CLOSED_FOR_NOW: [&str; 3] = [
     "ShowEasyChatScreen",
     "ShowEasyChatMessage",
-    "braillemessage",
-    "getbraillestringwidth",
     "BrailleCursorToggle",
 ];
 
@@ -56,6 +53,15 @@ pub const CLOSED_FOR_NOW: [&str; 6] = [
 pub fn closed_line(error: &str) -> Option<&'static str> {
     let name = error.strip_prefix("Unported original command ").or_else(|| error.strip_prefix("Unported original special: "))?;
     CLOSED_FOR_NOW.contains(&name.trim()).then_some(CLOSED_FOR_NOW_LINE)
+}
+
+/// Whether a script's end is the fallback of a thing FireRed has that the game neither builds nor lists as closed: "Unported original command X"
+/// or "Unported original special: X" with X not on `CLOSED_FOR_NOW`, or "Unported original movement action X" (actors.rs; no movement action
+/// is closed). tools/test_script_coverage.py proves no script reachable from any map ends so; a smoke run that does reach one stops with a
+/// panic (`field_screen::end_early`), so no result file is written and the smoke fails.
+pub fn unported_fault(error: &str) -> bool {
+    error.starts_with("Unported original movement action ")
+        || ((error.starts_with("Unported original command ") || error.starts_with("Unported original special: ")) && closed_line(error).is_none())
 }
 
 #[cfg(test)]
@@ -72,5 +78,7 @@ mod closed_tests {
         assert_eq!(closed_line("Unported original command signmsg"), None);
         assert_eq!(closed_line("Unported original special: NoSuchThing"), None);
         assert_eq!(closed_line("Missing original script X"), None);
+        assert!(unported_fault("Unported original command signmsg") && unported_fault("Unported original special: NoSuchThing"));
+        assert!(!unported_fault("Unported original special: BrailleCursorToggle") && !unported_fault("Missing original script X"));
     }
 }
