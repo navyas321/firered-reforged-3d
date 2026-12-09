@@ -798,11 +798,10 @@ mod tests {
         assert_eq!(rows.map(|r| r.size.as_str()), ["small", "medium", "large"]);
         assert_eq!(rows.map(|r| r.step), [1, 3, 5]);
         let radius = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Mesh(m) = p { Some(m.r) } else { None }).fold(0., f32::max);
-        let count = |r: &Row| r.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some(e.count) } else { None }).sum::<u32>();
         assert!(radius(rows[0]) < radius(rows[1]) && radius(rows[1]) < radius(rows[2]));
-        // The emitters' counts are capped (MAX_PARTICLES, the budget of MO-30), so the strongest has no fewer particles and the most parts.
-        assert!(count(rows[2]) >= count(rows[0]) && count(rows[2]) >= count(rows[1]), "the step 5 look has the most particles the cap allows");
-        assert!(rows[0].parts.len() < rows[1].parts.len() && rows[1].parts.len() < rows[2].parts.len(), "and the most parts");
+        // The strongest has the most parts (MO-15: a step adds a core, a trail, debris...). Particle totals are not ordered by step: MO-5 may
+        // give a weaker look more particles to tell it from its family (TACKLE from RETURN, both a splat of NORMAL step 1).
+        assert!(rows[0].parts.len() < rows[1].parts.len() && rows[1].parts.len() < rows[2].parts.len(), "the stronger, the more parts");
     }
 
     /// A model with only today's clips plays them for every move; one with a named motion plays that one.
@@ -892,5 +891,82 @@ mod tests {
         assert!(Looks::parse(&v.to_string()).is_err());
         assert_eq!(anchor("target.center"), Some(Anchor { user: false, joint: "center".into() }));
         assert_eq!(anchor("them.center"), None);
+    }
+
+    /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
+    /// look when it is a signature move of move-big.json, or when no other move has exactly its look: its forms (move-o1.json `forms`)
+    /// where they are more than the plain hit, its forms and its steps (move-o1.json `steps`: the lunges, dips, fades and turns its script
+    /// runs, read by tools/gen_move_o1.py) where its only form is `splat`, the plain hit, or `glow`, the stand-in a script that draws no
+    /// picture of ours gets. A move another has the same look as SHARES a family look; a plain-hit move whose script runs no step of the
+    /// bodies and move-big has no look for falls to the GENERIC hit. The lists are exact: a move that changes class (gains a look, loses
+    /// one, or moves between own and family) fails the test until the lists here are changed with it.
+    #[test]
+    fn the_census_of_move_looks_is_exact() {
+        use std::collections::HashMap;
+        let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
+        let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
+        let moves = o1["moves"].as_object().unwrap();
+        assert_eq!(moves.len(), 536);
+        let words = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect() };
+        let look = |m: &serde_json::Value| -> (Vec<String>, Vec<String>) { (words(&m["forms"]), words(&m["steps"])) };
+        let (mut by_forms, mut by_look): (HashMap<Vec<String>, usize>, HashMap<(Vec<String>, Vec<String>), usize>) = (HashMap::new(), HashMap::new());
+        for m in moves.values() {
+            *by_forms.entry(words(&m["forms"])).or_default() += 1;
+            *by_look.entry(look(m)).or_default() += 1;
+        }
+        let (mut own, mut family, mut generic) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, m) in moves {
+            let name = id.strip_prefix("MOVE_").unwrap().to_string();
+            let (forms, steps) = look(m);
+            if big["moves"].get(id).is_some() {
+                own.push(name);
+            } else if forms == ["splat"] || forms == ["glow"] {
+                if steps.is_empty() {
+                    generic.push(name);
+                } else if by_look[&(forms, steps)] == 1 {
+                    own.push(name);
+                } else {
+                    family.push(name);
+                }
+            } else if by_forms[&forms] == 1 {
+                own.push(name);
+            } else {
+                family.push(name);
+            }
+        }
+        generic.sort();
+        own.sort();
+        family.sort();
+        println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
+        println!("own: {own:?}");
+        println!("family: {family:?}");
+        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form; the `glow` stand-ins are counted
+        // as generic, not hidden as family). Every move not in these two lists shares a family look.
+        let generic_today = [
+            "ASSIST", "AUTOTOMIZE", "BARRAGE", "BATON_PASS", "BLOCK", "BULLDOZE", "CONVERSION", "CONVERSION_2", "DEFOG", "DESTINY_BOND",
+            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL", "HARDEN", "HAZE",
+            "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NIGHTMARE", "NIGHT_SHADE", "POUND",
+            "PURSUIT", "RAIN_DANCE", "ROLE_PLAY", "SKILL_SWAP", "SPITE", "SURF", "WATER_SPORT",
+        ];
+        let own_today = [
+            "AEROBLAST", "AROMATHERAPY", "BELCH", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
+            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE",
+            "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH",
+            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
+            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT",
+            "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
+            "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_TAIL",
+            "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN", "MEGA_KICK",
+            "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE",
+            "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST",
+            "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT",
+            "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH",
+            "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH",
+            "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL",
+            "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+        ];
+        assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
+        assert_eq!(own, own_today, "the moves with a look of their own");
+        assert_eq!((own.len(), family.len(), generic.len()), (131, 368, 37));
     }
 }
