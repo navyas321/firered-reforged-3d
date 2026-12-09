@@ -10,6 +10,7 @@ import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
+import mips
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -112,9 +113,11 @@ class GLB:
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
+        """The texture index of the picture at `path`, written once per file as a KTX2 file with its whole mip chain (mips.py)."""
         if path not in self.img_index:
-            iv = self.view(read_file(path))
-            self.j['images'].append(dict(bufferView=iv, mimeType='image/png', name=os.path.basename(path)[:-4]))
+            name = os.path.splitext(os.path.basename(path))[0]
+            iv = self.view(mips.picture(read_file(path), name))
+            self.j['images'].append(dict(bufferView=iv, mimeType=mips.MIME, name=name))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
         return self.img_index[path]
@@ -195,6 +198,7 @@ class GLB:
         self.j['textures'] = [tex[old] for old in kept]
     def save(self, path):
         self.keep_used_textures()
+        mips.clamp_ramps(self.j)
         while len(self.bin) % 4: self.bin.append(0)
         self.j['buffers'] = [dict(byteLength=len(self.bin))]
         js = json.dumps(self.j, separators=(',', ':')).encode()
