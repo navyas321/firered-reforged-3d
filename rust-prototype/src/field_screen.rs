@@ -9177,7 +9177,7 @@ pub(crate) mod chooser_tests {
         let field = firered_native_prototype::field::Data::source();
         let cut = firered_native_prototype::braille::page(&firered_native_prototype::braille::encode(field.text(field.labels["Braille_Text_Cut"]).unwrap()).unwrap());
         let mut app = app_in("SixIsland_RuinValley", &[("CHARMANDER", 8)], &[], &[]);
-        let said = run_script(&mut app, "SixIsland_RuinValley_EventScript_DottedHoleDoor", &[0], Pick::Cancel).said;
+        let said = run_script(&mut app, "SixIsland_RuinValley_EventScript_DottedHoleDoor", &[1], Pick::Cancel).said;
         assert_eq!(said.last(), Some(&cut), "the door's braille, last: {said:?}");
         assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
         {
