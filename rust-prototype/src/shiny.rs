@@ -131,7 +131,7 @@ pub fn field_twinkle(t: f32, phase: u32) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// FireRed's own numbers (battle_anim_special.c 2166-2200): the ring's star is at the bottom (y2 = Cos(0, 24) = +24 down) when made,
@@ -167,7 +167,7 @@ mod tests {
     /// rules' preset says which. SH-2: an OT_ID_RANDOM_NO_SHINY Pokemon never passes either, and a Pokemon made for a battle (a trainer's)
     /// is never shiny; a wild one's ids are the player's.
     #[test]
-    fn the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds() {
+    pub(crate) fn the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds() {
         use crate::core::{self, OtId, Rules, is_shiny_under};
         let ot = 0x1234_5678u32;
         // A personality whose halves, exclusive-or'd with the trainer id's, make exactly `value`.
