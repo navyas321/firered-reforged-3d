@@ -39,6 +39,7 @@
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
    "CinnabarIsland_Gym": "its quiz gates (gate, 15 blocked cells the quiz scripts open with setmetatile) have no rule that draws them: as floor they would be gaps one cannot walk through (room-kinds-names-three-tilesets read)",
+   "FuchsiaCity_Gym": "its maze is invisible in FireRed (282 and 28a are floor in its picture and blocked): built as wall it would show the puzzle; it waits for a rule that keeps those walls unseen (room-kinds-names-three-tilesets read)",
    "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)"
   }
  },

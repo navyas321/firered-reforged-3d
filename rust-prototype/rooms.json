@@ -178,7 +178,7 @@
   {"map": "RocketHideout_Elevator", "letsgo": "t007r08/t007r0801_00", "building": "other", "turned": true, "rule": "lift"},
   {"map": "CeladonCity_Hotel", "letsgo": "t007r04/t007r0401_00", "building": "other", "turned": true, "rule": "named"},
   {"map": "CeladonCity_Restaurant", "letsgo": "t007r03/t007r0301_00", "building": "other", "turned": true, "rule": "named"},
-  {"map": "FuchsiaCity_Gym", "letsgo": "t008gym/t008gym01_00", "building": "gym", "turned": true, "rule": "gym"},
+  {"map": "FuchsiaCity_Gym", "letsgo": "t008gym/t008gym01_00", "building": "gym", "turned": true, "status": "its maze is invisible in FireRed (282 and 28a are floor in its picture and blocked): built as wall it would show the puzzle; it waits for a rule that keeps those walls unseen (room-kinds-names-three-tilesets read)", "rule": "gym"},
   {"map": "FuchsiaCity_SafariZone_Entrance", "letsgo": "s001r01/s001r0101_00", "building": "other", "turned": true, "rule": "named"},
   {"map": "SafariZone_Center_RestHouse", "letsgo": "s001r01/s001r0101_00", "building": "house", "turned": true, "rule": "tileset:secondary/safari_zone_building"},
   {"map": "SafariZone_East_RestHouse", "letsgo": "s001r01/s001r0101_00", "building": "house", "turned": true, "rule": "tileset:secondary/safari_zone_building"},

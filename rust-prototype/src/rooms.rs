@@ -1596,7 +1596,6 @@ mod tests {
                 "FourIsland_PokemonCenter_1F",
                 "FourIsland_PokemonCenter_2F",
                 "FourIsland_PokemonDayCare",
-                "FuchsiaCity_Gym",
                 "FuchsiaCity_House1",
                 "FuchsiaCity_House2",
                 "FuchsiaCity_House3",
