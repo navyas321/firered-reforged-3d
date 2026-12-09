@@ -1,0 +1,14 @@
+{
+ "_about": "Each scenery part's measured peak commit in bytes (receipts 12-06 #20): written by `python field_parts.py --write <log>` from one full field import; field_parts.run_parts runs parts at once while their peaks fit in the memory free.",
+ "peaks": {
+  "viridian+route22+route2+viridian_forest+pewter+route3+mt_moon_1f+mt_moon_b1f+mt_moon_b2f+digletts_cave_north_entrance+digletts_cave_b1f+digletts_cave_south_entrance+route4+cerulean+route24+route25": 4008431616,
+  "route5+vermilion+route6+route11": 3059867648,
+  "route9+route10+lavender+route8": 2753236992,
+  "route7+celadon+route16+route17": 3663159296,
+  "route18+fuchsia+route15+route14": 3224125440,
+  "route13+route12+rock_tunnel_1f+rock_tunnel_b1f": 2839896064,
+  "safari_zone_center+route23+indigo_plateau+victory_road_1f": 5444624384,
+  "victory_road_2f+victory_road_3f+saffron+saffron_connection": 5153701888,
+  "route19+route20+ssanne_exterior": 2327961600
+ }
+}
