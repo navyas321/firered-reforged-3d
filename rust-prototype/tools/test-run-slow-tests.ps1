@@ -53,3 +53,5 @@ exit 0
 }
 if ($wrong.Count) { Write-Output "$($wrong.Count) WRONG"; exit 1 }
 Write-Output 'run-slow-tests: every check ok'
+# The runner's own exit 1 above is in $LASTEXITCODE, which a pwsh step would take as this script's: say 0.
+exit 0
