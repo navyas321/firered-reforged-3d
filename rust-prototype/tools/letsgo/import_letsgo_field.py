@@ -1424,7 +1424,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             ox, oz = OUTWARD[d['opening']]
             if d['opening'] not in alcoves:
                 alcoves[d['opening']] = alcove_depth(fm, list(entry0_cells), d['opening'])
-            recess, depth = door_recess(parts, src, d), alcoves[d['opening']]
+            # An arrow warp's face (world_fit.entry_face) is already on the far side of the warp cell, the alcove's first row: that row is not counted again.
+            recess, depth = door_recess(parts, src, d), max(0, alcoves[d['opening']] - (1 if entry.get('arrow') else 0))
             src = (src[0] + ox * recess, src[1] + oz * recess)
             dst = (dst[0] - ox * depth, dst[1] - oz * depth)
         tried.append((rec, d, keep, parts, src, dst))

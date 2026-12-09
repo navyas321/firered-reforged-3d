@@ -49,7 +49,7 @@ def test_a_door_set_back_in_its_front_is_a_recess_not_a_depth_of_the_building():
     assert f.door_recess([part, steps], (2.0, 4.75), down) == 1.25
 
 
-def gate_and_house(rows, wall_front):
+def gate_and_house(rows, wall_front, arrow=None):
     """place_building on a map of `rows`, for a building 8 cells wide whose walls stand `wall_front` (z) and whose door slab is at z 4.0."""
     import import_letsgo_field as f
     from test_area_rules import made_map
@@ -60,6 +60,8 @@ def gate_and_house(rows, wall_front):
     parts = staticmethod(lambda r: [wall])
     models = type('M', (), {'aparts': parts, 'boxes': parts})()      # (Models.boxes: building_of reads the boxes of the parts)
     entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
+    if arrow:
+        entry['arrow'] = arrow
     return f.place_building(models, [(rec, door, 'own')], entry, fm, lambda x, z: 0.0), door, entry
 
 
@@ -71,6 +73,16 @@ def test_a_gate_in_firered_s_alcove_stands_a_row_back_by_the_front_of_its_walls(
     assert pl is not None and pl['cells'] == []
     assert pl['src'] == (world_fit.door_face(door)[0], world_fit.door_face(door)[1] + 0.5)
     assert pl['dst'] == (world_fit.tile_face(entry['at'], 'down')[0], world_fit.tile_face(entry['at'], 'down')[1] - 1)
+
+
+def test_an_arrow_warp_entry_does_not_count_its_own_row_twice_in_the_alcove():
+    # The merge of #848 (entry_face) with R1: an arrow warp's face is already past the warp cell, the alcove's first row; R1 must not move it again.
+    import world_fit
+    rows = ['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........', '........']
+    pl, door, entry = gate_and_house(rows, 4.5, arrow='down')
+    assert pl is not None
+    face = world_fit.entry_face(entry, 'down')
+    assert pl['dst'] == face
 
 
 def test_a_house_door_set_in_its_frame_moves_back_by_its_recess_only_never_a_whole_cell():
