@@ -447,15 +447,19 @@ mod tests {
     /// chain, and a leg whose proof reads the variable its script sets (0.18.2): a rival fight can no longer fall out of the route unseen. No window.
     #[test]
     fn every_place_the_rival_is_fought_has_a_beat_and_a_proof() {
-        // (decomp map, its beat's name in the chain, the variable its script sets after the fight, the leg that proves it)
-        const PLACES: [(&str, &str, &str, &str); 6] = [
+        // (decomp map, its beat's name in the chain, the variable its script sets after the fight, the value the leg proves, the leg that proves it).
+        // The beat lies inside that leg's span, so the proof is read at the end of the leg the fight is in.
+        const PLACES: [(&str, &str, &str, u16, &str); 7] = [
             // PalletTown_ProfessorOaksLab/scripts.inc 478: the lab's scene moves on after the first battle; K01 proves its later value 6 (678).
-            ("PalletTown_ProfessorOaksLab", "Your rival's first battle", "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", "K01"),
-            ("Route22", "Route 22's rival", "VAR_MAP_SCENE_ROUTE22", "K19"),
-            ("CeruleanCity", "The rival at the Nugget Bridge's end", "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "K05"),
-            ("SSAnne_2F_Corridor", "The ship's trainers and the rival", "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "K06"),
-            ("PokemonTower_2F", "The rival on the Tower's second floor", "VAR_MAP_SCENE_POKEMON_TOWER_2F", "K10"),
-            ("SilphCo_7F", "The rival on 7F", "VAR_MAP_SCENE_SILPH_CO_7F", "K14"),
+            ("PalletTown_ProfessorOaksLab", "Your rival's first battle", "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", 6, "K01"),
+            // Route22/scripts.inc 45: the early fight sets 2 (Oak's lab set 1; Cerulean sets 2 for a player who skipped it, after K02 ends).
+            ("Route22", "Route 22's rival", "VAR_MAP_SCENE_ROUTE22", 2, "K02"),
+            // Route22/scripts.inc 195: the second fight, before Victory Road, sets 4 (the Viridian Gym's 3 comes before it).
+            ("Route22", "Route 22's rival, the second fight", "VAR_MAP_SCENE_ROUTE22", 4, "K19"),
+            ("CeruleanCity", "The rival at the Nugget Bridge's end", "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", 1, "K05"),
+            ("SSAnne_2F_Corridor", "The ship's trainers and the rival", "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", 1, "K06"),
+            ("PokemonTower_2F", "The rival on the Tower's second floor", "VAR_MAP_SCENE_POKEMON_TOWER_2F", 1, "K10"),
+            ("SilphCo_7F", "The rival on 7F", "VAR_MAP_SCENE_SILPH_CO_7F", 1, "K14"),
         ];
         let root = std::path::Path::new("reference/pokefirered/data/maps");
         let mut fought_in: Vec<String> = Vec::new();
@@ -475,16 +479,20 @@ mod tests {
         fought_in.sort();
         let mut known: Vec<&str> = PLACES.iter().map(|p| p.0).collect();
         known.sort();
+        known.dedup();
         assert_eq!(fought_in.iter().map(String::as_str).collect::<Vec<_>>(), known, "FireRed fights the rival in these maps; each needs a row here, a beat and a proof");
         let chain = super::super::story_smoke::chain();
         let route = route();
-        for (map, beat, var, leg) in PLACES {
-            assert!(chain.iter().any(|b| b.name == beat), "{map}: no beat of the chain is named {beat:?}");
-            let leg = route.leg(leg).unwrap_or_else(|| panic!("no leg {leg}"));
-            assert!(leg.proofs.iter().any(|p| matches!(p, Proof::Var { name, .. } if name == var)), "{map}: leg {} does not prove {var}", leg.id);
+        let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
+        let spans = route.spans(&names).unwrap_or_else(|e| panic!("the route's legs: {e}"));
+        for (map, beat, var, value, leg) in PLACES {
+            let at = names.iter().position(|n| *n == beat).unwrap_or_else(|| panic!("{map}: no beat of the chain is named {beat:?}"));
+            let li = route.legs.iter().position(|l| l.id == leg).unwrap_or_else(|| panic!("no leg {leg}"));
+            let span = spans.iter().find(|s| s.leg == li).unwrap_or_else(|| panic!("{map}: leg {leg} is not written, so it has no span"));
+            assert!((span.first..=span.last).contains(&at), "{map}: the beat {beat:?} (beat {at}) is not in leg {leg} (beats {}..={})", span.first, span.last);
+            let proofs = &route.legs[li].proofs;
+            assert!(proofs.iter().any(|p| matches!(p, Proof::Var { name, value: Some(v), .. } if name == var && *v == value)), "{map}: leg {leg} does not prove {var} = {value}");
         }
-        // Route 22's second fight, the one before Victory Road, has its beat in the League's half.
-        assert!(chain.iter().any(|b| b.name == "Route 22's rival, the second fight"));
     }
 
     /// A made state wakes from a whiteout where the real run would (the K04.1 stop, 12-08: K03.made.json kept the new game's home, the real K03
