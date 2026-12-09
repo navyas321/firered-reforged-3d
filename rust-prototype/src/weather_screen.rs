@@ -110,6 +110,40 @@ pub(super) struct Weather {
     node: Option<(Entity, Handle<WeatherMaterial>)>,
     /// The fog's picture, loaded the first time a fog is shown.
     picture: Option<Handle<Image>>,
+    /// The field was left last frame for a battle or a screen of its own (`left_the_field`).
+    away: bool,
+}
+
+/// The screens that leave the field in FireRed (their own main callback: the battle, the BAG, POKEMON, the POKeDEX, the TRAINER CARD, the
+/// boxes, the town map, the HALL OF FAME, the Hall of Fame's record, an evolution). The way back from each is CB2_ReturnToField, whose
+/// ResumeMap (overworld.c 2103-2119) starts the weather again (StartWeather, then the weather's InitAll).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct LeftTheField<'w> {
+    battle: Res<'w, battle_screen::Screen>,
+    team: Res<'w, super::team_screen::Team>,
+    bag: Res<'w, super::bag_screen::BagScreen>,
+    card: Res<'w, super::trainer_card::TrainerCard>,
+    dex: Res<'w, super::pokedex_screen::PokedexScreen>,
+    boxes: Res<'w, super::boxes_screen::BoxesScreen>,
+    town_map: Res<'w, super::town_map_screen::TownMapScreen>,
+    hall: Res<'w, super::hall_of_fame_screen::HallOfFameScreen>,
+    fame: Res<'w, super::fame_screen::FameScreen>,
+    evolution: Res<'w, super::evolution_screen::Evolution>,
+}
+
+impl LeftTheField<'_> {
+    fn now(&self) -> bool {
+        self.battle.active
+            || self.team.blocks_field()
+            || self.bag.blocks_field()
+            || self.card.blocks_field()
+            || self.dex.blocks_field()
+            || self.boxes.blocks_field()
+            || self.town_map.blocks_field()
+            || self.hall.blocks_field()
+            || self.fame.blocks_field()
+            || self.evolution.blocks_field()
+    }
 }
 
 impl Weather {
@@ -135,16 +169,28 @@ impl Weather {
 /// - A map's arrival (SetSavedWeatherFromCurrMapHeader, then ResumeMap's StartWeather and the weather's init): the map's header is the
 ///   weather again, unless a script's weather was put in force on this very map (a save loaded there: ResumePausedWeather, the script's
 ///   weather being in the save); the shade is there at once (FadeInScreenWithWeather: gammaIndex = 3) and so is the fog (FogHorizontal_InitAll).
+/// - The return to the field from a battle or a screen of its own (`LeftTheField`): ResumeMap's StartWeather starts the map's weather
+///   again as on arrival (the shade at once, the fog from FogHorizontal_InitAll).
 /// - The map a script's `doweather` put its weather in force on is the map the field is on when the update that ran it is over.
 /// - The shade's two factors go into the buffer every field material reads (no shade in a battle: its scene is not the field's palettes).
 pub(super) fn step(
     s: Res<Simulation>,
     mut session: ResMut<persistence::Session>,
     field: Res<Field>,
-    battle: Res<battle_screen::Screen>,
+    left: LeftTheField,
     mut weather: ResMut<Weather>,
     mut line: ResMut<FadeLine>,
 ) {
+    let battle = &left.battle;
+    let away = left.now();
+    let back = std::mem::replace(&mut weather.away, away) && !away;
+    if back && weather.map == s.game.map {
+        let (shaded, foggy) = (super::daynight_scene::weather_shade(&s, &session), super::daynight_scene::weather_fog(&s, &session));
+        let weather = &mut *weather;
+        weather.frame = field.game_frames;
+        weather.gamma = w::Gamma::entered(shaded);
+        weather.fog = w::Fog::entered(foggy);
+    }
     let state = &mut session.state;
     if weather.map != s.game.map {
         if state.weather_map != s.game.map {
@@ -200,7 +246,8 @@ pub(super) fn shade_plain(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
     if weather.gamma.index > 0 {
-        let (Some(art), Some(fade)) = (art, fade) else { return };
+        let art = art.expect("the map is shaded and the presentation's Art is not there: the kit's pieces cannot take the shade");
+        let fade = fade.expect("the map is shaded and the fade buffer is not there: the kit's pieces cannot take the shade");
         for event in changed.read() {
             if let AssetEvent::Modified { id } = event {
                 if let (Some(h), Some(base)) = (cache.get(id), standard.get(*id)) {
@@ -215,7 +262,7 @@ pub(super) fn shade_plain(
             if !world.contains(&m.0.id()) {
                 continue;
             }
-            let Some(base) = standard.get(&m.0) else { continue };
+            let base = standard.get(&m.0).unwrap_or_else(|| panic!("a kit piece's standard material {:?} is not in the assets: it cannot take the shade", m.0.id()));
             let handle = cache.entry(m.0.id()).or_insert_with(|| wrapped.add(letsgo_material::plain(base, &fade, false))).clone();
             c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ShadePlain(m.0.clone())));
         }
@@ -273,10 +320,9 @@ pub(super) fn fog_layer(
     let (look, place) = layer(&weather.fog, s.displayed);
     match weather.node.as_ref() {
         Some((_, handle)) => {
-            if let Some(m) = materials.get_mut(handle) {
-                m.look = look;
-                m.place = place;
-            }
+            let m = materials.get_mut(handle).expect("the fog layer's material is gone while its node is up");
+            m.look = look;
+            m.place = place;
         }
         None => {
             let material = materials.add(WeatherMaterial { look, place, scene: scene.0.clone(), fog: picture });
@@ -308,6 +354,12 @@ pub(super) mod tests {
             .add_message::<AssetEvent<StandardMaterial>>()
             .init_resource::<FadeLine>()
             .init_resource::<Weather>()
+            .init_resource::<super::super::bag_screen::BagScreen>()
+            .init_resource::<super::super::trainer_card::TrainerCard>()
+            .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+            .init_resource::<super::super::town_map_screen::TownMapScreen>()
+            .init_resource::<super::super::hall_of_fame_screen::HallOfFameScreen>()
+            .init_resource::<super::super::fame_screen::FameScreen>()
             .insert_resource(super::super::presentation::Art::kit_only(kit.clone()))
             .add_systems(Update, (step, shade_plain).chain().after(super::super::field_screen::update));
         app.init_resource::<FadeBuffer>();

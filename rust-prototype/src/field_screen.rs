@@ -10563,6 +10563,17 @@ mod songs_reach_the_music_tests {
         assert_eq!(place.y, w::fog_offset_y(-64.));
         let (_, moved) = crate::weather_screen::tests::layer_of(&a, Vec3::new(10. + 1. / 16., 0., 4.));
         assert_eq!(w::fog_pos_x(place.x - 1., 0), moved.x, "a sixteenth of a cell to the right moves the fog a pixel to the left");
+        // A battle on the fog's floor and back: CB2_ReturnToField's ResumeMap (overworld.c 2103-2119) starts the weather again, so the fog is
+        // FogHorizontal_InitAll's once more, not where it had run to.
+        for _ in 0..40 {
+            step(&mut a);
+        }
+        assert_ne!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "the fog has run on since the arrival");
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = true;
+        frame(&mut a, false);
+        a.world_mut().resource_mut::<crate::battle_screen::Screen>().active = false;
+        frame(&mut a, false);
+        assert_eq!(crate::weather_screen::tests::fog(&a), w::Fog::entered(true), "back from the battle the fog starts again as FogHorizontal_InitAll leaves it");
         // And off the fog's floor: no fog from the first frame.
         {
             let mut s = a.world_mut().resource_mut::<Simulation>();

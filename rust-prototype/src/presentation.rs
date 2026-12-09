@@ -55,7 +55,7 @@ impl Art {
     }
     /// The materials the map's own palettes are drawn with (the kit's ground, cliffs, stone, the tile colours and textures, the water, the door
     /// mats: a mat is one of the map's metatiles): FireRed's background palettes, which the weather's gamma shift (normal table) shades
-    /// (`weather_screen::drive`). Not the marks, beams or exit light, which are the game's own and no palette of the map.
+    /// (`weather_screen::step`). Not the marks, beams or exit light, which are the game's own and no palette of the map.
     pub(super) fn world_materials(&self) -> Vec<Handle<StandardMaterial>> {
         let mut all = vec![
             self.kit_grass.clone(),
