@@ -159,6 +159,14 @@ enum Step {
     UseAntidote,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=trainerlook`): a Story game on Route 3 with BEN not yet fought (his sight runs: he walks up to the player).
     SetupTrainer,
+    /// Stand where the trainer's sight ends, facing him (trainer_see.c CheckTrainer / GetTrainerApproachDistance: he sees the player up to
+    /// trainerSight tiles ahead of the way he faces, and walks up the tiles between): the place is made at once, so his sighting starts from it.
+    IntoSight,
+    /// A picture of the trainer's sighting, taken on the first frame the scene is at that point (Sight) with the camera standing where it stood a
+    /// frame ago and no pipeline waiting to be made. A scene that moves past that point first is a failed check, never a picture of another point.
+    SightShot(Sight, &'static str),
+    /// A on the trainer's talk until his battle has begun (the battle's own flag, no count of frames).
+    TalkUntilBattle,
     /// 0.18.0 (`FR3D_RIDE_SMOKE=capture`): one picture at each place a list names (the census's world-look records): the file `FR3D_CAPTURE_LIST`,
     /// a line per picture `name|map|x|y`, each placed and pictured as `<name>.png`.
     Capture,
@@ -170,6 +178,19 @@ enum Step {
     MakeFollower(usize),
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
+}
+
+/// The points of a trainer's sighting (field_screen's Sighting, trainer_see.c's approach): his "!" shows, he walks up, his talk is in the box.
+#[derive(Clone, Copy, Debug)]
+enum Sight {
+    Exclaim,
+    Walking,
+    Talk,
+}
+
+/// The trainer of Route 3 the trainer steps look at: `FR3D_TRAINER_LOCAL` (8 = bug catcher COLTON with the net, 5 = GREG), BEN (9) when unset.
+fn trainer_local() -> u16 {
+    std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9)
 }
 
 #[derive(Resource, Default)]
@@ -486,14 +507,15 @@ fn look45_script() -> Vec<Step> {
 }
 
 /// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
-/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (no assertion:
-/// the owner's report is a look).
+/// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (the shoes
+/// are a look; the checks are that he is unseen before, and that each walk-up picture is taken at its own point of the sighting, the camera still).
 fn trainer_script() -> Vec<Step> {
-    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::StandByBen, Step::Wait(40), Step::Shot("ride-trainer-01-before")];
-    for n in 2..=7 {
-        v.extend([Step::Wait(45), Step::Shot(Box::leak(format!("ride-trainer-{n:02}-walkup").into_boxed_str()))]);
-    }
-    v.extend([Step::GrassUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
+    // Out of every Route 3 trainer's sight (BEN at 17,4 looks down two tiles; GREG at 25,4 likewise; COLTON's line is row 6 west of 16) and more
+    // than three tiles from where BEN's sight ends, so the place after it is made at once (the camera cuts, it does not ease) and BEN is in the picture.
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 22, 5, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
+    // BEN's sighting pictured at its own points, each on the frame the scene is there with the camera still: his "!", his walk up, his talk.
+    v.extend([Step::IntoSight, Step::SightShot(Sight::Exclaim, "ride-trainer-02-walkup-exclaim"), Step::SightShot(Sight::Walking, "ride-trainer-03-walkup-walking"), Step::SightShot(Sight::Talk, "ride-trainer-04-walkup-talk")]);
+    v.extend([Step::TalkUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
     // 0.18.0 (shoes in view, owner photos battle-shoes-in-view): the talk box is answered and the battle is pictured, its intro and its menu, so a mesh of a hidden person shows in the frame.
     for n in 10..=19 {
         v.extend([Step::Press(KeyCode::Space), Step::Wait(150), Step::Shot(Box::leak(format!("ride-trainer-{n}-battle-frame").into_boxed_str()))]);
@@ -689,7 +711,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, loaded, asked): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>),
+    (team, bag, menu, loaded, asked, pipes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>, Res<super::title_gate::PipelinesIdle>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -979,8 +1001,7 @@ pub(super) fn drive(
             }
         }
         Step::StandByBen => {
-            // FR3D_TRAINER_LOCAL picks another trainer of Route 3 (8 = bug catcher COLTON with the net, 5 = GREG); BEN (9) when unset.
-            let who: u16 = std::env::var("FR3D_TRAINER_LOCAL").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+            let who = trainer_local();
             let ben = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| a.at);
             let map = s.world.map(&s.game.map);
             if let Some(at) = ben {
@@ -991,9 +1012,55 @@ pub(super) fn drive(
                 if let Some(c) = spot {
                     let id = s.game.map.clone();
                     s.place(&id, c, Some(Cell(0, -1)));
+                    // A placement like Place's: the camera's steadiness is read afresh from here (the Scenery step after it waits for it).
+                    sm.cam_last = None;
                 }
             }
             sm.next();
+        }
+        Step::IntoSight => {
+            let who = trainer_local();
+            let map = s.world.map(&s.game.map);
+            let line = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| (a.at, a.facing, i32::from(a.object.trainer_sight)));
+            match line {
+                Some((at, f, n)) if n > 1 && (1..=n).all(|d| map.walkable(Cell(at.0 + f.0 * d, at.1 + f.1 * d))) => {
+                    let end = Cell(at.0 + f.0 * n, at.1 + f.1 * n);
+                    let id = s.game.map.clone();
+                    s.place(&id, end, Some(Cell(-f.0, -f.1)));
+                    sm.cam_last = None;
+                }
+                other => sm.check("the trainer's sight ends on a free cell he walks up from", false, format!("trainer {who}: (at, facing, sight) {other:?}")),
+            }
+            sm.next();
+        }
+        Step::SightShot(point, name) => {
+            let now = camera.single().ok().map(|t| t.translation);
+            let still = now.is_some() && now == sm.cam_last;
+            sm.cam_last = now;
+            let focus = field.sighting_focus();
+            let over = sm.sighted && focus.is_none();
+            // (at this point, already past it): the sighting's own state (field_screen Sighting: walking once the "!" is gone, none once he has
+            // walked up and his script runs), then his talk in the box, then his battle.
+            let (here, past) = match point {
+                Sight::Exclaim => (focus.is_some_and(|(_, walking)| !walking), focus.is_some_and(|(_, walking)| walking) || over),
+                Sight::Walking => (focus.is_some_and(|(_, walking)| walking), over),
+                Sight::Talk => (over && s.game.dialogue.is_some(), battle.active),
+            };
+            if here && still && pipes.0 {
+                shot(sm, &mut c, name);
+                sm.next();
+            } else if past {
+                sm.check(&format!("{name}: pictured while the sighting was at {point:?}, the camera still"), false, format!("camera at {now:?}, still {still}, pipelines idle {}", pipes.0));
+                sm.next();
+            }
+        }
+        Step::TalkUntilBattle => {
+            if battle.active {
+                sm.battle_seen = true;
+                sm.next();
+            } else if beat && s.game.dialogue.is_some() {
+                keys.press(KeyCode::Space);
+            }
         }
         Step::ShotMark(name) => {
             let up = field.actors.emote_of(9);
@@ -1723,14 +1790,16 @@ pub(super) fn drive(
             } else {
                 // The third-person camera eases toward the player the script put in this place and then stops (CamSteady): a picture taken while it is
                 // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
+                // A place's shaders are made on first sight (a picture before that shows sky): no pipeline may still wait to be made
+                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal).
                 let now = camera.single().ok().map(|t| t.translation);
                 let camera_arrived = now.is_some() && now == sm.cam_last;
                 sm.cam_last = now;
-                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived {
+                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 {
                     sm.cam_last = None;
                     sm.next();
                 } else if sm.t % 600 == 0 {
-                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}", s.game.map, loaded.waiting);
+                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}", s.game.map, loaded.waiting, pipes.0);
                 }
             }
         }
@@ -1858,6 +1927,7 @@ pub(super) fn drive(
                 "the ridden one's list reads GET OFF" => (team.open && team.ride_entry == ride_field::Entry::GetOff && team.cursor == 4, format!("{:?} slot {}", team.ride_entry, team.cursor)),
                 "on the ARCANINE" => (ridden.is_some_and(|(m, sp, pid)| sp == species("SPECIES_ARCANINE") && m.pid == pid && m.slot == 1), format!("{:?}", s.game.mount)),
                 "on the bicycle" => (s.game.mount.is_some_and(|m| m.species == 0 && m.slot == u8::MAX), format!("{:?}", s.game.mount)),
+                "no trainer has seen him yet" => (!field.sighting() && !sm.sighted, format!("sighting {:?}, seen before {}", field.sighting_focus(), sm.sighted)),
                 "the bicycle's speed" => (sm.walked.is_some_and(|t| (600..=900).contains(&t)), format!("{:?} hundredths of a tick a cell: six ticks a tile and one to turn is 700", sm.walked)),
                 // The mount's own scene is ready, did not fail, holds meshes, and the camera may see them (owner 0.17.3, Vermilion: RED rode with no bicycle drawn).
                 "the bicycle is drawn" => {
