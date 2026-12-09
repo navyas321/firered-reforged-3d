@@ -92,7 +92,7 @@ try {
         if ($case -in 'lost-once', 'lost-early') {
             $mark = Join-Path $elsewhere 'lost-once.mark'
             if ($why -notmatch 'device was lost at start \(BL-3081\)' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost start must fail, named, with no second start ($why)" }
-            Remove-Item $mark -ErrorAction SilentlyContinue
+            if (Test-Path $mark) { Remove-Item $mark }
         }
         Write-Output ('{0,-12} {1}' -f $case, $said)
         if ($case -eq 'abort' -and -not $passed -and (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB -ge 4) {

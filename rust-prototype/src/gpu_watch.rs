@@ -412,9 +412,6 @@ mod tests {
         }
         let line = memory_line();
         assert!(line.contains("game instances running "), "{line}");
-        if ADAPTER.get().is_none() {
-            assert!(line.starts_with("not read (no adapter yet)"), "{line}");
-        }
     }
 
     /// gpu-device-lost-under-load: the numbers themselves. The machine's first DXGI adapter (a Windows CI runner always has one, WARP at
@@ -437,6 +434,9 @@ mod tests {
         assert!(video_memory(desc.VendorId ^ 0xffff, desc.DeviceId).is_err(), "no adapter has other ids");
         // The line the game writes once the adapter is known (`watch` sets it from wgpu's adapter; this test from the same ids): every
         // number in its place, and the instance count the count itself gives.
+        // Before the adapter is known the line says so (only this test sets it, so it is not known yet here).
+        let unread = memory_line();
+        assert!(unread.starts_with("not read (no adapter yet)"), "{unread}");
         ADAPTER.set((desc.VendorId, desc.DeviceId)).expect("only this test sets the adapter");
         let line = memory_line();
         let shape: String = line.split(|c: char| c.is_ascii_digit()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("N");

@@ -1255,7 +1255,8 @@ function Apply-Run($Oc) {
     if ($job.kind -eq 'probe') {
         # A probe that lost its graphics device is no result either: its verdict names the device-lost record it filed, as a leg's does.
         if ($Oc.ending -and $Oc.ending.kind -eq 'device-lost') {
-            return [pscustomobject]@{ verdict = "$($job.run_id): probe NOT A RESULT, the graphics device was lost ($(if ($filed.Count) { $filed[0].id } else { 'no record' })); hand the probe in again to run it"; skip_leg = ''; skip_bug = '' }
+            if (-not $filed.Count) { throw "$($job.run_id): the probe lost its graphics device and no device-lost record was filed" }
+            return [pscustomobject]@{ verdict = "$($job.run_id): probe NOT A RESULT, the graphics device was lost ($($filed[0].id)); hand the probe in again to run it"; skip_leg = ''; skip_bug = '' }
         }
         return [pscustomobject]@{ verdict = "$($job.run_id): probe, $(@($filed | Where-Object { $_.signature -like 'game-died*' } | ForEach-Object { $_.id }) -join ', ')"; skip_leg = ''; skip_bug = '' }
     }
@@ -1901,12 +1902,22 @@ function Get-LastPlaced([string]$Dir) {
     if ($m.Count) { return $m[0].Matches[0].Groups[1].Value }
     return ''
 }
+# A capture run (a tour batch, the census and warp captures) whose game lost its graphics device: the device-lost record with its numbers, at
+# the place the game last named. Returns the record and the place, or $null when the run's logs hold no loss. One path for all of them, so the
+# tour batch's test (tools/test-playtest.ps1) runs the one the census and warp captures take.
+function Add-CaptureLostFault([string]$Dir, [string]$Leg, $Ctx) {
+    $lost = @(Get-DeviceLost $Dir)
+    if (-not $lost.Count) { return $null }
+    $at = Get-LastPlaced $Dir
+    $r = Add-Fault (New-LostFault $Dir $lost $at $null $Leg '' '') $Ctx
+    return [pscustomobject]@{ record = $r; at = $at; lost = $lost }
+}
 # A run that ended with no list (the clock, a death) files the place it was in, so one stuck map is a record and not a silent loss.
 function Add-StuckPlaceFault([string]$Dir, [string]$Why, $Ctx) {
-    $at = Get-LastPlaced $Dir
     # A lost graphics device is the device-lost record with its numbers, at the place the game last named, never a stuck place.
-    $lost = @(Get-DeviceLost $Dir)
-    if ($lost.Count) { [void](Add-Fault (New-LostFault $Dir $lost $at $null '' '' '') $Ctx); return $at }
+    $gone = Add-CaptureLostFault $Dir '' $Ctx
+    if ($gone) { return $gone.at }
+    $at = Get-LastPlaced $Dir
     if (-not $at) { return '' }
     $f = [pscustomobject]@{ kind = 'look'; signature = "look|tour|$at|stuck"; beat = ''; act = ''; map = $at; cell = $null
         text = "The run ended while the game was at $at (the last place it named): its scenery did not report loaded, or the game died there. $(Get-Oneline $Why 200)"
@@ -2035,11 +2046,10 @@ function Invoke-TourBatchChild {
     $resultFile = Join-Path $dir 'tour-result.json'
     # A lost graphics device: a device-lost record with its numbers, at the place the game last named. Not a result (lead 12-08): the batch
     # ends here and its result names the loss, so no start of the tour makes it again by itself (no retries).
-    $lost = @(Get-DeviceLost $dir)
-    if ($lost.Count) {
-        $at = Get-LastPlaced $dir
-        $r = Add-Fault (New-LostFault $dir $lost $at $null 'tour' '' '') @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
-        Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = $false; game_message = (Get-Oneline "$($lost[0])" 300)
+    $gone = Add-CaptureLostFault $dir 'tour' @{ leg = 'tour'; commit = $stamp; run_dir = $dir; state_before = $null; after = ''; start_made = $false; next_beat = ''; source = 'tour' }
+    if ($gone) {
+        $r = $gone.record; $at = $gone.at
+        Save-TourResult $PlanDir $plan $b @{ build = $stamp; run_dir = $dir; game_passed = $false; game_message = (Get-Oneline "$($gone.lost[0])" 300)
             pictured = @(); failed = @(); warp_gaps = @(); sheets = 0; device_lost = "$($r.id)" }
         Say "tour $($b.name): NOT A RESULT, the graphics device was lost ($($r.id), device-lost|gpu, open) at $(if ($at) { $at } else { 'no place named' }); the batch ends here, its result names the loss"
         return
