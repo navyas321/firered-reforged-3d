@@ -866,6 +866,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The balls the item listing draws are Let's Go people's models (item_balls.rs `missing_models`): a people group whose catalog has
+    /// no row for one, or whose catalog is gone or cannot be read while the listing draws balls, is Damaged and the plan makes it again;
+    /// the Pokemon's group (the same catalog's rows with a `dex`) is not touched by the balls.
+    #[test]
+    fn a_people_group_whose_catalog_lacks_a_drawn_ball_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("fr3d-files-balls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let both = [Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() }];
+        let sources = r#"[{"name":"game.nsp","size":7,"fingerprint":"abc"}]"#;
+        for r in recipes().iter().filter(|r| ["letsgo_people", "letsgo_pokemon", "letsgo_items"].contains(&r.group.as_str())) {
+            let rows = r.rows.iter().map(|x| format!("\"{}\"", x.id)).collect::<Vec<_>>().join(",");
+            std::fs::create_dir_all(dir.join(&r.folder)).unwrap();
+            let path = dir.join(&r.folder).join("import.json");
+            let mut notes: Vec<serde_json::Value> = std::fs::read_to_string(&path).ok().map(|t| serde_json::from_str(&t).unwrap()).unwrap_or_default();
+            notes.push(serde_json::from_str(&format!(r#"{{"group":"{}","rows":[{rows}],"version":"0.19.0","date":"2026-12-08","counts":"","sources":{sources}}}"#, r.group)).unwrap());
+            std::fs::write(&path, serde_json::to_string(&notes).unwrap()).unwrap();
+        }
+        let put = |name: &str, text: &str| {
+            std::fs::create_dir_all(dir.join("assets").join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join("assets").join(name), text).unwrap();
+        };
+        put("letsgo_items/items.json", r#"{"size": 128, "items": {"poke_ball": {"file": "letsgo_items/poke_ball.png"}}, "ball_view": {"rotation": [-0.043625, 0.0, 0.0, 0.999048], "fov": 0.475326, "fill": 0.5625, "balls": {"poke_ball": "ball_poke"}}}"#);
+        put("models/ball_poke/ball_poke.glb", "x");
+        put("models/bulbasaur/bulbasaur.glb", "x");
+        let whole = r#"[{"key": "ball_poke", "file": "models/ball_poke/ball_poke.glb"}, {"key": "bulbasaur", "dex": 1, "file": "models/bulbasaur/bulbasaur.glb"}]"#;
+        let damaged = |dir: &Path| {
+            let mut d: Vec<String> = status(dir).into_iter().filter(|(r, s, _)| *s == State::Damaged && r.group.starts_with("letsgo_")).map(|(r, _, _)| r.group).collect();
+            d.sort();
+            d
+        };
+        put("models/slice-models.json", whole);
+        assert!(damaged(&dir).is_empty(), "every model and the ball's row are there: {:?}", damaged(&dir));
+        for (catalog, why) in [(Some(r#"[{"key": "bulbasaur", "dex": 1, "file": "models/bulbasaur/bulbasaur.glb"}]"#), "no row for ball_poke"), (Some("[{"), "not Setup's JSON"), (None, "gone")] {
+            match catalog {
+                Some(text) => put("models/slice-models.json", text),
+                None => std::fs::remove_file(dir.join("assets/models/slice-models.json")).unwrap(),
+            }
+            assert_eq!(damaged(&dir), ["letsgo_people"], "{why}");
+            assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == "letsgo_people"), "{why}: the plan lists letsgo_people");
+            put("models/slice-models.json", whole);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
     fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
         let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();

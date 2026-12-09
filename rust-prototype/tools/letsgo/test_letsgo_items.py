@@ -52,9 +52,9 @@ class Items(unittest.TestCase):
             self.skipTest("no Let's Go RomFS here")
         tex, names = real
         got = I.plan(names, list(tex), I.twins())
-        self.assertEqual(len(got), 86, "86 of the game's items have a Let's Go picture")
+        self.assertEqual(len(got), 92, "92 of the game's items have a Let's Go picture")
         want = {"paralyze_heal": 22, "x_special": 61, "x_defend": 58, "elixir": 40, "max_elixir": 41, "lift_key": 700,
-                "oaks_parcel": 459, "poke_ball": 4, "potion": 17}
+                "oaks_parcel": 459, "poke_ball": 4, "potion": 17, "pidgeotite": 762}
         self.assertEqual({k: got[k][0]["letsgo"] for k in want}, want)
         self.assertEqual({k: got[k][1] for k in ("paralyze_heal", "x_special")}, {"paralyze_heal": "item_0022^j", "x_special": "item_0061^j"})
 
