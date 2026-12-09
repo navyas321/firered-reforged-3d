@@ -86,6 +86,20 @@ def test_a_house_door_set_in_its_frame_moves_back_by_its_recess_only_never_a_who
     assert pl['dst'] == world_fit.tile_face(entry['at'], 'down')
 
 
+def test_a_door_facing_away_from_firered_s_building_stands_in_no_alcove():
+    # R1 (12-08 census): the alcove is in front of FireRed's building. The same entry (row 4, the building north of it) for a door facing down
+    # (out of the building) is in an alcove a row deep; for a door facing up (away from the building, onto the open rows south) it is in none,
+    # though the cells beside the entry are walkable for every row to the map's edge.
+    import import_letsgo_field as f
+    from test_area_rules import made_map
+    rows = ['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XX....XX', '........', '........', '........']
+    cells = [(3, 4), (4, 4)]
+    assert f.alcove_depth(made_map(rows), cells, 'down') == 1
+    assert f.alcove_depth(made_map(rows), cells, 'up') == 0
+    # A door whose cells in front lead off the map has no building there either.
+    assert f.alcove_depth(made_map(rows), [(3, 7), (4, 7)], 'up') == 0
+
+
 def test_a_wall_s_plan_edge_takes_every_sample_square_it_touches():
     # R2: the edge walk is exact: a line that clips a square's corner takes it, one through a corner takes the four squares there.
     import area_rules

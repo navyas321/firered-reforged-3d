@@ -1157,10 +1157,15 @@ OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}   # 
 def alcove_depth(fm, cells, opening):
     """R1: how many rows deep FireRed's own front stands behind the face of an entry: from the entry's row inwards (away from the way its door faces),
     a row is an alcove while the cells on both sides of the entry's cells in it are walkable (Route 2's gates: two door cells with a walkable cell each
-    side); 0 for a door in its building's front (a house: walls beside it)."""
+    side); 0 for a door in its building's front (a house: walls beside it). The alcove stands in front of FireRed's building: the cells one row in from
+    the entry's cells are that building (inside the map, not walkable). A door facing the other way faces away from FireRed's building at this entry
+    and stands in no alcove: 0 (12-08 census: Route 16's west gate, a door facing right, walked 19 rows of open route and was placed 19 cells off)."""
     if opening not in OUTWARD or not cells:
         return 0
     ox, oz = OUTWARD[opening]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not all(0 <= x - ox < w and 0 <= z - oz < h and not area_rules.walkable(fm, x - ox, z - oz) for x, z in cells):
+        return 0
     px, pz = abs(oz), abs(ox)            # along the front
     first = min(cells, key=lambda c: c[0] * px + c[1] * pz)
     last = max(cells, key=lambda c: c[0] * px + c[1] * pz)
