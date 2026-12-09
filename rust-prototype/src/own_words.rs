@@ -42,9 +42,7 @@ pub fn fill(line: &str, button: &dyn Fn(&str) -> Option<String>) -> Result<Strin
 /// work), so the one shared line serves. tools/test_script_coverage.py checks that every name of its
 /// CLOSED_FOR_NOW_GROUPS (each closed thing with the decision that left it out) is on this list, and the list holds nothing else.
 pub const CLOSED_FOR_NOW_LINE: &str = "Sorry, this is closed for now.";
-pub const CLOSED_FOR_NOW: [&str; 3] = [
-    "ShowEasyChatScreen",
-    "ShowEasyChatMessage",
+pub const CLOSED_FOR_NOW: [&str; 1] = [
     "BrailleCursorToggle",
 ];
 
