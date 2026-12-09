@@ -6,7 +6,9 @@ SETUP-BY-AREA section 5): the height file of each neighbour BEFORE it in the tab
 (`<map>_kept.json`) of each map before it in the table that its fills take from. So what a part makes does not depend on which
 maps are in it nor on how the parts are scheduled. A part waits for the EARLIER parts holding such a map (`dependencies`); nothing of a
 LATER part is read. Several parts that do not wait for each other run at once, each in a folder of its own (its output
-and its work folder), with only those maps' height and kept files in its output folder. The finished part's files are moved into the
+and its work folder), with only those maps' height and kept files in its output folder. How many run at once is also a matter of
+memory (par.MemoryGate): the first part runs alone until one map of it is made; then a part starts only when the PC's commit free now,
+less what the running parts may still take, holds the most a part process has held so far (read from the part processes themselves). The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
 """
 import json
@@ -21,7 +23,6 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
 
-PART_MEMORY = 4 << 30    # what a process making a part may hold (measured peak: 3.6 GB for a part of four maps), for the number run at once
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 
 
@@ -53,13 +54,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
-    whichever part. A process that fails stops the run: the others are ended and the error raised. Returns nothing; scenery.json in `out`
-    then holds the released maps' entries and each part's, in the parts' order."""
+    whichever part. `workers` (default par.workers) is the most parts run at once; par.MemoryGate decides each start within it, from the
+    most a part process has held as each of its maps ends (when its next "field:" line comes, and when it ends). A process that fails stops
+    the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
+    each part's, in the parts' order."""
     deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
-    capacity = par.workers(len(parts), PART_MEMORY) if workers is None else max(1, min(workers, len(parts)))
+    capacity = par.workers(len(parts)) if workers is None else max(1, min(workers, len(parts)))
+    gate = par.MemoryGate()
     manifest_path = os.path.join(out, 'scenery.json')
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
@@ -88,23 +92,31 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
         proc = launch(j, part, part_out, part_work, bases[j])
-        reader = threading.Thread(target=pump, args=(proc,), daemon=True)
+        memory = par.ProcessMemory(proc.pid)
+        reader = threading.Thread(target=pump, args=(proc, memory), daemon=True)
         reader.start()
-        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)))
+        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
 
-    def pump(proc):
+    def pump(proc, memory):
+        first = True
         for raw in proc.stdout:
             line = raw.rstrip('\r\n')
             m = FIELD_LINE.match(line)
             with lock:
                 if m:
+                    if not first:
+                        gate.measure(memory.read()[1])      # the map before this one is made: the most the process has held by now
+                    first = False
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
                 say(line)
 
     def finish(j):
-        proc, reader, part_out, part_work, seeds = running.pop(j)
+        proc, reader, part_out, part_work, seeds, memory = running.pop(j)
         reader.join()
+        with lock:
+            gate.measure(memory.read()[1])
+        memory.close()
         for name in sorted(os.listdir(part_out)):
             if name in seeds or name == 'scenery.json':
                 continue
@@ -121,9 +133,14 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(pending):
                 if len(running) >= capacity:
                     break
-                if deps[j] <= done:
-                    pending.remove(j)
-                    start(j)
+                if not deps[j] <= done:
+                    continue
+                with lock:
+                    room = gate.may_start(len(running), [r[5] for r in running.values()])
+                if not room:
+                    break
+                pending.remove(j)
+                start(j)
             time.sleep(0.2)
             for j in list(running):
                 code = running[j][0].poll()
@@ -138,6 +155,9 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             if proc.poll() is None:
                 proc.terminate()
         raise
+    finally:
+        for *_, memory in running.values():
+            memory.close()
     manifest = dict(base_entries)
     for part in parts:
         for m in part:

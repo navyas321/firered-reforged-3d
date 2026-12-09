@@ -61,6 +61,68 @@ def test_one_worker_can_be_forced_and_the_count_is_capped():
                 os.environ[k] = v
 
 
+def hold_a_while(mib):
+    """A unit of work that holds `mib` MiB for a moment (its worker's peak memory rises by about that)."""
+    held = bytearray(mib << 20)
+    time.sleep(0.4)
+    return len(held) >> 20
+
+
+def test_the_first_unit_runs_alone_until_its_memory_is_measured_then_several_at_once():
+    events = []
+    t0 = time.time()
+    got = par.run_ordered(hold_a_while, [64, 8, 8, 8, 8, 8], 3, memory=True,
+                          started=lambda i, unit: events.append(('start', i, time.time() - t0)),
+                          finished=lambda i, unit, result: events.append(('end', i, time.time() - t0)))
+    assert got == [64, 8, 8, 8, 8, 8], 'the results in the units order'
+    order = [(e, i) for e, i, _ in events]
+    assert order[:2] == [('start', 0), ('end', 0)], 'nothing else starts before the first unit has been measured: %s' % order
+    at_once = max(sum(1 for e, j, at in events if e == 'start' and at <= t and not any(f == 'end' and k == j and t2 <= t for f, k, t2 in events))
+                  for _, _, t in events)
+    assert at_once >= 2, 'once measured, more than one unit runs at once on a PC with the memory free: %s' % events
+
+
+def test_the_gate_counts_what_running_workers_may_still_take():
+    # A real worker process that holds 96 MiB: ProcessMemory reads it, and the gate's figure is the most it has held.
+    child = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; b = bytearray(96 << 20); print("ready", flush=True); sys.stdin.read()'],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == 'ready'
+        memory = par.ProcessMemory(child.pid)
+        now, peak = memory.read()
+        assert peak >= now >= 96 << 20, (now, peak)
+        old = os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        try:
+            gate = par.MemoryGate()
+            assert gate.may_start(0, [memory], free=0), 'a unit always starts while none runs'
+            assert not gate.may_start(1, [memory], free=1 << 40), 'nothing measured yet: the first unit runs alone'
+            figure = 2 * peak
+            gate.measure(figure)
+            still = figure - now                      # the running worker may grow from what it holds to the figure
+            assert gate.may_start(1, [memory], free=still + figure)
+            assert not gate.may_start(1, [memory], free=still + figure - 1), 'the new unit and the running one must both fit'
+            # a unit handed to a worker not yet seen may take the whole figure
+            assert not gate.may_start(2, [memory], free=still + figure)
+            assert gate.may_start(2, [memory], free=still + 2 * figure)
+            os.environ['FR3D_IMPORT_MEMORY'] = str(now + still + figure)
+            assert par.MemoryGate().may_start(1, [memory], free=1 << 40) is False, 'nothing measured in a new gate'
+            shared = par.MemoryGate()
+            shared.measure(figure)
+            assert shared.may_start(1, [memory], free=1 << 40), 'within the share import_all gives the stage'
+            os.environ['FR3D_IMPORT_MEMORY'] = str(now + still + figure - 1)
+            shared = par.MemoryGate()
+            shared.measure(figure)
+            assert not shared.may_start(1, [memory], free=1 << 40), 'never past the share, whatever the PC has free'
+        finally:
+            os.environ.pop('FR3D_IMPORT_MEMORY', None)
+            if old is not None:
+                os.environ['FR3D_IMPORT_MEMORY'] = old
+            memory.close()
+    finally:
+        child.stdin.close()
+        child.wait()
+
+
 # ---- the scenery's parts ----
 V1 = ('route5', 'vermilion', 'route6', 'route11')
 
@@ -144,6 +206,15 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     # Setup's progress lines: numbered by the maps begun so far, of all of them
     numbered = [l for l in lines_together if l.startswith('field: ')]
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
+
+
+def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
+    parts = [['a1', 'a2'], ['c1'], ['d1'], ['e1']]
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(parts, 4, root)
+    begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
+    assert begun[:2] == ['a1', 'a2'], 'no other part starts before the first part has made a map and been measured: %s' % begun
+    assert sorted(begun) == sorted(m for p in parts for m in p)
 
 
 def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
