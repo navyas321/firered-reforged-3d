@@ -146,6 +146,12 @@
       {"id": "letsgo_effects-1", "was": 1, "areas": "all", "changes": "The pictures and shapes Let's Go uses for its moves' effects, and when each one shows", "gains": "Let's Go's pictures and shapes for the moves' effects"},
       {"id": "letsgo_effects-2", "was": 2, "areas": "all", "changes": "Let's Go's own trade scene for in-game trades: its light tubes, balls, backdrops and cameras", "gains": "Let's Go's own scene for an in-game trade"}
     ]},
+    {"group": "letsgo_items", "folder": "assets/letsgo_items", "from": "Let's Go", "stages": ["import_letsgo_items.py"], "recipe": 1, "rows": [
+      {"id": "letsgo_items-1", "was": 1, "areas": "all", "changes": "Let's Go's own pictures for the items in your bag and shops, and the view the game draws the five balls' models in", "gains": "Let's Go's own pictures for the items in your bag and shops, and its balls drawn from their models"}
+    ]},
+    {"group": "firered_items", "folder": "assets/items", "from": "FireRed", "stages": ["import_item_icons.py"], "recipe": 1, "rows": [
+      {"id": "firered_items-1", "was": 1, "areas": "all", "changes": "FireRed's own item pictures, for any item Let's Go has none of", "gains": "FireRed's own item pictures, for any item Let's Go has none of"}
+    ]},
     {"group": "bdsp_pokemon", "folder": "assets/bdsp", "from": "Brilliant Diamond", "enabled": false, "stages": ["bdsp_import.py"], "recipe": 1, "takes": "your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go", "adds": "nothing yet. It is being built to add animated 3D models for the Pokémon beyond the first 151 (Chikorita to Deoxys), with their shiny colours, female looks and forms", "without": "nothing is missing: this version does not read the file, and the game plays the same with or without it", "rows": [
       {"id": "bdsp_pokemon-1", "was": 1, "areas": "all", "changes": "Animated 3D models of the Pokémon from Chikorita to Deoxys", "gains": "animated 3D models of the Pokémon beyond the first 151"},
       {"id": "bd-importer-hit-frames-sex", "areas": "all", "changes": "Each Pokémon's hit frames per sex, the female looks read from their own files, glowing and see-through parts drawn with the game's own blend, and a table, a kind or a picture the game cannot supply stops the import instead of being skipped", "gains": "hit frames for each sex, the female looks and the glowing parts"}
