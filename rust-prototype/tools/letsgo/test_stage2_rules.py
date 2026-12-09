@@ -131,7 +131,8 @@ def test_755_no_town_s_imported_ledge_has_a_trench():
     # six towns with ledges (installer/recipes.json town-ledges-raised) has no trench, on Let's Go's real ground.
     assets = os.environ.get('FIRERED_LETSGO_ASSETS')
     if not assets:
-        return
+        import pytest
+        pytest.skip('FIRERED_LETSGO_ASSETS is not set')
     import json
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
     maps = {m['id']: m for m in json.load(open(world, encoding='utf-8'))['maps']}
@@ -142,6 +143,59 @@ def test_755_no_town_s_imported_ledge_has_a_trench():
         if trenches:
             found[t] = trenches
     assert not found, found
+
+
+def test_755_a_plain_slope_is_no_step_of_the_model_s_own():
+    # A town's ground that falls LEDGE_MIN evenly from where one stands (the upper cell's centre) to where one lands (the foot cell's centre)
+    # has no step: the importer's ledge reading (LEDGE_MIN over 0.4 of a tile) finds none along it, so the ledge cell is built and reads as
+    # a ledge. (Measured over the two whole cells, the slope's fall is LEDGE_MIN: that is no step the game sees.)
+    rows = ['...', '.L.', '...', '...']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    fm['behaviors'][4] = 0x3b
+    res = 4
+    grid = [[imp.LEDGE_MIN * (1.0 - ((j + 0.5) / res - 0.5) / 2.0) for _ in range(3 * res)] for j in range(4 * res)]
+    assert terrain.sample(res, grid, 1, 0) - terrain.sample(res, grid, 1, 2) >= imp.LEDGE_MIN - 1e-9
+    assert not imp.model_steps(grid, res, 1, 1, (0, 1))
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    # Built on the slope, it reads as a ledge (the ridge's top stands LEDGE_STEP above the ground at the reading's foot, not at the foot
+    # cell's centre, which on a slope is lower), the game draws its lip (top at 0.3 over ground at 0.8 by LIP_MIN_DROP), and a second pass
+    # changes nothing.
+    assert terrain.sample(res, grid, 1, 1 + imp.LEDGE_TOP_AT) - terrain.sample(res, grid, 1, 1 + imp.LEDGE_FOOT_AT) >= imp.LEDGE_MIN
+    assert terrain.sample(res, grid, 1, 1.3) - terrain.sample(res, grid, 1, 1.8) >= imp.LIP_MIN_DROP
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
+
+
+def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
+    # A run of three south ledges whose east cell is the model's own step (it falls a quarter cell inside its upper cell, as Cerulean's
+    # gym ledge does) and the other two stand on flat ground: the two are built, the east one is left as it is, and the middle cell ends
+    # toward it as at an open end of the run, sloping down over RIDGE_END (no half-tile face standing over the model's lower ground).
+    rows = ['.....', '.....', '.LLL.', '.....', '.....']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2, 3):
+        fm['behaviors'][10 + x] = 0x3b
+    res = 4
+    pos = lambda k: (k + 0.5) / res - 0.5
+    grid = [[0.5 if (2.5 <= pos(i) < 3.5 and pos(j) < 1.25) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
+    assert imp.model_steps(grid, res, 3, 2, (0, 1)) and not imp.model_steps(grid, res, 2, 2, (0, 1))
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 2
+    at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
+    # The middle cell's last sample toward the east (0.125 from the cell's edge), on its flat top (0.375 toward the drop): RIDGE_END's slope.
+    assert at(2.375, 2.375) == round(imp.LEDGE_STEP * (0.125 / imp.RIDGE_END), 3)
+    # Its samples away from the east end stand the whole step up.
+    assert at(1.875, 2.375) == imp.LEDGE_STEP
+    # The east cell is the model's own: untouched.
+    east = [(i, j) for j in range(5 * res) for i in range(5 * res) if 2.5 <= pos(i) < 3.5]
+    assert [grid[j][i] for i, j in east] == [0.5 if pos(j) < 1.25 else 0.0 for i, j in east]
+
+
+def test_755_the_ledge_numbers_are_the_game_s_own():
+    # LIP_MIN_DROP (the trench check's bar) and RIDGE_END are the game's own constants, read from its source.
+    import re
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'src')
+    pres = open(os.path.join(src, 'presentation.rs'), encoding='utf-8').read()
+    fill = open(os.path.join(src, 'world_fill.rs'), encoding='utf-8').read()
+    assert float(re.search(r'const LIP_MIN_DROP: f32 = ([0-9.]+);', pres).group(1)) == imp.LIP_MIN_DROP
+    assert float(re.search(r'pub const KIT_RIDGE_END: f32 = ([0-9.]+);', fill).group(1)) == imp.RIDGE_END
 
 
 def test_d740_a_town_keeps_its_model_s_ground_a_route_may_take_firered_s():

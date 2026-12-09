@@ -535,10 +535,12 @@ def _level_once(fm, grid, res, cap, log, free=()):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
 LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
-# Where a ledge's top and foot are read, this far toward the drop from the cell's centre: the test below, the game's
-# lip on Let's Go ground (presentation.rs spawn_ledge_lips: `edge - 0.2` with the front at the jump edge 0.5) and world_gaps_report.py's ledges().
+# Where a ledge's top and foot are read, this far toward the drop from the cell's centre: the test below and world_gaps_report.py's ledges()
+# (0.3 and 0.7). The game's lip on Let's Go ground reads its top at the same 0.3 (presentation.rs spawn_ledge_lips: `edge - 0.2` with the
+# front at the jump edge 0.5) and its foot at 0.8 (`edge + 0.3`).
 LEDGE_TOP_AT, LEDGE_FOOT_AT = 0.3, 0.7
 RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
+LIP_MIN_DROP = 0.2  # the least fall the game draws a ledge's lip over (presentation.rs LIP_MIN_DROP): a fall the game reads as a step
 
 
 def town(fm):
@@ -553,15 +555,17 @@ def ledge_ground(fm, grid, res, log=print):
     the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed.
     D-740: in a town the ground beyond a ledge is not lower (lowering it near the ledge alone left a pit, Cerulean's "brown open boxes"): the
     ledge cell itself is the kit's raised ledge (world_fill.rs kit_ridge, D-360) on the ground, rising over its depth from the upper side to
-    LEDGE_STEP above the ground beyond where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
-    draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run; no other cell changes. (The kit's own ridge
-    reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at the jump edge and reads
-    its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)
-    #755 (review 12-08): a town's ledge cell is built only where Let's Go's model has no step of its own (`model_steps`: from where one
-    stands before the jump to where one lands, FireRed's two cells, the model's ground falls by LEDGE_MIN or more). Cerulean's model steps a
-    quarter cell inside the upper cell, before the game's reading points, and a ridge built there stood a second ledge past a trench. A
-    ridge that is built rises from no lower than the upper cell's ground, and a smaller fall of the model's own in the upper cell's front
-    half is filled up to that ground, so nothing dips between where one stands and the ridge."""
+    LEDGE_STEP above the ground at its foot (LEDGE_FOOT_AT, where the importer and world_gaps_report read a ledge's foot; on a slope down
+    the game's lip reads lower ground still, at 0.8) where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
+    draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run (a run is the built cells of one drop side by
+    side). (The kit's own ridge reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at
+    the jump edge and reads its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)
+    #755 (review 12-08): a town's ledge cell is built only where Let's Go's model has no step of its own (`model_steps`: the importer's ledge
+    reading finds a step somewhere between where one stands before the jump and where one lands). Cerulean's model steps a quarter cell
+    inside the upper cell, before the game's reading points, and a ridge built there stood a second ledge past a trench. A ridge that is
+    built rises from no lower than the upper cell's ground, and the front half of the upper cell is filled up to that ground where the model
+    falls below it there, so nothing dips between where one stands and the ridge. Those two (the ledge cell and the upper cell's front
+    half) are the only cells a town's ledge changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     todo = []
     for z, row in enumerate(fm['tiles']):
@@ -573,15 +577,15 @@ def ledge_ground(fm, grid, res, log=print):
         return 0
     old = [row[:] for row in grid]
     if town(fm):
-        def drop_at(cx, cz):
-            b = fm['behaviors'][cz * w + cx] if 0 <= cx < w and 0 <= cz < hh and fm['tiles'][cz][cx] == 'L' else None
-            return LEDGE_DROPS.get(b)
-        own = [(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
+        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
         todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
+        # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
+        # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).
+        built = {(x, z): d for x, z, d in todo}
         for x, z, d in todo:
             high = terrain.sample(res, old, x - d[0], z - d[1])        # where one stands before the jump: the upper cell's centre
             a = (abs(d[1]), abs(d[0]))      # along the run
-            open_lo, open_hi = drop_at(x - a[0], z - a[1]) != d, drop_at(x + a[0], z + a[1]) != d
+            open_lo, open_hi = built.get((x - a[0], z - a[1])) != d, built.get((x + a[0], z + a[1])) != d
             for j in range(max(0, int((z - 1.5) * res)), min(hh * res - 1, int((z + 1.5) * res)) + 1):
                 pz = (j + 0.5) / res - 0.5
                 for i in range(max(0, int((x - 1.5) * res)), min(w * res - 1, int((x + 1.5) * res)) + 1):
@@ -593,7 +597,7 @@ def ledge_ground(fm, grid, res, log=print):
                     rise = min(1.0, max(0.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5)))
                     lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
                     hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
-                    low = terrain.sample(res, old, px + d[0] * (1.0 - along), pz + d[1] * (1.0 - along))
+                    low = terrain.sample(res, old, px + d[0] * (LEDGE_FOOT_AT - along), pz + d[1] * (LEDGE_FOOT_AT - along))
                     base = max(old[j][i], high)
                     top = max(base, low + LEDGE_STEP)
                     lift = base + (top - base) * rise - old[j][i]
@@ -923,21 +927,28 @@ def join_heights(models, res, w, h, rows=3):
 
 
 def model_steps(grid, res, x, z, d):
-    """#755: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d): from the centre of the upper cell, where one stands
-    before the jump, to the centre of the foot cell, where one lands (FireRed's two cells), it falls by LEDGE_MIN or more, wherever between
-    them the model puts its step."""
-    return terrain.sample(res, grid, x - d[0], z - d[1]) - terrain.sample(res, grid, x + d[0], z + d[1]) >= LEDGE_MIN
+    """#755: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d), wherever between where one stands before the jump
+    (the upper cell's centre) and where one lands (the foot cell's centre) the model puts it: the importer's own ledge reading, a fall of
+    LEDGE_MIN or more over LEDGE_FOOT_AT - LEDGE_TOP_AT of a tile (the reading at 0.3 / 0.7 above, world_gaps_report.py ledges()), finds one
+    at some point of that line, taken at every sample of the grid. A plain slope that falls LEDGE_MIN over the two cells is no step: over
+    0.4 of a tile it falls a fifth of that."""
+    span = LEDGE_FOOT_AT - LEDGE_TOP_AT
+    for k in range(int((2.0 - span) * res) + 1):
+        t = -1.0 + k / res
+        top = terrain.sample(res, grid, x + t * d[0], z + t * d[1])
+        if top - terrain.sample(res, grid, x + (t + span) * d[0], z + (t + span) * d[1]) >= LEDGE_MIN:
+            return True
+    return False
 
 
 def ledge_trenches(fm, grid, res):
     """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
     upper cell's centre to the cell's jump edge, a low sample below the ground one stands on (the upper cell's centre, where FireRed stands
-    the player) with ground above it again further on: a fall and a rise. Its depth is the smaller of the two, counted in the game's own
-    unit of height, FireRed's ledge step (LEDGE_STEP, half a tile: one ledge, one elevation step of terrain.firered_ground): a dip that is a
-    whole step to the nearest step is a trench, the second ledge stood past the model's own step (the 7ffee1a Cerulean import: 10 cells,
-    0.43 to 0.51 deep, each one step). The kit's raised ledge of a town (D-740) rises from the ground one stands on with no fall before it,
-    and is no trench; the model's own unevenness rounds to no step (a tenth of a tile at most on the six towns). Returns [(x, z, depth)]
-    (the deepest per cell, in tiles); none on a good import."""
+    the player) with ground above it again further on: a fall and a rise. Its depth is the smaller of the two. A depth of LIP_MIN_DROP or
+    more is a trench: the game reads a fall that deep as a step (presentation.rs LIP_MIN_DROP, the least fall it draws a ledge's lip over), so
+    the ground steps down and up again before the jump edge, a second ledge stood past the first (the 7ffee1a Cerulean import: 10 cells, 0.43
+    to 0.51 deep). The kit's raised ledge of a town (D-740) rises from the ground one stands on with no fall before it, and is no trench.
+    Returns [(x, z, depth)] (the deepest per cell, in tiles); none on a good import."""
     w = len(fm['tiles'][0])
     rows, cols = len(grid), len(grid[0])
     out = []
@@ -961,7 +972,7 @@ def ledge_trenches(fm, grid, res):
                 hs = [g for _, g in sorted(samples)]
                 for k in range(len(hs) - 1):
                     worst = max(worst, min(stand - hs[k], max(hs[k + 1:]) - hs[k]))
-            if round(worst / LEDGE_STEP) >= 1:
+            if worst >= LIP_MIN_DROP:
                 out.append((x, z, round(worst, 3)))
     return out
 
