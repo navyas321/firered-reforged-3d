@@ -861,32 +861,16 @@ def water_on_tiles(tri, wet):
     return False
 
 
-def fills_on_ways(fm, ground, ways, other_tris, fill_tris, fill_cells):
+def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
     way in), counting the other scenes' things as they are drawn; of the fills that reach into it the one with the most
     samples goes first, until no cell is covered by a fill. Door cells (where a building stands) are not counted.
-    `fill_tris`: [(triangle)] of the fills' scene; `fill_cells`: {(x, z)} of the cells the fills stand on.
-    Returns the set of fill cells to drop."""
+    `fill_tris`: [(cell, triangle)] of the fills' scene, each triangle with the cell of the fill that emitted it (`fill_triangles`): a
+    fill owns the triangles it emitted, whichever cell they stand over. Returns the set of fill cells to drop."""
     SUB = world_fit.SUB
     half = SUB * SUB / 2
     doors = {tuple(wp['at']) for wp in fm.get('warps', [])}
-    near = {}
-
-    def owner(cx, cz):
-        key = (round(cx), round(cz))
-        if key not in near:
-            best = None
-            for dx in range(-2, 3):
-                for dz in range(-2, 3):
-                    c = (key[0] + dx, key[1] + dz)
-                    if c in fill_cells:
-                        d = (c[0] - cx) ** 2 + (c[1] - cz) ** 2
-                        if best is None or d < best[0]:
-                            best = (d, c)
-            near[key] = best[1] if best else None
-        return near[key]
-
     low, far = {}, {}
     def add(tri, who):
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -898,8 +882,8 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris, fill_cells):
                     table.setdefault(c, {}).setdefault((sx, sz), set()).add(who)
     for tri in other_tris:
         add(tri, None)
-    for tri in fill_tris:
-        add(tri, owner(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+    for cell, tri in fill_tris:
+        add(tri, tuple(cell))
     dropped = set()
     while True:
         worst = None
@@ -948,13 +932,14 @@ _THING_TRIS = {}
 
 def fill_triangles(sources, cave):
     """The standing triangles of every fill as the merged scene would hold them: each thing's own file (read once in a run)
-    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin)."""
+    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin). [(the fill's cell (x, z),
+    triangle)]: a place is the middle of its fill's cell."""
     out = []
     for tmp, places in sources:
         if tmp not in _THING_TRIS:
             _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
         for x, y, z, k in places:
-            out += [[(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri] for tri in _THING_TRIS[tmp]]
+            out += [((round(x), round(z)), [(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri]) for tri in _THING_TRIS[tmp]]
     return out
 
 
@@ -2459,10 +2444,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
-        drawn_cells = {tuple(f['cell']) for f in heights['fill'] if f.get('drawn')}
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave), drawn_cells)
+        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave))
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:

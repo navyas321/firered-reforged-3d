@@ -179,3 +179,24 @@ def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     for m in (fm, dict(fm, id='vermilion')):
         assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
+
+
+def test_a_fill_is_judged_by_the_triangles_it_emitted_not_by_the_nearest_fill_cell():
+    """saffron-16-10-tree-fill (Saffron (16,10) was covered 0.62 by a tree fill the check had not dropped): two adjacent fills and a third scene share the
+    walkable cell (16,10). Fill A's wide crown (cell (16,8)) reaches over it, its middle nearer fill B's cell (17,8); B's own crown stands
+    nowhere near. The fill to drop is A: the cell is clear once A's triangles are gone, and B (which never touched the cell) stays."""
+    import import_letsgo_field as imp
+    rows = ['X' * 24 for _ in range(14)]
+    rows[10] = rows[10][:16] + '.' + rows[10][17:]
+    fm = made_map(rows)
+    crown_a = [[(15.5, 1.0, 9.5), (19.5, 1.0, 10.0), (15.5, 1.0, 10.5)]]
+    crown_b = [[(17.2, 1.0, 7.8), (17.8, 1.0, 7.8), (17.8, 1.0, 8.4)]]
+    other = [[(15.5, 1.0, 10.3), (16.5, 1.0, 10.3), (16.5, 1.0, 10.5)]]
+    half = world_fit.SUB * world_fit.SUB / 2
+    on_cell = lambda tris: {s for t in tris for s in world_fit.low_samples(t, 0.0, world_fit.HEAD) if (s[0] // world_fit.SUB, s[1] // world_fit.SUB) == (16, 10)}
+    assert len(on_cell(crown_a)) >= half and len(on_cell(other)) > 0 and not on_cell(crown_b)       # A alone covers the cell, B not at all
+    tris = [((16, 8), t) for t in crown_a] + [((17, 8), t) for t in crown_b]
+    dropped = imp.fills_on_ways(fm, lambda x, z: 0.0, set(), other, tris)
+    assert dropped == {(16, 8)}, dropped
+    left = [t for cell, t in tris if cell not in dropped]
+    assert len(on_cell(left + other)) < half
