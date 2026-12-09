@@ -338,7 +338,7 @@ try {
 $commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
-if ($p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)) { $fail += 'the graphics device was lost at start (BL-3081): a fault, not started again' }
+if ($p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)) { $fail += 'the graphics device was lost (BL-3081; when, is in the errors log): a fault, not started again' }
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {
