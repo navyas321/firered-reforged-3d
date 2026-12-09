@@ -781,6 +781,8 @@ pub(super) fn drive(
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX] {
         keys.release(k);
     }
+    // The people and the follower in view whose models are still loading (world_shots::people_loading): a picture of a place waits for them.
+    let people = super::world_shots::people_loading(drawn.0.iter().map(|(_, ch, _, t)| (ch, t.translation())), &s);
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
         let file = path.with_file_name(format!("{name}.png"));
         super::flat_check::shoot(c, file.clone());
@@ -1061,6 +1063,8 @@ pub(super) fn drive(
                 if let Some(c) = spot {
                     let id = s.game.map.clone();
                     s.place(&id, c, Some(Cell(0, -1)));
+                    // The camera goes there at once (presentation.rs takes the cut); Step::Scenery waits until it has.
+                    view.cut = true;
                 }
             }
             sm.next();
@@ -1467,7 +1471,7 @@ pub(super) fn drive(
                     sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if loaded.settled(&s.game.map) {
+                } else if loaded.settled(&s.game.map) && people == 0 {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                     view.cut = true;
@@ -1540,7 +1544,7 @@ pub(super) fn drive(
             // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view: the camera cut to it, the picture
             // once the cut is taken, the next view once the picture is saved (no count of frames).
             // The game's own signal (scenery_loaded): drawn and all of it on the GPU. No time decides it.
-            let ready = |s: &Simulation| loaded.settled(&s.game.map);
+            let ready = |s: &Simulation| loaded.settled(&s.game.map) && people == 0;
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
@@ -1633,6 +1637,9 @@ pub(super) fn drive(
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            // The camera goes to the new place at once, with no easing (presentation.rs takes the cut on the next camera update): a place three
+            // tiles or less from the last one would otherwise ease in under the next picture. Step::Scenery waits until the cut is taken.
+            view.cut = true;
             sm.next();
         }
         Step::FlashOn => {
@@ -1791,10 +1798,12 @@ pub(super) fn drive(
             if !loaded.failed.is_empty() {
                 sm.check(&format!("the scenery of {} is loaded", s.game.map), false, format!("failed to load: {:?}", loaded.failed));
                 sm.next();
-            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map {
+            } else if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && !view.cut && people == 0 {
+                // ...and the camera stands where the place put it (its cut is taken), and every person and the follower in view is loaded (the
+                // scenery signal leaves people out; a place the script makes has no arrival fade to wait for them).
                 sm.next();
             } else if sm.t % 600 == 0 {
-                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}", s.game.map, loaded.waiting);
+                eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?} (camera cut pending: {}, people loading: {people})", s.game.map, loaded.waiting, view.cut);
             }
         }
         Step::ScriptsOn => {
@@ -1979,7 +1988,11 @@ mod tests {
         let dir = std::env::temp_dir().join("fr3d-ride-smoke-hold-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("ride-hold-still.png");
-        let _ = std::fs::remove_file(&file);
+        // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
+        if let Err(e) = std::fs::remove_file(&file) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{}: {e}", file.display());
+        }
+        assert!(!file.exists());
         let mut app = App::new();
         app.add_systems(Last, super::super::flat_check::release_shots);
         let mut sm = RideSmoke::default();

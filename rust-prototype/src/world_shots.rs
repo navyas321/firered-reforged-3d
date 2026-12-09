@@ -183,6 +183,13 @@ pub(super) fn with_follower(
     Ok(())
 }
 
+/// The people and the follower in the picture whose models are still loading (`Character::pictured_pending`): indoors every one, outdoors
+/// those within the fade's `VIEW_CELLS` of the player, as the arrival fade counts the people it waits for (fade.rs `people_waiting`).
+pub(super) fn people_loading<'a>(people: impl Iterator<Item = (&'a super::models::Character, Vec3)>, s: &Simulation) -> usize {
+    let indoors = s.world.map(&s.game.map).indoor;
+    people.filter(|(c, at)| c.pictured_pending() && (indoors || at.xz().distance(s.displayed.xz()) <= super::fade::VIEW_CELLS)).count()
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -198,6 +205,7 @@ pub(super) fn drive(
     mut clear: ResMut<ClearColor>,
     fade: Res<super::fade::Fade>,
     loaded: Res<super::scenery_loaded::SceneryLoaded>,
+    people: Query<(&super::models::Character, &GlobalTransform)>,
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
@@ -237,6 +245,11 @@ pub(super) fn drive(
         }
         w.fades = fade.count;
         s.free.position = [x, z];
+        // No slide from where the last shot stood (main.rs draws between two ticks of a short move): he stands at the shot's place.
+        s.free_prev = None;
+        // The camera goes to the shot's view at once, with no easing (presentation.rs takes the cut on the next camera update); the picture
+        // waits until it has (below). A move of three tiles or less, or a turn on the spot, would otherwise ease in under the picture.
+        view.cut = true;
         s.game.position = Cell(x.round() as i32, z.round() as i32);
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
@@ -282,7 +295,9 @@ pub(super) fn drive(
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
     let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
-    let ready = drawn && w.since >= w.wait;
+    // The camera stands where the shot sent it (the cut is taken), and every person and the follower in the picture is loaded: the scenery
+    // signal leaves people out (the fade waits for them on a warp), and a shot that is not entered through a warp has no fade.
+    let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
     let file = dir.join(format!("{}.png", shot.name));
     if !w.taken && ready {
         if shot.window {
@@ -395,8 +410,10 @@ mod tests {
 
     /// Through the real shot path (`drive`, `flat_check::shoot_image`, its `PendingShot` and `release_shots`, the capture observers): no
     /// picture is asked for while the place's scenery is not drawn, however much time passes (no time stands in for the game's signal), nor
-    /// on the signal of another map; it is asked for the frame `SceneryLoaded` says the place is drawn; and the camera moves to the next
-    /// place only once that picture is captured and saved.
+    /// on the signal of another map, nor while the camera has not taken the cut to the shot's view; it is asked for the frame both hold; and
+    /// the camera moves to the next place only once that picture is captured and saved. The next shot is entered through a warp into
+    /// another map: it also waits for that warp's fade. (The test has no camera system: the step `presentation::animate` does each frame,
+    /// taking the cut, is done by hand where the test says so.)
     #[test]
     fn a_shot_is_asked_for_only_once_its_scenery_is_drawn_and_the_next_waits_for_its_picture() {
         use super::super::scenery_loaded::SceneryLoaded;
@@ -407,7 +424,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
-            {"name": "b", "map": "pallet", "x": 6, "z": 8, "look": 90, "pitch": 0.42, "through": true}]"#).unwrap();
+            {"name": "b", "map": "route1", "x": 12, "z": 20, "look": 90, "pitch": 0.42, "through": true}]"#).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
             went_through: false,
@@ -444,8 +461,19 @@ mod tests {
         };
         let stills = |app: &mut App| app.world_mut().query::<&Screenshot>().iter(app.world()).count();
         let position = |app: &App| app.world().resource::<Simulation>().free.position;
+        // What presentation::animate does on its next frame: it takes the cut (std::mem::take) and stands the camera at the shot's view.
+        let take_cut = |app: &mut App| std::mem::take(&mut app.world_mut().resource_mut::<ViewOverride>().cut);
         second(&mut app);
         assert_eq!(position(&app), [12., 8.], "the first shot is placed");
+        assert!(app.world().resource::<ViewOverride>().cut, "the camera is sent to the shot's view at once (a cut, no easing)");
+        // The scenery drawn but the camera not yet at the view (its cut not taken): no picture.
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        for _ in 0..3 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), 0, "the scenery is drawn but the camera has not taken its cut: no picture");
+        assert!(take_cut(&mut app));
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded::default();
         for _ in 0..120 {
             second(&mut app);
         }
@@ -455,7 +483,7 @@ mod tests {
         assert_eq!(stills(&mut app), 0, "the scenery of another map is drawn, not this one's: no picture");
         *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
         second(&mut app);
-        assert_eq!(stills(&mut app), 1, "asked for the frame its scenery is drawn, and taken with nothing left to upload");
+        assert_eq!(stills(&mut app), 1, "asked for the frame its scenery is drawn (the camera at the view), and taken with nothing left to upload");
         for _ in 0..10 {
             second(&mut app);
         }
@@ -474,20 +502,27 @@ mod tests {
         assert!(dir.join("a.png").exists(), "the capture observers wrote the picture");
         second(&mut app);
         second(&mut app);
-        assert_eq!(position(&app), [6., 8.], "captured and saved: the next shot is placed");
+        assert_eq!(position(&app), [12., 20.], "captured and saved: the next shot is placed");
+        {
+            let s = app.world().resource::<Simulation>();
+            assert_eq!(s.game.map, "route1", "the warp took him into the next shot's map (Simulation::place)");
+            assert!(s.went_through, "entered through a warp: the fade runs");
+        }
+        assert!(take_cut(&mut app), "the next shot's cut, taken");
         // The next shot is entered through a warp: neither its fade having lifted nor its scenery being drawn alone asks for it.
         let taken = stills(&mut app);
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
         for _ in 0..10 {
             second(&mut app);
         }
         assert_eq!(stills(&mut app), taken, "the scenery is drawn but the warp's fade has not run: no picture");
-        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: false, ..default() };
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: false, ..default() };
         app.world_mut().resource_mut::<super::super::fade::Fade>().count += 1;
         for _ in 0..10 {
             second(&mut app);
         }
         assert_eq!(stills(&mut app), taken, "the fade has lifted but the scenery is not drawn: no picture");
-        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
         second(&mut app);
         assert_eq!(stills(&mut app), taken + 1, "the fade has lifted and the scenery is drawn: asked for");
         let _ = std::fs::remove_dir_all(&dir);

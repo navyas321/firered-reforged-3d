@@ -261,7 +261,11 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join("fr3d-flat-check-save-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("saved-still.png");
-        let _ = std::fs::remove_file(&file);
+        // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
+        if let Err(e) = std::fs::remove_file(&file) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{}: {e}", file.display());
+        }
+        assert!(!file.exists());
         let mut app = App::new();
         let still = app.world_mut().spawn_empty().observe(on_captured(file.clone())).id();
         assert!(!captured(&file));

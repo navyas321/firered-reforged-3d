@@ -3265,6 +3265,11 @@ impl Character {
     pub(super) fn person_pending(&self) -> bool {
         matches!(self.role, Role::Npc(_)) && self.load() == Load::Pending
     }
+    /// A person or the follower whose model is still loading: a still of the place waits for it (world_shots::people_loading). A model
+    /// that cannot load is marked failed (`watch_loads`), so nothing waits for it.
+    pub(super) fn pictured_pending(&self) -> bool {
+        matches!(self.role, Role::Npc(_) | Role::Follower) && self.load() == Load::Pending
+    }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
