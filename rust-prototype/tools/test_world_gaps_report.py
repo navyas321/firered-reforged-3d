@@ -134,13 +134,6 @@ def test_census_finds_water_under_walking_land_over_water_double_water_and_bare_
     assert [(g['first'], g['cells']) for g in both['A']] == [([0, 0], 2)]
 
 
-if __name__ == '__main__':
-    for n, f in list(globals().items()):
-        if n.startswith('test_'):
-            f()
-    print('ok')
-
-
 def test_seams_from_per_map_gaps_match_seams_over_every_maps_triangles():
     # pc-memory-spikes-1207: main() measures each map's edge gaps while that map's triangles are read and lets them go, instead of
     # holding every map's triangles for the seams. Three maps: a (Let's Go ground that stops 0.3 short of its bottom edge on x 0-1),
@@ -173,3 +166,10 @@ def test_seams_from_per_map_gaps_match_seams_over_every_maps_triangles():
     new = [r.seam(maps[i], maps[j], c, heights_of, lambda m, cell, d: gaps[(m['id'], cell, d)], scenery) for i, j, c in plan]
     assert new == old
     assert any(row['gap'] > 0 for row in new[0]['rows'])  # a's own ground is measured, not taken as FireRed's
+
+
+if __name__ == '__main__':
+    for n, f in list(globals().items()):
+        if n.startswith('test_'):
+            f()
+    print('ok')
