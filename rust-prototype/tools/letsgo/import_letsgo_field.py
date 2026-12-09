@@ -1478,7 +1478,9 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
                 footprints['clusters'].append(cluster_footprint(cluster, ground, strict))
             continue
         box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
-        at_entry = any(box[0] - 0.5 <= x <= box[1] + 0.5 and box[2] - 0.5 <= z <= box[3] + 0.5 for x, z in entry_cells)
+        # the cells the cluster's box spans (a cell is [c - 0.5, c + 0.5), area_rules.cell_of): an entry cell among them is the cluster standing at that entry
+        (cx0, cz0), (cx1, cz1) = area_rules.cell_of(box[0], box[2]), area_rules.cell_of(box[1], box[3])
+        at_entry = any(cx0 <= x <= cx1 and cz0 <= z <= cz1 for x, z in entry_cells)
         if f['after'] > 0 and not at_entry:
             # D-898: a cluster that stands at none of FireRed's entries is not a building (Celadon's plaza piece): it is never hidden, only listed
             if footprints is not None:

@@ -289,7 +289,7 @@ def test_a_building_is_the_parts_under_its_own_node_not_whatever_its_box_touches
     dojo = [part((3, 0), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_body'), part((3, 1), 1.0, 4.0, 'town011_00_obj/bldg_kakutou/kakutou_roof')]
     shed = [part((4, 0), 7.0, 8.0, 'town011_00_obj/shed')]
     parts = gym + dojo + shed
-    models = type('M', (), {'aparts': staticmethod(lambda r: parts)})()
+    models = type('M', (), {'aparts': staticmethod(lambda r: parts), 'boxes': staticmethod(lambda r: parts)})()
     door = dict(node='gym_door', centre=(4.5, 3.0), bbox=(4.0, 5.0, 2.9, 3.0), parts=[(2, 0)], opening='down')
     imp._BUILDINGS.clear()
     keep = imp.building_of(models, dict(doors=[]), door)

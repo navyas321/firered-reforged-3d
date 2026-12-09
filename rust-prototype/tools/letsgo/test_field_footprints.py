@@ -28,6 +28,12 @@ def free_cells(fm, maps):
     return free
 
 
+# D-617 (the owner: a missing building is worse than eaves over a path): a building at an entry that has a door keeps its best pinned fit
+# even where its walls still cover cells one walks on. Saffron's Gym is the one such building left; its two cells are the known leftover
+# (find saffron-gym-covers-two-walkable-cells), listed here so that any other cell under any building fails.
+KNOWN = {'saffron': [([46.0, 12.0], [(38, 12), (43, 12)])]}
+
+
 def under(fm, maps, rec):
     """Each building of a map's record with the cells one walks on it covers."""
     free = free_cells(fm, maps)
@@ -45,7 +51,7 @@ def test_no_building_of_a_map_the_file_holds_covers_a_cell_one_walks_on():
     assert 'saffron' in held, 'the file holds Saffron (saffron-footprint-fit)'
     for mid, rec in held.items():
         assert rec['buildings'], f'{mid}: no building on an entry'
-        assert under(maps[mid], maps, rec) == [], (mid, under(maps[mid], maps, rec))
+        assert under(maps[mid], maps, rec) == KNOWN.get(mid, []), (mid, under(maps[mid], maps, rec))
 
 
 def test_saffron_the_rows_cells_are_clear_and_each_building_is_its_own():
@@ -54,9 +60,11 @@ def test_saffron_the_rows_cells_are_clear_and_each_building_is_its_own():
     rec = doc()['maps']['saffron']
     covered = {tuple(c) for b in rec['buildings'] + rec['clusters'] for c in b['cells']}
     by_entry = {tuple(b['entry']): b for b in rec['buildings']}
-    # #588's cells: (38, 12) and (43, 12) beside the gym's porch, (57, 27) in front of the Route 8 gate; each is a cell one walks on.
-    for c in ((38, 12), (43, 12), (57, 27)):
-        assert area_rules.walkable(fm, *c) and c not in covered, c
+    # #588's cells: (57, 27) in front of the Route 8 gate is clear; (38, 12) and (43, 12) beside the gym's porch are still under the Gym's walls
+    # (D-617, KNOWN above) and under no other building.
+    assert area_rules.walkable(fm, 57, 27) and (57, 27) not in covered
+    for c in ((38, 12), (43, 12)):
+        assert area_rules.walkable(fm, *c) and [b['entry'] for b in rec['buildings'] + rec['clusters'] if list(c) in [list(x) for x in b['cells']]] == [[46.0, 12.0]], c
     # The gym stands on its own door with its own building, the dojo's parts not in it (the model's nodes: bldg_gym, bldg_kakutou).
     gym = by_entry[(46.0, 12.0)]
     assert (gym['model'], gym['door']) == ('town011_00', 'doorway_01_gym'), gym
@@ -75,9 +83,25 @@ def test_silph_co_is_left_out_and_stood_in_and_no_building_of_saffron_stands_on_
     # D-894 (rule of D-614): Silph Co.'s own model has no door node and no fit within the bound clears the walkable cells under it, so it is hidden whole;
     # the kit's stand-in building stands on its entry. Exactly one building is hidden on Saffron, and it is the one standing over Silph Co.'s entry.
     assert len(rec['hidden']) == 1, rec['hidden']
-    near = [c for c in rec['hidden'][0]['cells'] if abs(c[0] - 33) <= 6 and abs(c[1] - 30) <= 6]
-    assert near and any(area_rules.walkable(fm, *c) for c in rec['hidden'][0]['cells']), rec['hidden']
+    # The hidden building is the model's own node of Silph Co. (the tree and the two shadows that touch it are parts of the same cluster and go with it).
+    assert 'town011_00_obj/yamabuki_buil' in rec['hidden'][0]['nodes'], rec['hidden'][0]['nodes']
+    assert any(area_rules.walkable(fm, *c) for c in rec['hidden'][0]['cells']), rec['hidden']
     assert tuple(silph['at']) in {tuple(b['entry']) for b in rec['buildings']}, 'a stand-in stands on the Silph Co. entry'
     # 0 walkable cells under any building the importer leaves on Saffron (the door and warp cells a building's face stands on excepted)
-    assert under(fm, maps, rec) == []
+    assert under(fm, maps, rec) == KNOWN['saffron']
 
+
+
+def test_check_footprints_passes_the_record_it_wrote_and_stops_by_name_on_a_different_hidden_building(tmp_path, monkeypatch):
+    import import_letsgo_field as imp
+    rec = doc()['maps']['saffron']
+    path = tmp_path / 'f.json'
+    path.write_text(json.dumps(dict(maps=dict(saffron=rec))), encoding='utf-8')
+    monkeypatch.delenv('FR3D_WRITE_FIELD_FOOTPRINTS', raising=False)
+    imp.check_footprints('saffron', rec, log=lambda *a: None, path=str(path))
+    other = dict(rec, hidden=[])
+    try:
+        imp.check_footprints('saffron', other, log=lambda *a: None, path=str(path))
+        raise AssertionError('a record with no hidden building must stop the import')
+    except SystemExit as e:
+        assert 'saffron' in str(e) and 'hidden[0]' in str(e), str(e)
