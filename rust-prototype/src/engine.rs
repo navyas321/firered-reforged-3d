@@ -11466,7 +11466,7 @@ mod tests {
     }
 
     /// The hazards run in the order they were laid (moves.ts onSwitchIn of stickyweb 17956 and toxicspikes 19777, run by effectOrder): a foe that
-    /// laid TOXIC SPIKES then STICKY WEB sees the poison line before the web's, and the reverse order the web's first; SPIKES before them hurts
+    /// laid TOXIC SPIKES then STICKY WEB sees the poison line before the web's (sim/battle.ts 1001-1006 effectOrder, comparePriority 409-416), and the reverse order the web's first; SPIKES before them hurts
     /// first, and a hazard laid again after it went runs last.
     #[test]
     fn hazards_run_in_the_order_they_were_laid() {
@@ -11481,8 +11481,9 @@ mod tests {
             b.mons[1].types = [0, 0];
             let before = b.log.len();
             switch_in_effects(&mut b, &all, 1).unwrap();
-            lines_of(&b)[before..].to_vec()
+            said_since(&b, before)
         };
+        // The texts are the game's: sText_PkmnHurtBySpikes (battle_message.c 203), the same sticky web and poison lines as the tests above.
         let caught = "Foe RATTATA was caught in a sticky web!".to_string();
         let slower = "Foe RATTATA's SPEED fell!".to_string();
         let poisoned = "Foe RATTATA was poisoned!".to_string();
