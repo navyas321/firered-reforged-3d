@@ -33,6 +33,9 @@ pub(super) struct Fade {
     pub count: u32,
     /// The darkness was started this frame and has not been drawn yet: the new place is not built before it has been (`drawn`).
     pub fresh: bool,
+    /// The extract number (`GpuUploads::extracts`) of the first frame every drawn map's Let's Go scene was placed in the world
+    /// (`SceneInstance`); None while one is not (held-map-set-door-lift).
+    placed_at: Option<u64>,
 }
 
 impl Fade {
@@ -52,13 +55,14 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, unplaced): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<&super::presentation::LetsGoScene, Without<bevy::scene::SceneInstance>>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
         fade.dark = 0.;
         fade.lift = None;
         fade.calm = 0;
+        fade.placed_at = None;
         fade.white = field.fade.take_white();
         fade.fresh = true;
         if fade.root.is_none() {
@@ -85,12 +89,16 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             // while it is dark: `upload_limit`), until they are on the GPU: a map file that landed as the darkness lifted made a 514 ms frame
             // in the light (hms-stutter4, Route 2's door, 12-09).
             let meshes = usize::from(p.letsgo_scenery && hand.on_the_way(&uploads));
+            // ... and so do their scenes, placed in the world and what they use on the GPU: placed after the lift, the Viridian Center's
+            // exit made a 109 ms frame in the light (hms-stutter7f, 12-09; held-map-set-door-lift).
+            let not_placed = if scenes == 0 { unplaced.iter().filter(|sc| residency.now.contains(&sc.0)).count() } else { 1 };
+            let placing = usize::from(p.letsgo_scenery && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
-            let waiting = people_left + scenes + meshes;
+            let waiting = people_left + scenes + meshes + placing;
             if lifts(fade.calm, fade.dark, waiting) {
                 if waiting > 0 {
-                    eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}",
-                        fade.dark, meshes > 0);
+                    eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}, scenes being placed: {}",
+                        fade.dark, meshes > 0, placing > 0);
                 }
                 fade.lift = Some(0.);
             }
@@ -128,6 +136,17 @@ pub(super) fn upload_limit(fade: Res<Fade>, mut limit: ResMut<bevy::render::rend
     }
 }
 
+/// Whether every drawn map's scene is placed (`not_placed` of them are not) and what they use is on the GPU: the extract of the frame they
+/// were all first placed is kept in `placed_at`, and the render side's report two extracts later says nothing waits (`done_since`).
+fn placed_and_up(not_placed: usize, placed_at: &mut Option<u64>, uploads: &super::gpu_uploads::GpuUploads) -> bool {
+    if not_placed > 0 {
+        *placed_at = None;
+        return false;
+    }
+    let at = *placed_at.get_or_insert(uploads.extracts);
+    uploads.done_since(at)
+}
+
 /// The end of the frame that started the darkness: it has been drawn, the new place may be built in the next frame.
 pub(super) fn drawn(mut fade: ResMut<Fade>) {
     fade.fresh = false;
@@ -151,6 +170,21 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// held-map-set-door-lift: the darkness waits while a drawn map's scene is not placed, then until the render side's report two extracts
+    /// after the frame they were all placed says nothing waits; a scene not placed again starts it over.
+    #[test]
+    fn the_darkness_waits_for_the_scenes_placed_and_on_the_gpu() {
+        use crate::gpu_uploads::GpuUploads;
+        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
+        let mut placed = None;
+        assert!(!placed_and_up(2, &mut placed, &at(10, false)) && placed.is_none(), "two scenes not placed");
+        assert!(!placed_and_up(0, &mut placed, &at(11, false)) && placed == Some(11), "all placed this frame: not on the GPU yet");
+        assert!(!placed_and_up(0, &mut placed, &at(12, false)), "extracted, not prepared yet");
+        assert!(!placed_and_up(0, &mut placed, &at(13, true)), "the prepare used its whole budget");
+        assert!(placed_and_up(0, &mut placed, &at(13, false)), "on the GPU");
+        assert!(!placed_and_up(1, &mut placed, &at(14, false)) && placed.is_none(), "a scene not placed again");
+    }
 
     /// held-map-set (hms-stutter6, 12-09): no upload limit while the darkness is full, put back when the lift starts; a limit someone
     /// else took away (the title's cover) is not put back by the fade.
