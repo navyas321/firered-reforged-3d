@@ -77,7 +77,7 @@
 # record and no result: the row goes back and the reason is said. No folder is ever removed by this tool.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
-    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Close,
+    [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Rerun, [switch]$Close,
     [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
@@ -572,9 +572,8 @@ if ($RunOne) {
     $s = Read-Json $Spec
     if ($null -eq $s) { exit 2 }
     New-Item -ItemType Directory -Force -Path $s.dir | Out-Null
-    Set-Content -LiteralPath (Join-Path $s.dir 'playtest-run.pid') -Value "$PID" -Encoding ascii
     # What an earlier run of this folder left is never read as this run's.
-    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.json|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $s.dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(story-.*|playtest-run\.(json|pid)|make-state.*)$' } | Remove-Item -Force -ErrorAction SilentlyContinue
     # An empty value means "not set": the variable is taken away, never left empty.
     foreach ($p in $s.env.PSObject.Properties) {
         if ("$($p.Value)" -eq '') { Remove-Item -Path ("Env:" + $p.Name) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $p.Name) -Value "$($p.Value)" }
@@ -1113,7 +1112,7 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
         $cur = Read-Json $idx
         $all = if ($cur) { @($cur) } else { @() }
@@ -1440,13 +1439,11 @@ function Invoke-Round {
             }
         }
         if ($started.Count) {
-            $limit = ($RunTimeout + 600)
-            $null = Wait-Job -Job @($started | ForEach-Object { $_.job }) -Timeout $limit
+            # No limit on the wait for the jobs: a job waits for a game slot and for the start gate as long as it takes (run-smoke.ps1), and the game's own run
+            # is timed by run-smoke's -TimeoutSeconds ($timeout above) only from the moment it holds a slot and has started. A limit here counted the wait for a
+            # slot as run time and could stop a job that had not started its game.
+            $null = Wait-Job -Job @($started | ForEach-Object { $_.job })
             foreach ($s in $started) {
-                if ($s.job.State -eq 'Running') { Say "$($s.spec.run_id): its job did not end in $limit s; stopping that job (its own id $($s.job.Id)) and the game it started"
-                    $pidFile = Join-Path "$($s.spec.dir)" 'playtest-run.pid'
-                    if (Test-Path -LiteralPath $pidFile) { $jp = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim(); if ($jp -match '^\d+$') { & taskkill.exe /PID $jp /T /F | Out-Null } }
-                    Stop-Job -Job $s.job }
                 $null = Receive-Job -Job $s.job -ErrorAction SilentlyContinue
                 Remove-Job -Job $s.job -Force
             }
@@ -1569,6 +1566,32 @@ function Invoke-Release {
     if (-not $f -or $f.Folder -ne 'taken') { throw "$Id is not in taken" }
     [void](Move-Record $f 'open')
     Say "$Id back in open"
+}
+# -Rerun -Leg Kxx [-Reason text] (find playtest-rerun-verb, 12-09): a leg reached (or partial, bug, held) on an older build is played
+# again: its row goes back to not-run with its start kept, its reached beats, resume point, bug and outside count cleared, and the
+# change said in the row's note and playtest.log. Refused for a row that is running now.
+function Invoke-Rerun {
+    if (-not $Leg) { throw '-Rerun needs -Leg <leg or check id>' }
+    $said = ''
+    Use-Table {
+        param($t)
+        $r = Get-Row $t $Leg
+        if (-not $r) { throw "no row $Leg" }
+        if ($r.state -eq 'running') { throw "$Leg is running now; it can be set to play again once it ends" }
+        $commit = "$($r.commit)"
+        $was = "$($r.state) on $($commit.Substring(0, [Math]::Min(8, $commit.Length))), runs $($r.runs)"
+        Set-Prop $r 'state' 'not-run'
+        Set-Prop $r 'reached_beats' @()
+        Set-Prop $r 'resume_state' $null
+        Set-Prop $r 'resume_after' $null
+        Set-Prop $r 'bug' $null
+        Set-Prop $r 'owner_pid' 0
+        Set-Prop $r 'outside_count' 0
+        $why = if ($Reason) { ": $Reason" } else { '' }
+        Set-Prop $r 'note' "set back to not-run $(Get-NowIso) (was $was)$why"
+        $script:said = "$Leg set back to not-run (was $was)$why"
+    }
+    Say $script:said
 }
 # A leg or check that passes on a build closes the open records of the same leg or check that were filed on an OLDER build of the
 # same line (the record's commit is an ancestor of the passing commit), naming the passing commit. A record that this very pass saw
@@ -2347,9 +2370,9 @@ function Invoke-Check {
 
 # ---------------------------------------------------------------- dispatch
 
-$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
+$cmds = @($Preflight, $Init, $Status, $Round, $Brief, $Take, $Release, $Rerun, $Close, $Prove, $Skip, $Notes, $Publish, $AddRead, $Dedup, $Seed, $Seeds, $Tour, $TourBatchRun, $Census, $Check) | Where-Object { $_ }
 if ($cmds.Count -ne 1) {
-    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
+    Write-Host 'usage: playtest.ps1 one of -Preflight -Init -Status -Round -Brief -Take -Release -Rerun -Close -Prove -Skip -Notes -Publish -AddRead -Dedup -Seed -Seeds -Tour -Census -Check (see the top of this file)'
     exit 2
 }
 # The checks of each build this command plays a game on run before anything is written: a miss exits 3 with its cause and touches nothing.
@@ -2372,6 +2395,7 @@ elseif ($Round) { Invoke-Round }
 elseif ($Brief) { Invoke-Brief }
 elseif ($Take) { Invoke-Take }
 elseif ($Release) { Invoke-Release }
+elseif ($Rerun) { Invoke-Rerun }
 elseif ($Close) { Invoke-Close }
 elseif ($Prove) { Invoke-Prove }
 elseif ($Skip) { Invoke-SkipCommand }
