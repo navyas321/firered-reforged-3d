@@ -11,20 +11,81 @@ use std::collections::BTreeMap;
 /// The widest a 3x2 speech may be before it is laid out 2x3, in pixels.
 pub const MAX_WIDTH: u32 = 196;
 
+/// One word a group lists: its value (`group << 9 | index`, what FireRed saves), its text and, for a species, its name (the Pokedex must
+/// have seen it before the screen lists it).
+#[derive(Clone, Debug, Deserialize)]
+pub struct GroupWord {
+    pub value: u16,
+    pub text: String,
+    #[serde(default)]
+    pub mon: Option<String>,
+}
+
+/// A group of the Easy Chat screen (by its number in `EasyChat::groups`): its name and the words it lists, in the order the screen shows.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Group {
+    pub name: String,
+    pub words: Vec<GroupWord>,
+}
+
+/// EC_WORD_UNDEFINED (easy_chat.h): no word in a place.
+pub const EMPTY: u16 = 0xFFFF;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct EasyChat {
     /// What FireRed shows for a word that is not in its group.
     pub unknown: String,
     /// A word's name (`EC_WORD_GOTCHA`, `EC_MOVE2(THIEF)`) to its text.
     pub words: BTreeMap<String, String>,
+    /// A plain word's name (`EC_WORD_GOTCHA`) to its value (`group << 9 | index`).
+    pub values: BTreeMap<String, u16>,
+    /// The screen's groups by number (easy_chat.c), as the importer read them.
+    pub groups: BTreeMap<String, Group>,
     /// A character to its width in FireRed's normal font.
     pub widths: BTreeMap<char, u32>,
+    /// The alphabetical mode's lists (easy_chat_words_by_letter.h): index 0 the others, 1 to 26 A to Z; each a list of lines, each line the word values
+    /// that share it (one, or the species written in both Pokemon groups: the line shows the first of them the player may use).
+    pub by_letter: Vec<Vec<Vec<u16>>>,
 }
 
 impl EasyChat {
     /// The table as the importer made it (data/easy_chat.json).
     pub fn source() -> Self {
         serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/easy_chat.json")))).expect("Original Easy Chat words")
+    }
+
+    /// The value of a plain word by its name (`EC_WORD_I_AM`); a name the imported table lacks stops by name (the names are the decomp's).
+    pub fn value(&self, name: &str) -> u16 {
+        self.values.get(name).copied().unwrap_or_else(|| panic!("Easy Chat word {name} is not in the imported table (data/easy_chat.json)"))
+    }
+
+    /// CopyEasyChatWord: the text of a saved word value, "" for none and "???" for one no group lists.
+    pub fn text_of(&self, value: u16) -> String {
+        if value == EMPTY {
+            return String::new();
+        }
+        let listed = self.groups.get(&(value >> 9).to_string()).and_then(|g| g.words.iter().find(|w| w.value == value));
+        listed.map_or_else(|| self.unknown.clone(), |w| w.text.clone())
+    }
+
+    /// ConvertEasyChatWordsToString (easy_chat.c 188): `rows` lines of `columns` words, a space between the words of a line, a new line
+    /// between lines.
+    pub fn phrase(&self, words: &[u16], columns: usize, rows: usize) -> String {
+        // ConvertEasyChatWordsToString (easy_chat.c 189-209): a space after each word of a row but its last, and none after an empty place
+        // (EC_WORD_UNDEFINED).
+        let mut lines = Vec::new();
+        for r in 0..rows {
+            let mut line = String::new();
+            for c in 0..columns {
+                let w = words.get(r * columns + c).copied().unwrap_or(EMPTY);
+                line.push_str(&self.text_of(w));
+                if c + 1 < columns && w != EMPTY {
+                    line.push(' ');
+                }
+            }
+            lines.push(line);
+        }
+        lines.join("\n")
     }
 
     /// The text of one word: "" for none (`0xFFFF`), the unknown text for a name the table does not have.

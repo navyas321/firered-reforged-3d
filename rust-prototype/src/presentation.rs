@@ -53,12 +53,35 @@ impl Art {
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
         self.kit_lip == *material
     }
+    /// The materials the map's own palettes are drawn with (the kit's ground, cliffs, stone, the tile colours and textures, the water, the door
+    /// mats: a mat is one of the map's metatiles): FireRed's background palettes, which the weather's gamma shift (normal table) shades
+    /// (`weather_screen::step`). Not the marks, beams or exit light, which are the game's own and no palette of the map.
+    pub(super) fn world_materials(&self) -> Vec<Handle<StandardMaterial>> {
+        let mut all = vec![
+            self.kit_grass.clone(),
+            self.kit_path.clone(),
+            self.kit_path_soft.clone(),
+            self.kit_lip.clone(),
+            self.kit_cliff.clone(),
+            self.kit_stone.clone(),
+            self.mat_weave.clone(),
+            self.mat_border.clone(),
+        ];
+        all.extend(self.colors.iter().cloned());
+        all.extend(self.textures.values().cloned());
+        all
+    }
+    /// A test's Art: only the kit's grass is one of the map's materials that is not a default handle.
+    #[cfg(test)]
+    pub(super) fn kit_only(grass: Handle<StandardMaterial>) -> Self {
+        Self { kit_grass: grass, ..Self::default() }
+    }
     /// The water the field's ponds and pools are drawn with (the Seagallop's crossing lays the sea with it).
     pub(super) fn water(&self) -> Handle<StandardMaterial> {
         self.colors[WATER].clone()
     }
 }
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct Art {
     cube: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,
@@ -2540,6 +2563,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                     }
                 } else if tile == b'X' && !covered && kit && a.kit_fence.is_some() && super::scenery_fit::FENCES.contains(&mid) {
                     // A fence cell: Let's Go's fence is laid along the whole run below.
+                } else if tile == b'X' && !covered && kit && a.kit_signpost.is_some() && super::world_fill::is_signpost(m, cell) {
+                    // The game's signpost stands on the ground here (spawn_fillers, Filler::Sign): the post is what blocks the cell, so
+                    // no kit stone is stood under it (stills-8: signs on a raised dirt block).
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2. + lift(p.x, p.z)) + origin())
@@ -2845,7 +2871,8 @@ pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32
 /// the cells (never stretched); a squeeze past a half is counted by the import and printed here.
 /// The scale on the piece's own width, height, depth.
 pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> Vec3 {
-    Vec3::new((want_w / own_w.max(0.01)).min(1.), 1., (want_d / own_d.max(0.01)).min(1.))
+    let [w, d] = firered_native_prototype::rooms::squeeze(want_w, want_d, own_w, own_d);
+    Vec3::new(w, 1., d)
 }
 /// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
 /// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
@@ -2967,7 +2994,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster));
         }
     }
-    for p in &plan.pieces {
+    let mut corner_rows = Vec::new();
+    for (pi, p) in plan.pieces.iter().enumerate() {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
             continue;
@@ -3000,11 +3028,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // piece keeps its height and may be squeezed along its depth or width alone.
         // RC-19 (i): a kind that repeats is laid as N whole pieces side by side (and in rows) over its cells.
         // BL-3291: and so is one that would leave a thing FireRed lays on its cells in the air (rooms::laid_whole).
-        let repeat = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none()
-            && (art.repeat || firered_native_prototype::rooms::laid_whole(m, p, [art.size.x, art.size.z])))
-            .then(|| ((want_w / art.size.x.max(0.01)).round().max(1.) as usize, (want_d / art.size.z.max(0.01)).round().max(1.) as usize));
-        let mut scale = if let Some((nw, nd)) = repeat {
-            squeeze_scale(want_w / nw as f32, want_d / nd as f32, art.size.x, art.size.z)
+        // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
+        // room tests lay it with too.
+        let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
+            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art.size.x, art.size.z], art.base_back, art.repeat));
+        let repeat = laid.and_then(|(_, _, r)| r);
+        let mut scale = if let Some((_, [sx, sz], _)) = laid {
+            Vec3::new(sx, 1., sz)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
@@ -3017,17 +3047,21 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
+        if let Some(([x, z], _, _)) = laid {
+            (at.x, at.z) = (x, z);
+        }
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
             at += front * art.size.z * s / 2.;
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
-        } else if p.against_wall && p.stairs.is_none() {
+        } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
-            let rows = repeat.map_or(1, |(_, nd)| nd) as f32;
-            at -= front * ((want_d - rows * art.size.z * scale.z) / 2. + art.base_back * scale.z);
+            let rows = repeat.map_or(1, |(_, nd)| nd);
+            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art.size.z * scale.z, art.base_back * scale.z);
+            (at.x, at.z) = (x, z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -3038,37 +3072,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // RC-27, RC-28: a piece stands on FireRed's own cells for it: its drawn outline never covers a cell FireRed leaves open nor
         // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
         // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
-        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() {
-            let outline_of = |at: Vec3, scale: Vec3| {
-                let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
-                let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
-                Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] }
-            };
-            let clear = |at: Vec3, scale: Vec3| {
-                let o = outline_of(at, scale);
-                firered_native_prototype::rooms::open_cover(m, o).is_empty()
-                    && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.rect.lo[0] < o.hi[0] - 0.02 && o.lo[0] + 0.02 < q.rect.hi[0] && q.rect.lo[1] < o.hi[1] - 0.02 && o.lo[1] + 0.02 < q.rect.hi[1])
-            };
-            if !clear(at, scale) {
-                let centred = Vec3::new(cx, at.y, cz);
-                if clear(centred, scale) {
-                    at = centred;
-                } else {
-                    at = centred;
-                    let o = outline_of(at, scale);
-                    let [ow, od] = o.size();
-                    let f = (w.max(0.1) / ow.max(0.01)).min(d.max(0.1) / od.max(0.01)).min(1.);
-                    scale.x *= f;
-                    scale.z *= f;
-                }
-            }
+        if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() && laid.is_none() {
+            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art.size.x, art.size.z], [scale.x, scale.z], [w, d]);
+            (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
         }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {
-            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
-            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
-            let outline = Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] };
+            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z]);
             let over = firered_native_prototype::rooms::open_cover(m, outline);
             if !over.is_empty() {
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
@@ -3076,6 +3087,19 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         if scale.x < 0.5 || scale.z < 0.5 {
             eprintln!("[rooms] squeezed past a half: {} {} at {:?} (width {:.2}, depth {:.2})", m.source, p.kind, p.cells[0], scale.x, scale.z);
+        }
+        // 0.19.0: a row of a counter cut into rectangles (an L round every Mart's clerk), in every room, released or not, is kept for
+        // `corner_bars` below: its outline as laid, and the turn that lays its bar's own x (room_cover.straight_run, made along the piece's
+        // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
+        if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
+            if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
+                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z], repeat, want_w);
+                let deep = art.size.z > art.size.x;
+                let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+                // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
+                let piece_long = usize::from(matches!(side, Side::South | Side::North) == deep);
+                corner_rows.push((row, rotation * turn, piece_long, run.clone(), *run_size));
+            }
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
@@ -3123,6 +3147,18 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 ));
             }
         }
+    }
+    // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
+    // meets, as deep as the row. The bar's own x lies along the row (a row may run along the piece's short side, as the Pokemon Tower's
+    // counter facing west runs along z: then the bar is turned a quarter more); its length is the gap's, its height the piece's own.
+    let rows: Vec<_> = corner_rows.iter().map(|(r, ..)| r.clone()).collect();
+    for (i, bar) in firered_native_prototype::rooms::corner_bars(plan, &rows) {
+        let (row, turned, piece_long, run, size) = &corner_rows[i];
+        let (along, across) = (bar.size()[row.long], bar.size()[1 - row.long]);
+        let rotation = if *piece_long == row.long { *turned } else { *turned * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
+        let [bx, bz] = bar.centre();
+        let s = Vec3::new(along / size.x, 1., across / size.z);
+        c.spawn((geo(), SceneRoot(run.clone()), Transform::from_translation(Vec3::new(bx, 0., bz) + origin()).with_rotation(rotation).with_scale(s)));
     }
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
@@ -3909,11 +3945,11 @@ pub(super) fn sway(
         transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
-/// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
-/// (FireRed's MAP_TYPE_UNDERGROUND, whatever the cave is drawn from). Gives the distance haze's colour (none when
-/// closed over) and the sun's colour (white when closed over, as Let's Go's dungeon light is).
-fn map_light(indoor: bool, map_type: &str) -> (Option<Color>, Color) {
-    if indoor || map_type == "MAP_TYPE_UNDERGROUND" {
+/// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
+/// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
+/// sun's colour (white when closed over, as Let's Go's dungeon light is).
+fn map_light(closed: bool) -> (Option<Color>, Color) {
+    if closed {
         (None, Color::WHITE)
     } else {
         (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
@@ -3931,7 +3967,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -4378,7 +4414,8 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
 /// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
 /// map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
-/// Nothing is read ahead of a border, and inside a building no outdoor map is held.
+/// Nothing is read ahead of a border. Inside a building none is drawn, but the outdoor maps drawn when it was entered stay held
+/// (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade lifts when the place is built.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -4395,7 +4432,15 @@ pub(super) fn keep_scenes(
     *last = Some(key);
     let load = |p: &str| models::load_scenery_glb(&server, p);
     let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
-    held.keep(&now, &scenery.scenes, &load);
+    // Inside: the outdoor set of the place the building was entered from (the drawn set when the last map was outdoor, else what was kept).
+    let also: Vec<String> = if !preferences.letsgo_scenery || !s.world.map(&s.game.map).indoor {
+        Vec::new()
+    } else if !held.for_map.is_empty() && !s.world.map(&held.for_map).indoor {
+        held.now.clone()
+    } else {
+        held.kept.clone()
+    };
+    held.keep(&now, &also, &scenery.scenes, &load);
     held.for_map = s.game.map.clone();
 }
 pub(super) fn rebuild(
@@ -4992,11 +5037,8 @@ mod tests {
     fn a_cave_has_no_haze_and_a_white_sun() {
         let closed = (None, Color::WHITE);
         let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
-        assert_eq!(map_light(false, "MAP_TYPE_UNDERGROUND"), closed);
-        assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
-        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
-            assert_eq!(map_light(false, kind), open, "{kind}");
-        }
+        assert_eq!(map_light(true), closed);
+        assert_eq!(map_light(false), open);
     }
 
     /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
@@ -5872,5 +5914,123 @@ mod seam_tint_tests {
         let far = [1.0f32 / 3.0, 0.1, 2.0 / 3.0];
         assert_eq!(super::edge_blend(far, a, 1.), a);
         assert_eq!(super::edge_blend(far, a, 0.), far);
+    }
+}
+
+#[cfg(test)]
+mod keep_scenes_tests {
+    use super::*;
+    use bevy::scene::ScenePlugin;
+
+    /// held-map-set-door-lift, through the real path: `keep_scenes` as a system on the shipped world data and Bevy's own asset server, the
+    /// player moved through the real doors by `Simulation::place`. Every outdoor map has a scene file, rooms have none (as shipped).
+    ///   - Pallet Town: its set is drawn and held, nothing kept;
+    ///   - in through the door to the player's home: the room is drawn, Pallet Town's whole set kept (the very handles it held);
+    ///   - room to room (up to the bedroom and back down): the set stays kept, the same handles;
+    ///   - back out to Pallet Town: the set is drawn again from the handles it kept, nothing kept;
+    ///   - in again, then out to another set (Viridian City): Viridian's set is held, the Pallet Town maps not in it are let go;
+    ///   - the Let's Go scenery turned off inside: nothing is held or kept, and turned on again inside, nothing outdoor comes back.
+    #[test]
+    fn the_outdoor_set_is_kept_through_a_building_and_let_go_for_another_set() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let mut scenery = models::Scenery::default();
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            scenery.scenes.insert(m.id.clone(), vec![format!("fx/{}_0.glb", m.id)]);
+        }
+        let set = |m: &str| -> Vec<String> { in_view(&world, m).0.into_iter().map(|(id, _)| id).collect() };
+        let sorted = |v: &[String]| -> Vec<String> {
+            let mut v = v.to_vec();
+            v.sort();
+            v
+        };
+        let (pallet, viridian, home) = (set("pallet"), set("viridian"), set("home"));
+        let gone: Vec<String> = pallet.iter().filter(|m| !viridian.contains(m)).cloned().collect();
+        assert!(pallet.len() > 1 && !gone.is_empty(), "Pallet Town's set {pallet:?} must be more than one map and not all in Viridian's {viridian:?}");
+        assert!(!world.map("pallet").indoor && world.map("home").indoor && world.map("bedroom").indoor);
+        assert!(home.iter().all(|m| !scenery.scenes.contains_key(m)), "a room has no scene file: {home:?}");
+        // The doors: where each one lands the player.
+        let door = |from: &str, to: &str| world.map(from).warps.iter().find(|w| w.map == to).unwrap_or_else(|| panic!("{from} has no door to {to}")).to;
+        let (into_home, into_bedroom, down_to_home, out_to_pallet) = (door("pallet", "home"), door("home", "bedroom"), door("bedroom", "home"), door("home", "pallet"));
+        let viridian_spawn = world.map("viridian").spawn;
+
+        let dir = std::env::temp_dir().join("fr3d-keep-scenes-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(prefs)
+            .insert_resource(scenery)
+            .init_resource::<models::SceneResidency>()
+            .add_systems(Update, keep_scenes);
+        let go = |app: &mut App, map: &str, cell: Cell| {
+            app.world_mut().resource_mut::<Simulation>().place(map, cell, None);
+            app.update();
+        };
+        // (drawn, kept, the maps held with their handles' ids, sorted by map)
+        let held = |app: &App| {
+            let h = app.world().resource::<models::SceneResidency>();
+            let mut ids: Vec<(String, Vec<AssetId<Scene>>)> = h.handles.iter().map(|(m, hs)| (m.clone(), hs.iter().map(|h| h.id()).collect())).collect();
+            ids.sort();
+            (h.now.clone(), h.kept.clone(), ids)
+        };
+        let maps = |ids: &[(String, Vec<AssetId<Scene>>)]| -> Vec<String> { ids.iter().map(|(m, _)| m.clone()).collect() };
+
+        app.update();
+        let (now, kept, outside) = held(&app);
+        assert_eq!(now, pallet, "Pallet Town: its set is drawn");
+        assert!(kept.is_empty(), "Pallet Town: nothing kept: {kept:?}");
+        assert_eq!(maps(&outside), sorted(&pallet), "Pallet Town: its set is held");
+
+        for (step, map, cell) in [("in through the door", "home", into_home), ("up the stairs", "bedroom", into_bedroom), ("down the stairs", "home", down_to_home)] {
+            go(&mut app, map, cell);
+            let (now, kept, ids) = held(&app);
+            assert_eq!(now, set(map), "{step}: the room is drawn");
+            assert_eq!(sorted(&kept), sorted(&pallet), "{step}: Pallet Town's whole set is kept");
+            assert_eq!(ids, outside, "{step}: the very handles Pallet Town held, none let go or asked for again");
+        }
+
+        go(&mut app, "pallet", out_to_pallet);
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, pallet, "back out: Pallet Town's set is drawn");
+        assert!(kept.is_empty(), "back out: nothing kept: {kept:?}");
+        assert_eq!(ids, outside, "back out: drawn from the handles kept, nothing asked for again");
+
+        go(&mut app, "home", into_home);
+        go(&mut app, "viridian", viridian_spawn);
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, viridian, "out to another set: Viridian's set is drawn");
+        assert!(kept.is_empty(), "out to another set: nothing kept: {kept:?}");
+        assert_eq!(maps(&ids), sorted(&viridian), "out to another set: exactly Viridian's set is held");
+        assert!(gone.iter().all(|m| !maps(&ids).contains(m)), "out to another set: the Pallet Town maps not in Viridian's set are let go: {gone:?}");
+
+        go(&mut app, "home", into_home);
+        assert_eq!(sorted(&held(&app).1), sorted(&viridian), "inside again: Viridian's set is kept");
+        app.world_mut().resource_mut::<Preferences>().letsgo_scenery = false;
+        app.update();
+        let (now, kept, ids) = held(&app);
+        assert!(now.is_empty() && kept.is_empty() && ids.is_empty(), "scenery off inside: nothing held or kept: {now:?} {kept:?} {ids:?}");
+        app.world_mut().resource_mut::<Preferences>().letsgo_scenery = true;
+        app.update();
+        let (now, kept, ids) = held(&app);
+        assert_eq!(now, home, "scenery on again inside: the room is drawn");
+        assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
     }
 }
