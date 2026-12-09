@@ -143,7 +143,7 @@ jobs:
   # The compile check (owner 12-09, "build and use the best checker"): `cargo check` of every target of the game, with and without the
   # renderer, and of Setup, beside "windows" and not before it. It reads its own build cache (check output only, in target/check), so a
   # compile error in a new test is reported in minutes instead of after the windows job's whole round (about 20 minutes). When the code
-  # does not compile it cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
+  # does not compile, stop-on-compile-error cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
   # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
   compile-check:
     needs: decide
@@ -153,8 +153,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      # to cancel this run when the code does not compile
-      actions: write
     defaults:
       run:
         shell: pwsh
@@ -239,8 +237,17 @@ jobs:
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
           if ($failed) { throw "does not compile: $($failed -join '; ')" }
 
+  # When the code does not compile, the run stops: "windows" is cancelled. A job of its own, so compile-check itself ends as failed
+  # (a job that cancels its own run ends as cancelled, and the run's page would not say which check failed).
+  stop-on-compile-error:
+    needs: compile-check
+    if: ${{ failure() && needs.compile-check.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
       - name: The code does not compile, so this run stops (windows is cancelled)
-        if: ${{ failure() && steps.check.outcome == 'failure' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
