@@ -13,7 +13,7 @@ name: Keep the build cache warm
 
 on:
   workflow_run:
-    workflows: ["Tests on every change, releases on a tag"]
+    workflows: ["Build"]
     types: [completed]
     branches: [main, 'next/**']
   schedule:
