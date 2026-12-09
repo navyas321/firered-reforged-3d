@@ -1,7 +1,8 @@
 //! The rule rows of the two presets, one list for the census (battle-rules-preset-parity; design/RULES-modern-mechanics.md sections 2a, 4 and 6).
 //! Every field of the Rules struct that differs between the presets, every rule a preset gives with no field of its own (as NO HMs follows the preset),
 //! and the rules the one MODERN BATTLES switch (`Rules::split`) turns together (the battle's formula, critical hits, fractions, status, types and
-//! details, and what the rest of the game hangs on it), each with the crate whose tests hold its witness. The census tests (rules_parity.rs in the
+//! details, and what the rest of the game hangs on it; and, as a part of its own, the experience a caught Pokemon gives, which hangs on the CATCH FORMULA row
+//! and not on `split`), each with the crate whose tests hold its witness. The census tests (rules_parity.rs in the
 //! library, rules_parity_bin.rs in the game) check that every field of `Rules` that differs between the presets is a row here, that every row here has
 //! a witness in the crate it names, and run the witnesses. The parts of the one switch cannot be found from the struct: a new rule that hangs on `split`
 //! is added here by hand, with its witness. A row with no witness is listed and fails the census.

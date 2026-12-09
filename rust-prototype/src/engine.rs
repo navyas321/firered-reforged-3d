@@ -18828,7 +18828,7 @@ pub(crate) mod tests {
                 let dealt = b.mons[1].stats[0] - b.mons[1].hp;
                 let recoil = if modern { ((dealt + 2) / 4).max(1) } else { (dealt / 4).max(1) };
                 assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "modern {modern}, level {level}, dealt {dealt}: {:?}", b.log);
-                a_quarter_is_not_whole |= dealt % 4 >= 2;
+                a_quarter_is_not_whole |= dealt >= 4 && dealt % 4 >= 2;
             }
         }
         // The two roundings differ only when the hit's quarter is 0.5 or more over a whole number: some level of the 16 must give such a hit, or the test cannot tell the rules apart.

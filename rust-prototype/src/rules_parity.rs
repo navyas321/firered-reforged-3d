@@ -267,8 +267,8 @@ fn catch_experience() {
     let caught = |rules: Rules| {
         let mut b = Battle::wild(&data, me.clone(), weak.clone(), 255, 7);
         b.modern_catch = rules.catch_formula();
-        let _ = b.catch(2).unwrap();
-        b.caught = true;
+        b.caught = b.catch(2).unwrap();
+        assert!(b.caught, "the throw caught it");
         let before = b.mons[0].experience;
         b.give_catch_exp(&data);
         b.mons[0].experience - before
