@@ -229,7 +229,24 @@ pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, spec
 /// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
 /// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
 pub(super) fn worn_key(key: String, shiny: bool) -> String {
-    if shiny { drawn_key(&format!("{key}{SHINY}"), &key) } else { key }
+    worn_key_in(HELD_KEYS.get(), key, shiny)
+}
+/// `worn_key` against the catalog's held keys (None: no catalog read yet). A kind with no model at all (kinds 152+ without the
+/// Brilliant Diamond import, UNOWN's letters, DEOXYS) keeps its shiny key: its picture is FireRed's front, and FireRed has it in
+/// the shiny colours too (`portraits::pick`). A kind drawn by a model wears the shiny model, else its own (SH-3).
+pub(super) fn worn_key_in(held: Option<&std::collections::HashSet<String>>, key: String, shiny: bool) -> String {
+    if !shiny {
+        return key;
+    }
+    let wanted = format!("{key}{SHINY}");
+    let Some(held) = held else { return wanted };
+    if held.contains(&wanted) {
+        wanted
+    } else if held.contains(&key) {
+        key
+    } else {
+        wanted
+    }
 }
 /// The model key of a Pokemon: its kind's, its regional form's, FireRed's own forms (an UNOWN's letter, DEOXYS's ATTACK Forme: `fr_forms`),
 /// each in its shiny colours when its ids say it is shiny (`core::is_shiny`, SH-1).
