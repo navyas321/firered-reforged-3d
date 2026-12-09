@@ -223,6 +223,14 @@ fn spiky_hurt(b: &Battle, r: &mut Run) -> Option<&'static str> {
     Some("BattleScript_ModernSpikyShieldHurt")
 }
 
+/// A hazard newly laid on `side`'s side goes last in the order they run when one is sent in (moves.ts: the side condition's onSwitchIn, run in
+/// the order the conditions were added; sim/battle.ts comparePriority breaks the tie by effectOrder, a file the checkout does not hold).
+fn lay_hazard(b: &mut Battle, side: usize, name: &str) {
+    let order = &mut b.hazard_order[battle::side_of(side)];
+    order.retain(|h| h != name);
+    order.push(name.to_string());
+}
+
 /// The hazards a side loses to DEFOG or RAPID SPIN, taken away in the simulator's order (moves.ts 3462 defog `removeAll`, 14708 rapidspin
 /// `sideConditions`): SPIKES (FireRed's own, when `spikes`), TOXIC SPIKES, STEALTH ROCK, STICKY WEB. Each one gone is named by its move.
 fn take_hazards(b: &mut Battle, side: usize, spikes: bool) -> Vec<&'static str> {
@@ -6905,12 +6913,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.no_pressure = true; // the command's failure, as SPIKES' (8116)
                         jump(&mut r, arg(0))?;
                     } else {
-                        b.side_conditions[battle::side_of(side)].push(name);
+                        b.side_conditions[battle::side_of(side)].push(name.clone());
+                        lay_hazard(b, side, &name);
                     }
                 } else if b.spikes[battle::side_of(side)] == 3 {
                     r.no_pressure = true; // 8116
                     jump(&mut r, arg(0))?;
                 } else {
+                    if b.spikes[battle::side_of(side)] == 0 {
+                        lay_hazard(b, side, "spikes");
+                    }
                     b.spikes[battle::side_of(side)] += 1;
                 }
             }
@@ -8721,70 +8733,87 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
         r.scr = side;
         interpret(b, data, r, 0)?;
     }
-    // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
-    // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
-    // Under the modern rules the one it hurts is Showdown's `isGrounded()` (moves.ts 17528-17529, grounded_in_force), as TOXIC SPIKES and
-    // STICKY WEB: a MAGNET RISE that came by BATON PASS floats over them.
-    if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && grounded_in_force(b, side) {
-        let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
-        b.mons[side].hp -= damage;
-        b.hurt_this_turn[side] = true;
-        let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
-        r.scr = side;
-        say(b, data, "STRINGID_PKMNHURTBYSPIKES", &r)?;
-        if b.mons[side].hp == 0 {
-            return Ok(());
-        }
-    }
-    // D-374 STEALTH ROCK (family 2, h6; the pinned source's stealthrock onSwitchIn, battler's stealth_rock_test): one
-    // sent in to a side with it loses its most HP x ROCK's match-up against its types / 8 (at least 1), with its line.
-    if b.side_conditions[battle::side_of(side)].iter().any(|c| c == "stealthrock") && b.mons[side].hp != 0 {
-        let table = type_table(data)?;
-        let types = b.mons[side].types;
-        let (mut num, mut den) = (u64::from(b.mons[side].stats[0]), 8u64);
-        for (i, t) in types.iter().enumerate() {
-            if i == 1 && types[0] == types[1] {
-                break;
+    // The hazards run in the order they were laid (moves.ts onSwitchIn of each side condition; Battle::hazard_order).
+    for hazard in b.hazard_order[battle::side_of(side)].clone() {
+        match hazard.as_str() {
+            "spikes" => {
+            // E-1b SPIKES (Cmd_switchineffects 4971-4998): one sent in to a side with SPIKES, not FLYING and not LEVITATE,
+            // loses its most HP / ((5 - layers) * 2) (at least 1) with "... is hurt by SPIKES!" (BattleScript_PrintHurtBySpikes).
+            // Under the modern rules the one it hurts is Showdown's `isGrounded()` (moves.ts 17528-17529, grounded_in_force), as TOXIC SPIKES and
+            // STICKY WEB: a MAGNET RISE that came by BATON PASS floats over them.
+            if b.spikes[battle::side_of(side)] != 0 && b.mons[side].hp != 0 && grounded_in_force(b, side) {
+                let damage = (b.mons[side].stats[0] / (u16::from(5 - b.spikes[battle::side_of(side)]) * 2)).max(1).min(b.mons[side].hp);
+                b.mons[side].hp -= damage;
+                b.hurt_this_turn[side] = true;
+                let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
+                r.scr = side;
+                say(b, data, "STRINGID_PKMNHURTBYSPIKES", &r)?;
+                if b.mons[side].hp == 0 {
+                    return Ok(());
+                }
             }
-            let mul = table.iter().find(|&&(atk, def, _)| atk == 5 && def == *t).map_or(10, |e| u64::from(e.2));
-            num *= mul;
-            den *= 10;
-        }
-        let damage = ((num / den).max(1) as u16).min(b.mons[side].hp);
-        b.mons[side].hp -= damage;
-        b.hurt_this_turn[side] = true;
-        let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
-        r.scr = side;
-        say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
-        if b.mons[side].hp == 0 {
-            return Ok(());
-        }
-    }
-    // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
-    // onSwitchIn: a grounded POISON battler takes them away; STEEL ones are spared; the rest are poisoned, badly with two layers).
-    if b.mons[side].hp != 0 && terrain_grounded(b, side) {
-        let sc = battle::side_of(side);
-        if b.side_conditions[sc].iter().any(|c| c == "stickyweb") {
-            // moves.ts 17942-17958: the drop goes through boost(), so it is FireRed's stat drop on the newcomer (BattleScript_ModernStickyWeb).
-            let mut r = script_run(data, "BattleScript_ModernStickyWeb", side, 0)?;
-            (r.foe, r.scr, r.eff) = (side, side, side);
-            interpret(b, data, r, 0)?;
-        }
-        if b.side_conditions[sc].iter().any(|c| c == "toxicspikes") {
-            let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
-            (r.scr, r.eff) = (side, side);
-            if b.mons[side].types.contains(&3) {
-                b.side_conditions[sc].retain(|c| c != "toxicspikes" && c != "toxicspikes2");
-                side_end(b, data, "BattleScript_ModernHazardGone", side, "MOVE_TOXIC_SPIKES")?;
-            // trySetStatus (moves.ts 19756-19790): not a STEEL one, one with a status, one SAFEGUARD or MISTY TERRAIN guards, nor IMMUNITY's holder
-            // (its onSetStatus).
-            } else if !b.mons[side].types.contains(&8) && b.mons[side].status & 0xff == 0 && b.safeguard_turns[sc] == 0 && b.terrain != 3 && b.mons[side].ability != 17 {
-                let bad = b.side_conditions[sc].iter().any(|c| c == "toxicspikes2");
-                b.mons[side].status = if bad { 1 << 7 } else { 1 << 3 };
-                say(b, data, if bad { "STRINGID_PKMNBADLYPOISONED" } else { "STRINGID_PKMNWASPOISONED" }, &r)?;
-                let icons = vec![(side as u8, b.mons[side].status, b.mons[side].status2)];
-                b.show(ShowEvent::UpdateStatusIcon { icons });
             }
+            "stealthrock" => {
+            // D-374 STEALTH ROCK (family 2, h6; the pinned source's stealthrock onSwitchIn, battler's stealth_rock_test): one
+            // sent in to a side with it loses its most HP x ROCK's match-up against its types / 8 (at least 1), with its line.
+            if b.side_conditions[battle::side_of(side)].iter().any(|c| c == "stealthrock") && b.mons[side].hp != 0 {
+                let table = type_table(data)?;
+                let types = b.mons[side].types;
+                let (mut num, mut den) = (u64::from(b.mons[side].stats[0]), 8u64);
+                for (i, t) in types.iter().enumerate() {
+                    if i == 1 && types[0] == types[1] {
+                        break;
+                    }
+                    let mul = table.iter().find(|&&(atk, def, _)| atk == 5 && def == *t).map_or(10, |e| u64::from(e.2));
+                    num *= mul;
+                    den *= 10;
+                }
+                let damage = ((num / den).max(1) as u16).min(b.mons[side].hp);
+                b.mons[side].hp -= damage;
+                b.hurt_this_turn[side] = true;
+                let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
+                r.scr = side;
+                say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
+                if b.mons[side].hp == 0 {
+                    return Ok(());
+                }
+            }
+            }
+            "stickyweb" => {
+            // added-moves-shields-guards: STICKY WEB (moves.ts stickyweb onSwitchIn: a grounded battler's SPEED falls a stage) and TOXIC SPIKES (toxicspikes
+            // onSwitchIn: a grounded POISON battler takes them away; STEEL ones are spared; the rest are poisoned, badly with two layers).
+                let sc = battle::side_of(side);
+                if b.mons[side].hp != 0 && terrain_grounded(b, side) {
+                if b.side_conditions[sc].iter().any(|c| c == "stickyweb") {
+                    // moves.ts 17942-17958: the drop goes through boost(), so it is FireRed's stat drop on the newcomer (BattleScript_ModernStickyWeb).
+                    let mut r = script_run(data, "BattleScript_ModernStickyWeb", side, 0)?;
+                    (r.foe, r.scr, r.eff) = (side, side, side);
+                    interpret(b, data, r, 0)?;
+                }
+                }
+            }
+            "toxicspikes" => {
+                let sc = battle::side_of(side);
+                if b.mons[side].hp != 0 && terrain_grounded(b, side) {
+                if b.side_conditions[sc].iter().any(|c| c == "toxicspikes") {
+                    let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, 0)?;
+                    (r.scr, r.eff) = (side, side);
+                    if b.mons[side].types.contains(&3) {
+                        b.side_conditions[sc].retain(|c| c != "toxicspikes" && c != "toxicspikes2");
+                        side_end(b, data, "BattleScript_ModernHazardGone", side, "MOVE_TOXIC_SPIKES")?;
+                    // trySetStatus (moves.ts 19756-19790): not a STEEL one, one with a status, one SAFEGUARD or MISTY TERRAIN guards, nor IMMUNITY's holder
+                    // (its onSetStatus).
+                    } else if !b.mons[side].types.contains(&8) && b.mons[side].status & 0xff == 0 && b.safeguard_turns[sc] == 0 && b.terrain != 3 && b.mons[side].ability != 17 {
+                        let bad = b.side_conditions[sc].iter().any(|c| c == "toxicspikes2");
+                        b.mons[side].status = if bad { 1 << 7 } else { 1 << 3 };
+                        say(b, data, if bad { "STRINGID_PKMNBADLYPOISONED" } else { "STRINGID_PKMNWASPOISONED" }, &r)?;
+                        let icons = vec![(side as u8, b.mons[side].status, b.mons[side].status2)];
+                        b.show(ShowEvent::UpdateStatusIcon { icons });
+                    }
+                }
+                }
+            }
+            _ => {}
         }
     }
     on_switch_in(b, side);
@@ -11436,6 +11465,36 @@ mod tests {
         assert_eq!(lines_of(&b)[before..], ["Foe's TOXIC SPIKES disappeared!".to_string()], "{:?}", b.log);
     }
 
+    /// The hazards run in the order they were laid (moves.ts onSwitchIn of stickyweb 17956 and toxicspikes 19777, run by effectOrder): a foe that
+    /// laid TOXIC SPIKES then STICKY WEB sees the poison line before the web's, and the reverse order the web's first; SPIKES before them hurts
+    /// first, and a hazard laid again after it went runs last.
+    #[test]
+    fn hazards_run_in_the_order_they_were_laid() {
+        let lines = |laid: &[&str]| {
+            let (mut b, all) = own_battle(&["MOVE_SPIKES", "MOVE_TOXIC_SPIKES", "MOVE_STICKY_WEB", "MOVE_STEALTH_ROCK"], "Rattata");
+            b.set_modern_rules(true);
+            for m in laid {
+                let slot = b.mons[0].moves.iter().position(|x| x == m).unwrap();
+                b.mons[0].pp[slot] = 10;
+                run_move(&mut b, &all, 0, slot).unwrap();
+            }
+            b.mons[1].types = [0, 0];
+            let before = b.log.len();
+            switch_in_effects(&mut b, &all, 1).unwrap();
+            lines_of(&b)[before..].to_vec()
+        };
+        let caught = "Foe RATTATA was caught in a sticky web!".to_string();
+        let slower = "Foe RATTATA's SPEED fell!".to_string();
+        let poisoned = "Foe RATTATA was poisoned!".to_string();
+        assert_eq!(lines(&["MOVE_TOXIC_SPIKES", "MOVE_STICKY_WEB"]), [poisoned.clone(), caught.clone(), slower.clone()]);
+        assert_eq!(lines(&["MOVE_STICKY_WEB", "MOVE_TOXIC_SPIKES"]), [caught.clone(), slower.clone(), poisoned.clone()]);
+        let hurt = lines(&["MOVE_STICKY_WEB", "MOVE_SPIKES", "MOVE_TOXIC_SPIKES"]);
+        assert_eq!(hurt, [caught.clone(), slower.clone(), "Foe RATTATA is hurt by SPIKES!".to_string(), poisoned.clone()]);
+        let hurt = lines(&["MOVE_SPIKES", "MOVE_STICKY_WEB"]);
+        assert_eq!(hurt[0], "Foe RATTATA is hurt by SPIKES!");
+        assert_eq!(hurt[1..], [caught, slower]);
+    }
+
     /// DEFOG (moves.ts 3450-3484 defog): the evasion drop, and both sides' hazards, the foe's screens and the terrain go whether or not the drop
     /// worked (at -6, CLEAR BODY, behind a SUBSTITUTE); with no drop and no hazard gone it fails.
     #[test]
@@ -11755,6 +11814,7 @@ mod tests {
         let (mut b, all) = own_battle(&["MOVE_MAGNET_RISE"], "Rattata");
         b.set_modern_rules(true);
         (b.spikes[0], b.magnet_rise[0]) = (1, 3);
+        b.hazard_order[0].push("spikes".into());
         let from = b.log.len();
         switch_in_effects(&mut b, &all, 0).unwrap();
         assert_eq!(b.mons[0].hp, 999, "{:?}", b.log);
@@ -11988,6 +12048,7 @@ mod tests {
             }
             if spikes {
                 b.spikes[0] = 1;
+                b.hazard_order[0].push("spikes".into());
             }
             let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
             let err = b.play_double(&d, [act(0), act(0), act(1), act(0)]).unwrap_err();
