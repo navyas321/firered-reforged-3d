@@ -58,6 +58,7 @@
 #                                the batches; each batch is its own short job (its own process and game) and writes batch-NNN.result.json whole and
 #                                final when the game has ended its list; started again, it makes only the batches with no result. A place's
 #                                picture waits for the scenery to report loaded, with no cap.
+#                                -TourMaps route2,route3 tours only those maps (a plan of its own beside the whole tour's; a name the game lacks stops it).
 #   -Notes [-Out file]           the bug list and the table as markdown, for the release notes
 #   -Publish [-Out file]         the play test's result as a fact in the repo: <wt>\rust-prototype\playtest-results.json (or -Out), one row per
 #                                leg and check of the table: id, kind, state (reached, bug, owes, not-run), the commit of the exe and the date
@@ -82,7 +83,7 @@
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param(
     [switch]$Preflight, [switch]$Init, [switch]$Status, [switch]$Round, [switch]$Brief, [switch]$Take, [switch]$Release, [switch]$Rerun, [switch]$Close,
-    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
+    [switch]$Prove, [switch]$Skip, [switch]$Notes, [switch]$Publish, [switch]$AddRead, [switch]$Dedup, [switch]$Seed, [switch]$Seeds, [switch]$Tour, [switch]$Census, [int]$CensusMax = 300, [int]$TourBatch = 12, [string[]]$TourMaps, [switch]$TourBatchRun, [string]$PlanDir = '', [int]$BatchNo = -1, [switch]$RunOne, [switch]$Check,
     [string]$Id = '', [string]$Leg = '', [string]$Spec = '', [string]$Exe = '', [string]$Wt = '', [string]$Assets = '',
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
@@ -112,6 +113,7 @@ if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
 . (Join-Path $Tools 'tour-plan.ps1')
+$TourMapsGiven = $PSBoundParameters.ContainsKey('TourMaps')   # -TourMaps given with no name in it is an error, never the whole tour
 
 # ---------------------------------------------------------------- small helpers
 
@@ -1877,23 +1879,7 @@ function Get-ReachableMaps {
         $world = Read-Json $file
         if (-not $world) { throw "the map data is missing or unreadable: $file" }
     }
-    $byId = @{}
-    foreach ($m in @($world.maps)) { $byId["$($m.id)"] = $m }
-    $seen = New-Object System.Collections.Generic.List[string]
-    $has = @{}
-    $roots = @('bedroom')
-    foreach ($r in @($world.respawns)) { $roots += "$($r.map)"; $roots += "$($r.fly_map)" }
-    $roots += @($byId.Keys | Where-Object { $_ -like '*_harbor' })
-    foreach ($r in $roots) { if ($r -and $byId.ContainsKey($r) -and -not $has.ContainsKey($r)) { $has[$r] = $true; $seen.Add($r) } }
-    for ($i = 0; $i -lt $seen.Count; $i++) {
-        $m = $byId[$seen[$i]]
-        $next = @(@($m.warps) | ForEach-Object { "$($_.map)" }) + @(@($m.connections) | ForEach-Object { "$($_.map)" })
-        foreach ($n in $next) { if ($n -and $byId.ContainsKey($n) -and -not $has.ContainsKey($n)) { $has[$n] = $true; $seen.Add($n) } }
-    }
-    # The game cuts its own list (ride_smoke.rs: seen.sort(), byte order) by index: the plan must hold the same order, not the culture's.
-    $sorted = [string[]]$seen.ToArray()
-    [Array]::Sort($sorted, [StringComparer]::Ordinal)
-    return $sorted
+    return Get-TourMapsOf $world
 }
 # One contact sheet of a map's five pictures (n, e, s, w, top) and its name: three columns, two rows (the sixth tile names the map).
 function New-TourSheet([string]$Dir, [string]$MapName, [string]$Out) {
@@ -1946,12 +1932,25 @@ function Invoke-TourCommand {
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
+    # -TourMaps route2,route3: only those maps, one batch each at its index in the game's own list (New-TourPlanOf), in a plan folder of its own
+    # beside the whole tour's, which keeps its results.
+    if ($script:TourMapsGiven) {
+        $TourMaps = @($TourMaps | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ })
+        if (-not $TourMaps.Count) { throw '-TourMaps names no map' }
+        $planDir = $planDir + '-maps-' + ((@($TourMaps) | Sort-Object) -join '+')
+    }
     $tourDir = Join-Path $MediaDir 'tour'
     New-Item -ItemType Directory -Force -Path $tourDir | Out-Null
     $reachable = @(Get-ReachableMaps)
-    $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    if ($TourMaps) {
+        $plan = New-TourPlanOf $planDir $reachable $TourMaps $stamp
+        Say "tour: -TourMaps $(@($plan.batches | ForEach-Object { "$($_.maps[0])@$($_.from)" }) -join ', ') of the $($reachable.Count) maps the game reaches"
+        $reachable = @($plan.batches | ForEach-Object { "$($_.maps[0])" })
+    } else {
+        $plan = New-TourPlan $planDir $reachable $TourBatch $stamp
+    }
     $todo = @(Get-MissingTourBatches $planDir $plan)
-    Say "tour: $($reachable.Count) maps reachable from the map data; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
+    Say "tour: $($reachable.Count) maps to picture; plan $($plan.plan_id) holds $(@($plan.batches).Count) batches of $($plan.batch_size); $(@($plan.batches).Count - $todo.Count) have a result, $($todo.Count) to make"
     $self = $PSCommandPath
     # A tour that ends says why (it stopped at batch 13 of 33 on 12-07 and said nothing: the line's 20-minute job limit of that day killed the process,
     # and nothing wrote a line). The line below is written however this function is left; a kill of the whole process leaves "tour: started" with no
