@@ -21,10 +21,14 @@ import re
 import sys
 from pathlib import Path
 
-# added-moves-swaps-splits: effects the engine authors itself (battle_data.rs, BattleScript_ModernOwn), not FireRed's.
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN'}
+# Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
+NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
+# Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
+# added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
+# EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -46,7 +50,14 @@ TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self
           # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
           'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD',
           # added-moves-terrains: the whole field; FireRed's weather moves are MOVE_TARGET_USER.
-          'all': 'MOVE_TARGET_USER'}
+          'all': 'MOVE_TARGET_USER',
+          # added-moves-rooms-gravity-tailwind: TAILWIND's side is the user's own.
+          # added-moves-shields-guards: a condition on the user's own side (QUICK GUARD, WIDE GUARD, AURORA VEIL), as REFLECT's.
+          'allySide': 'MOVE_TARGET_USER',
+          # added-moves-rest: a move on the user or its partner (ACUPRESSURE, LIFE DEW): the user in a single battle.
+          'adjacentAllyOrSelf': 'MOVE_TARGET_USER', 'allies': 'MOVE_TARGET_USER',
+          # added-moves-formula-rest: METAL BURST aims at whoever hit its user last (the engine picks it); the row's own target is the selected one.
+          'scripted': 'MOVE_TARGET_SELECTED'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -127,7 +138,7 @@ def effect_of(m, raw_keys=()):
             return None, 'a status move with more than one stat change'
         if not boosts:
             return None, 'a status move without a stat change'
-        if any(k not in STAT or abs(v) > 2 or v == 0 for k, v in boosts.items()):
+        if any(k not in STAT or v == 0 or abs(v) > (3 if len(boosts) == 1 and v > 0 else 2) for k, v in boosts.items()):
             return None, f'a stat change FireRed has no effect for ({boosts})'
         first = next(k for k in BOOST_ORDER if k in boosts)
         if len(boosts) > 1:
@@ -138,11 +149,11 @@ def effect_of(m, raw_keys=()):
             m['_extras'] = stat_extras({k: v for k, v in boosts.items() if k != first}, m.get('target') == 'self')
             return f"EFFECT_{STAT[first]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
         (stat, n), = boosts.items()
-        if stat not in STAT or n not in (-2, -1, 1, 2):
+        if stat not in STAT or n not in (-2, -1, 1, 2, 3):
             return None, f'a stat change FireRed has no effect for ({stat} {n})'
         if (n > 0) != (m.get('target') == 'self'):
             return None, 'a raise on the foe or a drop on the user'
-        return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
+        return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_' + str(abs(n)) if abs(n) > 1 else ''}", None
     if boosts or m.get('status'):
         return None, "a damaging move with a status move's fields"
     # Damaging: at most one extra; a raised critical ratio alone, or with a poison chance (POISON TAIL's shape).
@@ -258,6 +269,13 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The punch flag, for IRON FIST (an added ability) under Modern.
     if flags.get('punch'):
         fire.append('FLAG_PUNCH')
+    # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
+    if flags.get('failcopycat'):
+        fire.append('FLAG_FAILS_COPYCAT')
+    # The metronome flag, for METRONOME's draw (moves.ts metronome onHit filters the BASE moves.ts rows: the flag, and isNonstandard empty or 'Unobtainable'; the
+    # older rule sets' rows laid over it reset isNonstandard, so class_a works it out from the base row alone as `_metronome`).
+    if m.get('_metronome'):
+        fire.append('FLAG_METRONOME')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -314,7 +332,7 @@ def class_a(src, added, fire_moves):
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
         special = None
-        if a['code']:
+        if a['code'] or sid in NO_CODE_SPECIALS:
             special = special_of('\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, [])))
             if special is None:
                 left[name] = 'code of its own in the simulator'
@@ -331,6 +349,9 @@ def class_a(src, added, fire_moves):
             keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
             m.update(literal(text))
         m.pop('inherit', None)
+        base_text = strip_code(files['gen9'][sid]) if special else files['gen9'][sid]
+        base_row = literal(base_text)
+        m['_metronome'] = bool((base_row.get('flags') or {}).get('metronome')) and base_row.get('isNonstandard') in (None, 'Unobtainable')
         if (m.get('type') or '').upper() not in TYPES:
             left[name] = f"type {m.get('type')} has no number in the engine's types"
             continue
@@ -375,15 +396,25 @@ SPECIALS = [
     (r"const newatk = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'power_split'), ('line', 'STRINGID_MODERN_POWER_SPLIT'))),
     (r"const newdef = Math\.floor", 'EFFECT_MODERN_OWN', (('own', 'guard_split'), ('line', 'STRINGID_MODERN_GUARD_SPLIT'))),
     (r"target\.setAbility\('insomnia'\)", 'EFFECT_MODERN_OWN', (('own', 'worry_seed'), ('line', 'STRINGID_MODERN_WORRY_SEED'))),
+    (r"volatileStatus: 'powertrick'", 'EFFECT_MODERN_OWN', (('own', 'power_trick'), ('line', 'STRINGID_MODERN_POWER_TRICK'))),
+    (r"this\.queue\.prioritizeAction\(action\);\s*this\.add\('-activate', target, 'move: After You'\)", 'EFFECT_MODERN_OWN', (('own', 'after_you'), ('line', 'STRINGID_MODERN_AFTER_YOU'))),
+    (r"action\.order = 201", 'EFFECT_MODERN_OWN', (('own', 'quash'), ('line', 'STRINGID_MODERN_QUASH'))),
+    (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
     # added-moves-terrains: a terrain of the field for five turns (engine: `modernown`, the three terrains' own conditions).
-    (r"	terrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
-    (r"	terrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
-    (r"	terrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
+    # added-moves-rooms-gravity-tailwind: the rooms, gravity and tailwind (engine: `modernown`).
+    (r"\tpseudoWeather: 'trickroom',", 'EFFECT_MODERN_OWN', (('own', 'trick_room'), ('line', 'STRINGID_MODERN_TRICK_ROOM'))),
+    (r"\tpseudoWeather: 'magicroom',", 'EFFECT_MODERN_OWN', (('own', 'magic_room'), ('line', 'STRINGID_MODERN_MAGIC_ROOM'))),
+    (r"\tpseudoWeather: 'wonderroom',", 'EFFECT_MODERN_OWN', (('own', 'wonder_room'), ('line', 'STRINGID_MODERN_WONDER_ROOM'))),
+    (r"\tpseudoWeather: 'gravity',", 'EFFECT_MODERN_OWN', (('own', 'gravity'), ('line', 'STRINGID_MODERN_GRAVITY'))),
+    (r"\tsideCondition: 'tailwind',", 'EFFECT_MODERN_OWN', (('own', 'tailwind'), ('line', 'STRINGID_MODERN_TAILWIND'))),
+    (r"\tterrain: 'electricterrain',", 'EFFECT_MODERN_OWN', (('own', 'electric_terrain'), ('line', 'STRINGID_MODERN_ELECTRIC_TERRAIN'))),
+    (r"\tterrain: 'grassyterrain',", 'EFFECT_MODERN_OWN', (('own', 'grassy_terrain'), ('line', 'STRINGID_MODERN_GRASSY_TERRAIN'))),
+    (r"\tterrain: 'mistyterrain',", 'EFFECT_MODERN_OWN', (('own', 'misty_terrain'), ('line', 'STRINGID_MODERN_MISTY_TERRAIN'))),
     # added-moves-formula: a damaging move whose power (or hit) follows a formula, read by the engine from the row (`formula`: calculate_base_damage and
     # the accuracy and type tests; `after`: row_after). The simulator's own callback text picks the move.
     (r"BP doubled for no item", 'EFFECT_HIT', ('formula', 'acrobatics')),
@@ -408,20 +439,58 @@ SPECIALS = [
     (r"this\.boost\(\{ atk: 3 \}", 'EFFECT_HIT', ('after', 'fell_stinger')),
     (r"volatileStatus: 'smackdown'", 'EFFECT_HIT', ('after', 'smack_down')),
     (r"pokemon\.weighthg = Math\.max\(1, pokemon\.weighthg - 1000\)", 'EFFECT_SPEED_UP_2', ('after', 'autotomize')),
+    # added-moves-formula-rest: the berry and item moves, and the fixed-damage and tested ones (`after`: row_after; `test`: before the move).
+    (r"\[move\] Bug Bite", 'EFFECT_HIT', ('after', 'steal_eat')),
+    (r"\[move\] Pluck", 'EFFECT_HIT', ('after', 'steal_eat')),
+    (r"\[from\] move: Incinerate", 'EFFECT_HIT', ('after', 'burn_item')),
+    (r"pokemon\.disableMove\('belch'\)", 'EFFECT_HIT', ('test', 'ate_berry')),
+    (r"hasLastResort", 'EFFECT_HIT', ('test', 'last_resort')),
+    (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
+    (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
+    (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', (('own', 'final_gambit'), ('power', 1))),
+    (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
+    # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
+    (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
+    # PHANTOM FORCE: a two-turn move that vanishes (nothing hits it) and breaks through PROTECT.
+    (r'name: "Phantom Force"', 'EFFECT_MODERN_PHANTOM', ('own', 'phantom_force')),
+    # added-moves-shields-guards: the protecting, side and hazard moves (engine: `protected_from`, `modernown`, the side conditions, row_after).
+    (r"volatileStatus: 'spikyshield'", 'EFFECT_PROTECT', ('after', 'spiky_shield')),
+    (r"sideCondition: 'quickguard'", 'EFFECT_MODERN_OWN', (('own', 'quick_guard'), ('line', 'STRINGID_MODERN_QUICK_GUARD'))),
+    (r"sideCondition: 'wideguard'", 'EFFECT_MODERN_OWN', (('own', 'wide_guard'), ('line', 'STRINGID_MODERN_WIDE_GUARD'))),
+    (r"This move affects every Grass-type Pokemon in play", 'EFFECT_MODERN_FLOWER_SHIELD', ('own', 'flower_shield')),
+    (r"volatileStatus: 'ragepowder'", 'EFFECT_FOLLOW_ME', ('own', 'rage_powder')),
+    (r"sideCondition: 'auroraveil'", 'EFFECT_MODERN_OWN', (('own', 'aurora_veil'), ('line', 'STRINGID_MODERN_AURORA_VEIL'))),
+    (r"sideCondition: 'stickyweb'", 'EFFECT_SPIKES', (('side_condition', 'stickyweb'), ('line', 'STRINGID_MODERN_STICKY_WEB'))),
+    (r"sideCondition: 'toxicspikes'", 'EFFECT_SPIKES', (('side_condition', 'toxicspikes'), ('line', 'STRINGID_MODERN_TOXIC_SPIKES'))),
+    (r"const removeTarget = \['reflect'", 'EFFECT_MODERN_DEFOG', ('own', 'defog')),
+    (r"volatileStatus: 'laserfocus'", 'EFFECT_MODERN_OWN', (('own', 'laser_focus'), ('line', 'STRINGID_MODERN_LASER_FOCUS'))),
+    (r"volatileStatus: 'aquaring'", 'EFFECT_MODERN_OWN', (('own', 'aqua_ring'), ('line', 'STRINGID_MODERN_AQUA_RING'))),
+    # added-moves-rest: the heals, the one-stage moves and the slot condition.
+    (r"const randomStat = this\.sample\(stats\)", 'EFFECT_MODERN_ON_HIT', ('own', 'acupressure')),
+    (r"this\.modify\(target\.baseMaxhp, 0\.75\)", 'EFFECT_MODERN_ON_HIT', ('own', 'heal_pulse')),
+    (r'name: "Life Dew"', 'EFFECT_MODERN_ON_HIT', ('own', 'life_dew')),
+    (r"ally\.hasAbility\(\['plus', 'minus'\]\)", 'EFFECT_MODERN_ON_HIT', ('own', 'magnetic_flux')),
+    (r"volatileStatus: 'magnetrise'", 'EFFECT_MODERN_OWN', (('own', 'magnet_rise'), ('line', 'STRINGID_MODERN_MAGNET_RISE'))),
+    (r"target\.getStat\('atk', false, true\)", 'EFFECT_MODERN_ON_HIT', ('own', 'strength_sap')),
+    (r"this\.boost\(\{ atk: -1, spa: -1, spe: -1 \}", 'EFFECT_MODERN_ON_HIT', ('own', 'venom_drench')),
+    (r"slotCondition: 'healingwish'", 'EFFECT_MODERN_ON_HIT', ('own', 'healing_wish')),
+    (r'name: "Toxic Thread"', 'EFFECT_MODERN_TOXIC_THREAD', ('own', 'toxic_thread')),
     (r"'\[from\] move: Reflect Type'", 'EFFECT_MODERN_OWN', (('own', 'reflect_type'), ('line', 'STRINGID_MODERN_REFLECT_TYPE'))),
 ]
 
 
 def strip_code(text):
     """A code move's entry without its callbacks and its condition block, for its plain fields (SPECIALS only)."""
-    out, skip = [], False
+    out, skip, indent = [], False, '\t\t'
     for line in text.split('\n'):
         if skip:
-            if line.startswith('\t\t}'):
+            if line.startswith(indent + '}'):
                 skip = False
             continue
-        if re.match(r'\t\t\w+\(.*\) \{', line) or re.match(r'\t\tcondition: \{', line):
+        m = re.match(r'(\t\t\t?)\w+\(.*\) \{', line)
+        if m or re.match(r'\t\tcondition: \{', line):
             skip = not line.rstrip().endswith('},')
+            indent = m.group(1) if m else '\t\t'
             continue
         out.append(line)
     return '\n'.join(out)

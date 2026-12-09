@@ -188,6 +188,10 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
+    pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
+    /// TELEPORT chosen in the party card (fldeff_teleport.c): where the last heal spot is, the way he faces, and whether the spin out has begun.
+    pub(super) teleport_use: Option<(firered_native_prototype::escape::Destination, firered_native_prototype::Cell, bool)>,
     /// SURF began (A at the water, or the party card's SURF): the Pokemon's scene is playing; once it is released he jumps onto the
     /// water on it (surf_field.rs).
     pub(super) surf_use: Option<firered_native_prototype::surf::Surfer>,
@@ -478,6 +482,8 @@ impl Field {
             hall_of_fame: 0,
             hof_pc: false,
             flash_use: false,
+            sweet_use: None,
+            teleport_use: None,
             hm_use: None,
             fx_shake: 0.,
             surf_use: None,
@@ -895,8 +901,7 @@ impl Field {
         let vm = self.vm.as_ref().ok_or("No current script")?;
         // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
         if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
-            let _ = at;
-            return decode_pages(raw, &vm.strings, &self.names);
+                return decode_pages(raw, &vm.strings, &self.names);
         }
         // `msgbox gStringVar4`: the text a special wrote (the Trainer Tower's speeches).
         if let Some(raw) = vm.string4.as_ref().filter(|_| self.data.imports.get(&address).is_some_and(|name| name == "gStringVar4")) {
@@ -3038,6 +3043,186 @@ pub(super) fn may_save(field: &Field, game: &firered_native_prototype::Game, in_
     !returning && field_takes_keys(field, game) && super::persistence::quiet(in_battle, game)
 }
 
+/// TELEPORT after the Pokemon's scene (fldeff_teleport.c FldEff_UseTeleport, field_effect.c Task_DoTeleportFieldEffect): once the Pokemon is
+/// released he spins (a quarter turn every 8 frames, faster as he rises) up out of sight (warp_fx.rs `Effect::out`, the same as the script's
+/// `warpteleport`); then the warp to the last heal spot (SetWarpDestinationToLastHealLocation), where he spins down (`Effect::into`,
+/// FieldCallback_TeleportIn) facing as he did.
+fn teleport_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &super::battle_screen::Screen) {
+    let Some((dest, facing, started)) = field.teleport_use.clone() else { return };
+    if battle.active {
+        field.teleport_use = None;
+        simulation.game.script_locked = false;
+        return;
+    }
+    if !started {
+        if field.fx.as_ref().is_some_and(|f| !f.released) {
+            return;
+        }
+        field.warp_fx = Some(firered_native_prototype::warp_fx::Effect::out(facing));
+        field.teleport_use = Some((dest, facing, true));
+        return;
+    }
+    if field.warp_fx.is_some() {
+        simulation.game.script_locked = true;
+        return;
+    }
+    field.teleport_use = None;
+    if let Err(e) = warp_to(field, session, simulation, &dest.map, dest.cell) {
+        session.error = format!("Teleport unavailable: {e}");
+        eprintln!("{}", session.error);
+        return;
+    }
+    simulation.game.facing = facing;
+    field.begin_warp_fx(firered_native_prototype::warp_fx::Effect::into(facing));
+}
+
+/// SWEET SCENT after the Pokemon's scene (fldeff_sweetscent.c StartSweetScentFieldEffect, TrySweetScentEncounter): the scent's sound, the
+/// screen fading toward red (`field_move::Scent::y`, drawn by `sweet_tint`), 64 frames of the scent, then SweetScentWildEncounter
+/// (`field_move::sweet_scent`): the roamer on this map first (TryStartRoamerEncounter, a one in four draw, then its battle), else where he
+/// stands on land or water and the map has that table, a wild battle begins at once (no rate test, no Repel). Where nothing answers the red
+/// fades back and EventScript_FailSweetScent ("Looks like there's nothing here...") runs.
+fn sweet_scent_drive(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, sound: &mut super::sound_device::SoundPlayer) {
+    use firered_native_prototype::field_move::{self as fm, SweetScent};
+    let Some(mut scent) = field.sweet_use else { return };
+    if battle.active || field.fx.as_ref().is_some_and(|f| !f.released) {
+        return;
+    }
+    // A battle the scent started is over: the field's palettes are made again on the way back (the success path, fldeff_sweetscent.c 72-75,
+    // leaves the red on into the battle's transition and never restores it itself).
+    if scent.answered {
+        field.sweet_use = None;
+        return;
+    }
+    // One frame of fldeff_sweetscent.c and palette.c (`field_move::Scent::frame`).
+    match scent.frame() {
+        fm::ScentFrame::Started => {
+            sound.sounds.effect("SE_M_SWEET_SCENT");
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::Holding => {
+            field.sweet_use = Some(scent);
+            return;
+        }
+        fm::ScentFrame::FailScript => {
+            field.sweet_use = None;
+            simulation.game.pending_script = Some(("EventScript_FailSweetScent".into(), String::new()));
+            simulation.game.script_locked = true;
+            return;
+        }
+        fm::ScentFrame::Try => {}
+    }
+    let party_slot = session.state.party.iter().position(|p| p.hp > 0);
+    let outcome = {
+        let Field { encounter_data, encounters, .. } = &mut *field;
+        fm::sweet_scent(&simulation.world, &simulation.game, &mut session.state, encounter_data, encounters)
+    };
+    match (outcome, party_slot) {
+        (SweetScent::Roamer, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            if let Err(e) = begin_roamer_battle(slot, field, simulation, session, battle) {
+                session.error = format!("Sweet scent roamer unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        (SweetScent::Wild { species, level, water }, Some(slot)) => {
+            // The red stays on into the battle (see above).
+            scent.answered = true;
+            field.sweet_use = Some(scent);
+            simulation.game.script_locked = false;
+            field.wild_on_water = water;
+            if let Err(e) = begin_wild_battle_as(&species, level, slot, Ghost::None, None, field, simulation, session, battle) {
+                session.error = format!("Sweet scent encounter unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+        }
+        _ => {
+            scent.fail();
+            field.sweet_use = Some(scent);
+        }
+    }
+}
+
+/// The red of SWEET SCENT (BeginNormalPaletteFade toward RGB(31, 0, 0), y of 16): FireRed fades every palette but the player's own, so the
+/// materials read two shared values (`FadeParams::e`) and no layer is drawn over the picture: the world's (the background palettes) and the
+/// people's and Pokemon's (the object palettes, blended on the pass after, so each step reaches them one frame later). The player's own
+/// materials are marked and the shader leaves them out (`sweet_keep_player`).
+pub(super) fn sweet_tint(field: Res<Field>, mut line: ResMut<super::letsgo_material::FadeLine>) {
+    let (world, people) = field.sweet_use.map_or((0., 0.), |s| (s.red(), s.people_red()));
+    if line.0.e.x != world || line.0.e.y != people {
+        line.0.e = Vec4::new(world, people, 0., 0.);
+    }
+}
+
+/// A material of the player's own model that has been marked as his (SWEET SCENT leaves it out).
+#[derive(Component)]
+pub(super) struct ScentKept;
+
+/// FireRed leaves out exactly the player's own sprite palette. While the scent is on, each piece of the player's model gets its own copy of
+/// its material with the shader's "player's own" flag set (a copy, so no other person who wears the same material is spared), once.
+pub(super) fn sweet_keep_player(
+    mut c: Commands,
+    field: Res<Field>,
+    mut materials: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    people: Query<(Entity, &super::models::Character)>,
+    children: Query<&Children>,
+    pieces: Query<&MeshMaterial3d<super::letsgo_material::FieldMaterial>, Without<ScentKept>>,
+) {
+    if field.sweet_use.is_none() {
+        return;
+    }
+    for (root, who) in &people {
+        if !who.is_player() {
+            continue;
+        }
+        for e in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok(m) = pieces.get(e) else { continue };
+            let Some(mut own) = materials.get(&m.0).cloned() else { continue };
+            own.extension.keep_from_scent();
+            c.entity(e).insert((MeshMaterial3d(materials.add(own)), ScentKept));
+        }
+    }
+}
+
+/// A piece drawn with a plain material while SWEET SCENT's red is on: what it wore is kept to put back.
+#[derive(Component)]
+pub(super) struct ScentPlain(Handle<StandardMaterial>);
+
+/// The same red for the pieces drawn with a plain material (the ground, Let's Go scenery off): while the scent is on each wears its material
+/// in the field shader (`letsgo_material::plain`, the same PBR lighting), which mixes the lit colour toward red by the shared value, the
+/// world's or, for a piece of another person or a Pokemon, the people's (`sweet_tint`), as it does every other material; after the scent the
+/// plain material is put back. The player's own block parts are left as they are.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sweet_tint_plain(
+    mut c: Commands,
+    field: Res<Field>,
+    fade: Option<Res<super::letsgo_material::FadeBuffer>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut wrapped: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    pieces: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (Without<ScentPlain>, Without<super::PlayerPart>)>,
+    worn: Query<(Entity, &ScentPlain)>,
+    (parents, people): (Query<&ChildOf>, Query<&super::models::Character>),
+    mut cache: Local<std::collections::HashMap<(AssetId<StandardMaterial>, bool), Handle<super::letsgo_material::FieldMaterial>>>,
+) {
+    if field.sweet_use.is_some() {
+        let Some(fade) = fade else { return };
+        for (e, m) in &pieces {
+            let Some(base) = standard.get(&m.0) else { continue };
+            let object = std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| people.get(a).is_ok_and(|who| !who.is_player()));
+            let handle = cache.entry((m.0.id(), object)).or_insert_with(|| wrapped.add(super::letsgo_material::plain(base, &fade, object))).clone();
+            c.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), ScentPlain(m.0.clone())));
+        }
+    } else if !worn.is_empty() {
+        for (e, w) in &worn {
+            c.entity(e).remove::<(MeshMaterial3d<super::letsgo_material::FieldMaterial>, ScentPlain)>().insert(MeshMaterial3d(w.0.clone()));
+        }
+        cache.clear();
+    }
+}
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -3080,6 +3265,7 @@ pub(super) fn update(
     if prefs.menu || team.open || start_menu.as_deref().is_some_and(|m| m.script_save || m.just_changed) || evolution.run.as_ref().is_some_and(|r| r.trade.is_some()) || evolution.hatch.is_some() {
         return;
     }
+    teleport_drive(&mut field, &mut simulation, &mut session, &battle);
     // The chooser is closed: the room fades in from the black the script faded to (the script goes on when the fade is over).
     if std::mem::take(&mut field.fade_in_after_choice) && field.fade.is_held() && field.waiting.is_none() {
         field.fade.start(super::script_music::FADE_FROM_BLACK, 0);
@@ -3330,6 +3516,8 @@ pub(super) fn update(
                     field.fx = None;
                 }
             }
+            // SWEET SCENT: one frame of its task and the palette fade per game frame (OverworldBasic runs once a frame, overworld.c 1460-1471).
+            sweet_scent_drive(&mut field, &mut simulation, &mut session, &mut battle, &mut sound);
             // FLASH: once the Pokemon has done its move, FldEff_UseFlash: PlaySE(SE_M_REFLECT), FlagSet(FLAG_SYS_FLASH_ACTIVE) and
             // the script EventScript_FldEffFlash (animateflash 0, setflashlevel 0), which opens the circle.
             if flash_scene && field.fx.as_ref().map_or(true, |f| f.released) {
@@ -3634,7 +3822,7 @@ pub(super) fn update(
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             let forced = firered_native_prototype::encounter::forced_movement(behavior);
             let mut poison_script = false;
-            if session.state.rules().poison_in_field() && !forced {
+            if session.state.field_poison_on(forced) {
                 let poison = match {
                     let Session { data, state, .. } = &mut *session;
                     state.field_poison_step(data, secret_base)
@@ -4890,10 +5078,9 @@ pub(super) fn update(
                             }
                             for (var, picture) in &out.gfx {
                                 let table = firered_native_prototype::people_models::table();
-                                let number = table
-                                    .number(picture)
-                                    .or_else(|| table.number(firered_native_prototype::tower_sets::FALLBACK_OBJ_GFX))
-                                    .ok_or_else(|| format!("The Tower's picture {picture} has no number"))?;
+                                // A picture with no number in people-models.json fails and says which (tower_sets::FALLBACK_OBJ_GFX is FireRed's own choice of
+                                // picture for a class with none, made before this; a picture the table cannot number is our data gap, never a stand-in).
+                                let number = table.number(picture).ok_or_else(|| format!("The Tower's picture {picture} has no number in people-models.json (its row has no \"id\")"))?;
                                 let index = var.strip_prefix("VAR_OBJ_GFX_ID_").and_then(|n| u16::from_str_radix(n, 16).ok()).ok_or_else(|| format!("The Tower sets {var}, which is no picture variable"))?;
                                 session.state.events.var_set(0x4010 + index, number)?;
                             }
@@ -6917,7 +7104,7 @@ mod sighting_turn_tests {
 }
 
 #[cfg(test)]
-mod trainer_battle_tests {
+pub(crate) mod trainer_battle_tests {
     use super::*;
 
     /// R-11, the Saffron gates: a build without Saffron City gives a trigger of each of the four gates the guard's own refusal and
@@ -7438,7 +7625,7 @@ mod trainer_battle_tests {
     /// team is FireRed's (VICTREEBEL 29, TANGELA 24, VILEPLUME 29) and the other side has no Key Stone. GIOVANNI in the Hideout needs no
     /// Key Stone (MG-13a: the first Mega the player sees).
     #[test]
-    fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
+    pub(crate) fn a_leader_s_team_holds_its_stone_only_under_modern_and_with_the_key_stone() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let team = |screen: &super::super::battle_screen::Screen, field: &Field| -> Vec<(String, u16, Option<String>)> {
             std::iter::once(&screen.battle.mons[1]).chain(field.trainer_bench.iter()).map(|m| (m.kind_key(), m.level, m.held_item.clone())).collect()
@@ -7646,6 +7833,7 @@ mod trainer_battle_tests {
         let mut screen = super::super::battle_screen::Screen::new(false);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         screen.battle.spikes[1] = 3;
+        screen.battle.hazard_order[1].push("spikes".into());
         field.trainer_bench[0].hp = 1;
         let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
@@ -7943,7 +8131,7 @@ mod trainer_battle_tests {
     /// below level 100 half of a battler's EXP. and the EVs, with one line; a fainted one and a level 100 one get
     /// nothing; a held EXP. SHARE does nothing. OFF and no item held: only the one that battled gains.
     #[test]
-    fn the_exp_share_row_shares_with_the_whole_team() {
+    pub(crate) fn the_exp_share_row_shares_with_the_whole_team() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let run = |on: bool| {
             let mut game = firered_native_prototype::Game::new(&world, "route1");
@@ -8091,7 +8279,7 @@ fainted!", None);
     /// critical capture (Modern's) is met with 300 kinds caught or more under MODERN and never under FIRERED, over the same
     /// seeds and the same foe.
     #[test]
-    fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
+    pub(crate) fn the_catch_formula_row_picks_the_formula_a_throw_uses() {
         use firered_native_prototype::battle::{Battle, Mon};
         use firered_native_prototype::core::Rules;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -8110,24 +8298,42 @@ fainted!", None);
         let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
         let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
         (near.hp, near.status) = (1, 2);
-        let criticals = |session: &mut Session, rules: Rules| {
+        // A thrown POKe BALL (4) at this foe, by Modern's catch formula (research catch-formula-modern.md CT-6b, CT-6d; battle.rs modern_shakes): the value
+        // a = (3 most HP - 2 HP) * catch rate * the ball (4096 for a POKe BALL) / (3 most HP), times 10 / 10 for a level over 13 and 25 / 10 asleep;
+        // the critical chance is floor(min(255, a / 4096) * P / 6) with P by the kinds caught (301 to 450: 1.5, 451 to 600: 2, over 600: 2.5), and the
+        // capture is critical when the throw's first draw, taken modulo 256, is under it.
+        let (max_hp, hp, catch_rate) = (u64::from(near.stats[0]), u64::from(near.hp), 80u64);
+        let a = (3 * max_hp - 2 * hp) * catch_rate * 4096 / (3 * max_hp) * 10 * 25 / 100;
+        assert!(a < 255 * 4096, "below the certain catch, so the critical draw is made: a = {a}");
+        let p = match kinds {
+            301..=450 => 1.5,
+            451..=600 => 2.0,
+            _ => 2.5,
+        };
+        let chance = ((a as f64 / 4096.0).min(255.0) * p / 6.0).floor() as u16;
+        assert!(chance > 0, "MODERN has a chance at {kinds} kinds: {chance}");
+        let criticals = |session: &mut Session, rules: Rules| -> Vec<(bool, bool)> {
             session.state.rules = Some(rules);
             (0..200u32)
-                .filter(|seed| {
-                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                .map(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, seed);
                     set_catch_rules(&mut b, context, &session.state);
                     assert_eq!(b.modern_catch, rules.catch_formula());
+                    let draw = b.rng.clone().next() % 256;
                     let _ = b.catch(4).unwrap();
-                    b.log.iter().any(|l| l == "A critical capture!")
+                    (b.log.iter().any(|l| l == "A critical capture!"), draw < chance)
                 })
-                .count()
+                .collect()
         };
-        assert!(criticals(&mut session, Rules::modern()) > 0, "MODERN: critical captures");
-        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // MODERN: each of the 200 throws is a critical capture exactly when its draw is under the chance.
+        for (seed, (critical, expected)) in criticals(&mut session, Rules::modern()).into_iter().enumerate() {
+            assert_eq!(critical, expected, "MODERN, seed {seed}: chance {chance} of 256");
+        }
+        assert!(criticals(&mut session, Rules::firered()).into_iter().all(|(critical, _)| !critical), "FIRERED: none");
         // The row alone: a Modern preset with FIRERED's catch is Custom.
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
-        assert_eq!(criticals(&mut session, custom), 0);
+        assert!(criticals(&mut session, custom).into_iter().all(|(critical, _)| !critical), "the row alone: FireRed's catch, no critical capture");
     }
 }
 
@@ -8151,7 +8357,7 @@ mod button_wait_tests {
 /// ones the player's presses reach (`Team::press`, `Evolution::advance_trade`). No window: the game's parts without the part that
 /// draws them.
 #[cfg(test)]
-mod chooser_tests {
+pub(crate) mod chooser_tests {
     use super::*;
     use super::super::evolution_screen::{self, Evolution};
     use super::super::team_screen::{self, Effect, Mode, Press, Team};
@@ -8822,7 +9028,7 @@ mod chooser_tests {
     /// seen on the POKeDEX, and it is not the Kanto form the trader asks for any more (the second talk refuses it in FireRed's words); a
     /// kind that is not the one asked for is refused too, and nothing changes.
     #[test]
-    fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
+    pub(crate) fn an_alolan_trader_takes_a_kanto_rattata_and_gives_an_alolan_one() {
         use firered_native_prototype::{core::Rules, forms};
         const SCRIPT: &str = "OwnScene_AlolanTrade_Rattata";
         let mut app = app_in("CeruleanCity_House1", &[("CHARMANDER", 12), ("RATTATA", 9)], &[], &[]);
@@ -10286,6 +10492,52 @@ mod songs_reach_the_music_tests {
         assert!(seen[fight + 1].2 < 0.1, "the exit song faded out under fadedefaultbgm: {seen:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// SWEET SCENT through the field's own update, one TICK_HZ frame at a time (the party card sets `sweet_use` when the Pokemon's scene is
+    /// over, team_screen.rs): its frames run inside the update's game-frame loop, once a game frame; the world's red takes its steps on the
+    /// scent's frames 5, 11, 17 and 23 and the people's on 6, 12, 18 and 24 (the object palettes' pass, palette.c 411-437); on Route 1 (land,
+    /// with a table) the try on frame 94 starts a wild battle, and the red stays on into it at 8 of 16 (fldeff_sweetscent.c 72-75).
+    #[test]
+    fn sweet_scent_runs_in_the_fields_frames_and_its_red_stays_into_the_battle() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("scent", &[]);
+        let at = world.map("route1").spawn;
+        let mut a = app(&world, "route1", at, Cell(0, 1), &dir, &[], true);
+        // The map's entry first: the scent is used from a field that takes keys.
+        for _ in 0..600 {
+            let f = a.world().resource::<Field>();
+            if f.entry.is_empty() && !f.entering && !f.active() {
+                break;
+            }
+            frame(&mut a, false);
+        }
+        a.world_mut().resource_mut::<Field>().sweet_use = Some(firered_native_prototype::field_move::Scent::default());
+        let (mut world_y, mut people_y) = (Vec::new(), Vec::new());
+        let mut tried = None;
+        for n in 0..200u32 {
+            // One game frame each: the field's clock starts every frame half a game frame in hand, so the frame's 1/TICK_HZ (a whole number of
+            // nanoseconds, a hair either side of it) runs the field's loop exactly once.
+            a.world_mut().resource_mut::<Field>().actor_time = 0.5 / firered_native_prototype::TICK_HZ;
+            frame(&mut a, false);
+            let s = a.world().resource::<Field>().sweet_use.expect("the scent is on until its battle is over");
+            world_y.push(s.y());
+            people_y.push(s.people_y());
+            if s.answered {
+                tried = Some(n);
+                break;
+            }
+        }
+        assert_eq!(tried, Some(94), "the try on the scent's frame 94 answered with a battle");
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=4 => 0, 5..=10 => 2, 11..=16 => 4, 17..=22 => 6, _ => 8 }).collect();
+        assert_eq!(world_y, want);
+        let want: Vec<u32> = (0..=94u32).map(|t| match t { 0..=5 => 0, 6..=11 => 2, 12..=17 => 4, 18..=23 => 6, _ => 8 }).collect();
+        assert_eq!(people_y, want);
+        assert!(a.world().resource::<crate::battle_screen::Screen>().active, "the wild battle began on the try's frame");
+        frame(&mut a, false);
+        let s = a.world().resource::<Field>().sweet_use.expect("the red stays on into the battle");
+        assert_eq!((s.y(), s.people_y()), (8, 8));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// BL-3259, through the real path: the PC's script (EventScript_PC) on the runner, the list, the boxes, and the controller's B (the
@@ -10640,6 +10892,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod tower_floor_tests;
 
 #[cfg(test)]
 mod safari_tests;
@@ -11336,7 +11590,7 @@ mod twins_battle_tests {
     /// the WATER one (it is weighed against the GRASS) and absent right picks the GRASS one.
     #[test]
     fn a_double_foe_place_that_fell_is_refilled_by_firereds_choice() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (absent, expect_water) in [(0usize, true), (2usize, false)] {
             let mut game = Game::new(&world, "route8");
             let mut session = Session::open(Default::default(), false, &mut game, &world);
@@ -11504,10 +11758,10 @@ mod seeker_tests {
 /// The BADGE STAT BOOSTS row reaches the battle: with a badge held, a Modern game tells the battle of none and FireRed original of it
 /// (the flags the TRAINER CARD reads); the row turned ON in Modern gives them.
 #[cfg(test)]
-mod badge_row_tests {
+pub(crate) mod badge_row_tests {
     use super::*;
     #[test]
-    fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
+    pub(crate) fn the_badge_row_decides_what_the_battle_is_told_of_the_badges() {
         let data = firered_native_prototype::core::Data::source();
         let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
         state.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
@@ -11517,6 +11771,25 @@ mod badge_row_tests {
         assert_eq!(badge_bits(&state), 1, "FireRed original: BOULDERBADGE counts");
         state.rules = Some(firered_native_prototype::core::Rules { badge_boost: Some(true), ..firered_native_prototype::core::Rules::modern() });
         assert_eq!(badge_bits(&state), 1, "the row ON in Modern gives it");
+    }
+}
+
+/// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
+/// under Modern and neither under FireRed original, with the trainer's level from its class.
+#[cfg(test)]
+pub(crate) mod ai_row_tests {
+    use super::*;
+    pub(crate) fn the_battle_is_told_how_its_foes_choose_by_the_trainers_and_wild_pokemon_rows() {
+        use firered_native_prototype::ai_smart::level_of_class;
+        let data = firered_native_prototype::core::Data::source();
+        let battle_data = firered_native_prototype::battle::Data::source();
+        for (rules, smart) in [(firered_native_prototype::core::Rules::modern(), true), (firered_native_prototype::core::Rules::firered(), false)] {
+            let mut state = firered_native_prototype::core::State::new(&data, 42, 1234);
+            state.rules = Some(rules);
+            let mut battle = firered_native_prototype::battle::Battle::new(&battle_data, 1);
+            set_ai(&mut battle, &state, Some("LEADER"));
+            assert_eq!((battle.smart_ai.smart_trainers, battle.smart_ai.sensible_wild, battle.smart_ai.level), (smart, smart, level_of_class("LEADER")), "{rules:?}");
+        }
     }
 }
 

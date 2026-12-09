@@ -56,6 +56,8 @@ pub mod doors;
 pub mod engine;
 pub mod engine_items;
 #[cfg(test)]
+mod hm_census;
+#[cfg(test)]
 mod engine_sweep;
 pub mod controls_guide;
 pub mod breeding;
@@ -95,6 +97,7 @@ pub mod own_scenes;
 pub mod own_words;
 pub mod people_models;
 pub mod pokerus;
+pub mod rules_rows;
 pub mod ma0;
 pub mod answers;
 pub mod letsgo_dress;
@@ -129,6 +132,7 @@ pub mod pc_menu;
 pub mod teleporter_scene;
 pub mod ss_anne_scene;
 pub mod people_spacing;
+pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
@@ -3643,3 +3647,5 @@ mod data_file_tests {
 
 #[cfg(test)]
 mod puzzle_tests;
+#[cfg(test)]
+mod rules_parity;

@@ -74,6 +74,11 @@ const CATEGORIES: [(&str, Category); 53] = {
 
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
+/// The moves Showdown aims at the user or its partner (`target: "adjacentAllyOrSelf"`, sim/dex-moves.ts 8): ACUPRESSURE alone (moves.ts 163).
+/// Their row's target is FireRed's MOVE_TARGET_USER (tools/modern_class_a.py): at the user in a single battle; in a double battle the player
+/// picks the user or the partner (validTargetLoc, sim/battle.ts 2439-2440), a partner that has fainted turns it back on the user (2487-2490),
+/// and a call with no target (METRONOME, the AI) is at the user (getRandomTarget, 2518).
+pub const ALLY_OR_SELF: &[&str] = &["MOVE_ACUPRESSURE"];
 
 /// Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data, D-231/D-233), compiled in:
 /// each FireRed move's power, accuracy (null: it never misses), PP, type (FireRed's numbers), category and
@@ -524,6 +529,8 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// POWER TRICK is up (its ATTACK and DEFENSE are swapped in `stats`; a second use swaps them back, leaving the field or the battle swaps them back too).
+    pub power_trick: bool,
     /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
     /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
     pub badges: u8,
@@ -643,6 +650,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
@@ -676,10 +684,11 @@ impl Mon {
             .unwrap_or(&data.experience);
         let mut reached = Vec::new();
         while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
-            let before = self.stats;
+            // The window shows the party Pokemon's own stats (Cmd_drawlvlupbox reads GetMonData), POWER TRICK's swap undone.
+            let before = self.unswapped_stats();
             self.level += 1;
             self.recalculate(data, index);
-            reached.push((self.level, self.hp, self.stats[0], before, self.stats));
+            reached.push((self.level, self.hp, self.stats[0], before, self.unswapped_stats()));
         }
         reached
     }
@@ -699,6 +708,10 @@ impl Mon {
                     * (100 + 10 * data.natures[(self.personality % 25) as usize][i - 1] as i32)
                     / 100) as u16
             };
+        }
+        // POWER TRICK stays up through a level gained: its ATTACK and DEFENSE stay swapped (the volatile holds until it leaves the field).
+        if self.power_trick {
+            self.stats.swap(1, 2);
         }
         if self.hp != 0 {
             self.hp = self.hp + self.stats[0] - old_max;
@@ -823,12 +836,28 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            power_trick: false,
             badges: 0,
             flash_fire: false,
             mega: None,
             castform: 0,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
+    }
+    /// The stats as the party Pokemon has them: POWER TRICK's swap undone (Showdown's clearVolatile sets the species again on leaving).
+    pub fn unswapped_stats(&self) -> [u16; 6] {
+        let mut s = self.stats;
+        if self.power_trick {
+            s.swap(1, 2);
+        }
+        s
+    }
+    /// This Pokemon as it goes back to the party or the foe's bench: POWER TRICK ends with the switch (Showdown's clearVolatile sets the species
+    /// again, sim/pokemon.ts 1530 and 1581), so its own ATTACK and DEFENSE are back.
+    pub fn leaving(&self) -> Mon {
+        let mut m = self.clone();
+        (m.stats, m.power_trick) = (self.unswapped_stats(), false);
+        m
     }
     /// What a Pokemon keeps when it leaves the field, by any way (a chosen switch, a forced one, back to a trainer's
     /// bench): FireRed keeps only its party data, so when it comes in again Cmd_switchindataupdate (battle_script_
@@ -843,7 +872,7 @@ impl Mon {
         (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed && self.mega.is_none() {
-            (m.level, m.stats) = (self.level, self.stats);
+            (m.level, m.stats) = (self.level, self.unswapped_stats());
         }
         // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
         let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
@@ -871,7 +900,7 @@ impl Mon {
         let transformed = self.status2 & (1 << 21) != 0;
         // A Mega Evolution is a state of the battle (MG-15): the party Pokemon keeps its own stats.
         if !transformed && self.mega.is_none() {
-            pokemon.stats = self.stats;
+            pokemon.stats = self.unswapped_stats();
         }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
@@ -1284,8 +1313,8 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
 /// MB-3: what the newest games do after the random factor (modifyDamage): the same-type bonus (1.5, as a
 /// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), the burn's ATTACK cut
 /// (`burn`, MB-6: 0.5 as a modifier, a physical move of a burned user without GUTS), then REFLECT or LIGHT SCREEN
-/// (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
-pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: bool) -> u32 {
+/// (`screen`, not on a critical hit: its modifier out of 4096, 0 for none; ModifyDamage), and at least 1.
+pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: u32) -> u32 {
     if stab {
         damage = modern_modify(damage, 3, 2);
     }
@@ -1298,8 +1327,8 @@ pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, sc
     if burn {
         damage = modern_modify(damage, 1, 2);
     }
-    if screen {
-        damage = modern_modify(damage, 1, 2);
+    if screen != 0 {
+        damage = modern_modify(damage, screen, 4096);
     }
     damage.max(1)
 }
@@ -1475,7 +1504,7 @@ fn typed_damage_core(
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
 /// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
-pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18) | (1 << 22); // bit 22: PHANTOM FORCE (Modern's added moves)
 
 /// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
 /// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
@@ -1512,7 +1541,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false, false)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None, false, false, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -1542,7 +1571,7 @@ pub fn accuracy_roll_held(
     weather: u16,
     target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
-    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, false)
+    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, false, false)
 }
 /// `accuracy_roll_held` for a mover with HUSTLE using a physical move (`hustle`, which the caller works out under the rules'
 /// split): the chance 80 in 100 of itself, after the stages (battle_script_commands.c 1073-1074).
@@ -1558,7 +1587,7 @@ pub fn accuracy_roll_hustle(
     target_item: Option<&crate::engine_items::Held>,
     hustle: bool,
 ) -> bool {
-    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, hustle)
+    accuracy_roll_for(mv, actor, flags, attacker, defender, rng, weather, target_item, false, hustle, false)
 }
 /// `accuracy_roll_held` for a battle's ABILITIES row (AB-1) and a HUSTLE mover: with `today` the accuracy abilities are the newest
 /// games' (COMPOUND EYES 5325/4096, SAND VEIL 3277/4096, HUSTLE 3277/4096 on a physical move, chained in one modifier as the
@@ -1575,10 +1604,11 @@ pub fn accuracy_roll_for(
     target_item: Option<&crate::engine_items::Held>,
     today: bool,
     hustle: bool,
+    gravity: bool,
 ) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, today, hustle)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item, today, hustle, gravity)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -1594,6 +1624,7 @@ fn accuracy_roll_with(
     target_item: Option<&crate::engine_items::Held>,
     today: bool,
     hustle: bool,
+    gravity: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -1618,13 +1649,17 @@ fn accuracy_roll_with(
             .clamp(0, 12) as usize;
         let (numerator, denominator) = RATIOS[combined];
         let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
-        let mut accuracy = move_accuracy * numerator / denominator;
+        let mut accuracy;
         if today && engine {
-            // AB-1, today's form (the simulator's ModifyAccuracy event, one chain for the attacker's and the target's
-            // handlers, then one modify at the end): COMPOUND EYES 5325/4096 (data/abilities.ts 666), SAND VEIL in a sandstorm
+            // AB-1, today's form (the simulator's ModifyAccuracy event, sim/battle-actions.ts 778: one chain for the field's, the
+            // attacker's and the target's handlers, one modify of the move's accuracy at the end, and only then the stages, 779-793):
+            // GRAVITY 6840/4096 (data/moves.ts 7813-7815), COMPOUND EYES 5325/4096 (data/abilities.ts 666), SAND VEIL in a sandstorm
             // 3277/4096 (4007-4017), SNOW CLOAK in hail the same (4371). FireRed floors each (x130 / 100, x80 / 100).
             let mut chain = 4096u32;
             let mut chained = |f: u32| chain = (chain * f + 2048) >> 12;
+            if gravity {
+                chained(6840);
+            }
             if attacker.ability == 14 {
                 chained(5325);
             }
@@ -1635,10 +1670,26 @@ fn accuracy_roll_with(
             if hustle {
                 chained(3277);
             }
-            if chain != 4096 {
-                accuracy = modern_modify(accuracy, chain, 4096);
+            // The target's BRIGHT POWDER or LAX INCENSE (HOLD_EFFECT_EVASION_UP) is the same chain's last handler (data/items.ts 677 and 3315,
+            // onModifyAccuracy at priority -2, chainModify([3686, 4096])): one modify with the rest, then the stages. WIDE LENS and ZOOM LENS
+            // (onSourceModifyAccuracy, 7743 and 7855) are not items of this game.
+            if target_item.is_some_and(|h| h.effect == "HOLD_EFFECT_EVASION_UP") {
+                chained(3686);
             }
+            // The stages come after the chain, by the simulator's own formula (sim/battle-actions.ts 779-793, hitStepAccuracy): the attacker's accuracy stage less the
+            // target's evasion stage, from -6 to 6; above 0 the accuracy is trunc(accuracy * (3 + boost) / 3), below 0 trunc(accuracy * 3 / (3 - boost)). FireRed's table
+            // (RATIOS: 133/100 at +1, 166/100, 233/100 ...) is the other form's.
+            let boost = combined as i32 - 6;
+            let modified = modern_modify(move_accuracy, chain, 4096);
+            accuracy = match boost {
+                1.. => modified * (3 + boost as u32) / 3,
+                0 => modified,
+                _ => modified * 3 / (3 + boost.unsigned_abs()),
+            };
         } else {
+            // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
+            // FireRed's abilities: the field's one handler, so its chain is 6840 alone; FireRed's own ability lines follow the stages.
+            accuracy = if gravity { modern_modify(move_accuracy, 6840, 4096) } else { move_accuracy } * numerator / denominator;
             // COMPOUND EYES (battle_script_commands.c 1069-1070), the new engine's: today's rules are not patched.
             if engine && attacker.ability == 14 {
                 accuracy = accuracy * 130 / 100;
@@ -1656,7 +1707,10 @@ fn accuracy_roll_with(
                 accuracy = modern_modify(accuracy, 3277, 4096);
             }
         }
-        accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        // FireRed's own order (Cmd_accuracycheck 1089-1090): the item after the stages and the abilities, each rounded down. Today's rules took it above.
+        if !(today && engine) {
+            accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        }
         if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
@@ -1742,6 +1796,11 @@ pub struct AiView {
     pub modern_status: bool,
     /// gRandomTurnNumber, for QUICK CLAW in GetWhoStrikesFirst (if_user_faster, if_target_faster).
     pub random_turn: u16,
+    /// added-moves-rooms-gravity-tailwind: what the turn's order reads besides the two Pokemon (Battle::action_speed), so if_user_faster and
+    /// if_target_faster answer as the real order: TAILWIND on the user's side and on the target's, TRICK ROOM, and MAGIC ROOM (no held item counts).
+    pub tailwind: [bool; 2],
+    pub trick_room: bool,
+    pub magic_room: bool,
     /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
     /// abilities (gSpeciesInfo[].abilities), for get_ability.
     pub recorded_ability: u8,
@@ -1971,27 +2030,62 @@ fn stat_index(arg: &str) -> Result<usize, String> {
 /// paralysis quarters it (halves it with `modern_status`, MB-6: Showdown conditions.ts par, floor(spe * 50 / 100)).
 /// No held items or badge boost yet.
 pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
+    paralysed_speed(mon, speed_before_status(mon, weather), modern_status)
+}
+/// weather_speed before paralysis: SWIFT SWIM or CHLOROPHYLL, the stage, THUNDERBADGE.
+fn speed_before_status(mon: &Mon, weather: u16) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
-    let mut speed = stage(base, mon.stages[2]);
+    let speed = stage(base, mon.stages[2]);
     // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
     // after its stage and before MACHO BRACE and paralysis; the badges the field gives (BADGE STAT BOOSTS: none in
     // today's games, S-8).
-    if mon.badges & (1 << 2) != 0 {
-        speed = speed * 110 / 100;
-    }
-    if mon.status & (1 << 6) != 0 {
-        speed /= if modern_status { 2 } else { 4 };
-    }
-    speed
+    if mon.badges & (1 << 2) != 0 { speed * 110 / 100 } else { speed }
+}
+/// Paralysis last (battle_main.c 3449-3450: a quarter; with `modern_status` data/conditions.ts 30-37, onModifySpePriority -101: Math.floor(spe *
+/// 50 / 100), "after all other Speed modifiers").
+fn paralysed_speed(mon: &Mon, speed: u32, modern_status: bool) -> u32 {
+    if mon.status & (1 << 6) != 0 { speed / if modern_status { 2 } else { 4 } } else { speed }
 }
 
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
 /// built held item on the engine's path (none on today's rules). THUNDERBADGE's boost is in weather_speed (S-8).
-pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
-    let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
-    if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
+///
+/// `tailwind`: the battler's side has TAILWIND (an added move: moves.ts 18908-18910, onModifySpe chainModify(2)). It is one of the ModifySpe
+/// modifiers the simulator chains with MACHO BRACE's chainModify(0.5) (items.ts machobrace) and applies at once (finalModify, the 4096-based
+/// rounding of sim/battle.ts modify), before paralysis, which comes after all of them (conditions.ts 30-37): a paralysed SPEED of 101 under
+/// TAILWIND is 202 halved, 101. The simulator's speed is at most 10000 (pokemon.ts 658, after every ModifySpe modifier, paralysis included).
+pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool, tailwind: bool) -> u32 {
+    if crate::engine_items::quick_claw(held, random_turn) {
+        return u32::MAX;
+    }
+    if !tailwind {
+        return crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
+    }
+    // chainModify: (previous * next + 2048) >> 12, from 4096; TAILWIND's 2 is 8192, MACHO BRACE's 0.5 is 2048.
+    let mut modifier: u64 = (4096 * 8192 + 2048) >> 12;
+    if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") {
+        modifier = (modifier * 2048 + 2048) >> 12;
+    }
+    // speed_before_status is a u16 stat, doubled by SWIFT SWIM or CHLOROPHYLL and at most x4 by its stage, so the chained speed (x2 at most)
+    // stays far inside u32.
+    let chained = (u64::from(speed_before_status(mon, weather)) * modifier + 2047) / 4096;
+    let chained = u32::try_from(chained).expect("a u16 speed x2 x4 x2 fits in u32");
+    paralysed_speed(mon, chained, modern_status).min(10000)
+}
+/// The speed GetWhoStrikesFirst compares for the AI (`end` 0 the user, 1 the target), as the real order reads it (Battle::action_speed).
+fn ai_order_speed(m: &Mon, view: &AiView, end: usize) -> u32 {
+    let held = if view.magic_room { None } else { engine_held(m) };
+    order_speed(strike_speed(m, view.speed_weather, held.as_ref(), view.random_turn, view.modern_status, view.tailwind[end]), view.trick_room)
+}
+/// A battler's speed (strike_speed, TAILWIND in it) for the order of the actions with TRICK ROOM (the simulator's getActionSpeed, outside the
+/// in-tree pin, which holds data/ only: 10000 less the speed, truncated to 13 bits); a QUICK CLAW's highest speed stays.
+pub(crate) fn order_speed(s: u32, trick_room: bool) -> u32 {
+    if s == u32::MAX {
+        return s;
+    }
+    if trick_room { (10000i64 - i64::from(s)) as u32 % 8192 } else { s }
 }
 /// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
 fn engine_held(mon: &Mon) -> Option<crate::engine_items::Held> {
@@ -2324,8 +2418,8 @@ pub fn choose_picking_roots<'a>(
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
-                        let (u, t) = (speed(user), speed(foe));
+                        let speed = |m: &Mon, end: usize| ai_order_speed(m, &view, end);
+                        let (u, t) = (speed(user, 0), speed(foe, 1));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
                     // Cmd_if_level_compare (if_level_cond 0, 1, 2): the user's level above, below, equal to the
@@ -2408,9 +2502,8 @@ pub fn choose_picking_roots<'a>(
                     "if_target_faster" => {
                         // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
                         // engine's path; today's rules know no weather.
-                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
-                        let user_speed = speed(user);
-                        let target_speed = speed(foe);
+                        let user_speed = ai_order_speed(user, &view, 0);
+                        let target_speed = ai_order_speed(foe, &view, 1);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
                         // the target-faster branch cannot be taken on that tie.
                         if user_speed == target_speed {
@@ -2538,6 +2631,8 @@ pub struct DoubleTurn {
     reported: [bool; 4],
     /// The faints after the last action (or end step) have not all been handled: they are, first, on resuming.
     faints_pending: bool,
+    /// QUASH took the battler's action to the end of the turn (Showdown's action.order = 201).
+    quashed: [bool; 4],
 }
 /// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2706,6 +2801,11 @@ pub struct Battle {
     pub turn_order: Vec<usize>,
     /// gCurrentTurnActionNumber of the double turn's move being played (SNATCH, MAGIC COAT and PROTECT ask whether it is the last of the four).
     pub action_number: usize,
+    /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
+    /// loop takes it after the move and moves the action.
+    pub reorder: Option<(usize, bool)>,
+    /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
+    pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
     /// copies; cleared with a send-in.
     #[serde(default)]
@@ -2717,6 +2817,10 @@ pub struct Battle {
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
     pub side_conditions: Side<Vec<String>>,
+    /// Each side's hazards ("spikes", "stealthrock", "stickyweb", "toxicspikes") in the order they were laid: the simulator's side conditions run
+    /// their onSwitchIn in that order (effectOrder). A hazard laid again after it went moves to the end; one gone stays here and is skipped.
+    #[serde(default)]
+    pub hazard_order: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2897,6 +3001,18 @@ pub struct Battle {
     pub terrain: u8,
     #[serde(default)]
     pub terrain_turns: u8,
+    /// Modern's field conditions of the added moves (added-moves-rooms-gravity-tailwind; moves.ts 19947-19987 trickroom, 7760-7848 gravity,
+    /// 10761-10804 magicroom, 20982-21030 wonderroom, 18882-18921 tailwind): the turns each has left (0 none), TAILWIND for each side.
+    #[serde(default)]
+    pub trick_room_turns: u8,
+    #[serde(default)]
+    pub gravity_turns: u8,
+    #[serde(default)]
+    pub magic_room_turns: u8,
+    #[serde(default)]
+    pub wonder_room_turns: u8,
+    #[serde(default)]
+    pub tailwind_turns: [u8; 2],
     /// ECHOED VOICE's field condition (moves.ts echoedvoice): its multiplier (1 to 5) and the turns it has left (2 when used; at 0 it is gone).
     #[serde(default)]
     pub echoed_multiplier: u8,
@@ -2912,6 +3028,21 @@ pub struct Battle {
     /// SMACK DOWN's volatile (it grounds its holder until it leaves) and AUTOTOMIZE's uses (100 kg off the weight each).
     #[serde(default)]
     pub smacked_down: Each<bool>,
+    /// BELCH's `ateBerry` (a berry eaten, its own or stolen, by the Pokemon in battle here: ate_berry_slots keeps it through a switch), LAST RESORT's `moveSlot.used` (a bit for each slot used
+    /// since it came in) and THROAT CHOP's volatile (turns left: sound moves cannot be used).
+    #[serde(default)]
+    pub ate_berry: Each<bool>,
+    /// The party slots (by side) whose Pokemon has eaten a berry this battle: `ateBerry` is on the Pokemon, not the place (pokemon.ts 450, 1826), so
+    /// it stays through a switch out and back in.
+    #[serde(default)]
+    pub ate_berry_slots: Side<u8>,
+    /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
+    #[serde(default)]
+    pub hits_taken: Each<Vec<(usize, u16)>>,
+    #[serde(default)]
+    pub used_moves: Each<u8>,
+    #[serde(default)]
+    pub throat_chop: Each<u8>,
     /// The simulator's hurtThisTurn (set by any damage that took HP, cleared as a turn starts and when the Pokemon leaves) and ROUND's
     /// `sourceEffect === 'round'` (a ROUND brought forward behind another one in a double battle).
     #[serde(default)]
@@ -2925,6 +3056,10 @@ pub struct Battle {
     /// `queue.cancelMove(pokemon)` (SMACK DOWN on a target in the air, moves.ts 16975-16978): its move this turn is taken off the queue.
     #[serde(default)]
     pub cancel_action: Each<bool>,
+    /// The double turn's battlers that chose a move this turn and are still the one that chose it (`DoubleTurn::slots`, read while the turn runs):
+    /// one sent in this turn has no move action (Showdown's queue holds the action of the Pokemon that chose it, sim/battle-queue.ts 324-332).
+    #[serde(default)]
+    pub acting: Each<bool>,
     #[serde(default)]
     pub autotomized: Each<u8>,
     /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
@@ -2998,6 +3133,32 @@ pub struct Battle {
     pub reflect_turns: Side<u8>,
     #[serde(default)]
     pub light_screen_turns: Side<u8>,
+    /// added-moves-shields-guards (Modern's added moves): AURORA VEIL's turns left on each side (it weakens both kinds of hit like a screen).
+    #[serde(default)]
+    pub aurora_veil_turns: Side<u8>,
+    /// AQUA RING on a battler (a sixteenth of its HP back each turn's end).
+    #[serde(default)]
+    pub aqua_ring: Each<bool>,
+    /// LASER FOCUS's turns left (its next move is a sure critical hit).
+    #[serde(default)]
+    pub laser_focus: Each<u8>,
+    /// SPIKY SHIELD up on a battler this turn (a contact move it stops hurts the user).
+    #[serde(default)]
+    pub spiky: Each<bool>,
+    /// QUICK GUARD and WIDE GUARD up on a side this turn.
+    #[serde(default)]
+    pub quick_guard: Side<bool>,
+    #[serde(default)]
+    pub wide_guard: Side<bool>,
+    /// The side's FOLLOW ME is a RAGE POWDER (a GRASS user is not drawn to it).
+    #[serde(default)]
+    pub rage_powder: Side<bool>,
+    /// MAGNET RISE's turns left on a battler (it floats: no GROUND move reaches it, and it is not grounded).
+    #[serde(default)]
+    pub magnet_rise: Each<u8>,
+    /// HEALING WISH waiting for the battler's place: whoever is sent in next is healed in full.
+    #[serde(default)]
+    pub healing_wish: Each<bool>,
     #[serde(default)]
     pub mist_turns: Side<u8>,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -3205,9 +3366,12 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3264,6 +3428,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3288,16 +3457,31 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3385,9 +3569,12 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3443,6 +3630,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3467,16 +3659,31 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -3552,9 +3759,12 @@ impl Battle {
             end_order: vec![0, 1],
             turn_order: Vec::new(),
             action_number: 0,
+            reorder: None,
+            last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3610,6 +3820,11 @@ impl Battle {
             weather_turns: 0,
             terrain: 0,
             terrain_turns: 0,
+            trick_room_turns: 0,
+            gravity_turns: 0,
+            magic_room_turns: 0,
+            wonder_room_turns: 0,
+            tailwind_turns: [0; 2],
             mega: Default::default(),
             protected: [false; 4],
             endured: [false; 4],
@@ -3634,16 +3849,31 @@ impl Battle {
             move_this_result: [None; 4],
             move_last_result: [None; 4],
             smacked_down: [false; 4],
+            ate_berry: [false; 4],
+            ate_berry_slots: [0; 2],
+            hits_taken: Default::default(),
+            used_moves: [0; 4],
+            throat_chop: [0; 4],
             hurt_this_turn: [false; 4],
             round_boosted: [false; 4],
             hit_by_this_turn: [[false; 4]; 4],
             cancel_action: [false; 4],
+            acting: [false; 4],
             autotomized: [0; 4],
             physical_by: [1, 0, 3, 2],
             special_dmg: [0; 4],
             special_by: [1, 0, 3, 2],
             reflect_turns: [0; 2],
             light_screen_turns: [0; 2],
+            aurora_veil_turns: [0; 2],
+            aqua_ring: [false; 4],
+            laser_focus: [0; 4],
+            spiky: [false; 4],
+            quick_guard: [false; 2],
+            wide_guard: [false; 2],
+            rage_powder: [false; 2],
+            magnet_rise: [0; 4],
+            healing_wish: [false; 4],
             mist_turns: [0; 2],
         }
     }
@@ -4144,10 +4374,12 @@ impl Battle {
         self.unable = [false; 4];
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 4];
+        (self.spiky, self.quick_guard, self.wide_guard) = ([false; 4], [false; 2], [false; 2]);
         self.bounce_move = [false; 4];
         self.steal_move = [false; 4];
         self.helping_hand = [false; 4];
         self.follow_me = [None; 2];
+        self.rage_powder = [false; 2];
         self.lightning_rod_redirected = [false; 4];
         self.endured = [false; 4];
         self.physical_dmg = [0; 4];
@@ -4156,6 +4388,7 @@ impl Battle {
         self.move_last_result = self.move_this_result;
         self.move_this_result = [None; 4];
         (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
+        self.hits_taken = Default::default();
         self.cancel_action = [false; 4];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
@@ -4258,11 +4491,17 @@ impl Battle {
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
     }
+    /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
+    pub fn record_ate_berry(&mut self, battler: usize) {
+        self.ate_berry[battler] = true;
+        self.ate_berry_slots[side_of(battler)] |= 1 << self.party_active[battler].min(7);
+    }
     /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
     /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
     /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
     pub fn set_active(&mut self, side: usize, slot: usize) {
         self.party_active[side] = slot;
+        self.ate_berry[side] = self.ate_berry_slots[side_of(side)] & (1 << slot.min(7)) != 0;
         if self.knocked_off_slots[side_of(side)] & (1 << slot.min(7)) != 0 {
             self.mons[side].held_item = None;
             self.mons[side].knocked_off = true;
@@ -4270,22 +4509,40 @@ impl Battle {
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    /// Showdown's queue.willMove(battler) (sim/battle-queue.ts 324-332): the battler has an action still to come this turn (one sent in this turn has none).
+    /// Not fainted, its move action not cancelled (queue.cancelMove) and still to come in the turn's order.
+    pub fn will_move(&self, battler: usize) -> bool {
+        self.mons[battler].hp != 0
+            && self.acting[battler]
+            && !self.cancel_action[battler]
+            && self.turn_order.get(self.action_number + 1..).is_some_and(|rest| rest.contains(&battler))
+    }
     /// SwitchInClearSetData after BATON PASS (battle_main.c 2380-2440): the newcomer keeps the stat stages, CONFUSION,
     /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
     /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
     /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let power_trick = self.mons[side].power_trick;
         let foe_aims = self.sure_hit_by[opposite(side)] == Some(side) && self.mons[opposite(side)].status3 & (0b11 << 3) != 0;
         // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
         // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
         let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
+        // AQUA RING, LASER FOCUS and MAGNET RISE (their turns left with them) pass as well: the simulator's copyVolatileFrom (sim/pokemon.ts
+        // 1267-1276) copies every volatile whose condition has no noCopy, and none has one (moves.ts aquaring, laserfocus, magnetrise 10860-10896).
+        let (aqua_ring, laser_focus, magnet_rise) = (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
         self.enter(side, mon);
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
+        (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]) = (aqua_ring, laser_focus, magnet_rise);
         self.mons[opposite(side)].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
+        if power_trick {
+            // Baton Pass copies the volatile and its onCopy swaps the incoming Pokemon's stats (moves.ts powertrick).
+            new.stats.swap(1, 2);
+            new.power_trick = true;
+        }
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
         new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
         if foe_aims {
@@ -4365,6 +4622,7 @@ impl Battle {
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
+        self.acting[side] = false;
         self.last_resulting_move[side] = None;
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
@@ -4374,12 +4632,17 @@ impl Battle {
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;
         self.protected[side] = false;
+        (self.spiky[side], self.aqua_ring[side], self.laser_focus[side]) = (false, false, 0);
+        self.magnet_rise[side] = 0;
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
         (self.move_this_result[side], self.move_last_result[side]) = (None, None);
         (self.smacked_down[side], self.autotomized[side]) = (false, 0);
+        (self.used_moves[side], self.throat_chop[side]) = (0, 0);
+        self.ate_berry[side] = false; // set_active gives the party slot's own record back
         (self.hurt_this_turn[side], self.round_boosted[side]) = (false, false);
+        self.hits_taken[side].clear();
         self.hit_by_this_turn[side] = [false; 4];
         self.cancel_action[side] = false;
         for victim in &mut self.hit_by_this_turn {
@@ -4427,6 +4690,7 @@ impl Battle {
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        self.hits_taken[side].push((by, dealt));
         if dealt != 0 {
             self.hit_by_this_turn[side][by] = true;
         }
@@ -4504,12 +4768,15 @@ impl Battle {
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
             modern_status: self.modern_status,
             random_turn: self.random_turn,
+            tailwind: ends.map(|b| self.tailwind_turns[side_of(b)] != 0),
+            trick_room: self.trick_room_turns != 0,
+            magic_room: self.magic_room_turns != 0,
             protect_uses: ends.map(|b| self.protect_uses[b]),
             first_turn: ends.map(|b| self.first_turn[b]),
             stockpile: ends.map(|b| self.stockpile[b]),
             taunted: ends.map(|b| self.taunt_timer[b] != 0),
             hold_effect: ends.map(|b| {
-                all.and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
+                all.filter(|_| self.magic_room_turns == 0).and_then(|all| crate::engine::mon_held(all, &self.mons[b])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
             }),
             used_item: ends.map(|b| self.used_held_item[b].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
         }
@@ -4616,8 +4883,14 @@ impl Battle {
     /// Whether DISABLE, TORMENT, TAUNT, ENCORE or a CHOICE BAND rules out slot `i` of `side` (CheckMoveLimitations
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
-        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
+        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i) || self.is_gravity_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i) || self.is_belch_or_chop_out(side, i)
+    }
+    /// BELCH before a berry is eaten (moves.ts belch onDisableMove) and a sound move under THROAT CHOP (its condition's onDisableMove).
+    pub(crate) fn is_belch_or_chop_out(&self, side: usize, i: usize) -> bool {
+        let Some(id) = self.mons[side].moves.get(i) else { return false };
+        (id == "MOVE_BELCH" && !self.ate_berry[side])
+            || (self.throat_chop[side] != 0 && crate::engine::active().is_some_and(|all| crate::engine::throat_chop_stops(all, id)))
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.
@@ -4628,8 +4901,17 @@ impl Battle {
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
+    /// A battler's speed for the order of the actions: `order_speed` with the field's TRICK ROOM (`s` is strike_speed's, its side's TAILWIND in it).
+    pub(crate) fn action_speed(&self, s: u32) -> u32 {
+        order_speed(s, self.trick_room_turns != 0)
+    }
+    /// The battler's side has TAILWIND (strike_speed's `tailwind`).
+    pub(crate) fn tailwind_on(&self, side: usize) -> bool {
+        self.tailwind_turns[side_of(side)] != 0
+    }
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
-        self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
+        self.magic_room_turns == 0 // MAGIC ROOM: held items have no effect
+            && self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
             && crate::engine::active()
                 .and_then(|all| crate::engine::mon_held(all, &self.mons[side]))
                 .is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND")
@@ -4656,6 +4938,11 @@ impl Battle {
     fn is_tormented_out(&self, side: usize, i: usize) -> bool {
         self.mons[side].status2 & (1 << 31) != 0
             && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.last_resulting_move[side].as_ref() == Some(m))
+    }
+    /// Whether GRAVITY keeps slot `i` of `side` from use: a move Showdown flags `gravity` (moves.ts: BOUNCE, FLY, FLYING PRESS, HIGH JUMP KICK,
+    /// JUMP KICK, MAGNET RISE, SKY DROP, SPLASH, TELEKINESIS) while its turns run.
+    fn is_gravity_out(&self, side: usize, i: usize) -> bool {
+        self.gravity_turns != 0 && self.mons[side].moves.get(i).is_some_and(|m| crate::engine::GRAVITY_BANNED.contains(&m.as_str()))
     }
     /// Whether TAUNT keeps slot `i` of `side` from use: a move without power while its turns run (only the
     /// engine sets them, so the power is the engine's data).
@@ -4857,7 +5144,7 @@ impl Battle {
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
-    fn resolve_faint(&mut self, data: &Data, winner: usize) {
+    pub(crate) fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
@@ -5174,7 +5461,7 @@ impl Battle {
         // The one that fell goes back to its party place as it is (down), so it is never offered again (`reserve`).
         let out = self.party_active[battler];
         if let Some(place) = self.party_order[side].get_mut(out) {
-            *place = self.mons[battler].clone();
+            *place = self.mons[battler].leaving();
         }
         self.say(line, Some("STRINGID_SWITCHINMON"));
         self.enter(battler, mon);
@@ -5194,6 +5481,7 @@ impl Battle {
         if let Some(turn) = self.double_turn.as_mut() {
             turn.slots[battler] = None;
         }
+        self.acting[battler] = false;
         self.case6_due = true;
         crate::engine::replacement_effects(self, engine_data()?, battler)
     }
@@ -5225,6 +5513,10 @@ impl Battle {
         if self.is_imprisoned(b, slot) {
             refusal = Some(format!("{name} can't use the sealed {m}!"));
         }
+        // GRAVITY (moves.ts 7817-7823 onDisableMove): a move it forbids cannot be chosen, said with its canceller's line.
+        if self.is_gravity_out(b, slot) {
+            refusal = Some(format!("{name} can't use {m} because of gravity!"));
+        }
         if self.is_choiced_out(b, slot) {
             let held = self.choiced_move[b].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
             refusal = Some(format!("{}'s effect allows only {held} to be used!", self.mons[b].held_item_name.to_uppercase()));
@@ -5247,6 +5539,11 @@ impl Battle {
         } else {
             crate::engine::active().and_then(|all| all.moves.get(&id)).map_or_else(|| "MOVE_TARGET_SELECTED".to_string(), |m| m.target.clone())
         };
+        // ALLY_OR_SELF: the user or the partner, the cursor starting on the user; with the partner's place absent, the user alone.
+        if self.double && ALLY_OR_SELF.contains(&id.as_str()) && self.mons[b].pp[slot] != 0 && !self.absent[b ^ 2] {
+            let list: Vec<usize> = [0usize, 2, 3, 1].into_iter().filter(|&i| i < self.mons.len() && (i == b || i == b ^ 2)).collect();
+            return Aim::Choose { cursor: b, list };
+        }
         let user = kind == "MOVE_TARGET_USER";
         let user_or_selected = kind == "MOVE_TARGET_USER_OR_SELECTED";
         let facing_left = side_of(b) ^ 1;
@@ -5301,6 +5598,20 @@ impl Battle {
     /// battle's start sets it to 0 (battle_main.c 2280). Nothing in HandleAction_UseMove, Cmd_attackcanceler (819-880) or
     /// Cmd_accuracycheck (1003-1090) reads the target's HP, so only absence redirects; but a foe that faints in an action is
     /// handled right after it (`handle_double_faints`), so a place with nobody left is absent before the next action runs.
+    /// A FOLLOW ME on the other side draws `actor`'s move: RAGE POWDER's draw (moves.ts 14622-14630 onFoeRedirectTarget) passes over an attacker
+    /// that `runStatusImmunity('powder')` (sim/pokemon.ts, outside the in-tree pin) lets off: the typechart's powder immunity (GRASS, while the
+    /// newest types are on, MB-7), and the Immunity event's OVERCOAT (abilities.ts 3111, Showdown's number 142) and SAFETY GOGGLES (items.ts 5489),
+    /// which MAGIC ROOM turns off as it turns off every held item (ignoringItem, sim/pokemon.ts 903).
+    pub(crate) fn drawn_by_follow_me(&self, actor: usize) -> Option<usize> {
+        let foes = side_of(actor) ^ 1;
+        let t = self.follow_me[foes].filter(|&t| self.mons[t].hp != 0)?;
+        let a = &self.mons[actor];
+        let powder_immune = (self.modern_types && a.types.contains(&12))
+            || (self.modern_abilities && a.ability == 142)
+            || (self.magic_room_turns == 0 && a.held_item.as_deref() == Some("ITEM_SAFETY_GOGGLES"));
+        (!(self.rage_powder[foes] && powder_immune)).then_some(t)
+    }
+
     /// FOLLOW ME and LIGHTNING ROD (D-5), as HandleAction_UseMove picks the target (battle_main.c 4026-4112): a FOLLOW ME up on the
     /// other side draws a MOVE_TARGET_SELECTED move to its user while that one has HP (4027-4033); with none up, an ELECTRIC move
     /// aimed at another battler (every kind but MOVE_TARGET_USER, 4036-4037) goes to a foe with LIGHTNING ROD (the first in turn order, `order`, other than
@@ -5308,14 +5619,20 @@ impl Battle {
     /// blocks the LIGHTNING ROD branch too (the timer is still set, 4035). `electric` is the move row's type.
     fn double_target(&mut self, actor: usize, kind: &str, chosen: Option<usize>, id: &str, electric: bool, order: &[usize]) -> Result<usize, String> {
         let count = self.mons.len();
+        if ALLY_OR_SELF.contains(&id) {
+            return match chosen {
+                None => Ok(actor),
+                Some(t) if t == actor => Ok(actor),
+                Some(t) if t == actor ^ 2 && t < count => Ok(if self.mons[t].hp == 0 || self.absent[t] { actor } else { t }),
+                Some(t) => Err(format!("{id}: battler {t} is neither battler {actor} nor its partner")),
+            };
+        }
         let gone = |s: &Self, t: usize| s.absent[t];
         let foe_or_flank = |s: &Self, t: usize| if gone(s, t) { t ^ 2 } else { t };
         let foes = side_of(actor) ^ 1;
         if kind == "MOVE_TARGET_SELECTED" {
-            if let Some(t) = self.follow_me[foes] {
-                if self.mons[t].hp != 0 {
-                    return Ok(t);
-                }
+            if let Some(t) = self.drawn_by_follow_me(actor) {
+                return Ok(t);
             }
         }
         // gBattleStruct->moveTarget[attacker]: where the choice aimed the move, before HandleAction_UseMove's absent-place change.
@@ -5368,6 +5685,10 @@ impl Battle {
                 aimed
             } else if side_of(aimed) != side_of(actor) {
                 aimed ^ 2
+            } else if crate::added_moves::is_added(id) {
+                // A Showdown move keeps a fainted partner as its target (getTarget, sim/battle.ts 2487-2492): it has no target then, and
+                // fails (run_move_at's BattleScript_ModernNoTarget). FireRed's own moves go to the foe as HandleAction_UseMove sends them.
+                aimed
             } else {
                 foe_or_flank(self, opposite(actor))
             }),
@@ -5440,7 +5761,7 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
         let order = crate::engine::action_order(self, all, [false; 4]);
-        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false })
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4] })
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
     /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
@@ -5466,6 +5787,7 @@ impl Battle {
     fn run_double_turn(&mut self, mut turn: DoubleTurn) -> Result<(), String> {
         let all = engine_data()?;
         self.turn_order = turn.order.clone();
+        self.acting = turn.slots.map(|s| s.is_some());
         let out = self.double_turn_steps(all, &mut turn);
         let stopped = self.replacement_owed.iter().any(|&o| o) || (self.exp_stops && !self.exp_owed.is_empty());
         if out.is_err() && stopped && self.winner.is_none() {
@@ -5515,6 +5837,26 @@ impl Battle {
             let at = if target == actor { None } else { Some(target) };
             self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // AFTER YOU: the target's action goes to the front of what is left (queue.prioritizeAction, sim/battle-queue.ts 282-292).
+            // QUASH: it goes after every other action (order 201, moves.ts 14473), at the end of what is left.
+            if let Some((t, first)) = self.reorder.take() {
+                if let Some(i) = turn.order[turn.pos..].iter().position(|&x| x == t) {
+                    let v = turn.order.remove(turn.pos + i);
+                    turn.quashed[v] = !first;
+                    turn.order.insert(if first { turn.pos } else { turn.order.len() }, v);
+                    self.turn_order = turn.order.clone();
+                }
+            }
+            // After each action the queue sorts again by the speeds as they are now (sim/battle.ts 2978-2985: updateSpeed, then getActionSpeed on
+            // every queued action, then sort by comparePriority 409-416). The quashed actions all have order 201, so among themselves only their
+            // priority and their speed now decide (a battler slowed this turn goes later). They are the end of the order (nothing is put after them).
+            let tail = (turn.pos..turn.order.len()).find(|&k| turn.quashed[turn.order[k]]).unwrap_or(turn.order.len());
+            if turn.order.len() - tail > 1 {
+                let sorted = crate::engine::order_by_strike(self, all, turn.order[tail..].to_vec());
+                turn.order.truncate(tail);
+                turn.order.extend(sorted);
+                self.turn_order = turn.order.clone();
+            }
             // ROUND's onTry runs once the move is past BeforeMove (sleep, paralysis: sim/battle-actions.ts 312, then 554): the next ROUND waiting in the
             // turn's order is brought forward to follow this one, its power doubled. It is the order's next action, so after the move is the same place.
             if id == "MOVE_ROUND" && self.try_move_passed {
@@ -5623,7 +5965,7 @@ impl Battle {
             self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
             self.show(crate::show::ShowEvent::ReturnToBall { side: 1, ball: foe.poke_ball });
             self.switch_out_abilities(1);
-            let old = self.mons[1].clone();
+            let old = self.mons[1].leaving();
             let new = std::mem::replace(&mut self.foe_bench[pick], old);
             let line = format!("{label} sent out {}!", new.shown_name());
             self.switch_in_saying(data, 1, new, line, "STRINGID_SWITCHINMON")?;
@@ -5727,6 +6069,10 @@ impl Battle {
             if self.is_imprisoned(0, player_slot) {
                 refusal = Some(format!("{name} can't use the sealed {m}!"));
             }
+            // GRAVITY (moves.ts 7817-7823 onDisableMove): a move it forbids cannot be chosen, said with its canceller's line.
+            if self.is_gravity_out(0, player_slot) {
+                refusal = Some(format!("{name} can't use {m} because of gravity!"));
+            }
             // CHOICE BAND (345-351), after IMPRISON: sText_ItemAllowsOnlyYMove with gCurrentMove the move
             // it holds to.
             if self.is_choiced_out(0, player_slot) {
@@ -5789,9 +6135,9 @@ impl Battle {
         // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
-        let held = |side: usize| engine_on.and_then(|_| engine_held(&self.mons[side]));
-        let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
-        let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
+        let held = |side: usize| engine_on.filter(|_| self.magic_room_turns == 0).and_then(|_| engine_held(&self.mons[side]));
+        let p_speed = self.action_speed(strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status, self.tailwind_on(0)));
+        let e_speed = self.action_speed(strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status, self.tailwind_on(1)));
         let first = if acted {
             0
         } else if p_prio != e_prio {
@@ -5864,7 +6210,7 @@ impl Battle {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
@@ -6855,7 +7201,7 @@ mod tests {
     /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
     /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
     #[test]
-    fn the_split_asks_the_move_and_firered_original_is_unchanged() {
+    pub(crate) fn the_split_asks_the_move_and_firered_original_is_unchanged() {
         let data = Data::source();
         let missing: Vec<&String> = data.moves.iter().filter(|(_, m)| m.category.is_none()).map(|(id, _)| id).collect();
         assert!(missing.is_empty(), "battle moves with no category: {missing:?}");
@@ -6903,7 +7249,7 @@ mod tests {
     /// (ABSORB, EMBER, THUNDER SHOCK, VINE WHIP, WATER GUN, each same-type and super effective), which FireRed's
     /// order (random last, the bonus and the type rounded down) gets 1 or 2 HP wrong.
     #[test]
-    fn the_modern_formula_gives_the_simulator_s_damage() {
+    pub(crate) fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
@@ -6924,7 +7270,7 @@ mod tests {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
             let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
-            assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
+            assert_eq!(modern_final(base * random / 100, stab, steps, false, 0), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
             fr = match steps { -1 => fr * 5 / 10, 1 => fr * 20 / 10, _ => fr };
@@ -6941,7 +7287,7 @@ mod tests {
     /// games: the six first-run critical cases' damage in the simulator's generation 9 (highest roll), which FireRed's
     /// two times overshoots in every one.
     #[test]
-    fn a_modern_critical_hit_is_one_and_a_half_times() {
+    pub(crate) fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
@@ -6954,7 +7300,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, 0);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -6964,15 +7310,15 @@ mod tests {
     /// physical hit is halved as a modifier after the type (rounded half down: 41 -> 20) with them, inside the
     /// formula without them.
     #[test]
-    fn modern_paralysis_and_burn() {
+    pub(crate) fn modern_paralysis_and_burn() {
         let data = Data::source();
         let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
         m.status = 1 << 6;
         assert_eq!(weather_speed(&m, 0, true), speed / 2);
         assert_eq!(weather_speed(&m, 0, false), speed / 4);
-        assert_eq!(modern_final(41, false, 0, true, false), 20);
-        assert_eq!(modern_final(41, false, 0, false, false), 41);
+        assert_eq!(modern_final(41, false, 0, true, 0), 20);
+        assert_eq!(modern_final(41, false, 0, false, 0), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0).unwrap();
         m.status = 1 << 4;
         let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
@@ -7017,7 +7363,7 @@ mod tests {
     /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
     /// except on the one draw in four it errs.
     #[test]
-    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+    pub(crate) fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
         let data = Data::source();
         let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
         let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
@@ -7082,6 +7428,24 @@ mod tests {
         b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
         b.mons[1].status2 |= 1 << 26; // MEAN LOOK
         assert!(!b.foe_acts(&data).unwrap());
+    }
+
+    /// POWER TRICK ends when its Pokemon goes back to the trainer's bench (Showdown's clearVolatile sets the species again, sim/pokemon.ts 1530
+    /// and 1581): the bench keeps its own ATTACK and DEFENSE.
+    #[test]
+    fn a_foe_that_withdraws_goes_back_with_its_own_attack_and_defense() {
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_bench = vec![kind(&data, "Squirtle", 30, &["MOVE_WATER_GUN"])];
+        let own = b.mons[1].stats;
+        assert_ne!(own[1], own[2]);
+        b.mons[1].stats.swap(1, 2);
+        b.mons[1].power_trick = true;
+        assert!(b.foe_acts(&data).unwrap());
+        assert_eq!((b.foe_bench[0].species.as_str(), b.foe_bench[0].stats, b.foe_bench[0].power_trick), ("Pikachu", own, false));
     }
 
     /// TA-10, TA-13 (comparison cases for FireRed's AI_TrySwitchOrUseItem): an expert whose only move cannot touch the foe leaves for the team
@@ -7521,6 +7885,11 @@ mod tests {
         assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
         assert!(!branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, base.clone()));
         assert!(!branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
+        // The real order's TRICK ROOM and TAILWIND (order_speed): the slower user (30 against 40) goes first under TRICK ROOM; TAILWIND on the
+        // user's side doubles it to 60, first again; both, 60 under TRICK ROOM is now the later one.
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { trick_room: true, ..base.clone() }));
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { tailwind: [true, false], ..base.clone() }));
+        assert!(branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { tailwind: [true, false], trick_room: true, ..base.clone() }));
         // if_status_in_party: the player's party by AI_TARGET, the status equal to the mask.
         let mut party = [u32::MAX; 6];
         party[1] = 1 << 3;

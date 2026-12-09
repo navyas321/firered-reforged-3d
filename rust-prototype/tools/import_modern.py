@@ -108,6 +108,13 @@ def field(row, name):
     return m.group(1) if m else None
 
 
+def flags_of(row):
+    """A move row's flags object as text, written on one line (`flags: { protect: 1, mirror: 1 },`) or over several (FOCUS PUNCH's, MIMIC's,
+    SKETCH's: `flags: {`, then lines, then `},`), which `field` reads only on one line."""
+    m = re.search(r'(?ms)^\t\tflags: \{(.*?)\},?$', row)
+    return m.group(1) if m else ''
+
+
 def learnsets(text):
     """A learnsets.ts table: kind id -> {move id: [ways, e.g. "7L13" level 13, "8M" a machine]}."""
     out = {}
@@ -401,13 +408,22 @@ def fire_move_row(sid, row):
     acc = field(row, 'accuracy')
     tname = field(row, 'type').strip('"')
     # D-374 (design 2b): through a SUBSTITUTE by the simulator's own bypasssub flag (the sound moves), read under Modern.
-    through = {'bypass_substitute': True} if 'bypasssub' in (field(row, 'flags') or '') else {}
+    through = {'bypass_substitute': True} if 'bypasssub' in flags_of(row) else {}
     # The pulse flag (WATER PULSE among FireRed's moves): MEGA LAUNCHER reads it under Modern.
-    if 'pulse' in (field(row, 'flags') or ''):
+    if 'pulse' in flags_of(row):
         through['pulse'] = True
     # The punch flag (FIRE PUNCH, MACH PUNCH, ... among FireRed's moves): IRON FIST reads it under Modern.
-    if 'punch' in (field(row, 'flags') or ''):
+    if 'punch' in flags_of(row):
         through['punch'] = True
+    # The sound flag (FireRed's SOUNDPROOF ten, and PERISH SONG, HEAL BELL, HOWL): THROAT CHOP reads it under Modern.
+    if re.search(r'\bsound: 1', flags_of(row)):
+        through['sound'] = True
+    # The failcopycat flag (COUNTER, PROTECT, METRONOME, ... among FireRed's moves): COPYCAT reads it under Modern (moves.ts copycat onHit).
+    if re.search(r'\bfailcopycat: 1', flags_of(row)):
+        through['fails_copycat'] = True
+    # The metronome flag (moves.ts metronome onHit: `move.flags['metronome']` with isNonstandard empty or 'Unobtainable'): METRONOME draws only these under Modern.
+    if re.search(r'\bmetronome: 1', flags_of(row)) and (field(row, 'isNonstandard') or 'null').strip('"') in ('null', 'Unobtainable'):
+        through['metronome'] = True
     return {
         **through,
         'showdown': sid,
