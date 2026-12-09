@@ -1883,12 +1883,16 @@ function Invoke-Publish {
         $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
         $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
         $commit = "$($r.commit)"
-        # A check that runs no game (the whole test set, `no-exe`) names no build: its row says what it owes or the bug it found, and there is no run to name a commit for.
-        $noBuild = ((@('owes', 'bug') -contains $state) -and $commit -eq 'no-exe')
-        if ($state -eq 'not-run' -or $noBuild) {
+        # A check that runs no game (the whole test set, `no-exe`, kind check) names no build: its result (reached, what it owes, the bug it found) is
+        # published with the day it ran and no commit; there is no executable it was run on to name.
+        $noBuild = ($state -ne 'not-run' -and $r.kind -eq 'check' -and $commit -eq 'no-exe')
+        if ($state -eq 'not-run') {
             # A row with no result carries no run facts.
             $o['commit'] = $null
             $o['date'] = $null
+        } elseif ($noBuild) {
+            $o['commit'] = $null
+            $o['date'] = Get-PublicDate $r.at
         } else {
             if ($commit -notmatch '^[0-9a-f]{40}$') { throw "-Publish: row $($r.id) is $state and names no commit ($commit)" }
             if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
