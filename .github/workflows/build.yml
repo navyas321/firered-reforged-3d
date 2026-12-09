@@ -657,6 +657,15 @@ jobs:
           else { cargo test --release --no-default-features --locked --test readme_facts }
           if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
 
+      # The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): the closed-for-now list and its line stay deleted. A test
+      # of tests/ runs only when named (both profiles run only --lib and --bin, tools/build.ps1), so it is named here.
+      - name: No line of the game says closed for now
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test no_closed_for_now }
+          else { cargo test --release --no-default-features --locked --test no_closed_for_now }
+          if ($LASTEXITCODE) { throw 'the closed-for-now list or its line is back (rust-prototype/tests/no_closed_for_now.rs)' }
+
       - name: Smoke runner never takes an old result for a new run
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-run-smoke.ps1

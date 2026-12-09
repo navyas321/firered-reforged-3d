@@ -246,6 +246,8 @@ impl App {
             dir: self.dir(),
             start_menu: self.start_menu,
             desktop: self.desktop,
+            register: true,
+            registry: crate::system::Registry::real(),
             rom: self.rom.ok(),
             // A file chosen in the window is the player asking for its whole import ("Choose a file only to add it
             // again"); what an update adds by itself from the remembered files makes only what is out of date.

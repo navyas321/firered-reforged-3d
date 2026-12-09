@@ -125,24 +125,64 @@ pub fn shortcut_paths() -> Vec<PathBuf> {
     out
 }
 
-pub fn register_uninstall(dir: &Path, version: &str, made: u64, size_kb: u64) -> Result<(), String> {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_CURRENT_USER;
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY).map_err(|e| e.to_string())?;
-    let setup = dir.join(SETUP_EXE);
-    let quoted = format!("\"{}\"", setup.display());
-    let set = |name: &str, value: &str| key.set_value(name, &value.to_string()).map_err(|e| e.to_string());
-    set("DisplayName", APP_NAME)?;
-    set("DisplayVersion", version)?;
-    set(MADE_VALUE, &made.to_string())?;
-    set("Publisher", APP_NAME)?;
-    set("InstallLocation", &dir.to_string_lossy())?;
-    set("DisplayIcon", &dir.join(ICON_FILE).to_string_lossy())?;
-    set("UninstallString", &format!("{quoted} --uninstall"))?;
-    set("ModifyPath", &quoted)?;
-    key.set_value("EstimatedSize", &(size_kb.min(u32::MAX as u64) as u32)).map_err(|e| e.to_string())?;
-    key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
-    Ok(())
+/// Where the Add/Remove Programs entry lives (a key under HKEY_CURRENT_USER). Production builds it only from `UNINSTALL_KEY`
+/// (`Registry::real`): no flag, file or environment value can name another key. A test builds its own throwaway key
+/// (`Registry::for_test`, test builds only).
+#[derive(Clone, Debug)]
+pub struct Registry {
+    key: String,
+}
+
+impl Registry {
+    pub fn real() -> Self {
+        Self { key: UNINSTALL_KEY.to_string() }
+    }
+
+    pub fn register(&self, dir: &Path, version: &str, made: u64, size_kb: u64) -> Result<(), String> {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&self.key).map_err(|e| e.to_string())?;
+        let setup = dir.join(SETUP_EXE);
+        let quoted = format!("\"{}\"", setup.display());
+        let set = |name: &str, value: &str| key.set_value(name, &value.to_string()).map_err(|e| e.to_string());
+        set("DisplayName", APP_NAME)?;
+        set("DisplayVersion", version)?;
+        set(MADE_VALUE, &made.to_string())?;
+        set("Publisher", APP_NAME)?;
+        set("InstallLocation", &dir.to_string_lossy())?;
+        set("DisplayIcon", &dir.join(ICON_FILE).to_string_lossy())?;
+        set("UninstallString", &format!("{quoted} --uninstall"))?;
+        set("ModifyPath", &quoted)?;
+        key.set_value("EstimatedSize", &(size_kb.min(u32::MAX as u64) as u32)).map_err(|e| e.to_string())?;
+        key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Registry {
+    /// The prefix every throwaway key of a test starts with; never inside the real Uninstall key.
+    pub const TEST_PREFIX: &'static str = r"Software\FR3DSetupTest-";
+
+    pub fn for_test(name: &str) -> Self {
+        let key = format!("{}{name}", Self::TEST_PREFIX);
+        assert!(key.starts_with(Self::TEST_PREFIX) && !key.contains("Uninstall"), "a test key must be its own: {key}");
+        Self { key }
+    }
+
+    pub fn exists(&self) -> bool {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key).is_ok()
+    }
+
+    /// Deletes the throwaway key (only a key made by `for_test`).
+    pub fn delete(&self) {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        assert!(self.key.starts_with(Self::TEST_PREFIX), "only a test key is deleted: {}", self.key);
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.key);
+    }
 }
 
 pub fn unregister_uninstall() {
