@@ -142,6 +142,14 @@ class GLB:
         packed = array.array({5126: 'f', 5125: 'I'}[comp])
         assert packed.itemsize == 4
         packed.extend(itertools.chain.from_iterable(vals) if width > 1 else vals)
+        if comp == 5126 and not all(map(math.isfinite, packed)):
+            # array('f') stores a value past float32's range as inf, and an inf or nan as it is, without a word; struct.pack('<f'), which
+            # this replaced, raised OverflowError for the first. Every value written must be a finite float32 (glTF 2.0, 3.6.2): the
+            # first that is not is named, with what it was before packing.
+            src = itertools.chain.from_iterable(vals) if width > 1 else vals
+            for i, (p, v) in enumerate(zip(packed, src)):
+                if not math.isfinite(p):
+                    raise OverflowError('value %d of a %s accessor (%r) is not a finite float32' % (i, kind, v))
         if sys.byteorder != 'little':
             packed.byteswap()             # glTF is little-endian
         a = dict(bufferView=self.view(packed, target), componentType=comp, count=len(vals), type=kind)

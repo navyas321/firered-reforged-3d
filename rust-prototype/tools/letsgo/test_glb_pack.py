@@ -3,6 +3,7 @@ them, and the file is byte for byte the file the old way wrote (struct.pack of e
 bntx.export skips only a picture in a format it does not read: any other error (a MemoryError) stops it."""
 import itertools
 import json
+import re
 import os
 import struct
 import sys
@@ -165,3 +166,17 @@ def test_bntx_export_skips_only_a_format_it_does_not_read(monkeypatch, capsys):
     monkeypatch.setattr(bntx, 'to_image', out_of_memory)
     with pytest.raises(MemoryError):
         bntx.export(b'', tempfile.mkdtemp())
+
+
+def test_a_value_past_float32_or_not_finite_stops_the_accessor_by_name():
+    """array('f') would store 1e39 as inf (struct.pack('<f') raised OverflowError) and an inf or nan as it is: every float32 accessor
+    value must be finite, and the first that is not is named with what it was."""
+    g = gf2glb.GLB()
+    g.acc([(1.0, 2.0, 3.0), (-4.5, 0.0, 1e38)], 'VEC3', minmax=True)
+    for bad, shown in ((1e39, '1e+39'), (float('inf'), 'inf'), (float('nan'), 'nan')):
+        with pytest.raises(OverflowError, match='value 4 of a VEC3 accessor ' + re.escape('(%s)' % shown) + ' is not a finite float32'):
+            gf2glb.GLB().acc([(1.0, 2.0, 3.0), (0.0, bad, 0.0)], 'VEC3')
+    with pytest.raises(OverflowError, match=r'value 1 of a SCALAR accessor \(-1e\+39\)'):
+        gf2glb.GLB().acc([0.5, -1e39], 'SCALAR')
+    # Indices (5125) are not floats: they are left to array('I') as before.
+    gf2glb.GLB().acc([0, 1, 2], 'SCALAR', comp=5125, target=34963)
