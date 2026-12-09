@@ -1361,6 +1361,23 @@ def textures_for(romfs, folder, work):
     return texdir
 
 
+def lent_textures(romfs, own, folder, work):
+    """The pictures of a piece of pack `folder` placed in a room of pack `own`: a folder of that pair alone, exported from the two packs
+    (the room's own pictures, then the piece's, so the piece's own picture of a name is the one kept). A piece from another room may use
+    pictures of the own room's pack too. Neither pack's own folder (`textures_for`) is written into, so what a room finds in its own
+    folder is its pack's pictures and what it made from them, never what an earlier room of the same process lent there
+    (rooms-pool-memory-each: a room's files depend on that room alone)."""
+    out = os.path.join(work, "tex", "lent_%s_%s" % (own, folder))
+    if not os.path.isdir(out):
+        blobs = []
+        for f in (own, folder):
+            pack = os.path.join(romfs, "bin", "archive", "field", f + ".gfpak")
+            if os.path.exists(pack):
+                blobs += [d for _, d in gfpak.read(pack)]
+        bntx.export_once(blobs, out)
+    return out
+
+
 def size_cost(e, quarter, want):
     """How far a part's floor size (turned) is from the FireRed piece's, in cells, and one more when FireRed's is tall
     and the part is not (its top under a metre)."""
@@ -1941,14 +1958,13 @@ class RoomRun:
         os.makedirs(self.dest, exist_ok=True)
         self.folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
         self.cache = {}
-        self.lent = set()
 
 
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
     romfs, proto, rooms_data, plans, pinned, table, world = run.romfs, run.proto, run.rooms_data, run.plans, run.pinned, run.table, run.world
-    work, dest, folders, cache, lent = run.work, run.dest, run.folders, run.cache, run.lent
+    work, dest, folders, cache = run.work, run.dest, run.folders, run.cache
 
     def frozen(room_name):
         """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
@@ -2400,16 +2416,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            ptex = textures_for(romfs, mdl.folder, work)
-            # A piece from another room may use pictures of the own room's pack too.
-            names = os.listdir(texdir)
-            if (texdir, ptex, len(names)) not in lent:
-                # Once for a pair of folders and what the first holds (pictures are only ever added to a folder), so
-                # what the second lacked is there after the first.
-                lent.add((texdir, ptex, len(names)))
-                for f in names:
-                    if not os.path.exists(os.path.join(ptex, f)):
-                        shutil.copy2(os.path.join(texdir, f), ptex)
+            ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
             if stairs and not str(place).startswith("pinned"):

@@ -90,3 +90,23 @@ def test_each_room_starts_with_no_model_an_earlier_room_read():
     made = rooms.make_rooms(run, rows, log=lambda *a: None, announce=announce)
     assert seen == [(r['map'], {}) for r in rows], 'each room began with no model in the cache'
     assert made['rooms'] == {}, 'a row with a status is not built'
+
+
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+def test_a_piece_from_another_pack_gets_a_folder_of_that_pair_and_no_pack_folder_is_written(tmp_path):
+    """A piece of another pack placed in a room (the Safari Zone Office, pack s001r01, takes its bookshelf from t007r06) reads its
+    pictures from a folder of that pair alone: the two packs' pictures, the piece's own kept where both have a name. Neither pack's own
+    folder gains a picture, so what a later room of the same process finds in its own folder is its own pack's."""
+    own, other = 's001r01', 't007r06'
+    work = str(tmp_path)
+    own_dir, other_dir = rooms.textures_for(ROMFS, own, work), rooms.textures_for(ROMFS, other, work)
+    before = {d: sorted(os.listdir(d)) for d in (own_dir, other_dir)}
+    assert before[own_dir] and before[other_dir], 'both packs have pictures'
+    lent = rooms.lent_textures(ROMFS, own, other, work)
+    assert {d: sorted(os.listdir(d)) for d in (own_dir, other_dir)} == before, 'no pack folder is written into'
+    assert sorted(os.listdir(lent)) == sorted(set(before[own_dir]) | set(before[other_dir]))
+    for name in os.listdir(lent):
+        src = other_dir if name in before[other_dir] else own_dir
+        with open(os.path.join(lent, name), 'rb') as a, open(os.path.join(src, name), 'rb') as b:
+            assert a.read() == b.read(), name
+    assert rooms.lent_textures(ROMFS, own, other, work) == lent
