@@ -1572,8 +1572,24 @@ mod chain_tests {
             app.update();
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
+        // Its pictures come in with the file (labelled assets of its one read). CI saw the file Loaded with a picture not yet taken by
+        // `hold`; a picture still there is taken in the next frame, as the game's `hold_textures` takes it, so the frames go on while
+        // one is still there and not taken. One no longer there was let go before `hold` could take it: that stops the test by name.
+        loop {
+            let taken = app.world().resource::<Held>().0.clone();
+            let waiting: Vec<usize> = (0..taken.len()).filter(|&i| taken[i].is_none()).collect();
+            if waiting.is_empty() {
+                break;
+            }
+            for &i in &waiting {
+                let label = GltfAssetLabel::Texture(i).from_asset("tree.glb");
+                let there = server.get_path_id(label).and_then(|id| server.get_load_state(id));
+                assert!(matches!(there, Some(LoadState::Loaded)), "picture {i} of the file was let go before it was taken: {there:?}");
+            }
+            app.update();
+        }
         // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again).
-        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("each picture was taken in the frame it landed"));
+        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("both pictures were taken"));
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
