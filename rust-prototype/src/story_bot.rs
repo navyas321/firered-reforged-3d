@@ -4,7 +4,7 @@
 //!
 //! Commands (one per line, `#` comments):
 //!   walk <up|down|left|right> <steps>   grid steps; stops early if a script takes over
-//!   face <dir>                         tap a direction
+//!   face <dir>                         turn to a direction without a step (no press when already facing it)
 //!   a                                  press interact once
 //!   talk [seconds]                     keep advancing text until nothing is open
 //!   yes | no                           answer a yes/no (or pick choice 1 / 2)
@@ -58,6 +58,17 @@ fn dir_key(d: &str) -> Option<KeyCode> {
         "down" => KeyCode::ArrowDown,
         "left" => KeyCode::ArrowLeft,
         "right" => KeyCode::ArrowRight,
+        _ => return None,
+    })
+}
+
+/// The way a direction name faces, as the game's `facing` holds it.
+fn dir_cell(d: &str) -> Option<firered_native_prototype::Cell> {
+    Some(match d {
+        "up" => firered_native_prototype::NORTH,
+        "down" => firered_native_prototype::SOUTH,
+        "left" => firered_native_prototype::WEST,
+        "right" => firered_native_prototype::EAST,
         _ => return None,
     })
 }
@@ -163,8 +174,28 @@ pub(super) fn run(
                 keys.press(k);
             }
         }
+        // A press turns a player who faces another way (seven ticks on foot before a step) but steps at once when the player already faces
+        // that way (12-09: `face down` at Cerulean (10, 7), already facing down, walked into the hole's warp). So the command presses only
+        // while the player faces another way and ends on the frame the game says it faces this one, before any step; a step taken is an error.
         "face" => {
-            if t < 4 { if let Some(k) = dir_key(arg) { keys.press(k); } } else { done(&mut bot); }
+            let Some((k, want)) = dir_key(arg).zip(dir_cell(arg)) else {
+                let msg = format!("face: no way named {arg:?}");
+                bot.note(msg.clone());
+                bot.errors.push(msg);
+                done(&mut bot);
+                return;
+            };
+            let at = (s.game.map.clone(), s.game.position);
+            if bot.last_cell.as_ref() != Some(&at) || s.game.motion.is_some() {
+                let msg = format!("face {arg}: the player stepped from {:?} to {at:?}", bot.last_cell);
+                bot.note(msg.clone());
+                bot.errors.push(msg);
+                done(&mut bot);
+            } else if s.game.facing == want {
+                done(&mut bot);
+            } else {
+                keys.press(k);
+            }
         }
         "a" => {
             if t == 1 { keys.press(KeyCode::Space); }
