@@ -801,6 +801,17 @@ pub fn plan(map: &Map) -> Plan {
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
         // cells of stairs are their landing: floor.
         let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
+        // Stairs whose landing is a directional stair warp: the steps are the cells on the side FireRed walks to take it (the LEFT warps
+        // walking west, the RIGHT ones east: field_control_avatar.c 924-942), so a cell of the picture in the landing's own column (the
+        // Trainer Tower's (15, 5), above the landing (15, 6)) is no step, and the steps' box never takes in the landing's open cells.
+        let all_feet: Vec<Cell> = match stairs.then(|| group.iter().copied().find(|&c| !blocked(c))).flatten().and_then(|l| match map.behavior(l) {
+            0x6D | 0x6F => Some((l, -1)),
+            0x6C | 0x6E => Some((l, 1)),
+            _ => None,
+        }) {
+            Some((l, dx)) => all_feet.into_iter().filter(|c| (c.0 - l.0) * dx > 0).collect(),
+            None => all_feet,
+        };
         if all_feet.is_empty() {
             continue;
         }
@@ -879,8 +890,18 @@ pub fn plan(map: &Map) -> Plan {
                 // Stairs point the way they go: where the stairs' own warp leads to a floor above or below this one, that decides.
                 let leads = |c: Cell| [Cell(0, 0), Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().find_map(|d| map.warps.iter().find(|w| w.at == c.offset(*d)));
                 let up = group.iter().copied().filter_map(leads).find_map(|w| level_of(&w.map).zip(level_of(&map.id)).filter(|(a, b)| a != b).map(|(a, b)| a > b)).unwrap_or(by_name);
-                let entry = landing
-                    .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
+                // A landing that is a directional stair warp says itself where the steps are: FireRed takes the LEFT ones walking west and the
+                // RIGHT ones walking east (field_control_avatar.c IsDirectionalStairWarpMetatileBehavior 924-942; MB_UP_RIGHT_STAIR_WARP 0x6C,
+                // MB_UP_LEFT 0x6D, MB_DOWN_RIGHT 0x6E, MB_DOWN_LEFT 0x6F, metatile_behaviors.h 84-87), so the steps lie west (east) of it and one
+                // steps on from the east (west). (The Trainer Tower's floors: the landing (15, 6) is 0x6D under the stairs' top corner (15, 5),
+                // and the first open side found was north: the stairs faced south over the cells one arrives on.)
+                let by_warp = landing.and_then(|l| match map.behavior(l) {
+                    0x6D | 0x6F => Some(Side::East),
+                    0x6C | 0x6E => Some(Side::West),
+                    _ => None,
+                });
+                let entry = by_warp
+                    .or_else(|| landing.and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite)))
                     .unwrap_or(front);
                 (up, entry)
             });
@@ -3167,6 +3188,46 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// rooms-sevii-by-rule (the Trainer Tower's stills showed the player arriving inside the stairs up): a stairs whose landing (its open cell) is a
+    /// directional stair warp is stepped on from the side FireRed takes the warp from (the LEFT warps walking west, so from the east; the RIGHT
+    /// ones from the west: field_control_avatar.c 924-942), and its box covers no cell one walks on, in every indoor map. On the Trainer
+    /// Tower's 1F the stairs up are the two columns west of the landing (15, 6), stepped on from the east.
+    #[test]
+    fn stairs_with_a_side_warp_face_the_way_firered_takes_it_and_cover_no_walked_cell() {
+        let w = world();
+        let mut wrong: Vec<String> = Vec::new();
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let p = plan(m);
+            let open = |c: Cell| m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes()[c.0 as usize] != b'X';
+            for q in p.pieces.iter().filter(|q| q.stairs.is_some()) {
+                let Some(entry) = q.cells.iter().flat_map(|c| [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)].map(|d| c.offset(d))).find_map(|l| {
+                    // the landing: an open cell of the stairs' own kind beside its steps, with FireRed's warp on it (plan's `landing`)
+                    let ours = !q.cells.contains(&l) && open(l) && matches!(cell_kind(m, l), CellKind::Kind(ref k) if *k == q.kind)
+                        && m.warps.iter().any(|x| x.source_index != LANE && x.at == l);
+                    match ours.then(|| m.behavior(l)) {
+                        Some(0x6D | 0x6F) => Some(Side::East),
+                        Some(0x6C | 0x6E) => Some(Side::West),
+                        _ => None,
+                    }
+                }) else { continue };
+                let (_, got) = q.stairs.unwrap();
+                if got != entry {
+                    wrong.push(format!("{} {} {:?}: stepped on from {} where FireRed takes its warp from {}", m.source, q.kind, q.cells, got.name(), entry.name()));
+                }
+                let (lo, hi) = ((q.rect.lo[0] + 0.5).round() as i32, (q.rect.hi[0] - 0.5).round() as i32);
+                let (lz, hz) = ((q.rect.lo[1] + 0.5).round() as i32, (q.rect.hi[1] - 0.5).round() as i32);
+                for c in (lz..=hz).flat_map(|z| (lo..=hi).map(move |x| Cell(x, z))).filter(|&c| open(c)) {
+                    wrong.push(format!("{} {} {:?}: its box covers {:?}, a cell one walks on", m.source, q.kind, q.cells, c));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        let m = w.maps.iter().find(|m| m.source == "TrainerTower_1F").unwrap();
+        let up = plan(m).pieces.into_iter().find(|q| q.kind == "stairs up").unwrap();
+        assert_eq!(up.cells, [Cell(13, 5), Cell(14, 5), Cell(13, 6), Cell(14, 6), Cell(13, 7), Cell(14, 7)]);
+        assert_eq!(up.stairs.unwrap().1, Side::East);
     }
 
     /// S.S. ANNE 2F (RELEASE-LIST: the rival walks out of the wall instead of coming down the drawn stairs): the rival's scripted walks
