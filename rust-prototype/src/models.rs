@@ -3501,37 +3501,38 @@ mod tests {
         app.insert_resource(RenderAssetBytesPerFrame::new(1));
         app.insert_resource(GpuUploads { extracts: 7, ..Default::default() }).init_resource::<MeshHandover>();
         app.add_systems(Update, give_meshes);
+        // (the handles are held as a scene's entities hold them: an asset with no handle left is freed at the next frame's start)
         let add = |app: &mut App, map: &str| {
             let mut m = Mesh::from(Rectangle::new(1., 1.));
             m.asset_usage = RenderAssetUsages::MAIN_WORLD;
             let bytes = m.get_vertex_buffer_size();
-            let id = app.world_mut().resource_mut::<Assets<Mesh>>().add(m).id();
-            app.world_mut().resource_mut::<MeshHandover>().waiting.push((id, map.into(), bytes));
-            id
+            let h = app.world_mut().resource_mut::<Assets<Mesh>>().add(m);
+            app.world_mut().resource_mut::<MeshHandover>().waiting.push((h.id(), map.into(), bytes));
+            h
         };
-        let usage = |app: &App, id| app.world().resource::<Assets<Mesh>>().get(id).map(|m: &Mesh| m.asset_usage);
+        let usage = |app: &App, h: &bevy::prelude::Handle<Mesh>| app.world().resource::<Assets<Mesh>>().get(h).map(|m: &Mesh| m.asset_usage);
         let (own1, own2, near, far) = (add(&mut app, "route1"), add(&mut app, "route1"), add(&mut app, "pallet"), add(&mut app, "viridian"));
         app.update();
         // The player's map whole, past the budget of one byte; nothing else that frame; Viridian (not drawn) waits and is not counted.
-        assert_eq!([usage(&app, own1), usage(&app, own2)], [Some(RenderAssetUsages::default()); 2]);
-        assert_eq!([usage(&app, near), usage(&app, far)], [Some(RenderAssetUsages::MAIN_WORLD); 2]);
+        assert_eq!([usage(&app, &own1), usage(&app, &own2)], [Some(RenderAssetUsages::default()); 2]);
+        assert_eq!([usage(&app, &near), usage(&app, &far)], [Some(RenderAssetUsages::MAIN_WORLD); 2]);
         assert_eq!(app.world().resource::<GpuUploads>().held_back, 1, "Pallet's mesh is held back; Viridian's is not a drawn map's");
         assert_eq!(app.world().resource::<MeshHandover>().given_at, Some(7));
         app.world_mut().resource_mut::<GpuUploads>().extracts = 8;
         app.update();
         // One a frame though it is past the budget.
-        assert_eq!(usage(&app, near), Some(RenderAssetUsages::default()));
+        assert_eq!(usage(&app, &near), Some(RenderAssetUsages::default()));
         assert_eq!(app.world().resource::<GpuUploads>().held_back, 0);
         assert_eq!(app.world().resource::<MeshHandover>().given_at, Some(8));
-        assert_eq!(usage(&app, far), Some(RenderAssetUsages::MAIN_WORLD), "a map not drawn keeps waiting");
+        assert_eq!(usage(&app, &far), Some(RenderAssetUsages::MAIN_WORLD), "a map not drawn keeps waiting");
         // Viridian is drawn again: its mesh, still loaded, goes.
         app.world_mut().resource_mut::<SceneResidency>().now.push("viridian".into());
         app.update();
-        assert_eq!(usage(&app, far), Some(RenderAssetUsages::default()));
+        assert_eq!(usage(&app, &far), Some(RenderAssetUsages::default()));
         assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
-        // A waiting mesh whose asset is gone leaves the list.
+        // A waiting mesh whose asset is gone (its last handle dropped: its scene was let go) leaves the list.
         let gone = add(&mut app, "viridian");
-        app.world_mut().resource_mut::<Assets<Mesh>>().remove(gone);
+        drop(gone);
         app.world_mut().resource_mut::<SceneResidency>().now.clear();
         app.update();
         assert!(app.world().resource::<MeshHandover>().waiting.is_empty());

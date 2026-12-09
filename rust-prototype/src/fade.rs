@@ -163,14 +163,15 @@ mod tests {
         app.add_systems(Update, upload_limit);
         app.update();
         assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None, "dark: no limit");
-        app.world_mut().resource_mut::<Fade>().lift = Some(0.);
+        // (the lift's first frame is still full dark, alpha 1: the limit comes back once the light starts to show)
+        app.world_mut().resource_mut::<Fade>().lift = Some(LIFT / 2.);
         app.update();
         assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::RENDER_ASSET_BYTES_PER_FRAME), "lifting: the limit is back");
         // The cover took the limit away: a fade that starts and ends under it leaves it away.
         app.world_mut().resource_mut::<RenderAssetBytesPerFrame>().max_bytes = None;
         app.world_mut().resource_mut::<Fade>().lift = None;
         app.update();
-        app.world_mut().resource_mut::<Fade>().lift = Some(0.);
+        app.world_mut().resource_mut::<Fade>().lift = Some(LIFT / 2.);
         app.update();
         assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None);
     }
