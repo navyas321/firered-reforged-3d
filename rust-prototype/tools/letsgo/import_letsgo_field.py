@@ -145,6 +145,16 @@ def world():
     return register_areas.world()
 
 
+def ladder_warps(fm, maps, rows):
+    """The warps of the cave map `fm` a ladder of its model may stand on: [(cell, destination map)], each to another floor of a cave
+    (a map of `rows`, the table plan(), with a cave row, or one FireRed calls underground) or on a ladder cell of FireRed's (MB_LADDER)."""
+    cave_maps = {m for m, rs in rows.items() if any(r['cave'] for r in rs)}
+    # MC-3, receipts 12-06 #6: a warp on a ladder cell is a ladder's place wherever it leads: Mt. Moon B1F's way up to Route 4 and Rock
+    # Tunnel 1F's to Route 10 had their ladder taken away as 'no warp near', and the way out read as plain rock.
+    return [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if wp['map'] != fm['id']
+            and (wp['map'] in cave_maps or maps[wp['map']]['map_type'] == 'MAP_TYPE_UNDERGROUND' or area_rules.is_ladder_cell(fm, *wp['at']))]
+
+
 FILL_KINDS = ('tree', 'sign', 'fence')      # the kinds of thing area_rules.fill takes from another model (and 'rock', from its boulders)
 
 
@@ -443,18 +453,35 @@ def terrace_ground(fm, grid, res):
     """MC-10: the walking height of a map whose floor has several levels, as one smooth function: between the centres of cells one walks on
     it is the straight line from one centre's height to the next (a drop of a level becomes a ramp over the cell, never a step within
     a quarter tile); beside a cell it is that cell's. Returns (height(x, z) or None where no walkable cell is near, weight(x, z)): the
-    weight is 1 over a walkable cell and fades to 0 over 0.75 tile into the wall beside it (the part of the rock that is bent with it)."""
+    weight is 1 over a walkable cell and fades to 0 over 0.75 tile into the wall beside it (the part of the rock that is bent with it),
+    node {cell: height}, and foot(x, z): the floor sample of a cell one walks on nearest the point, where a point over the wall takes
+    the floor's change from (None with no such cell round it).
+    Receipts 12-06 #6 (C3c, C28): a point over a cell one walks on takes only the centres that cell joins (no_step_pairs): two cells a
+    one-way wall stands between are a cliff, never one ramp. Blended across it, Mt. Moon B2F's upper floor was bent down over its rim
+    and the lower floor up into a bank too low to read as a wall."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
     node = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W)
             if tiles[z][x] not in 'XWL' and area_rules.walkable(fm, x, z)}
+    apart = no_step_pairs(fm)
+
+    def side(a, b):
+        return a in node and b in node and frozenset((a, b)) not in apart
+
+    def joined(a, b):
+        """Cells `a` and `b` of one bilinear patch are one floor: the same cell, side by side with a step between them, or corner to
+        corner through a cell of the patch each of them steps to."""
+        if a == b or abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1:
+            return a == b or side(a, b)
+        return any(side(a, m) and side(m, b) for m in ((b[0], a[1]), (a[0], b[1])))
 
     def height(x, z):
         i0, j0 = int(math.floor(x)), int(math.floor(z))
         fx, fz = x - i0, z - j0
+        home = (int(math.floor(x + 0.5)), int(math.floor(z + 0.5)))
         num = den = 0.0
         for (i, j, wgt) in ((i0, j0, (1 - fx) * (1 - fz)), (i0 + 1, j0, fx * (1 - fz)), (i0, j0 + 1, (1 - fx) * fz), (i0 + 1, j0 + 1, fx * fz)):
-            if wgt > 0 and (i, j) in node:
+            if wgt > 0 and (i, j) in node and (home not in node or joined(home, (i, j))):
                 num += node[(i, j)] * wgt
                 den += wgt
         return num / den if den > 1e-9 else None
@@ -470,7 +497,22 @@ def terrace_ground(fm, grid, res):
                     best = min(best, math.hypot(ex, ez))
         return max(0.0, 1.0 - best / 0.75)
 
-    return height, weight, node
+    inner = 0.5 - 0.5 / res      # a cell's outermost floor samples stand half a sample inside its edge
+
+    def foot(x, z):
+        cx, cz = int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+        best = None
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                c = (cx + dx, cz + dz)
+                if c in node:
+                    fx, fz = min(max(x, c[0] - inner), c[0] + inner), min(max(z, c[1] - inner), c[1] + inner)
+                    d = math.hypot(x - fx, z - fz)
+                    if best is None or d < best[0]:
+                        best = (d, fx, fz)
+        return None if best is None else (best[1], best[2])
+
+    return height, weight, node, foot
 
 
 def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
@@ -1603,8 +1645,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # MC-2: a cave's closed ledge cells (wall-top decoration FireRed never lets one walk) are wall.
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
-    cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
+    cave_warps = ladder_warps(fm, maps, plan()) if cave else []
     if md_list:
         res = md_list[0]['res']
         own_grid = join_heights(md_list, res, w, h)
@@ -1660,7 +1701,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # MC-10: the floor keeps its levels (no cell is eased toward another: a drop of a level between two cells is a ramp of that
             # cell's width, at most 0.25 a quarter tile for a drop of one level); see terrace_ground.
             terrace = terrace_ground(fm, grid, res)
-            height, _, node = terrace
+            height, _, node, _ = terrace
             for j in range(len(grid)):
                 for i in range(len(grid[0])):
                     x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
@@ -1807,7 +1848,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
-                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
+                                **({'mouth': True} if e['kind'] == 'cave' else {})))
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
         b = dict(tile=list(e['at']), kind=e['kind'], wall=d['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
@@ -1966,16 +2008,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                # MC-10: a floor vertex stands on the walking height where one walks (blended to it over the wall's foot); a wall vertex
-                # moves by the same change the floor under it makes.
+                # MC-10: a floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the
+                # floor makes at its foot (terrace_ground's foot: the nearest floor sample of a cell one walks on). Receipts 12-06 #6
+                # (C28): over a wall cell the model's height is the rock's crest, and the change measured there (walking height less
+                # crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down
+                # the face in flat teeth.
                 xt, zt = x * s + tx, z * s + tz
                 target = t[0](xt, zt)
                 if target is None:
                     return y
                 wgt = t[1](xt, zt)
-                if floor:
-                    return y + wgt * (target - y * s) / s
-                y2 = y + wgt * (target - terrain.sample(mres, old, xt, zt) - o) / s
+                if floor and area_rules.cell_of(xt, zt) in t[2]:
+                    return target / s
+                fx, fz = t[3](xt, zt)
+                y2 = y + wgt * (t[0](fx, fz) - terrain.sample(mres, old, fx, fz) - o) / s
                 # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it)
                 return min(y2, target / s) if wgt >= 0.999 else y2
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
@@ -2220,12 +2266,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     g = heights
     heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
                                        lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
-    mat_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+    mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
+    mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
     # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail.
     for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z)):
         heights['cover'][z][x] = 1.0
-    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, heights['buildings']):
+    # CM-1: a cave mouth is an opening in the rock FireRed draws round its door, not a building's body: the blocked cells under its box
+    # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
+    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)):
         heights['cover'][z][x] = 1.0
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
