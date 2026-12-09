@@ -58,7 +58,7 @@ try {
     foreach ($dll in @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')) {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
     }
-    if (-not $CI) {
+    if (-not $CI -and -not $NoTests) {
         # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
         $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
         # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
