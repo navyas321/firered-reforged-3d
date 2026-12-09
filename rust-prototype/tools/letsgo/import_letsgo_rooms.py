@@ -41,6 +41,7 @@ import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
 import gfpak  # noqa: E402
+import scenery_kinds  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1236,6 +1237,18 @@ MAX_REPEAT = 8.0
 PIXELS_PER_CELL = 64.0
 
 
+def water_texture(model, texdir):
+    """stills10-cerulean-gym-no-pool: the picture of the room's own water and how many cells one repeat of it covers: the largest part named water
+    (Model.surface) whose triangles are of a water material (scenery_kinds: Misty's pool, t004gym01_00's water_01 of water_com). (None, None)
+    when the room's model has no such part."""
+    bone = model.surface("water")
+    if bone is None:
+        return None, None
+    if not any(scenery_kinds.is_water(model.m["materials"][mi]["name"] or "") for mi, _, _, _ in model.triangles([bone])):
+        return None, None
+    return base_texture(model, texdir, bone)
+
+
 def repeat_by_size(path, cells):
     if cells is None or cells <= MAX_REPEAT:
         return cells
@@ -2001,6 +2014,16 @@ def make_rooms(run, rooms, log=print, announce=None):
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        # stills10-cerulean-gym-no-pool: the room's own water, for the cells FireRed has as water (RC-27, Misty's pool): the game lays it on the
+        # pool's surface in place of the field's water colour.
+        t, cells = water_texture(own, texdir)
+        if t:
+            cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
+            file = f"{own.folder}_{t}.png"
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
+            entry["water"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(own.surface('water'))}"}
+            if tint_of(own, t):
+                entry["water"]["tint"] = tint_of(own, t)
         # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
         for pkind in ("spin arrow", "stop pad"):
             word = table["kinds"][pkind].get("panel")
