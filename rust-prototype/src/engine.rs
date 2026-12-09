@@ -11884,7 +11884,9 @@ mod tests {
             for (k, foe) in [1, 3].into_iter().enumerate() {
                 b.mons[foe].status = u32::from(poisoned[k]) << 3;
                 if subbed[k] {
-                    b.mons[foe].status2 |= 1 << 24; // SUBSTITUTE
+                    // SUBSTITUTE, with HP of its own (MOVEEND_SUBSTITUTE takes away one with none left after each move).
+                    b.mons[foe].status2 |= 1 << 24;
+                    b.substitute_hp[foe] = 100;
                 }
             }
             let act = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
