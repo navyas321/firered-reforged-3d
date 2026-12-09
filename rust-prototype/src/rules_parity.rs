@@ -49,6 +49,7 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("modern_extras", "field::the_nurse_warns_of_pokerus_under_modern_only", crate::field::tests::the_nurse_warns_of_pokerus_under_modern_only),
         ("following_pokemon", "rules_parity::following_pokemon", following_pokemon),
         ("beyond_kanto", "rules_parity::beyond_kanto", beyond_kanto),
+        ("catching gives experience", "rules_parity::catch_experience", catch_experience),
         ("extra_legends", "rules_parity::extra_legends", extra_legends),
         ("ultimate_finals", "field::the_cape_brink_tutor_of_firered_original_refuses_a_sceptile", crate::field::tests::the_cape_brink_tutor_of_firered_original_refuses_a_sceptile),
         ("ultimate_finals", "field::the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again", crate::field::tests::the_cape_brink_tutor_of_modern_teaches_a_sceptile_frenzy_plant_again),
@@ -184,13 +185,18 @@ fn wild_size_and_aura() {
 
 /// MASTER TRAINERS (MT-1): the Master Trainers' duels and the title on the Trainer Card exist under Modern's rule and not under FireRed's.
 fn master_trainers() {
-    use crate::master_trainers::{card_title, verdict, Verdict};
+    use crate::master_trainers::{card_title, record_win, verdict, Verdict};
     let data = Data::source();
     let (mut firered, mut modern) = (state(&data, Rules::firered(), 1), state(&data, Rules::modern(), 1));
     (firered.party.clear(), modern.party.clear());
     assert_eq!(verdict(&firered, 0, 1), Verdict::Off, "FireRed: no duel");
     assert_eq!(verdict(&modern, 0, 1), Verdict::NoPokemon, "Modern: the duel is on offer, and waits for a Pokemon to fight it");
-    assert_eq!(card_title(&firered, &data), None);
+    // The same win in the book under both: Modern's card shows the title of the kind, FireRed original's shows none.
+    let kind = data.ids["SPECIES_PIDGEY"];
+    assert!(!record_win(&mut modern, kind, 3), "one win is not the GRAND MASTER");
+    firered.masters = modern.masters.clone();
+    assert_eq!(card_title(&modern, &data), Some(format!("{} MASTER", data.species_label(kind))), "Modern shows the title");
+    assert_eq!(card_title(&firered, &data), None, "FireRed original shows none, with the same book");
 }
 
 /// DAY AND NIGHT (TD-1): the bed offers to rest through the day under Modern's GAME TIME and offers nothing under FireRed's ALWAYS DAY, where the sun never moves.
@@ -225,6 +231,56 @@ fn beyond_kanto() {
         st.events.var_set(crate::own_scenes::VAR_GAME_ALTERING_CAVE, 3).unwrap();
         assert_eq!(crate::encounter::altering_variant(&st), table, "{rules:?}");
     }
+    // PX-1, both versions' wild Pokemon: the land step reads `both` from the rules; a slot that holds VULPIX in LeafGreen gives it by one more draw under
+    // Modern (draw 0, the coin 0: LeafGreen's, at its own level 20; draw 1, the coin 1: FireRed's) and FireRed's own kind with no coin under FireRed original.
+    use crate::encounter::{Data as Wild, EncounterState, LandStep, LeafGreenSlot};
+    let mut wild = Wild::source();
+    wild.encounters.get_mut("route1").unwrap().land.as_mut().unwrap().slots[0].lg = Some(LeafGreenSlot { species: "Vulpix".into(), min_level: 20, max_level: 20 });
+    let own = wild.encounters["route1"].land.as_ref().unwrap().slots[0].species.clone();
+    let go = |rules: Rules, draw: u32| {
+        let mut state = EncounterState::seeded(0);
+        state.steps_since_encounter = 6;
+        let mut calls = 0;
+        let step = LandStep { behavior: 2, eligible_terrain: true, both: rules.beyond_kanto(), ..Default::default() };
+        let got = wild.land_step("route1", &mut state, step, || {
+            calls += 1;
+            draw
+        });
+        (got, calls)
+    };
+    let (modern_lg, modern_calls) = go(Rules::modern(), 0);
+    assert_eq!(modern_lg, Some(("Vulpix".to_string(), 20)));
+    assert_eq!(go(Rules::modern(), 1).0.map(|(s, _)| s), Some(own.clone()));
+    let (firered_own, firered_calls) = go(Rules::firered(), 0);
+    assert_eq!(firered_own.map(|(s, _)| s), Some(own));
+    assert_eq!(modern_calls, firered_calls + 1, "the coin is one more draw");
+}
+
+/// EXPERIENCE FOR CATCHING (design section 4, Generation 6): a wild Pokemon caught under Modern's catch (the CATCH FORMULA row) gives the experience defeating
+/// it would, and under FireRed original none.
+fn catch_experience() {
+    use crate::battle::{Battle, Mon};
+    let data = crate::battle::Data::source();
+    let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
+    let mut weak = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
+    (weak.hp, weak.status) = (1, 2);
+    let caught = |rules: Rules| {
+        let mut b = Battle::wild(&data, me.clone(), weak.clone(), 255, 7);
+        b.modern_catch = rules.catch_formula();
+        let _ = b.catch(2).unwrap();
+        b.caught = true;
+        let before = b.mons[0].experience;
+        b.give_catch_exp(&data);
+        b.mons[0].experience - before
+    };
+    let mut beaten = Battle::wild(&data, me.clone(), weak.clone(), 255, 7);
+    beaten.mons[1].hp = 0;
+    let before = beaten.mons[0].experience;
+    beaten.resolve_faint(&data, 0);
+    let defeat = beaten.mons[0].experience - before;
+    assert!(defeat > 0);
+    assert_eq!(caught(Rules::modern()), defeat, "Modern: a catch is worth a defeat");
+    assert_eq!(caught(Rules::firered()), 0, "FireRed original: none");
 }
 
 /// The legends from later games: the pier sailor lets the player onto the empty dock under Modern after the National POKeDEX and never under FireRed original.

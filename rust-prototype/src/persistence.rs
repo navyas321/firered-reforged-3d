@@ -339,17 +339,22 @@ impl Session {
         }
         self.data.use_modern_numbers(modern);
         let Session { data, state, .. } = self;
+        let mut worked_out = true;
         for p in &mut state.party {
             // The hit points keep what they were by the change of the most HP, never below 1 for one that stood and never above the new most
             // (FireRed's own CalculateMonStats formula wraps a 16-bit number when a preset's base HP is lower, which a change of rules must not do).
             let (hp, old_max) = (i32::from(p.hp), i32::from(p.stats[0]));
             if let Err(e) = p.recalculate(data) {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
+                worked_out = false;
             } else if hp != 0 && p.species != data.ids["SPECIES_SHEDINJA"] {
                 p.hp = (hp + i32::from(p.stats[0]) - old_max).clamp(1, i32::from(p.stats[0])) as u16;
             }
         }
-        state.stats_modern = Some(modern);
+        // Only when every Pokemon's stats were worked out: otherwise the flag stays and the next frame tries again.
+        if worked_out {
+            state.stats_modern = Some(modern);
+        }
     }
     /// The RUNNING SHOES, split by preset (the owner's choice, 2026-12-04). ONE rule, run every frame and when a save is loaded:
     /// the shoes are the player's while FireRed's flag (FLAG_SYS_B_DASH) is set, and the flag is set while the rules are not FireRed
@@ -1370,8 +1375,11 @@ pub(crate) mod tests {
 
     /// RULES-modern-mechanics section 6, test 4 (battle-rules-preset-parity): a save made under one preset loads under the other and changing the rules
     /// never changes what the game stores of a Pokemon (its kind, personality, experience, IVs, EVs, moves, friendship, ability, item and the rest of its
-    /// box form), in the team or in the boxes, both ways. The PP a Pokemon holds follows the rules' own numbers (MP-1: what it spent is kept), so it is the one
-    /// stored value left out; the stats are worked out again from the rules' base stats and are not stored.
+    /// box form), in the team or in the boxes, both ways. The save is compared as the whole party Pokemon and the boxes serialise, less two keys: the PP, which
+    /// follows the rules' own numbers (MP-1: what it spent is kept), and the stats, which are worked out from the rules' base stats and so follow the preset by
+    /// design; the stats are then checked on their own, each recomputed exactly from the save's level, IVs, EVs and nature with the loaded preset's base stats.
+    /// The four Pokemon (PIDGEY, RATTATA, BULBASAUR, SPEAROW) have the same base HP under both presets, so their current HP is the same too (a kind whose base HP
+    /// differs keeps its HP by the change of its most HP, as `follow_rules` does).
     pub(crate) fn a_save_made_under_one_preset_loads_under_the_other_with_every_pokemon_unchanged() {
         use firered_native_prototype::core::{BoxPokemon, OtId, Pokemon, Rules, State};
         let world = world();
@@ -1423,6 +1431,8 @@ pub(crate) mod tests {
             again.state.rules = Some(loaded);
             again.follow_rules();
             assert_eq!(again.state.rules().preset(), loaded.preset());
+            assert_eq!(again.data.modern_numbers, loaded.split, "the data's numbers are the loaded rules'");
+            assert_eq!(again.state.stats_modern, Some(loaded.split), "the team's stats are marked as worked out under the loaded rules'");
             assert_eq!(stored(&again.state), before, "made under {:?}, played under {:?}: every Pokemon's stored values are the same", made.preset(), loaded.preset());
             // The numbers that follow the preset, worked out again from the save's own inputs (level from its experience, IVs, EVs, nature) with
             // the loaded preset's base stats (CalculateMonStats), each exactly: the fault, if any, shows every input.

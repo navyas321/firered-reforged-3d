@@ -4945,7 +4945,7 @@ RATTATA") } else { name.to_string() };
             for _ in 0..1800 {
                 p.step(1. / 60., false, false);
                 if first.is_none() {
-                    first = p.shot.as_ref().map(|s| (s.side, s.target));
+                    first = p.shot.as_ref().map(|s| (s.side, s.target, s.weights, matches!(s.mods[1].pick, firered_native_prototype::big_moments::Pick::Wide), s.mods[1].up));
                 }
             }
             (p.battle_scenes, first)
@@ -4954,8 +4954,9 @@ RATTATA") } else { name.to_string() };
         let (firered_scenes, firered_first) = shots(Rules::firered());
         assert_eq!((modern_scenes, firered_scenes), (Scenes::Full, Scenes::Plain));
         assert_eq!(firered_first, None, "PLAIN plays none of the added camera");
-        // The faint's moment (MomentKind::Faint) is taken from the foe's side (side 1) looking at the side that fainted: the shot's side is 0, its target 1.
-        assert_eq!(modern_first, Some((0, 1)), "FULL's first shot is the faint's");
+        // The faint's moment (MomentKind::Faint, update_shot): taken from the other side (0) at the one that fainted (1), the middle shot only (weights 0, 1, 0), wide
+        // and a little low (the middle shot's pick Wide, up -0.3).
+        assert_eq!(modern_first, Some((0, 1, [0., 1., 0.], true, -0.3)), "FULL's first shot is the faint's");
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled

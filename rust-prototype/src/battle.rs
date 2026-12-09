@@ -5119,7 +5119,7 @@ impl Battle {
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
-    fn resolve_faint(&mut self, data: &Data, winner: usize) {
+    pub(crate) fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);

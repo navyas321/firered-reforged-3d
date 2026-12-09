@@ -50,6 +50,7 @@ pub fn rows() -> Vec<Row> {
         part("ev cap", Lib),
         part("category chip", Bin),
         part("shedinja ball", Lib),
+        part("catching gives experience", Lib),
         part("owed moves", Lib),
         part("split in the engine's turn", Lib),
         part("modern formula", Lib),
