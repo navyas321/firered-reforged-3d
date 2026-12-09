@@ -56,7 +56,6 @@ def with_closed_ledges_as_wall(fm):
     return dict(fm, tiles=tiles), closed
 
 
-LADDER_REACH = 1.0   # MC-3: a ladder whose foot is within a cell of a FireRed warp is that warp's ladder
 MB_LADDER = 0x61     # pokefirered include/constants/metatile_behaviors.h:73
 
 
@@ -93,34 +92,37 @@ def hole_anchors(holes, res):
     return out
 
 
-def ladder_foot(ladder, anchors, reach=LADDER_REACH):
-    """G4: where a ladder stands: the middle of the opening it is set in (the nearest of `anchors` within `reach` of its model's middle), else the model's
-    own middle, which leans to the side its frame and rungs are on and leaves the ladder off the hole."""
-    cx, cz = ladder['centre']
-    near = [(math.hypot(x - cx, z - cz), (x, z)) for x, z, _ in anchors or []]
-    near = [n for n in near if n[0] <= reach]
-    return min(near)[1] if near else (cx, cz)
-
-
-def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
-    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
-    (`warps`: [(cell, destination map)], the ones to another floor of the same cave) within `reach`. Returns
-    ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder]).
-    G4: with `anchors` (hole_anchors of the model's ground) the foot is the middle of the hole the ladder is set in, and the move only takes out
-    the model's lean: the ladder stays in its hole, which the ground keeps where it is, and the warp is the cell that hole lies in (within `reach`)."""
-    foot = [ladder_foot(t, anchors) for t in ladders]
-    pairs = sorted((math.hypot(foot[i][0] - c[0], foot[i][1] - c[1]), i, j)
-                   for i, t in enumerate(ladders) for j, (c, _) in enumerate(warps))
-    used_i, used_j, out = set(), set(), {}
-    for d, i, j in pairs:
-        if d <= reach and i not in used_i and j not in used_j:
-            c = warps[j][0]
-            held = foot[i] != tuple(ladders[i]['centre'])
-            to = foot[i] if held else (c[0], c[1])
-            out[i] = (tuple(c), (to[0] - ladders[i]['centre'][0], to[1] - ladders[i]['centre'][1]))
-            used_i.add(i)
-            used_j.add(j)
-    return out, [tuple(warps[j][0]) for j in range(len(warps)) if j not in used_j]
+def ladder_moves(ladders, warps):
+    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
+    to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go
+    has as many ladders on a floor as FireRed has ladder warps, and a ladder taken for no warp is taken away). A ladder stands ON its warp's cell
+    (D-890: a ladder and its opening are one thing, both go to the warp cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its
+    foot on the cell)}, [warps with no ladder])."""
+    n, m = len(ladders), len(warps)
+    dist = [[math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]) for c, _ in warps] for t in ladders]
+    # the least total over matching the smaller side into the larger, as a table over the subsets of the larger side used so far
+    small_is_ladder = n <= m
+    rows, cols = (n, m) if small_is_ladder else (m, n)
+    cost = (lambda r, c: dist[r][c]) if small_is_ladder else (lambda r, c: dist[c][r])
+    best = {0: (0.0, ())}
+    for r in range(rows):
+        nxt = {}
+        for used, (total, pick) in best.items():
+            for c in range(cols):
+                if used >> c & 1:
+                    continue
+                key, t = used | 1 << c, total + cost(r, c)
+                if key not in nxt or t < nxt[key][0] - 1e-12:
+                    nxt[key] = (t, pick + (c,))
+        best = nxt
+    pick = min(best.values(), key=lambda v: v[0])[1] if best else ()
+    pairs = [(r, c) if small_is_ladder else (c, r) for r, c in enumerate(pick)]
+    out, used_j = {}, set()
+    for i, j in pairs:
+        c = warps[j][0]
+        out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+        used_j.add(j)
+    return out, [tuple(warps[j][0]) for j in range(m) if j not in used_j]
 
 
 def cell_of(x, z):

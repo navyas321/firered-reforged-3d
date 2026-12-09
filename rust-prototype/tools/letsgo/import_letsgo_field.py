@@ -1728,7 +1728,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
             # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
-            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, anchors=area_rules.hole_anchors(md['holes'], md['res']))
+            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
             for i, (cell, (dx, dz)) in sorted(moves.items()):
                 for p in lads[i]['parts']:
                     md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
