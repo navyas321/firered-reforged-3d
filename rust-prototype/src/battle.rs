@@ -1670,6 +1670,12 @@ fn accuracy_roll_with(
             if hustle {
                 chained(3277);
             }
+            // The target's BRIGHT POWDER or LAX INCENSE (HOLD_EFFECT_EVASION_UP) is the same chain's last handler (data/items.ts 677 and 3315,
+            // onModifyAccuracy at priority -2, chainModify([3686, 4096])): one modify with the rest, then the stages. WIDE LENS and ZOOM LENS
+            // (onSourceModifyAccuracy, 7743 and 7855) are not items of this game.
+            if target_item.is_some_and(|h| h.effect == "HOLD_EFFECT_EVASION_UP") {
+                chained(3686);
+            }
             accuracy = modern_modify(move_accuracy, chain, 4096) * numerator / denominator;
         } else {
             // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
@@ -1692,7 +1698,10 @@ fn accuracy_roll_with(
                 accuracy = modern_modify(accuracy, 3277, 4096);
             }
         }
-        accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        // FireRed's own order (Cmd_accuracycheck 1089-1090): the item after the stages and the abilities, each rounded down. Today's rules took it above.
+        if !(today && engine) {
+            accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        }
         if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
