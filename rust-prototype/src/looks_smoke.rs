@@ -132,6 +132,9 @@ pub(super) struct LooksSmoke {
     slow: Vec<String>,
     /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
     outside: Vec<String>,
+    /// Each line of `slow` (true) or `outside` (false), by its index, with its frame's start and end: at the run's end the line is told what the
+    /// machine and the render world did beside it (stutter_smoke::machine_beside; the render world's frame is stamped only once it has ended).
+    beside: Vec<(bool, usize, std::time::Instant, std::time::Instant)>,
     look_frame: u32,
     /// The instant this check last ran (once a frame, the start of the game's own frame) and the reading of the cost then; the cost of every frame
     /// while a look played, by whether it was the look's first: (wall ms, process CPU ms, PC busy %).
@@ -222,6 +225,9 @@ impl LooksSmoke {
                 (id, class, at_self)
             })
             .collect();
+        if enabled {
+            super::stutter_smoke::start_stall_probe();
+        }
         Self {
             result: enabled.then_some(result),
             moves,
@@ -352,6 +358,7 @@ pub(super) fn drive(
     // read by bevy_time 0.17.3 lib.rs 154-171, so a frame's delta is an earlier frame's render, not the work this check sees done).
     let now = std::time::Instant::now();
     let frame_ms = sm.last_drive.map(|t| (now - t).as_secs_f32() * 1000.);
+    let frame_from = sm.last_drive;
     sm.last_drive = Some(now);
     let cost_now = read_cost();
     if cfg!(windows) && cost_now.is_none() && !sm.failures.iter().any(|f| f.starts_with("Windows gave no CPU times")) {
@@ -368,6 +375,10 @@ pub(super) fn drive(
     keys.release(KeyCode::Digit1);
     keys.release(KeyCode::Space);
     let finish = |sm: &mut LooksSmoke, session: &persistence::Session, exit: &mut MessageWriter<AppExit>| {
+        for (slow, i, from, to) in std::mem::take(&mut sm.beside) {
+            let line = if slow { &mut sm.slow[i] } else { &mut sm.outside[i] };
+            line.push_str(&format!("; {}", super::stutter_smoke::machine_beside(from, to)));
+        }
         let mut failures = sm.failures.clone();
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
@@ -893,7 +904,14 @@ pub(super) fn drive(
                         "{id} frame {} of its look: {ms:.0} ms (the kit's own part of it {:.2} ms; {made} shared materials made, {} parts, {} drawn; pieces made this frame: {}; recipe {} {}, first time seen: {}{spent})",
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
                     );
-                    if built { sm.slow.push(line) } else { sm.outside.push(line) }
+                    let from = frame_from.expect("a frame before the look's");
+                    if built {
+                        sm.beside.push((true, sm.slow.len(), from, now));
+                        sm.slow.push(line);
+                    } else {
+                        sm.beside.push((false, sm.outside.len(), from, now));
+                        sm.outside.push(line);
+                    }
                 }
             }
             if let Some(l) = &director.player.look {

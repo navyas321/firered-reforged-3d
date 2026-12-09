@@ -1433,7 +1433,8 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
-        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke))
+        // The battle looks smoke names what the render world did beside a slow frame (stutter_smoke::machine_beside).
+        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke || battle_looks))
         // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
         // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
         .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
