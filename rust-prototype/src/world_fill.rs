@@ -179,12 +179,19 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// A FireRed signpost: a cell whose behaviour is MB_SIGNPOST (metatile_behaviors.h) and that holds a sign event (the post the player
+/// reads). Its cell is blocked, but what blocks it is the post itself, standing on the ground (the metatile is the post drawn on the
+/// grass): no block is stood under it (stills-8: signs on a raised dirt block).
+pub fn is_signpost(m: &Map, c: Cell) -> bool {
+    m.behavior(c) == firered_native_prototype::MB_SIGNPOST && m.signs.iter().any(|s| s.at == c)
+}
+
 /// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
 /// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
 /// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
 pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
     m.signs.iter().map(|s| s.at)
-        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|&c| is_signpost(m, c) && !model_signs.contains(&c))
         .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
         .collect()
 }
@@ -556,7 +563,7 @@ pub fn drawn_doors(m: &Map, indoor: &dyn Fn(&str) -> bool, drawn: &[Cell]) -> Ve
 }
 
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
-/// face and beside it in the face's row, over blocked cells that are no tree, fence or sign, no further than `BODY_REACH`
+/// face and beside it in the face's row, over blocked cells that are no tree, fence, sign or signpost, no further than `BODY_REACH`
 /// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
 pub fn building_body(m: &Map, d: &KitDoor) -> Vec<Cell> {
     let side = Cell(d.into.1.abs(), d.into.0.abs());
@@ -568,7 +575,7 @@ pub fn building_body(m: &Map, d: &KitDoor) -> Vec<Cell> {
         m.in_bounds(c) && tile(m, c.0, c.1) == b'X' && !m.terrain_walkable(c) && !d.members.contains(&c)
             && a >= lo - BODY_REACH && a <= hi + BODY_REACH && (0..=BODY_DEEP).contains(&t)
             && !is_tree(m, metatile(m, c.0, c.1)) && !super::scenery_fit::FENCES.contains(&metatile(m, c.0, c.1))
-            && prop_at(m, c.0, c.1, &["sign"]).is_none()
+            && prop_at(m, c.0, c.1, &["sign"]).is_none() && !is_signpost(m, c)
     };
     let mut body: Vec<Cell> = Vec::new();
     let mut todo: Vec<Cell> = Vec::new();
@@ -697,10 +704,18 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     }
     let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
     let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
-    let inside = |x: i32, z: i32| around.iter().any(|(id, o)| {
-        let m = world.map(id);
-        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
-        drawn.contains(id) && lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
+    // The drawn maps' rectangles, found once (not a map lookup per cell: #746, the fill is made ahead a slice a frame).
+    let drawn_rects: Vec<(i32, i32, i32, i32)> = around
+        .iter()
+        .filter(|(id, _)| drawn.contains(id))
+        .map(|(id, o)| {
+            let m = world.map(id);
+            (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+        })
+        .collect();
+    let inside = |x: i32, z: i32| drawn_rects.iter().any(|&(ox, oz, w, h)| {
+        let (lx, lz) = (x - ox, z - oz);
+        lx >= 0 && lz >= 0 && lx < w && lz < h
     });
     for z in lo.1..hi.1 {
         for x in lo.0..hi.0 {
@@ -1211,6 +1226,52 @@ mod tests {
         assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
         assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
         assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
+    }
+
+    /// stills-8 (Fable read): signs stood on a raised dirt block. On Six Island and Seven Island's Trainer Tower, which the kit dresses,
+    /// the signpost's cell is blocked (tile X) with MB_SIGNPOST and a sign event: `is_signpost` says so, so the kit stands no stone there
+    /// (presentation.rs spawn_map_blocks) and the game's post stands on the ground. A blocked cell with MB_SIGNPOST and no sign event, or a
+    /// sign event on a plain tile (a statue), is no post. (Routes 4, 6 and 8, also named by the read, are drawn on Let's Go's own ground,
+    /// where no stone is stood on blocked cells: their pictures show the post on the grass; the read's lines there are misreads.)
+    #[test]
+    fn a_signpost_is_its_own_post_on_the_ground_not_a_block() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, at) in [("six_island", (9, 17)), ("seven_island_trainer_tower", (56, 8)), ("seven_island_trainer_tower", (50, 30))] {
+            let m = world.map(id);
+            let c = Cell(at.0, at.1);
+            assert_eq!(m.tiles[c.1 as usize].as_bytes()[c.0 as usize], b'X', "{id} {c:?} is blocked");
+            assert!(is_signpost(m, c), "{id} {c:?} is a signpost");
+        }
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = vec![firered_native_prototype::Sign { at: Cell(0, 0), lines: vec![], script: String::new(), facing: None }, firered_native_prototype::Sign { at: Cell(2, 0), lines: vec![], script: String::new(), facing: None }];
+        assert_eq!((0..3).map(|x| is_signpost(&m, Cell(x, 0))).collect::<Vec<_>>(), [true, false, false], "a post, MB_SIGNPOST with no sign, a sign on a plain tile");
+    }
+
+    /// The stone the kit leaves off a signpost always leaves the game's post (the real path the kit takes, on every outdoor map of the
+    /// game's world.json): every signpost no house, lab or sign prop covers is one `fillers` leaves bare and `bare_signposts` gives the
+    /// post (spawn_fillers, Filler::Sign); and no building the kit draws behind a door (`building_body`, stone 1.5 high) takes a signpost in.
+    #[test]
+    fn every_signpost_the_kit_leaves_stone_off_gets_the_post_and_no_building_takes_one() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let mut posts = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let filled = fillers(m, &|_, _| 0., true, &[], true, 1);
+            let bare = bare_signposts(m, &[], true, &filled);
+            for s in &m.signs {
+                if is_signpost(m, s.at) && prop_at(m, s.at.0, s.at.1, &["house", "lab", "sign"]).is_none() {
+                    let post = bare.contains(&s.at) || filled.iter().any(|(c, k)| *c == s.at && matches!(k, Filler::Sign));
+                    assert!(post, "{} {:?}: a signpost the kit leaves stone off has no post", m.id, s.at);
+                    posts += 1;
+                }
+            }
+            for d in kit_doors(m, &indoor) {
+                let body = building_body(m, &d);
+                assert!(!body.iter().any(|c| is_signpost(m, *c)), "{}: the building behind the door at {:?} takes a signpost in", m.id, d.cell);
+            }
+        }
+        assert!(posts > 0, "the game has signposts");
     }
 
     #[test]

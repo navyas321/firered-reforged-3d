@@ -31,6 +31,9 @@ pub enum Kind {
 /// A whole frame with fewer colours than this is blank (a screen has text, borders and fills: tens of colours).
 pub const SCREEN_FLAT_BELOW: usize = 3;
 
+/// Tests that fill the process's picture stores (this one and `sky_band`'s) hold this, so one never reads the other's pictures.
+#[cfg(test)]
+pub static STORE_LOCK: Mutex<()> = Mutex::new(());
 /// Every picture saved so far: its file (with its folder), its distinct colours and the least that makes it not flat.
 static PICTURES: Mutex<Vec<(PathBuf, usize, usize)>> = Mutex::new(Vec::new());
 /// The last result file written, so a picture that lands after it can still fail it.
@@ -93,6 +96,11 @@ fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
+/// Whether the capture of `file` has come back from the render side (`on_captured` recorded it).
+pub fn capture_recorded(file: &std::path::Path) -> bool {
+    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file))
+}
+
 /// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
     PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
@@ -108,16 +116,24 @@ pub fn flat_pictures_of(report: &std::path::Path) -> Vec<String> {
 /// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
 pub fn exit_code() -> AppExit {
     let flat = flat_pictures();
-    if flat.is_empty() {
+    let sky = super::sky_band::all_faults();
+    if !sky.is_empty() {
+        eprintln!("[sky-band] FAIL: ground in the sky: {}", sky.join("; "));
+    }
+    if flat.is_empty() && sky.is_empty() {
         AppExit::Success
     } else {
-        eprintln!("[flat-check] FAIL: flat picture(s): {}", flat.join(", "));
+        if !flat.is_empty() {
+            eprintln!("[flat-check] FAIL: flat picture(s): {}", flat.join(", "));
+        }
         AppExit::from_code(4)
     }
 }
 
 /// A smoke's result (a JSON object) as it is judged: with a flat picture among the saved ones, `passed` is false and `flat_pictures` names them.
 pub fn judge(m: &mut serde_json::Map<String, serde_json::Value>, report: &std::path::Path) {
+    // C17: ground drawn in the sky in one of its field pictures fails it too (sky_band).
+    super::sky_band::judge(m, report);
     let flat = flat_pictures_of(report);
     if flat.is_empty() {
         return;
@@ -133,8 +149,8 @@ pub fn wrote(path: &std::path::Path) {
     }
 }
 
-/// A picture landed flat after the result was written: the file is judged again.
-fn late() {
+/// A picture landed flat (or showed ground in the sky, `sky_band`) after the result was written: the file is judged again.
+pub(super) fn late() {
     let Some(path) = REPORT.lock().ok().and_then(|r| r.clone()) else { return };
     let Ok(Ok(serde_json::Value::Object(mut m))) = std::fs::read(&path).map(|b| serde_json::from_slice(&b)) else { return };
     judge(&mut m, &path);
@@ -203,10 +219,13 @@ pub fn release_shots(
     }
 }
 
-/// Saves the window's picture to `file` and counts its colours.
+/// Saves the window's picture to `file` and counts its colours. A field picture: the frame it is taken, it is checked for ground in the
+/// sky from the game's camera and meshes (C17, `sky_band::check`; test runs only).
 pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
+        let sky = file.clone();
+        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
     });
 }
@@ -275,6 +294,7 @@ mod tests {
     /// then flat blue) turns it into a FAIL that names the picture, in a smoke that said it passed; and a capture run's exit code is a failure.
     #[test]
     fn a_flat_picture_fails_the_verdict_and_a_real_still_does_not() {
+        let _store = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (w, h) = (320usize, 180usize);
         let dir = std::env::temp_dir().join("fr3d-flat-check-test");
         std::fs::create_dir_all(&dir).unwrap();
