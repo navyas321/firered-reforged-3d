@@ -11,6 +11,11 @@ import math
 EPS = 1e-9
 
 
+def area_cell(x, z):
+    """The cell a point is in (area_rules.cell_of)."""
+    return math.floor(x + 0.5), math.floor(z + 0.5)
+
+
 def _clip_axis(poly, axis, bound, keep_above):
     """Sutherland-Hodgman against one line: poly is a list of (x, z, bary); the part with coordinate >= bound (keep_above) or <= bound is kept."""
     out = []
@@ -44,7 +49,9 @@ def clip_to_cells(corners, cells):
     zs = [c[1] for c in corners]
     first = ((corners[0][0], corners[0][1], (1.0, 0.0, 0.0)), (corners[1][0], corners[1][1], (0.0, 1.0, 0.0)), (corners[2][0], corners[2][1], (0.0, 0.0, 1.0)))
     if _area(first) < EPS:
-        return []
+        # a face with no area seen from above (a vertical edge of the sea) is drawn whole when its middle is on the cells, else not at all
+        mid = area_cell((xs[0] + xs[1] + xs[2]) / 3, (zs[0] + zs[1] + zs[2]) / 3)
+        return None if mid in cells else []
     pieces = []
     outside = False
     for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1):

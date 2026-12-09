@@ -931,8 +931,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     continue
                 lone = next(q for q in range(3) if hi.count(hi[q]) == 1)
                 a, b2, c = tri[lone], tri[(lone + 1) % 3], tri[(lone + 2) % 3]
-                cut = lambda u, v: _between(u, v, (0.5 - colr[u]) / (colr[v] - colr[u]))
-                e1, e2 = cut(a, b2), cut(a, c)
+                cut_at = lambda u, v: _between(u, v, (0.5 - colr[u]) / (colr[v] - colr[u]))
+                e1, e2 = cut_at(a, b2), cut_at(a, c)
                 side = 1.0 if hi[lone] else 0.0
                 cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
         # A face the importer cuts (`cut`): its pieces' vertices are made between the corners', as the ground cuts above are.

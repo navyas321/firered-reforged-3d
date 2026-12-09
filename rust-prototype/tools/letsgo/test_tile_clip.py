@@ -64,6 +64,12 @@ def test_the_sea_over_vermilion_covers_only_its_water_cells_and_none_of_row_14()
     assert not any(c[1] == 14 and 11 <= c[0] <= 15 for c in seen)
 
 
+def test_a_face_with_no_area_is_whole_on_the_cells_else_dropped():
+    flat = [(0.0, 0.0), (0.3, 0.0), (0.1, 0.0)]
+    assert tile_clip.clip_to_cells(flat, {(0, 0)}) is None
+    assert tile_clip.clip_to_cells(flat, {(5, 5)}) == []
+
+
 def test_the_cut_is_a_hook_of_convert_and_of_the_harbour_sea_only():
     assert 'cut' in inspect.signature(gf2glb.convert).parameters
     import import_letsgo_field as imp
