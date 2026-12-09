@@ -3861,7 +3861,7 @@ pub(super) fn settle(
     }
     let mut bytes_after = 0usize;
     for id in uses.keys() {
-        bytes_after += meshes.get(*id).map_or(0, mesh_bytes);
+        bytes_after += mesh_bytes(meshes.get(*id).ok_or_else(|| format!("mesh {id:?} left Assets<Mesh> while the scene was settled"))?);
     }
     Ok(Some(SettleReport { meshes: uses.len(), bytes_before, bytes_after, assets_before, assets_after: meshes.len(), in_place, whole }))
 }

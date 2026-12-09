@@ -1020,7 +1020,8 @@ impl Scenery {
         let mut ids: Vec<String> = self.own_ground.iter().filter(|id| self.heights.contains_key(*id)).cloned().collect();
         ids.sort();
         for id in &ids {
-            let level = self.scene_level(id);
+            // fit_levels gives every outdoor map its level; a drawn map without one is a fault of the caller, said by name.
+            let level = *self.bases.get(id.as_str()).unwrap_or_else(|| panic!("fit_edges: the drawn map {id} has no level in bases (fit_levels gives every outdoor map one)"));
             let h = self.heights.get_mut(id).expect("listed above");
             if h.lift == 0. {
                 h.grid.iter_mut().for_each(|g| *g += level);
@@ -1060,7 +1061,7 @@ impl Scenery {
                 continue;
             }
             let (wb, hb, o) = (b.width() as f32, b.height() as f32, c.offset as f32);
-            let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, "dive" | "emerge" => continue, other => panic!("connection direction {other:?} is none of up, down, left, right, dive, emerge") };
+            let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, other => panic!("connection direction {other:?} is not up, down, left or right (World::validate refuses any other)") };
             let drawn = self.own_ground.contains(&b.id) && self.heights.contains_key(&b.id);
             let (a, w0, h0) = (world.map(id), world.map(id).width() as i32, world.map(id).height() as i32);
             for (k, slot) in out[edge].iter_mut().enumerate() {
@@ -4552,7 +4553,7 @@ mod tests {
                 }
                 borders += 1;
                 let (wb, hb, o) = (nb.width() as f32, nb.height() as f32, c.offset as f32);
-                let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, "dive" | "emerge" => continue, other => panic!("connection direction {other:?} is none of up, down, left, right, dive, emerge") };
+                let edge = match c.direction.as_str() { "up" => 0, "down" => 1, "left" => 2, "right" => 3, other => panic!("connection direction {other:?} is not up, down, left or right (World::validate refuses any other)") };
                 let n = if edge < 2 { nx } else { nz };
                 for k in 0..n {
                     let (i, j) = match edge { 0 => (k, 0), 1 => (k, nz - 1), 2 => (0, k), _ => (nx - 1, k) };
