@@ -1,7 +1,7 @@
 //! The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): no player ever sees "Sorry, this is closed for now."
 //! Every place that line stood in for is built or answered as FireRed answers when the thing is absent, and the list
 //! (`own_words::CLOSED_FOR_NOW`) and its line are deleted. This test keeps them deleted: no line of the game's code, outside a `//` comment line,
-//! holds the words, and none of the names of the list is back.
+//! holds the words, and neither the list's name (`CLOSED_FOR_NOW`), its line's name (`CLOSED_FOR_NOW_LINE`) nor `closed_line(` is back.
 
 use std::path::Path;
 
