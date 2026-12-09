@@ -298,8 +298,12 @@ pub(super) fn drive(
                     80 => {
                         sm.check(
                             "a full pocket: FireRed's line, nothing paid",
-                            !session.state.bag.unlimited && dialog == "You have no more room for this\nitem." && money == 3000 && in_bag(&session.data, &session.state, potion) == 0,
-                            format!("NO BAG LIMIT {}, {dialog:?}, money {money}", session.state.bag.unlimited),
+                            !session.state.bag.unlimited
+                                && session.state.bag.pockets[0].len() == firered_native_prototype::core::Bag::default().pockets[0].len()
+                                && dialog == "You have no more room for this\nitem."
+                                && money == 3000
+                                && in_bag(&session.data, &session.state, potion) == 0,
+                            format!("NO BAG LIMIT {}, ITEMS pocket {} places, {dialog:?}, money {money}", session.state.bag.unlimited, session.state.bag.pockets[0].len()),
                         );
                     }
                     86 => shot(sm, &mut c, "shop-full"),
@@ -328,6 +332,12 @@ pub(super) fn drive(
                 _ => match u {
                     12 => press(&mut keys, KeyCode::ShiftLeft),
                     24 => {
+                        let rules = session.state.rules();
+                        sm.check(
+                            "NO BAG LIMIT's row is back as it was, and the bag follows it",
+                            rules.bag_unlimited == sm.bag_row && session.state.bag.unlimited == rules.bag_unlimited(),
+                            format!("row {:?} (was {:?}), bag {}", rules.bag_unlimited, sm.bag_row, session.state.bag.unlimited),
+                        );
                         sm.check("no balls and no money: the clerk gives five", shop.open && dialog.starts_with("You have no POKé BALLS?") && in_bag(&session.data, &session.state, ball) == 5, format!("{dialog:?}, {} balls", in_bag(&session.data, &session.state, ball)));
                     }
                     30 => shot(sm, &mut c, "shop-net"),
