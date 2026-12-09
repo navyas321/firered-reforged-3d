@@ -2512,7 +2512,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
         # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
-        for k in sorted({k for c, (k, share) in bare.items()}):
+        # 0.19.0 (the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"): so does a counter FireRed draws round a corner (an L
+        # or a U, laid by the game as one row of pieces per rectangle, rooms.rs `rectangles`) and not as one whole piece: the game closes each
+        # corner with that bar, from the end of one rectangle's row to the side of the next one's.
+        cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")}
+        for k in sorted({k for c, (k, share) in bare.items()} | cornered):
             art = entry["pieces"].get(k, {})
             if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
                 src = os.path.join(dest, os.path.basename(art["path"]))
@@ -2520,8 +2524,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                 size = room_cover.straight_run(src, os.path.join(dest, run_file))
                 if size:
                     art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
-                elif os.path.exists(os.path.join(dest, run_file)):
-                    os.remove(os.path.join(dest, run_file))
+                else:
+                    if os.path.exists(os.path.join(dest, run_file)):
+                        os.remove(os.path.join(dest, run_file))
+                    if k in cornered:
+                        # The corner would stay open (the owner's 12-05 find): the import stops, naming the room and the piece.
+                        raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")

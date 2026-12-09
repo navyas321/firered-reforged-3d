@@ -137,6 +137,14 @@
    "first": 640,
    "count": 46
   },
+  "secondary/trainer_tower": {
+   "first": 640,
+   "count": 288
+  },
+  "secondary/island_harbor": {
+   "first": 640,
+   "count": 79
+  },
   "secondary/power_plant": {
    "first": 640,
    "count": 153
@@ -1780,16 +1788,16 @@
     "355",
     "356"
    ],
-   "kind": "unclear",
-   "note": "light blue panels beside the One Island machine: glass wall or floor"
+   "kind": "network machine",
+   "note": "0.19.0 rooms-sevii-by-rule: the light blue glass panels inside One Island's 7x5 machine (its other 25 metatiles are the network machine): part of it (was unclear: light blue panels beside the One Island machine)"
   },
   {
    "tileset": "secondary/pokemon_center",
    "ids": [
     "36e"
    ],
-   "kind": "unclear",
-   "note": "grey vertical bars: rails or cables (One Island)"
+   "kind": "cable",
+   "note": "0.19.0 rooms-sevii-by-rule: the grey bars on the wall at the right of One Island's machine, where its cables run into the wall (as the Sea Cottage's cable) (was unclear: grey vertical bars)"
   },
   {
    "tileset": "secondary/pokemon_center",
@@ -2377,8 +2385,8 @@
     "300",
     "301"
    ],
-   "kind": "unclear",
-   "note": "green bar at the wall foot: a bench or a low shelf"
+   "kind": "bookshelf",
+   "note": "0.19.0 rooms-sevii-by-rule: the top of the Resort Gorgeous house's green bookshelf (its lower half is Building 033/034, the 2x2 low green bookshelf) (was unclear: green bar at the wall foot)"
   },
   {
    "tileset": "secondary/pewter_gym",
@@ -6736,6 +6744,398 @@
    ],
    "kind": "wall",
    "note": "0.17.3 rooms-near: used once (B1F 25,6), blocked there: drawn as wall"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "288",
+    "289",
+    "28a",
+    "28b",
+    "28c",
+    "290",
+    "291",
+    "294",
+    "2ac",
+    "28d",
+    "2a1",
+    "2ad",
+    "2ce",
+    "2a2",
+    "2e9",
+    "308",
+    "2ea",
+    "2eb",
+    "2ed",
+    "2f1",
+    "2f2",
+    "2f3",
+    "2f5",
+    "31a",
+    "370",
+    "323",
+    "324",
+    "372",
+    "328",
+    "330",
+    "338",
+    "33b",
+    "33c",
+    "345",
+    "349",
+    "34a",
+    "34b",
+    "353",
+    "350",
+    "351",
+    "352",
+    "354",
+    "35b",
+    "360",
+    "361",
+    "362",
+    "390"
+   ],
+   "kind": "wall",
+   "note": "tower walls, glass walls, wall foot, roof edges"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "292",
+    "28f",
+    "295",
+    "2cb",
+    "29d",
+    "29e",
+    "376",
+    "28e",
+    "377",
+    "2e8",
+    "29f",
+    "2b6",
+    "2c1",
+    "2b7",
+    "2b4",
+    "2c0"
+   ],
+   "kind": "counter",
+   "note": "lobby counters"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2bd",
+    "2be",
+    "2c5",
+    "2c6"
+   ],
+   "kind": "healing machine",
+   "note": "2x2 on the counter"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2bf",
+    "2c7"
+   ],
+   "kind": "first-aid box",
+   "note": "red-cross box on the counter"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2d0",
+    "2d1",
+    "2d8",
+    "2d9"
+   ],
+   "kind": "monitor",
+   "note": "2x2 big screen on the wall"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2a8",
+    "2a9",
+    "2aa",
+    "2ab"
+   ],
+   "kind": "statue",
+   "note": "grey Pokemon statue"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2f0",
+    "2f8"
+   ],
+   "kind": "monitor",
+   "note": "small terminal with lights (Trainer Tower monitor)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2ba",
+    "2bb",
+    "2bc",
+    "2b5",
+    "2c2",
+    "2c3",
+    "2c4",
+    "2b9",
+    "36a",
+    "34d",
+    "34e",
+    "34f",
+    "355",
+    "356",
+    "357"
+   ],
+   "kind": "elevator door",
+   "note": "orange double door with its frame (36a lamp post beside it)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2c9"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2d7",
+    "2e0",
+    "2e1",
+    "2e2",
+    "2e3",
+    "2e4",
+    "2e5",
+    "2e6",
+    "2e7",
+    "300",
+    "301",
+    "302",
+    "303",
+    "304",
+    "305",
+    "306",
+    "307"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 (2e3 305 warp; 2f9 counter end)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2f9"
+   ],
+   "kind": "monitor",
+   "note": "0.19.0 rooms-sevii-by-rule: the lower half of the record terminal (2f8 above it), behaviour MB_TRAINER_TOWER_MONITOR 0xA3 on every floor (was listed with the stairs up as their counter end)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "30a",
+    "30b",
+    "30c",
+    "30d",
+    "30e",
+    "30f",
+    "310",
+    "311",
+    "363",
+    "364",
+    "365",
+    "366",
+    "367"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 (30f 365 warp)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2dd",
+    "2de"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "380",
+    "388",
+    "389"
+   ],
+   "kind": "pillar",
+   "note": "0.19.0 rooms-sevii-by-rule: the white pods with an orange band standing in three columns on every tower floor, blocked: pillars (was unclear: white pod with an orange band on a stand)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2fb",
+    "382",
+    "2fd"
+   ],
+   "kind": "counter",
+   "note": "0.19.0 rooms-sevii-by-rule: the front edge of the floor's back niche (the row under 2f3/398/2f5), blocked: a counter (was unclear: listed with the white pods)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "31c",
+    "378",
+    "371",
+    "31e",
+    "31f",
+    "379",
+    "321",
+    "322",
+    "32a",
+    "331",
+    "332",
+    "339",
+    "33a",
+    "346",
+    "373",
+    "37c",
+    "343",
+    "37b",
+    "340",
+    "341",
+    "325",
+    "326",
+    "32d",
+    "335",
+    "336",
+    "33d",
+    "33e",
+    "347",
+    "329",
+    "32e"
+   ],
+   "kind": "wall",
+   "note": "0.19.0 rooms-sevii-by-rule: the tower's sloped glass corners round the roof and its front below it, every cell blocked: wall (was unclear: diagonal blue and green glass panels)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "32b",
+    "32c",
+    "333",
+    "334",
+    "36b",
+    "36c"
+   ],
+   "kind": "doorway",
+   "note": "blue door (roof)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "368",
+    "369"
+   ],
+   "kind": "lamp post",
+   "note": "lamp on a post (roof)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "36d",
+    "374",
+    "37a"
+   ],
+   "kind": "wall",
+   "note": "yellow stripe wall (roof)"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "392",
+    "393",
+    "394",
+    "395",
+    "396",
+    "397",
+    "398",
+    "399",
+    "39a",
+    "39b",
+    "39c",
+    "39d",
+    "39e",
+    "39f"
+   ],
+   "kind": "monitor",
+   "note": "0.19.0 rooms-sevii-by-rule: the lit panel in the back wall of each floor's niche, one lamp per floor (1F one, 6F six): a floor indicator hung on the wall (was unclear: wall panels with orange lamps)"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
+    "28c",
+    "28e",
+    "28f",
+    "294",
+    "295",
+    "296",
+    "297",
+    "29d",
+    "2ac",
+    "2ad",
+    "2ae",
+    "2af"
+   ],
+   "kind": "pier",
+   "note": "walkable pier with rails and a ladder into the sea"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
+    "288",
+    "289",
+    "28a",
+    "28d",
+    "290",
+    "292",
+    "298",
+    "29a",
+    "2a5",
+    "2c3",
+    "2c4",
+    "2cb",
+    "2c5",
+    "2c6",
+    "2cd"
+   ],
+   "kind": "wall",
+   "note": "harbor building walls, pillars and the railing along the quay"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
+    "291",
+    "299"
+   ],
+   "kind": "monitor",
+   "note": "0.19.0 rooms-sevii-by-rule: the grey box with a screen on the wall beside the harbour door, blocked: a screen hung on the wall (was unclear: a ticket machine or an intercom)"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
+    "2c0",
+    "2c1",
+    "2c2",
+    "2c8",
+    "2c9",
+    "2ca"
+   ],
+   "kind": "doorway",
+   "note": "3x2 harbor door (2c9 walkable)"
   }
  ]
 }

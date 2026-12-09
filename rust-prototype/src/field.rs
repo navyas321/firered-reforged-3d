@@ -1132,12 +1132,20 @@ impl Vm {
                     map,
                 }));
             }
-            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
-            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 685-703): the field's weather. The kind it is told is kept (weather.rs): the
+            // Navel Rock summit's HO-OH scene clears the summit's shade with it. `setweather` only says which weather (SetSavedWeather); `doweather`
+            // puts it into force (SetNextWeather(GetSavedWeather())), and the light follows from there.
             "setweather" => {
-                let _kind = self.half(data)?;
+                // SetSavedWeather's TranslateWeatherNum (weather.rs `translate`): a weather this game does not draw is the script's error.
+                let kind = self.value(data, state)?;
+                crate::weather::translate(kind).map_err(|e| format!("setweather: {e}"))?;
+                state.weather_next = Some(kind);
             }
-            "doweather" => {}
+            "doweather" => {
+                if state.weather_next.is_some() {
+                    state.weather = state.weather_next;
+                }
+            }
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -1187,6 +1195,16 @@ impl Vm {
             }
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
+            }
+            // scrcmd.c ScrCmd_setstepcallback (705-709): ActivatePerStepCallback(ScriptReadByte). The one script that sets one is the Icefall
+            // Cave 1F's OnResume (STEP_CB_ICE, include/constants/field_tasks.h 8); the field runs the ice's step rule by the map
+            // (`specials_rest::ice_step`). Any other callback is not built and stops the script by name.
+            "setstepcallback" => {
+                const STEP_CB_ICE: u8 = 4;
+                let callback = self.byte(data)?;
+                if callback != STEP_CB_ICE {
+                    return Err(format!("Unported step callback {callback} (setstepcallback; only STEP_CB_ICE is built)"));
+                }
             }
             // scrcmd.c ScrCmd_animateflash: AnimateFlash(ScriptReadByte), then ScriptContext_Stop.
             "animateflash" => return Ok(Some(Host::AnimateFlash(self.byte(data)?))),
@@ -1806,12 +1824,13 @@ impl Vm {
                 return Ok(Some(Host::Message(address)));
             }
             // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
-            // built: the text is read and not drawn, and the width is 0 (VAR_0x8004), so FireRed's wait for the button goes on at once.
+            // built: the text is read and not drawn, and VAR_0x8004 is set to 0. No script reads that width: the one wait that would
+            // (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now (own_words::CLOSED_FOR_NOW).
             "braillemessage" => {
-                self.word(data)?;
+                let _text = self.word(data)?;
             }
             "getbraillestringwidth" => {
-                self.word(data)?;
+                let _text = self.word(data)?;
                 Self::write(state, 0x8004, 0)?;
             }
             // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,
@@ -2062,6 +2081,27 @@ pub(crate) mod tests {
 {}", trace.join("
 "));
         }
+    }
+
+    /// `setweather` only says which weather (SetSavedWeather); the field's weather changes with `doweather` (DoCurrentWeather), not before.
+    #[test]
+    fn setweather_waits_for_doweather() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "NavelRock_Summit_EventScript_HoOh").unwrap();
+        let (mut saved_unapplied, mut applied) = (false, false);
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 1) {
+                Ok(Step::End) => break,
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+            saved_unapplied |= state.weather_next == Some(0) && state.weather.is_none();
+            applied |= state.weather == Some(0);
+        }
+        assert!(saved_unapplied, "setweather 0 alone changes nothing");
+        assert!(applied, "doweather puts it into force");
     }
 
     #[test]
