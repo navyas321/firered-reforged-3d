@@ -1446,7 +1446,9 @@ mod tests {
     const RELEASED_NOT_BUILT: usize = 0;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 9_730;
+    /// 0.20.0 rooms-kanto-rest: 9,730 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
+    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 7,227. Cinnabar's Gym stays (its ten unclear cells are now gate).
+    const FIXTURE_CELLS_NOT_BUILT: usize = 7_227;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1897,11 +1899,15 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        assert_eq!(rules, [("needs nothing", 999), ("no rule", 2_700), ("piece rule", 385), ("structure", 5_646)]);
+        // 0.20.0 rooms-kanto-rest, by the rooms it builds: needs nothing 999 - Power Plant 969 = 30; no rule 2,700 - Power Plant 991 - Cinnabar 10
+        // (unclear -> gate) - Restaurant 2 - Fuchsia 1 - Saffron 1 = 1,695; piece rule 385 - Restaurant 32 - Fuchsia 2 - Saffron 2 - the gates 30 + 30
+        // = 289; structure 5,646 - Restaurant 35 - Fuchsia 99 - Saffron 269 - the gates 20 + 20 + Cinnabar 10 = 5,213.
+        assert_eq!(rules, [("needs nothing", 30), ("no rule", 1_695), ("piece rule", 289), ("structure", 5_213)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
-            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/power_plant (no row)", 991), ("secondary/trainer_tower (no row)", 862), ("unclear", 25)]
+            // (the Power Plant is built; unclear 25 - Cinnabar 10 - Restaurant 2 - Fuchsia 1 - Saffron 1 = 11)
+            [("porthole", 3), ("secondary/island_harbor (no row)", 819), ("secondary/trainer_tower (no row)", 862), ("unclear", 11)]
         );
     }
 
@@ -2587,6 +2593,56 @@ mod tests {
             bad.push(format!("{source}: no way over drawn floor from the door to {}, {} (before {})", front.0, front.1, if who.is_empty() { "the champion" } else { who }));
         }
         bad
+    }
+
+    /// 0.20.0 rooms-kanto-rest: FireRed's collision decides wall or floor, not the metatile's picture. In every built room, an open cell the
+    /// kind table calls wall or void is floor with no wall box, and a blocked cell it calls floor is a wall box. Only the Power Plant (MB_CAVE:
+    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose ten unclear cells are named
+    /// gate (the quiz gates), keeps its stand-in until a gate opens with its quiz.
+    #[test]
+    fn firereds_collision_decides_wall_or_floor() {
+        const OPEN_WALL: [(i32, i32); 22] = [
+            (1, 3), (9, 3), (11, 3), (21, 3), (32, 3), (22, 5), (25, 5), (13, 6), (16, 6), (3, 7), (6, 7), (22, 13), (25, 13), (38, 13), (41, 13),
+            (4, 19), (4, 23), (14, 23), (5, 28), (16, 28), (13, 33), (16, 33),
+        ];
+        const BLOCKED_FLOOR: [(i32, i32); 34] = [
+            (20, 5), (18, 6), (19, 6), (20, 6), (10, 7), (10, 13), (11, 13), (13, 13), (30, 13), (45, 13), (46, 13), (47, 13), (20, 18), (30, 18),
+            (1, 19), (10, 23), (20, 27), (9, 28), (10, 28), (10, 33), (24, 33), (25, 33), (34, 33), (40, 33), (41, 33), (42, 33), (43, 33), (44, 33),
+            (45, 33), (46, 33), (47, 33), (4, 39), (5, 39), (6, 39),
+        ];
+        let w = world();
+        let built = built_maps(&w);
+        assert!(built.iter().any(|m| m.source == "PowerPlant"), "the Power Plant is built");
+        for m in built {
+            let p = plan(m);
+            let (mut open_wall, mut blocked_floor) = (Vec::new(), Vec::new());
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    let CellKind::Kind(n) = cell_kind(m, c) else { continue };
+                    let walled = p.walls.iter().any(|b| b.rect == Rect::of_cell(c));
+                    if m.shipped_walkable(c) && matches!(n.as_str(), "wall" | "void") {
+                        assert!(!walled && p.floor.contains(&c), "{} {c:?}: open, called {n}: floor, no wall", m.source);
+                        open_wall.push((x, z));
+                    }
+                    if !m.shipped_walkable(c) && n == "floor" {
+                        assert!(walled, "{} {c:?}: blocked, called floor: a wall box", m.source);
+                        blocked_floor.push((x, z));
+                    }
+                }
+            }
+            if m.source == "PowerPlant" {
+                assert_eq!(open_wall, OPEN_WALL, "the Power Plant's open cells called wall");
+                assert_eq!(blocked_floor, BLOCKED_FLOOR, "the Power Plant's blocked cells called floor");
+            } else {
+                assert!(open_wall.is_empty() && blocked_floor.is_empty(), "{}: {open_wall:?} {blocked_floor:?}", m.source);
+            }
+        }
+        let gym = w.maps.iter().find(|m| m.source == "CinnabarIsland_Gym").unwrap();
+        for (x, z) in [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17)] {
+            assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
+        }
+        assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
     }
 
     #[test]
