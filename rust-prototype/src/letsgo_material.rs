@@ -1522,8 +1522,9 @@ mod chain_tests {
     /// picture file is committed, the push guard keeps every .glb out). `how` is test_mips.py's mode: `--write` as the importers
     /// write now, `--write-old` as they wrote before this row (PNG pictures, no chain, no clamp in the file). The file is asked for
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
-    /// server/mod.rs:750-763), and the test looks in the frame it lands. Returns the app, its folder and the leaf and the ramp.
-    fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Image>, Handle<Image>) {
+    /// server/mod.rs:750-763), and the test looks in the frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a
+    /// file that is loaded) and the leaf and the ramp.
+    fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}", std::process::id(), how.trim_start_matches('-')));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
@@ -1572,7 +1573,7 @@ mod chain_tests {
         let [leaf, ramp] = <[Handle<Image>; 2]>::try_from(held).expect("both pictures were taken in the frame the file landed");
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
-        (app, dir, leaf, ramp)
+        (app, dir, file, leaf, ramp)
     }
 
     /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is
@@ -1583,7 +1584,7 @@ mod chain_tests {
     /// both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering by the end of that frame.
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
-        let (mut app, dir, leaf, ramp) = tree_app("--write");
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write");
         {
             let images = app.world().resource::<Assets<Image>>();
             let picture = images.get(&leaf).expect("the leaf is in the main world until the render world takes it");
@@ -1618,7 +1619,7 @@ mod chain_tests {
         app.world_mut().resource_mut::<Sent>().0.clear();
         server.reload("tree.glb");
         let changed = |app: &App| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Modified { id: i } if *i == leaf.id()));
-        while !changed(&app) && !matches!(server.get_load_state(server.get_path_id("tree.glb").expect("the file has its id")), Some(LoadState::Failed(_))) {
+        while !changed(&app) && !matches!(server.load_state(&file), LoadState::Failed(_)) {
             app.update();
         }
         assert!(changed(&app), "the second read put a fresh copy of the leaf in its place");
@@ -1638,7 +1639,7 @@ mod chain_tests {
     /// no material holds yet keeps both worlds' usage, and a light ramp registered after its chain came back is clamped then.
     #[test]
     fn a_picture_written_before_its_chain_is_mipped_by_images_and_clamped_when_registered_late() {
-        let (mut app, dir, leaf, ramp) = tree_app("--write-old");
+        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old");
         assert_eq!(app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf arrived").texture_descriptor.mip_level_count, 1);
         // The chains are built on the task pool and given back by `images`: this ends by itself, once both are given back.
         let back = |app: &App| {
