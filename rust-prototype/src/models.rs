@@ -4052,7 +4052,7 @@ mod tests {
     fn every_outdoor_border_meets_without_a_step_or_a_change_of_shade() {
         use super::scenery_from;
         let Some(dir) = std::env::var_os("FR3D_ASSETS").map(std::path::PathBuf::from) else { return };
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut sc = scenery_from(&dir.join("letsgo/scenery.json"));
         // The levels and ramps the game fits once the world is there (`fill_bases`): what the player stands on.
         let fit = {

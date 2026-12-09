@@ -242,7 +242,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
             std::fs::write(dir.join(f), b"fixture").unwrap();
         }
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route1");
         let session = persistence::Session::open(Default::default(), false, &mut game, &world);
         let mut prefs = Preferences::load(Default::default());
