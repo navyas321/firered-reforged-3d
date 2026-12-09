@@ -2203,10 +2203,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                         cands = mdl.candidates(words, stairs, names, info.get("device", False))
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
+                        # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
+                        # its own size (one straight cell of a counter, one bush of a hedge), which a kind that repeats lays side by
+                        # side along its longer runs, and which covers half of a two-cell run unsqueezed. The largest is tried first.
                         if place == "own room" and info["class"] == "piece":
+                            # (a room the newest release shipped keeps its pieces as shipped, RC-24: its largest size only)
+                            fixed = frozen(name) and (name, kind) not in thawed
+                            sizes = [tuple(want[:2])] + ([] if fixed else sorted({tuple(w) for w in wants_of.get(kind, [])} - {tuple(want[:2])}, key=lambda s: -s[0] * s[1]))
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not (frozen(name) and (name, kind) not in thawed))]
+                                for size in sizes:
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
