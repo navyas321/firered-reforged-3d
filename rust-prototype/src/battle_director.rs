@@ -5459,7 +5459,7 @@ added to the POKéDEX.".into(), false), Beat::Flow(FlowStage::Ask), Beat::Line("
     /// asks after "Gotcha!" (the question replaces the line that the Pokemon joined the team), Modern asks nothing and keeps the line.
     pub(crate) fn the_nickname_question_follows_a_catch_only_under_the_nickname_after_a_catch_row() {
         use firered_native_prototype::core::Rules;
-        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
+        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into(), false), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
         let firered = gotcha_beats(base(), "Pidgey", false, Rules::firered().nickname_after_catch());
         assert!(firered.contains(&Beat::Flow(FlowStage::Ask)) && !firered.contains(&Beat::Line("Pidgey was added to your team.".into())), "{firered:?}");
         let modern = gotcha_beats(base(), "Pidgey", false, Rules::modern().nickname_after_catch());
