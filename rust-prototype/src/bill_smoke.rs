@@ -107,8 +107,8 @@ pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
     // The step is the number after `--fps`, read as main.rs reads it for motion_probe (a f64, used only above 0): anything else would leave the
     // take on the frame's own time, so it is named here.
     let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1));
-    if !fps.and_then(|v| v.parse::<f64>().ok()).is_some_and(|f| f > 0.) {
-        return Err(format!("--fps {fps:?}: not a number of frames a second above 0"));
+    if !fps.and_then(|v| v.parse::<f64>().ok()).is_some_and(|f| f.is_finite() && f > 0.) {
+        return Err(format!("--fps {fps:?}: not a finite number of frames a second above 0"));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
     Ok(Some(PathBuf::from(dir)))
@@ -304,12 +304,8 @@ pub(super) fn drive(
                             }
                         }
                     }
-                }
-            }
-            if sm.promo.is_some() {
-                // The take: set down PROMO_STEPS steps from the door, facing his first step; the frames start once Route 25 is drawn; walked
-                // to the door and in by the way-finding; in the cottage, once it is drawn and the door's fade has lifted, the checks as below.
-                if sm.t == 20 {
+                    // Set down on Route 25 in the same frame, PROMO_STEPS steps from the door and facing his first step: the take starts
+                    // with the team and the trainers it walks past already as they are (no frames counted before it).
                     match promo_start(&s.world) {
                         Ok((start, first)) => s.place("route25", start, Some(first)),
                         Err(e) => {
@@ -319,7 +315,11 @@ pub(super) fn drive(
                         }
                     }
                 }
-                if sm.t <= 20 {
+            }
+            if sm.promo.is_some() {
+                // The take: the frames start once Route 25 is drawn; walked to the door and in by the way-finding; in the cottage, once it is
+                // drawn and the door's fade has lifted, the checks as below.
+                if sm.t <= 5 {
                     return;
                 }
                 sm.via_door |= s.game.map == "route25";
@@ -648,7 +648,7 @@ fn save_frame(file: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, ResMut<BillSm
 mod tests {
     use super::*;
 
-    /// `--promo` asks for a fixed step a frame: `--fps` with no number after it, or one that is not above 0, stops the run, named (main.rs
+    /// `--promo` asks for a fixed step a frame: `--fps` with no number after it, or one that is not a finite number above 0 ("inf" would make the step 0 and stall the take), stops the run, named (main.rs
     /// would read no step from it and the take would run on the frame's own time).
     #[test]
     fn a_take_without_a_number_after_fps_is_refused() {
@@ -657,7 +657,7 @@ mod tests {
         let args = |fps: &[&str]| -> Vec<String> {
             ["game", "--bill-smoke", "--actor-scenes", "--promo", d.as_str(), "--fps"].iter().chain(fps).map(|a| a.to_string()).collect()
         };
-        for bad in [&[][..], &["--hour"][..], &["abc"][..], &["0"][..]] {
+        for bad in [&[][..], &["--hour"][..], &["abc"][..], &["0"][..], &["inf"][..], &["NaN"][..]] {
             assert!(promo_dir(&args(bad)).is_err_and(|e| e.starts_with("--fps")), "{bad:?}");
         }
         assert_eq!(promo_dir(&args(&["30"])).unwrap(), Some(dir));
