@@ -25,10 +25,18 @@
     "src/data/text/species_names.h": "73e87117c98828423b7fc15565bd2a839a0671665fb7c1c1b26264d7d7a8912f",
     "src/data/text/move_names.h": "d45a00ae94f33e294dd2fa742db1397fe1559fcf42ae553c8983f92d384b6bef",
     "src/trainer_tower_sets.c": "967c0e51db5d41af4ab1a640fa6d9469a38c8e850c718a80d9b28e88c2492590",
+    "src/strings.c": "08e3799f20dd90ae937808be25721d28c3465b4f2ebaba2e71321e52f72465c1",
+    "src/data/easy_chat/easy_chat_groups.h": "8937481ad53e4234c8871b876cf3018cbcc4cf020789db1de835ed37b3cdda2a",
+    "src/data/easy_chat/easy_chat_group_pokemon.h": "1480757a8d38f8ce183501e7fe097d079a0f2f4dda54809379b5ea063dfc46d6",
+    "src/data/easy_chat/easy_chat_group_move_1.h": "c453d4e66c7e6cb377b669d163dccd2bbce3b45f793edf4573666c8681846af5",
+    "src/data/easy_chat/easy_chat_group_move_2.h": "49a14a1c279e630b09e52ef8b322d8b411c424bc2f5dd38944865eef7937d0ce",
+    "src/data/easy_chat/easy_chat_group_pokemon2.h": "41629bdc92cad5da62b83083b616dbe95483243b43c2acd367861fa787c3bd80",
+    "src/data/easy_chat/easy_chat_words_by_letter.h": "65801e961edfe3164eabf28fa06ee1f73818dcb681fd3d20b1ceaf171d52b36d",
     "src/text.c": "5696f49443eeaaac74b530421ac7f0cbfc71996c557399583788111c322dd80c",
-    "charmap.txt": "4da662317b3b5109a52064f9012d85b644d1dbf0f3f24243374aeef4cf25f061",
-    "src/strings.c": "08e3799f20dd90ae937808be25721d28c3465b4f2ebaba2e71321e52f72465c1"
+    "charmap.txt": "4da662317b3b5109a52064f9012d85b644d1dbf0f3f24243374aeef4cf25f061"
   },
   "words": 1037,
-  "glyphs": 36
+  "glyphs": 36,
+  "groups": 21,
+  "letters": 27
 }

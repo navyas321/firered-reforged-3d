@@ -1649,14 +1649,20 @@ pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
     /// The maps drawn.
     pub now: Vec<String>,
+    /// Maps held but not drawn: inside a building, the outdoor maps drawn when it was entered (held-map-set-door-lift), so that going
+    /// back out reads nothing and the fade lifts as soon as the place is built. A building's room is small next to them; the peak is
+    /// the outdoor set's either way.
+    pub kept: Vec<String>,
     /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
     pub for_map: String,
 }
 impl SceneResidency {
-    /// Holds exactly the `now` maps' scenes (those that have any) and lets go of the rest. A map already held is not asked for again.
-    pub fn keep(&mut self, now: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        self.handles.retain(|id, _| now.contains(id));
+    /// Holds exactly the `now` maps' scenes (those that have any) and those of the `also` maps already held, and lets go of the rest. A map
+    /// already held is not asked for again; an `also` map not held is not asked for.
+    pub fn keep(&mut self, now: &[String], also: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| now.contains(id) || also.contains(id));
         self.now = now.to_vec();
+        self.kept = also.iter().filter(|id| !now.contains(id) && self.handles.contains_key(*id)).cloned().collect();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
@@ -2557,6 +2563,8 @@ pub(super) fn update(
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
+                        // A hop in place (MOVEMENT_ACTION_JUMP_IN_PLACE_*): FireRed's high jump table (actors::hop_lift).
+                        transform.translation.y += field.actors.hop_of(id);
                         transform.rotation *= Quat::from_rotation_z(wave.roll);
                     } else {
                         *visibility = Visibility::Hidden;
@@ -2941,6 +2949,17 @@ pub(super) fn update(
             }
             continue;
         }
+        // Off the mount: the usual clip is played again even when it is the one that was current before he got on (the bicycle row,
+        // 12-08 v0.18.6 install copy: RED stayed crouched on foot, the riding motion still playing, because Idle "had not changed").
+        // The riding motion is stopped here, not left to the transition: AnimationTransitions::play fades out only an old clip that is not
+        // paused (bevy_animation 0.17.3 transition.rs:78-100), and a world standing still (a menu, a line) pauses every clip, so a ride
+        // clip paused when he got off would play on under Idle forever.
+        let got_off = playback.riding.take().is_some();
+        if got_off {
+            for (_, node) in &playback.named {
+                player.stop(*node);
+            }
+        }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -2955,7 +2974,7 @@ pub(super) fn update(
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
         let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
-        if want != playback.current {
+        if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
             let field_clips = playback.current < 3 && want < 3;
@@ -3069,30 +3088,138 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
-/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds and how
-/// many the camera may see, where it stands, how far the farthest of its meshes is from that, and where RED stands (None: no mount root).
+/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds, how
+/// many may be seen (visibility) and how many some view saw last frame (`ViewVisibility`, after culling; set by ANY view, a light's shadow
+/// view included, so not proof of a draw: the owner's 0.17.3 ride and the
+/// 12-08 v0.18.6 install copy drew no bicycle while every mesh was "visible"), where it stands, how far the farthest of its meshes is from
+/// that, and where RED stands (None: no mount root).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MountDraw {
     pub ready: bool,
     pub failed: bool,
     pub meshes: usize,
     pub seen: usize,
+    pub viewed: usize,
     pub root: Vec3,
     pub far: f32,
     pub player: Option<Vec3>,
 }
-pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
     let (entity, root, visibility, at) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount))?;
-    let (mut all, mut seen, mut far) = (0, 0, 0f32);
+    let (mut all, mut seen, mut viewed, mut far) = (0, 0, 0, 0f32);
     for child in children.iter_descendants(entity) {
-        if let Ok((inherited, place)) = meshes.get(child) {
+        if let Ok((inherited, view, place)) = meshes.get(child) {
             all += 1;
             seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+            viewed += usize::from(view.get());
             far = far.max(place.translation().distance(at.translation()));
         }
     }
     let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
-    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, root: at.translation(), far, player })
+    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, viewed, root: at.translation(), far, player })
+}
+/// The riding motions the player's model plays now, read from its AnimationPlayer (what is drawn, not what the Character asks for): none
+/// may play once he is off (the bicycle row, 12-08: on foot RED stayed crouched in the bicycle's riding motion). An error, named, unless
+/// exactly one AnimationPlayer plays the player's model and that model has riding motions: with none to read, "none playing" proves nothing.
+pub(super) fn player_ride_clips(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, players: &Query<(&AnimationPlayer, &Playback)>) -> Result<Vec<String>, String> {
+    let mine: Vec<_> = players.iter().filter(|(_, pb)| roots.get(pb.owner).is_ok_and(|(_, r, _, _)| matches!(r.role, Role::Player))).collect();
+    let [(player, pb)] = mine[..] else { return Err(format!("{} animation players play the player's model, not one", mine.len())) };
+    if pb.named.is_empty() {
+        return Err("the player's model has no riding motions (no clip called Ride...) to read".to_string());
+    }
+    Ok(pb.named.iter().filter(|(_, node)| player.is_playing_animation(*node)).map(|(n, _)| n.clone()).collect())
+}
+/// A ride smoke's look at the ridden mount (FR3D_RIDE_SMOKE set): every two seconds of real time while a mount stands, one `[mount]` line for
+/// its root and one for each of its meshes: whether the mesh asset is loaded, may be seen, was seen by some view last frame, its box, and its
+/// material with its base texture (loaded, size, mips, pixels in memory). The bicycle row (12-08): on the v0.18.6 install copy every mesh
+/// was "visible" and none was drawn; these lines say which part of the draw is missing.
+pub(super) fn mount_report(
+    roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>,
+    children: Query<&Children>,
+    parts: Query<(&Mesh3d, &InheritedVisibility, &ViewVisibility, Option<&bevy::camera::primitives::Aabb>, Option<&MeshMaterial3d<super::letsgo_material::FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>, &GlobalTransform)>,
+    (meshes, field, standard, images): (Res<Assets<Mesh>>, Res<Assets<super::letsgo_material::FieldMaterial>>, Res<Assets<StandardMaterial>>, Res<Assets<Image>>),
+    cameras: Query<(Entity, &Camera, &bevy::camera::visibility::VisibleEntities, Option<&RenderLayers>)>,
+    time: Res<Time<Real>>,
+    mut next: Local<f32>,
+) {
+    if std::env::var_os("FR3D_RIDE_SMOKE").is_none() || time.elapsed_secs() < *next {
+        return;
+    }
+    let Some((entity, root, visibility, at)) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount)) else { return };
+    *next = time.elapsed_secs() + 2.;
+    eprintln!("[mount] t {:.1} {} ready {} failed {} visibility {:?} at {:?} scale {:?}", time.elapsed_secs(), root.key, root.ready, root.failed, visibility, at.translation(), at.scale());
+    let texture = |h: Option<&Handle<Image>>| match h {
+        None => "no texture".to_string(),
+        Some(h) => match images.get(h) {
+            None => "image not loaded".to_string(),
+            Some(i) => format!("{}x{} mips {} pixels {}", i.width(), i.height(), i.texture_descriptor.mip_level_count, if i.data.is_some() { "in memory" } else { "not in memory" }),
+        },
+    };
+    for child in children.iter_descendants(entity) {
+        let Ok((mesh, inherited, view, aabb, fm, sm, g)) = parts.get(child) else { continue };
+        let material = match (fm, sm) {
+            (Some(m), _) => field.get(&m.0).map_or("field material not loaded".to_string(), |f| format!("field material, base texture {}", texture(f.base.base_color_texture.as_ref()))),
+            (None, Some(m)) => standard.get(&m.0).map_or("standard material not loaded".to_string(), |f| format!("standard material, base texture {}", texture(f.base_color_texture.as_ref()))),
+            (None, None) => "no material".to_string(),
+        };
+        eprintln!("[mount]   mesh {} visible {} viewed {} box {:?} at {:?} | {}", if meshes.get(&mesh.0).is_some() { "loaded" } else { "not loaded" }, inherited.get(), view.get(), aabb.map(|a| (a.center, a.half_extents)), g.translation(), material);
+    }
+    // Which camera saw them (`ViewVisibility` is set by ANY view: the 12-08 train run said "viewed 6" while its stills showed no bicycle):
+    // each camera's own list of what it will draw (`VisibleEntities`, every class), with its order, whether it is on and what it draws into.
+    let parts_of: Vec<Entity> = children.iter_descendants(entity).filter(|e| parts.get(*e).is_ok()).collect();
+    for (camera_entity, camera, visible, layers) in &cameras {
+        let seen = visible.entities.values().flatten().filter(|e| parts_of.contains(e)).count();
+        let target = match &camera.target {
+            RenderTarget::Window(_) => "window",
+            RenderTarget::Image(_) => "image",
+            _ => "other",
+        };
+        eprintln!("[mount]   camera {camera_entity} order {} active {} into {target} layers {:?}: {seen} of {} mount meshes in its list", camera.order, camera.is_active, layers.map(|l| l.iter().collect::<Vec<_>>()), parts_of.len());
+    }
+}
+
+/// The ride smoke's report of the mount from the render world, once in 2 seconds (FR3D_RIDE_SMOKE runs only): for each of the mount's meshes,
+/// whether the render world holds its instance (`RenderMeshInstances`), its vertex buffer (`MeshAllocator`), its material instance and the
+/// prepared material, and how many views' draw lists (`RenderVisibleEntities`) hold it. The main world's report says what a camera saw; this
+/// says where between that and the draw the bicycle of the 12-08 train run was lost (no colour and no shadow while "viewed").
+pub(super) fn mount_render_report(
+    mut main: ResMut<bevy::render::MainWorld>,
+    instances: Res<bevy::pbr::RenderMeshInstances>,
+    allocator: Res<bevy::render::mesh::allocator::MeshAllocator>,
+    material_instances: Res<bevy::pbr::RenderMaterialInstances>,
+    prepared: Res<bevy::render::erased_render_asset::ErasedRenderAssets<bevy::pbr::PreparedMaterial>>,
+    views: Query<&bevy::render::view::RenderVisibleEntities>,
+    mut next: Local<f32>,
+) {
+    let now = main.resource::<Time<Real>>().elapsed_secs();
+    if now < *next {
+        return;
+    }
+    let mut roots = main.query::<(Entity, &Character)>();
+    let Some(root) = roots.iter(&main).find(|(_, r)| matches!(r.role, Role::Mount)).map(|(e, _)| e) else { return };
+    *next = now + 2.;
+    let mut children = main.query::<&Children>();
+    let mut meshes = main.query::<&Mesh3d>();
+    let world: &bevy::ecs::world::World = &main;
+    let parts: Vec<(Entity, AssetId<Mesh>)> = {
+        let (children, meshes) = (children.query(world), meshes.query(world));
+        children.iter_descendants(root).filter_map(|e| meshes.get(e).ok().map(|m| (e, m.0.id()))).collect()
+    };
+    let lists: Vec<Vec<Entity>> = views.iter().map(|v| v.entities.values().flatten().map(|(_, m)| m.id()).collect()).collect();
+    for (e, mesh) in parts {
+        let main_entity = bevy::render::sync_world::MainEntity::from(e);
+        let material = material_instances.instances.get(&main_entity).map(|m| m.asset_id);
+        eprintln!(
+            "[mount-render] t {now:.1} {e}: instance {} (its mesh {}), vertices {}, material instance {}, prepared {}, in {} of {} views' lists",
+            instances.mesh_asset_id(main_entity).is_some(),
+            instances.mesh_asset_id(main_entity).map_or("none", |m| if m == mesh { "the same" } else { "another" }),
+            allocator.mesh_vertex_slice(&mesh).is_some(),
+            material.is_some(),
+            material.is_some_and(|m| prepared.get(m).is_some()),
+            lists.iter().filter(|l| l.contains(&e)).count(),
+            lists.len(),
+        );
+    }
 }
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
@@ -3718,6 +3845,37 @@ mod tests {
         let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
     }
+    /// held-map-set-door-lift: inside a building the outdoor maps held when it was entered stay held, not drawn and not waited for; going
+    /// back out reads none of them again; a map never held is not asked for as `also`.
+    #[test]
+    fn the_outdoor_maps_stay_held_inside_a_building_and_going_out_reads_nothing() {
+        use super::SceneResidency;
+        use bevy::prelude::{Handle, Scene};
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("viridian", 2), ("route1", 1), ("route2", 1), ("center", 1), ("pewter", 1)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 4);
+        // Into the Pokemon Center: the room is drawn, the outdoor set is kept (pewter, never held, is not asked for).
+        held.keep(&ids(&["center"]), &ids(&["viridian", "route1", "route2", "pewter"]), &paths, &load);
+        assert_eq!(held.now, ids(&["center"]));
+        assert_eq!(held.kept, ids(&["viridian", "route1", "route2"]));
+        assert_eq!(asked.get(), 5, "only the room's scene was asked for");
+        let mut all: Vec<&String> = held.handles.keys().collect();
+        all.sort();
+        assert_eq!(all, ["center", "route1", "route2", "viridian"]);
+        held.for_map = "center".into();
+        assert_eq!(held.pending("center", &|_: &Handle<Scene>| false), 1, "only the drawn room is waited for");
+        // Back out: the outdoor set is drawn again and nothing is read; the room is let go.
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 5, "going back out reads nothing");
+        assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
+    }
+
     /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
     /// is not loaded again, a map without scenery is never asked for, and the fade waits for a drawn map still loading.
     #[test]
@@ -3731,16 +3889,16 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &[], &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &paths, &load);
+        held.keep(&ids(&["b", "c"]), &[], &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &paths, &load);
+        held.keep(&[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
-        held.keep(&ids(&["a"]), &paths, &load);
+        held.keep(&ids(&["a"]), &[], &paths, &load);
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
         held.for_map = "a".into();
@@ -3853,11 +4011,11 @@ mod tests {
             (0..5).map(|_| app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()))).collect(),
         );
         let load = |_: &str| made.borrow_mut().pop().expect("one scene made for each file");
-        held.keep(&ids(&["a", "b"]), &paths, &load);
+        held.keep(&ids(&["a", "b"]), &[], &paths, &load);
         assert!(made.borrow().is_empty(), "every file of a and b was asked for");
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 5, "a's 2 scenes and b's 3 are held");
-        held.keep(&ids(&["b"]), &paths, &load);
+        held.keep(&ids(&["b"]), &[], &paths, &load);
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
         assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
@@ -4732,15 +4890,20 @@ mod mount_draw_tests {
         let read = |world: &mut bevy::ecs::world::World| {
             world
                 .run_system_once(
-                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
+                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>| {
                         mount_draw(&roots, &children, &meshes)
                     },
                 )
                 .unwrap()
         };
         let counts = |d: Option<MountDraw>| d.map(|d| (d.ready, d.failed, d.meshes, d.seen));
+        let viewed = |d: Option<MountDraw>| d.map(|d| d.viewed);
         assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
-        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let d = read(&mut world).unwrap();
+        assert_eq!((d.meshes, d.seen, d.viewed), (1, 1, 0), "a visible mesh no view saw (culled by every view) is not viewed");
+        world.entity_mut(mesh).get_mut::<ViewVisibility>().unwrap().set();
+        assert_eq!(viewed(read(&mut world)), Some(1), "a mesh a camera saw is viewed");
         let d = read(&mut world).unwrap();
         assert_eq!((d.meshes, d.seen), (1, 1), "a visible mesh under the mount is drawn");
         assert!(d.far < 1. && d.root == Vec3::new(1., 0., 1.) && d.player.is_none(), "its meshes stand at the mount: {d:?}");
