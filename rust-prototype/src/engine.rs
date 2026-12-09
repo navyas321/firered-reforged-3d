@@ -12844,6 +12844,28 @@ mod tests {
         }
     }
 
+    /// METRONOME used in a real battle under the modern rules draws through `modern_metronome_pool`: over 300 seeds the move it calls (the "used X!" line after its
+    /// own) is always one of the pool's, never COPYCAT, AFTER YOU, QUASH, METRONOME or THIEF, and more than one different move is called.
+    #[test]
+    fn metronome_in_a_battle_calls_a_move_of_the_flagged_pool() {
+        let (b0, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+        let pool: Vec<String> = modern_metronome_pool(&b0, &all).iter().map(|id| all.move_names[id].clone()).collect();
+        let banned: Vec<String> = ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"].iter().map(|id| all.move_names[*id].clone()).collect();
+        assert!(banned.iter().all(|n| !pool.contains(n)), "{banned:?}");
+        let mut called = std::collections::BTreeSet::new();
+        for seed in 1..=300u32 {
+            let (mut b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+            b.rng = battle::Rng { state: seed, calls: 0 };
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let used: Vec<String> = said_since(&b, 0).into_iter().filter_map(|l| l.strip_prefix("BULBASAUR used ").and_then(|r| r.strip_suffix('!')).map(String::from)).collect();
+            assert_eq!(used.first().map(String::as_str), Some("METRONOME"), "seed {seed}: {used:?}");
+            assert_eq!(used.len(), 2, "seed {seed}: METRONOME and the move it called: {used:?}");
+            assert!(pool.contains(&used[1]) && !banned.contains(&used[1]), "seed {seed}: called {} which is not of the pool", used[1]);
+            called.insert(used[1].clone());
+        }
+        assert!(called.len() > 1, "{called:?}");
+    }
+
     /// GRAVITY's onModifyMove (moves.ts 7832-7837): a move METRONOME calls is stopped as the user's own would be. METRONOME draws FLY:
     /// with no GRAVITY BULBASAUR flies up; under GRAVITY it can't use FLY, stays down and the foe is untouched.
     #[test]
