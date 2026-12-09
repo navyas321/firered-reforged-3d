@@ -3073,7 +3073,21 @@ mod tests {
         let missed: usize = bad.values().map(Vec::len).sum();
         eprintln!("warp census: {warps} warps in {looked} rooms ({skipped} rooms not built yet, counted in the list above), {missed} with nothing drawn on them, in {} rooms", bad.len());
         assert!(looked > 0, "no room was looked at");
-        assert!(lifts >= 5, "the lifts' doors are looked at too: {lifts} dynamic warps (Silph Co., Celadon store, Rocket Hideout, Trainer Tower)");
+        assert_eq!(lifts, 6, "the lifts' doors are looked at too: the six dynamic warps of the four lifts");
+        // Each lift's own door, by name: among its ways out, and shown (its exit mat, or the opening in the wall row below it).
+        for (lift, doors) in [
+            ("silph_co_elevator", vec![Cell(2, 5)]),
+            ("celadon_dept_store_elevator", vec![Cell(2, 5), Cell(2, 6)]),
+            ("rocket_hideout_elevator", vec![Cell(1, 5), Cell(2, 5)]),
+            ("trainer_tower_elevator", vec![Cell(2, 5)]),
+        ] {
+            let m = w.map(lift);
+            let (p, ways) = (plan(m), ways_out(m));
+            let steps = stair_steps(m, &p);
+            for c in doors {
+                assert!(ways.contains(&c) && shown(m, &p, &steps, c), "{lift}: its door {c:?} is a way out with its marker");
+            }
+        }
         assert!(bad.is_empty(), "{missed} warps with nothing drawn on them (a door, an opening that shows the light outside, a mat or a way between floors is what shows one), by map: {bad:#?}");
         assert!(arrivals.0 > 0, "no outdoor door into a room was looked at");
         assert!(unbuilt.is_empty(), "{n_unbuilt} warps with nothing drawn on them in rooms whose plan is not complete, by map: {unbuilt:#?}");
