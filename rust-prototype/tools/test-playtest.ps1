@@ -483,3 +483,5 @@ json.dump(json.loads(open(sys.argv[0][:-3] + '.rows.json').read()), open(out, 'w
 }
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
+# The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
+exit 0
