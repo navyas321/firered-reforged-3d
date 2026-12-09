@@ -466,6 +466,52 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
     out
 }
 
+/// stills11-caves-no-exits: FireRed's ways a cave draws in its ground and its rock (pokefirered include/constants/metatile_behaviors.h:72-77).
+pub const MB_CAVE_DOOR: u16 = 0x60;
+pub const MB_LADDER: u16 = 0x61;
+/// MB_EAST_, MB_WEST_, MB_NORTH_, MB_SOUTH_ARROW_WARP, each with the step that takes one through it.
+pub const ARROW_WARPS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
+
+/// What the kit stands at a way of a map it alone draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaveWayKind {
+    /// Let's Go's cave ladder, on FireRed's ladder cell (MB_LADDER).
+    Ladder,
+    /// Let's Go's cave mouth, in the rock cell one walks into: a cave door (MB_CAVE_DOOR) or the cell an arrow warp leads into; with the
+    /// way one walks through it (the mouth opens towards the cell one comes from).
+    Mouth(Cell),
+}
+
+/// A way of a map the kit alone draws (stills11-caves-no-exits: Lost Cave, Navel Rock, Mt. Ember and Icefall Cave showed none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaveWay {
+    pub kind: CaveWayKind,
+    /// The warp's cell.
+    pub warp: Cell,
+    /// Where the piece stands: the ladder's cell, or the rock cell the mouth is set in.
+    pub cell: Cell,
+}
+
+/// The ways of a map the kit alone draws: a ladder on each warp FireRed puts on a ladder cell, a mouth in each cave door (walked into the
+/// way `doors::way_of` reads it) and in the cell each arrow warp leads into. A cave door the rule finds no way into has no row (the tests
+/// fail for it).
+pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
+    let mut out = Vec::new();
+    for w in &m.warps {
+        let b = m.behavior(w.at);
+        if b == MB_LADDER {
+            out.push(CaveWay { kind: CaveWayKind::Ladder, warp: w.at, cell: w.at });
+        } else if b == MB_CAVE_DOOR {
+            if let Some(into) = way_of(m, w.at) {
+                out.push(CaveWay { kind: CaveWayKind::Mouth(into), warp: w.at, cell: w.at });
+            }
+        } else if let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) {
+            out.push(CaveWay { kind: CaveWayKind::Mouth(*step), warp: w.at, cell: w.at.offset(*step) });
+        }
+    }
+    out
+}
+
 /// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
 /// dressed with the kit alone.
 pub const KIT_BLOCK_HIGH: f32 = 0.5;
@@ -705,6 +751,45 @@ pub fn people_in_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// stills11-caves-no-exits (the 40 caves of stills-11 the kit alone draws: Lost Cave 15, Navel Rock 8, Mt. Ember 13, Icefall Cave 4): every warp on a ladder cell
+    /// gets the kit's ladder on that cell, every cave door its mouth in that cell walked into from the open side, and every arrow warp its
+    /// mouth in the rock cell the arrow leads into, on the real world.json; one way per such warp, none for another warp.
+    #[test]
+    fn every_way_of_a_kit_cave_gets_its_piece() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let caves = ["lost_cave_entrance", "lost_cave_room1", "lost_cave_room2", "lost_cave_room3", "lost_cave_room4", "lost_cave_room5",
+            "lost_cave_room6", "lost_cave_room7", "lost_cave_room8", "lost_cave_room9", "lost_cave_room10", "lost_cave_room11", "lost_cave_room12",
+            "lost_cave_room13", "lost_cave_room14", "navel_rock_1f", "navel_rock_b1f", "navel_rock_base", "navel_rock_base_path_b1f",
+            "navel_rock_base_path_b2f", "navel_rock_base_path_b3f", "navel_rock_base_path_b10f", "navel_rock_base_path_b11f", "mt_ember_exterior",
+            "mt_ember_ruby_path_1f", "mt_ember_ruby_path_b1f", "mt_ember_ruby_path_b1f_stairs", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b2f_stairs",
+            "mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b4f", "mt_ember_ruby_path_b5f", "mt_ember_summit", "mt_ember_summit_path_1f",
+            "mt_ember_summit_path_2f", "mt_ember_summit_path_3f", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "icefall_cave_entrance"];
+        for id in caves {
+            let m = world.map(id);
+            let ways = kit_cave_ways(m);
+            assert!(!ways.is_empty(), "{id}: a way of the cave");
+            for w in &m.warps {
+                let b = m.behavior(w.at);
+                let mine: Vec<&CaveWay> = ways.iter().filter(|c| c.warp == w.at).collect();
+                if b == MB_LADDER {
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Ladder, warp: w.at, cell: w.at }], "{id}: ladder {:?}", w.at);
+                } else if b == MB_CAVE_DOOR {
+                    let into = way_of(m, w.at).unwrap_or_else(|| panic!("{id}: the cave door {:?} has no way into it", w.at));
+                    assert!(m.terrain_walkable(Cell(w.at.0 - into.0, w.at.1 - into.1)), "{id}: one walks into {:?} from an open cell", w.at);
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Mouth(into), warp: w.at, cell: w.at }], "{id}: cave door {:?}", w.at);
+                } else if let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) {
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Mouth(*step), warp: w.at, cell: w.at.offset(*step) }], "{id}: way out {:?}", w.at);
+                } else {
+                    assert!(mine.is_empty(), "{id}: no piece on the warp {:?} (behaviour {b:#x})", w.at);
+                }
+            }
+        }
+        // Lost Cave's first room: its ladder up, its cave door and its three arrow ways out.
+        let room1: Vec<CaveWayKind> = kit_cave_ways(world.map("lost_cave_room1")).iter().map(|w| w.kind).collect();
+        assert_eq!(room1.iter().filter(|k| **k == CaveWayKind::Ladder).count(), 1, "{room1:?}");
+        assert_eq!(room1.len(), 5, "{room1:?}");
+    }
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
     #[test]
