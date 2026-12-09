@@ -847,14 +847,15 @@ def bridge_footprint(parts, skip=None):
     return out
 
 
-def water_cut(tx, tz, cells):
-    """gf2glb.convert's `cut` for a water surface kept for `cells` (vermilion-canal-over-land-row14): a water face is cut at the edges of the cells,
-    so the sea lies only on them and never on the land beside (SF-9 keeps a face by the cells two beyond the water, and a big one reaches over the
-    bank). Every other material is left whole. (tx, tz): the model's root, in cells."""
+def water_cut(tx, tz, cells, extent):
+    """gf2glb.convert's `cut` for a water surface kept by triangle for the cells near FireRed's water (vermilion-canal-over-land-row14): a water
+    face is cut at the edges of `cells` (FireRed's water cells and the cells under its bridges), so the sea lies only on them and never on the land
+    beside it (SF-9 keeps a face by the cells two beyond the water, and a big one reaches over the bank). What lies beyond the map (`extent`:
+    its width and height in cells) is the open sea and stays. Every other material is left whole. (tx, tz): the model's root, in cells."""
     def cut(name, corners):
         if scenery_kinds.kind(name) != 'water':
             return None
-        return tile_clip.clip_to_cells([(x * SCALE + tx, z * SCALE + tz) for x, z in corners], cells)
+        return tile_clip.clip_to_cells([(x * SCALE + tx, z * SCALE + tz) for x, z in corners], cells, extent)
     return cut
 
 
@@ -2248,8 +2249,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-                # D-629 and the harbour's own rules: the sea of a harbour map lies only on FireRed's water cells (and under its bridges)
-                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge)) if mid in HARBOUR_MAPS else None
+                # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
+                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge), (w, h))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop, cut=cut)
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
