@@ -116,10 +116,40 @@ fn cord_begin(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnab
     }
 }
 
+/// Task_TryUseSoftboiledOnPartyMon (fldeff_softboiled.c 44-64): a Pokemon that has fainted, is the user itself or is at full HP cannot be
+/// used on ("This can't be used on that POKeMON."); else the user gives up a fifth of its maximum HP and the chosen one gains it (up to
+/// its maximum) -- the card's bar runs up at FireRed's pace as it does for a POTION -- and "{name}'s HP was restored by {n} point(s)."
+/// (the HP actually gained, as FireRed says it); the party menu is back with the cursor on the one healed (Task_FinishSoftboiled); a refusal keeps the chooser (Task_ChooseNewMonForSoftboiled).
+fn softboiled(team: &mut Team, state: &mut State, data: &Data, user: usize, slot: usize) {
+    let Some(target) = state.party.get(slot) else { return };
+    if target.hp == 0 || slot == user || target.hp == target.stats[0] {
+        let line = iu::expand(iu::word(data, "gText_CantBeUsedOnPkmn"), "", "");
+        team.after_note = Some(Mode::UseItem);
+        say(team, vec![line]);
+        return;
+    }
+    let amount = state.party[user].stats[0] / 5;
+    let (user_before, target_before) = (state.party[user].hp, state.party[slot].hp);
+    team.soft_run = Some((team.soft_run.map_or(1, |r| r.0 + 1), user, slot, user_before, target_before));
+    state.party[user].hp = state.party[user].hp.saturating_sub(amount);
+    let max = state.party[slot].stats[0];
+    let before = state.party[slot].hp;
+    state.party[slot].hp = (before + amount).min(max);
+    // Task_DisplayHPRestoredMessage (party_menu.c 1686): the HP actually gained (tHP - tStartHP), not the fifth asked for.
+    let gained = state.party[slot].hp - before;
+    let name = name_of(data, &state.party[slot]);
+    // Task_FinishSoftboiled (fldeff_softboiled.c 78-91): once the line is read FireRed is back at the ordinary party menu, the cursor on the
+    // one healed (gPartyMenu.slotId = slotId2); to use SOFTBOILED again he chooses it again on the card.
+    team.after_note = None;
+    team.cursor = slot;
+    say(team, vec![iu::hp_line(data, &name, gained)]);
+}
+
 /// What the screen does when the item is done: the BAG comes back, or, for a GIVE begun on a card's ITEM menu, the party list does.
 fn finish(team: &mut Team) -> Then {
     if team.from_party {
         team.item = None;
+        team.softboiled = None;
         team.give = false;
         team.from_party = false;
         team.mode = Mode::List;
@@ -134,6 +164,7 @@ fn finish(team: &mut Team) -> Then {
 
 /// The screen shuts and the BAG comes back (Task_ClosePartyMenu with the bag as its exit callback).
 fn leave(team: &mut Team) {
+    team.softboiled = None;
     team.give = false;
     team.from_party = false;
     team.open = false;
@@ -275,6 +306,11 @@ fn sacred_ash(team: &mut Team, state: &mut State, data: &Data, item: u16) {
 fn choose_mon(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, slot: usize) -> Then {
     let Some(item) = team.item else { return Then::Stay };
     if state.party.get(slot).is_none_or(|m| m.species == 0) {
+        return Then::Stay;
+    }
+    // SOFTBOILED and MILK DRINK (fldeff_softboiled.c): a fifth of the user's maximum HP to the Pokemon chosen.
+    if let Some(user) = team.softboiled {
+        softboiled(team, state, data, user, slot);
         return Then::Stay;
     }
     // GIVE: a held item, not a use.
@@ -589,7 +625,7 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn setup() -> (Data, State, Runnable) {
@@ -613,6 +649,64 @@ mod tests {
     }
     fn lines(team: &Team) -> Vec<String> {
         std::iter::once(team.note.clone()).flatten().chain(team.pages.iter().cloned()).collect()
+    }
+
+    /// SOFTBOILED / MILK DRINK (fldeff_softboiled.c): a fifth of the user's maximum HP goes to the Pokemon chosen, FireRed's line says the
+    /// points, the ordinary party menu is back on the one healed; the user itself, a fainted one and one at full HP are refused with FireRed's
+    /// line and nothing moves, and the chooser stays; B puts the party list back.
+    #[test]
+    fn softboiled_moves_a_fifth_of_the_users_hp_and_refuses_the_user_the_fainted_and_the_full() {
+        let (data, mut state, runnable) = setup();
+        state.party.push(mon_of(&data, "SPECIES_RATTATA", 5));
+        // The user: MAX 50, HP 50 (a fifth is 10); the second at 12 of 30; the third full.
+        state.party[0].stats[0] = 50;
+        state.party[0].hp = 50;
+        state.party[1].stats[0] = 30;
+        state.party[1].hp = 12;
+        let mut team = Team::default();
+        team.open_at(false);
+        team.begin_softboiled(0);
+        assert_eq!((team.mode.clone(), team.softboiled, team.item), (Mode::UseItem, Some(0), Some(crate::team_screen::SOFTBOILED_ITEM)));
+        // The user itself: refused.
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(team.note.as_deref(), Some("This can't be used on that POK\u{e9}MON."));
+        assert_eq!((state.party[0].hp, state.party[1].hp), (50, 12));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(team.mode, Mode::UseItem, "the chooser is back");
+        // The one at 12 of 30: 10 points move.
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((state.party[0].hp, state.party[1].hp), (40, 22));
+        let name = name_of(&data, &state.party[1]);
+        assert_eq!(team.note.clone(), Some(iu::hp_line(&data, &name, 10)));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        // The line read, FireRed is at the ordinary party menu with the cursor on the one healed (fldeff_softboiled.c 78-91).
+        assert_eq!((team.mode.clone(), team.softboiled, team.item, team.cursor), (Mode::List, None, None, 1));
+        // One more time, chosen again on the card: 22 + 10 passes the maximum 30 and stops there, the user pays its fifth again.
+        team.begin_softboiled(0);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((state.party[0].hp, state.party[1].hp), (30, 30));
+        // FireRed says the HP actually gained: 8 of the fifth's 10 (22 to 30).
+        assert_eq!(team.note.clone(), Some(iu::hp_line(&data, &name, 8)));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        // Full now: refused, nothing moves.
+        team.begin_softboiled(0);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((state.party[0].hp, state.party[1].hp), (30, 30));
+        assert!(team.note.as_deref().is_some_and(|l| l.starts_with("This can't be used")));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        // A fainted one: refused.
+        state.party[2].hp = 0;
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(state.party[2].hp, 0);
+        assert!(team.note.as_deref().is_some_and(|l| l.starts_with("This can't be used")));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        // B: the party list, the chooser gone.
+        press(&mut team, Press::Back, &mut state, &data, &runnable);
+        assert_eq!((team.mode.clone(), team.softboiled, team.item), (Mode::List, None, None));
     }
 
     fn mon_of(data: &Data, name: &str, level: u8) -> Pokemon {
@@ -998,7 +1092,7 @@ forgotten now.".to_string()]);
     /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM
     /// is kept either way.
     #[test]
-    fn a_tm_stays_in_the_bag_under_the_modern_rule() {
+    pub(crate) fn a_tm_stays_in_the_bag_under_the_modern_rule() {
         let (data, mut state, run) = setup();
         let tm = give(&mut state, &data, "ITEM_TM39", 2);
         assert!(state.rules().tms_kept());

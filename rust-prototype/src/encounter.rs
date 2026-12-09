@@ -437,6 +437,23 @@ impl Data {
         self.table_step(map, Table::Land, state, step, random)
     }
 
+    /// SweetScentWildEncounter (wild_encounter.c 464-505): the map's land table (or its water table, when he stands on water) is drawn from at
+    /// once: no rate test, no cooldown, no Repel, no walking test. None where the map has no such table (`EventScript_FailSweetScent`); a table of the wrong size is a broken import and panics.
+    /// The slot is remembered for UNOWN's chambers as a step's is.
+    pub fn sweet_scent<F: FnMut() -> u32>(&self, map: &str, water: bool, state: &mut EncounterState, variant: u16, both: bool, mut random: F) -> Option<(String, u8)> {
+        let table = if water { Table::Water } else { Table::Land };
+        let group = self.encounters.get(map).map(|m| m.chosen(variant)).and_then(|m| match table {
+            Table::Land => m.land.as_ref(),
+            Table::Water => m.water.as_ref(),
+        })?;
+        assert!(group.slots.len() == table.boundaries().len(), "{map}: the imported {table:?} table has {} slots, the game's has {}", group.slots.len(), table.boundaries().len());
+        let roll = random() % 100;
+        let index = table.boundaries().iter().position(|&end| roll < end).expect("the last boundary is 100 and the roll is under 100");
+        let (species, level) = group.slots[index].draw(both, &mut random);
+        state.last_slot = index;
+        Some((species, level))
+    }
+
     /// Whether the map's header is withheld (the Tanoby chambers: no header until FLAG_SYS_UNLOCKED_TANOBY_RUINS, wild_encounter.c
     /// UnlockedTanobyOrAreNotInTanoby), by the table key, given how the player's flags read.
     pub fn locked(&self, key: &str, flag_get: impl Fn(u16) -> bool) -> bool {
@@ -579,8 +596,31 @@ impl Data {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// SweetScentWildEncounter (wild_encounter.c 464-505): the land table answers at once with no rate test or Repel (every draw is a land
+    /// slot of the map, level in its range), the water table for water, and a map with no such table gives nothing (the fail script).
+    #[test]
+    fn sweet_scent_draws_from_the_map_s_table_at_once_and_a_map_with_none_gives_nothing() {
+        let data = Data::source();
+        let mut state = EncounterState::default();
+        let mut n = 0u32;
+        let mut draw = || {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            n >> 8
+        };
+        let land = data.encounters.get("route1").and_then(|m| m.land.as_ref()).expect("Route 1 has a land table");
+        for _ in 0..60 {
+            let (species, level) = data.sweet_scent("route1", false, &mut state, 0, false, &mut draw).expect("a land table answers every time");
+            let slot = &land.slots[state.last_slot];
+            assert!(species.eq_ignore_ascii_case(&slot.species), "{species} comes from the slot it names");
+            assert!((slot.min_level..=slot.max_level).contains(&level), "{level} is in the slot's range");
+        }
+        // Route 1 has no water table; a map with no header gives nothing at all.
+        assert!(data.sweet_scent("route1", true, &mut state, 0, false, &mut draw).is_none());
+        assert!(data.sweet_scent("pallet_house_that_has_no_header", false, &mut state, 0, false, &mut draw).is_none());
+    }
 
     #[test]
     fn native_modifiers_use_slot_zero_and_white_flute_priority() {
@@ -696,7 +736,7 @@ mod tests {
     /// own script, which asks; YES uses one more and sets the steps again, NO leaves it; off in FireRed original (and with none left) the
     /// script is FireRed's own, which only says it wore off.
     #[test]
-    fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
+    pub(crate) fn repel_use_another_is_asked_under_modern_and_not_under_firered() {
         use crate::field::{Host, Step, Vm};
         use crate::choice_list::Request;
         let core = crate::core::Data::source();
