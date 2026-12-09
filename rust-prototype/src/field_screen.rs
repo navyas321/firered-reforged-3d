@@ -8297,20 +8297,38 @@ fainted!", None);
         let me = Mon::create_at_level(&data, 0, 20, [31; 6], [0; 6], 0).unwrap();
         let mut near = Mon::create_at_level(&data, 3, 20, [31; 6], [0; 6], 0).unwrap();
         (near.hp, near.status) = (1, 2);
-        let criticals = |session: &mut Session, rules: Rules| {
+        // A thrown POKe BALL (4) at this foe, by Modern's catch formula (research catch-formula-modern.md CT-6b, CT-6d; battle.rs modern_shakes): the value
+        // a = (3 most HP - 2 HP) * catch rate * the ball (4096 for a POKe BALL) / (3 most HP), times 10 / 10 for a level over 13 and 25 / 10 asleep;
+        // the critical chance is floor(min(255, a / 4096) * P / 6) with P by the kinds caught (301 to 450: 1.5, 451 to 600: 2, over 600: 2.5), and the
+        // capture is critical when the throw's first draw, taken modulo 256, is under it.
+        let (max_hp, hp, catch_rate) = (u64::from(near.stats[0]), u64::from(near.hp), 80u64);
+        let a = (3 * max_hp - 2 * hp) * catch_rate * 4096 / (3 * max_hp) * 10 * 25 / 100;
+        assert!(a < 255 * 4096, "below the certain catch, so the critical draw is made: a = {a}");
+        let p = match kinds {
+            301..=450 => 1.5,
+            451..=600 => 2.0,
+            _ => 2.5,
+        };
+        let chance = ((a as f64 / 4096.0).min(255.0) * p / 6.0).floor() as u16;
+        assert!(chance > 0, "MODERN has a chance at {kinds} kinds: {chance}");
+        let criticals = |session: &mut Session, rules: Rules| -> Vec<(bool, bool)> {
             session.state.rules = Some(rules);
             (0..200u32)
-                .filter(|seed| {
-                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, *seed);
+                .map(|seed| {
+                    let mut b = Battle::wild(&data, me.clone(), near.clone(), 80, seed);
                     set_catch_rules(&mut b, context, &session.state);
                     assert_eq!(b.modern_catch, rules.catch_formula());
+                    let draw = b.rng.clone().next() % 256;
                     let _ = b.catch(4).unwrap();
-                    b.log.iter().any(|l| l == "A critical capture!")
+                    (b.log.iter().any(|l| l == "A critical capture!"), draw < chance)
                 })
-                .count()
+                .collect()
         };
-        assert_eq!(criticals(&mut session, Rules::modern()), 999, "MODERN: critical captures among 200 throws");
-        assert_eq!(criticals(&mut session, Rules::firered()), 0, "FIRERED: none");
+        // MODERN: each of the 200 throws is a critical capture exactly when its draw is under the chance.
+        for (seed, (critical, expected)) in criticals(&mut session, Rules::modern()).into_iter().enumerate() {
+            assert_eq!(critical, expected, "MODERN, seed {seed}: chance {chance} of 256");
+        }
+        assert!(criticals(&mut session, Rules::firered()).into_iter().all(|(critical, _)| !critical), "FIRERED: none");
         // The row alone: a Modern preset with FIRERED's catch is Custom.
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
