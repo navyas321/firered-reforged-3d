@@ -272,6 +272,10 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
     if flags.get('failcopycat'):
         fire.append('FLAG_FAILS_COPYCAT')
+    # The metronome flag, for METRONOME's draw (moves.ts metronome onHit filters the BASE moves.ts rows: the flag, and isNonstandard empty or 'Unobtainable'; the
+    # older rule sets' rows laid over it reset isNonstandard, so class_a works it out from the base row alone as `_metronome`).
+    if m.get('_metronome'):
+        fire.append('FLAG_METRONOME')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -345,6 +349,9 @@ def class_a(src, added, fire_moves):
             keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
             m.update(literal(text))
         m.pop('inherit', None)
+        base_text = strip_code(files['gen9'][sid]) if special else files['gen9'][sid]
+        base_row = literal(base_text)
+        m['_metronome'] = bool((base_row.get('flags') or {}).get('metronome')) and base_row.get('isNonstandard') in (None, 'Unobtainable')
         if (m.get('type') or '').upper() not in TYPES:
             left[name] = f"type {m.get('type')} has no number in the engine's types"
             continue

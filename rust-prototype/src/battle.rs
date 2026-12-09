@@ -1670,7 +1670,22 @@ fn accuracy_roll_with(
             if hustle {
                 chained(3277);
             }
-            accuracy = modern_modify(move_accuracy, chain, 4096) * numerator / denominator;
+            // The target's BRIGHT POWDER or LAX INCENSE (HOLD_EFFECT_EVASION_UP) is the same chain's last handler (data/items.ts 677 and 3315,
+            // onModifyAccuracy at priority -2, chainModify([3686, 4096])): one modify with the rest, then the stages. WIDE LENS and ZOOM LENS
+            // (onSourceModifyAccuracy, 7743 and 7855) are not items of this game.
+            if target_item.is_some_and(|h| h.effect == "HOLD_EFFECT_EVASION_UP") {
+                chained(3686);
+            }
+            // The stages come after the chain, by the simulator's own formula (sim/battle-actions.ts 779-793, hitStepAccuracy): the attacker's accuracy stage less the
+            // target's evasion stage, from -6 to 6; above 0 the accuracy is trunc(accuracy * (3 + boost) / 3), below 0 trunc(accuracy * 3 / (3 - boost)). FireRed's table
+            // (RATIOS: 133/100 at +1, 166/100, 233/100 ...) is the other form's.
+            let boost = combined as i32 - 6;
+            let modified = modern_modify(move_accuracy, chain, 4096);
+            accuracy = match boost {
+                1.. => modified * (3 + boost as u32) / 3,
+                0 => modified,
+                _ => modified * 3 / (3 + boost.unsigned_abs()),
+            };
         } else {
             // GRAVITY (data/moves.ts 7813-7815, the simulator's ModifyAccuracy before the stages, sim/battle-actions.ts 778-793) under
             // FireRed's abilities: the field's one handler, so its chain is 6840 alone; FireRed's own ability lines follow the stages.
@@ -1692,7 +1707,10 @@ fn accuracy_roll_with(
                 accuracy = modern_modify(accuracy, 3277, 4096);
             }
         }
-        accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        // FireRed's own order (Cmd_accuracycheck 1089-1090): the item after the stages and the abilities, each rounded down. Today's rules took it above.
+        if !(today && engine) {
+            accuracy = crate::engine_items::evasion_up(target_item, accuracy);
+        }
         if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
@@ -2799,6 +2817,10 @@ pub struct Battle {
     /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
     #[serde(default)]
     pub side_conditions: Side<Vec<String>>,
+    /// Each side's hazards ("spikes", "stealthrock", "stickyweb", "toxicspikes") in the order they were laid: the simulator's side conditions run
+    /// their onSwitchIn in that order (effectOrder). A hazard laid again after it went moves to the end; one gone stays here and is skipped.
+    #[serde(default)]
+    pub hazard_order: Side<Vec<String>>,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -3349,6 +3371,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3551,6 +3574,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3740,6 +3764,7 @@ impl Battle {
             last_taken: Default::default(),
             roost_types: Default::default(),
             side_conditions: Default::default(),
+            hazard_order: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -5119,7 +5144,7 @@ impl Battle {
     pub fn fainted_line(&self, side: usize) -> String {
         format!("{}\nfainted!", self.name_with_prefix(side))
     }
-    fn resolve_faint(&mut self, data: &Data, winner: usize) {
+    pub(crate) fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = opposite(winner);
         self.winner = Some(winner);
         self.show_faint(fainted);
@@ -6185,7 +6210,7 @@ impl Battle {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
@@ -7176,7 +7201,7 @@ mod tests {
     /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
     /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
     #[test]
-    fn the_split_asks_the_move_and_firered_original_is_unchanged() {
+    pub(crate) fn the_split_asks_the_move_and_firered_original_is_unchanged() {
         let data = Data::source();
         let missing: Vec<&String> = data.moves.iter().filter(|(_, m)| m.category.is_none()).map(|(id, _)| id).collect();
         assert!(missing.is_empty(), "battle moves with no category: {missing:?}");
@@ -7224,7 +7249,7 @@ mod tests {
     /// (ABSORB, EMBER, THUNDER SHOCK, VINE WHIP, WATER GUN, each same-type and super effective), which FireRed's
     /// order (random last, the bonus and the type rounded down) gets 1 or 2 HP wrong.
     #[test]
-    fn the_modern_formula_gives_the_simulator_s_damage() {
+    pub(crate) fn the_modern_formula_gives_the_simulator_s_damage() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
@@ -7262,7 +7287,7 @@ mod tests {
     /// games: the six first-run critical cases' damage in the simulator's generation 9 (highest roll), which FireRed's
     /// two times overshoots in every one.
     #[test]
-    fn a_modern_critical_hit_is_one_and_a_half_times() {
+    pub(crate) fn a_modern_critical_hit_is_one_and_a_half_times() {
         let data = Data::source().with_modern_numbers().unwrap();
         let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0).unwrap();
         // (attacker, defender, move, same type, type steps, the simulator's damage)
@@ -7285,7 +7310,7 @@ mod tests {
     /// physical hit is halved as a modifier after the type (rounded half down: 41 -> 20) with them, inside the
     /// formula without them.
     #[test]
-    fn modern_paralysis_and_burn() {
+    pub(crate) fn modern_paralysis_and_burn() {
         let data = Data::source();
         let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0).unwrap();
         let speed = weather_speed(&m, 0, false);
@@ -7338,7 +7363,7 @@ mod tests {
     /// sleeper while TACKLE can; a trainer with the foe on 1 HP always takes the move that knocks out, an expert every time and a beginner
     /// except on the one draw in four it errs.
     #[test]
-    fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
+    pub(crate) fn sensible_wild_and_smart_trainer_choices_follow_the_scripts() {
         let data = Data::source();
         let user = kind(&data, "Rattata", 20, &["MOVE_SLEEP_POWDER", "MOVE_TACKLE"]);
         let mut sleeper = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);

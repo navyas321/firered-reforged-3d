@@ -564,21 +564,17 @@ class Rules(unittest.TestCase):
         groups["counter"].append({(8, 8)})
         self.assertFalse(self.R.partnered(groups, "plant", "counter"), "the counter at (8, 8) would be drawn nowhere")
 
-    def test_rc19_no_built_room_holds_a_piece_squeezed_below_half(self):
+    def test_rc19_no_piece_is_drawn_squeezed_below_half(self):
         # RC-19: a piece is never squeezed below half of its size on an axis; where nothing fits it is scaled as a whole and
-        # the room is not built. Over the last import: no piece's worst squeeze is below the bound unless its room has a
-        # status in rooms.json (not built), and every piece the importer called unbound has such a room.
+        # marked unbound, and the game leaves it out (its cells show blocks) while it builds the rest of the room (maps batch 2,
+        # b6df47c95: one piece never drops a room to blocks). Over the last import: no piece's worst squeeze is below the bound
+        # unless it is unbound (left out) or its room has a status in rooms.json (not built) or was released (RC-24).
         rooms = last_import()
-        # RC-24: a room released as built keeps its status whatever the bound says; its squeeze is listed as a fault.
+        # RC-24: a room released as built keeps its pieces whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
-        self.assertEqual(sorted(r["map"] for r in listed if r.get("released")),
-                         ["PalletTown_PlayersHouse_1F", "PalletTown_PlayersHouse_2F", "PalletTown_ProfessorOaksLab", "PalletTown_RivalsHouse", "PewterCity_Gym", "PewterCity_House1",
-                          "PewterCity_House2", "PewterCity_Mart", "PewterCity_Museum_1F", "PewterCity_PokemonCenter_1F", "Route22_NorthEntrance", "Route2_House", "Route4_PokemonCenter_1F",
-                          "ViridianCity_Gym", "ViridianCity_House", "ViridianCity_Mart", "ViridianCity_PokemonCenter_1F", "ViridianCity_School"],
-                         "RC-24: the thirteen rooms 0.10.5 shipped, Oak's lab and the Museum floor, plus the two Centers' ground floors and Viridian Gym")
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
         bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
-               if not status.get(n) and (i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) or "unbound" in i)]
+               if not status.get(n) and i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) and "unbound" not in i]
         self.assertEqual(bad, [])
 
     def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):

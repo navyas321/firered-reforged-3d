@@ -2327,7 +2327,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
                         sx_, sz_, _ = squeeze(e_, q_, want)
                         whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
-                        found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept, the room is not built (RC-19)",)
+                        found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept: the game leaves it out, its cells show blocks, the rest of the room is built (RC-19; a released room keeps it)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
                         if stairs and whole_s >= STAIRS_BOUND:
                             # RC-19 (ii): a way up must reach the height it leads to: a staircase scaled whole would not (Red's
@@ -2441,7 +2441,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     item["tops"] = piece_tops.tops(surface)
             item["side"] = sides.get(kind, "south")
             if (name, kind) in unbound:
-                item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the room holding it is not built
+                item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the game leaves it out (its cells show blocks) unless the room is released
             if info["class"] == "piece" and not stairs:
                 # RC-17: the piece stands against its wall by what touches the floor, not by the box round all of it: how
                 # far the lowest third's back lies in front of the box's back (a plant's pot, behind its leaves).
@@ -2594,7 +2594,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: rooms left: {len(left)} {left}")
     manifest["left"] = [{"map": n, "why": w} for n, w in left]
     manifest["unbound"] = [{"map": n, "kind": k, "scale": round(s, 3)} for (n, k), s in sorted(unbound.items())]
-    log(f"rooms: pieces below the squeeze bound (RC-19; their rooms are not built): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
+    log(f"rooms: pieces below the squeeze bound (RC-19; the game leaves each out, its cells show blocks, and builds the rest of its room; a released room keeps it): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and
