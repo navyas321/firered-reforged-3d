@@ -860,8 +860,11 @@ fn chain_sampler(sampler: &ImageSampler) -> ImageSamplerDescriptor {
 /// (bevy_render 0.17.3 render_asset.rs:285-290) and the render world lets the pixels go once they are written to the GPU, so they are in
 /// main memory only from the frame the file's read lands to that frame's extraction: no queue, no copy kept (they used to wait in
 /// `images`' queue at full size, 2.03 GB of the Vermilion bike smoke's scenery). The change is made untracked, in PostUpdate after Bevy
-/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A picture without its
-/// chain (a .png the game loads by its own path) is `images`' to mip.
+/// sends the frame's asset events and before the extraction, so the picture is extracted once, by its `Added`. A file read again puts a
+/// fresh copy of each picture in place of the old one (`Modified`, with its pixels and both worlds' usage again: Bevy reads a file a
+/// second time when two of its labels are asked for before its first read lands, bevy_asset 0.17.3 server/mod.rs:750-763, and a
+/// reload), so that copy is made GPU-only the same way. A picture without its chain (a .png the game loads by its own path) is
+/// `images`' to mip.
 pub(super) fn arrived_with_chain(
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
@@ -869,7 +872,7 @@ pub(super) fn arrived_with_chain(
     server: Res<AssetServer>,
 ) {
     for event in events.read() {
-        let AssetEvent::Added { id } = event else { continue };
+        let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = event else { continue };
         let from_glb = server.get_path(*id).is_some_and(|p| {
             p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
         });
@@ -1490,7 +1493,8 @@ mod chain_tests {
     /// tree material; no picture file is committed, the push guard keeps every .glb out) arrives with each picture's chain. In the frame it arrives the picture is GPU-only (Bevy's extraction then moves it out
     /// of the main world, bevy_render 0.17.3 render_asset.rs:285-290, and the render world lets it go once uploaded), it was announced once
     /// (Added, never Modified: one extraction, one upload), its chain is the game's own `build_mips` of its level 0, its filtering is the
-    /// chain's (the ramp clamped by its file), and the CPU mip queue never takes it.
+    /// chain's (the ramp clamped by its file), and the CPU mip queue never takes it. A second read's fresh copy (`Modified`) is made
+    /// GPU-only the same way.
     #[test]
     fn a_picture_that_comes_with_its_chain_leaves_the_main_world_at_its_first_extraction() {
         let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}", std::process::id()));
@@ -1528,12 +1532,17 @@ mod chain_tests {
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
             .add_systems(Last, record);
         let server = app.world().resource::<AssetServer>().clone();
-        let leaf: Handle<Image> = server.load(GltfAssetLabel::Texture(0).from_asset("tree.glb"));
-        let ramp: Handle<Image> = server.load(GltfAssetLabel::Texture(1).from_asset("tree.glb"));
+        // The file is asked for once, as the game asks for a model's (two labels asked for before the first read lands would read it
+        // twice, bevy_asset 0.17.3 server/mod.rs:750-763; the second read is the last part of this test).
+        let file: Handle<Gltf> = server.load("tree.glb");
         // The file's read ends by itself: loaded or failed, and the test looks in the frame it lands.
-        while matches!(server.load_state(&leaf), LoadState::NotLoaded | LoadState::Loading) {
+        while matches!(server.load_state(&file), LoadState::NotLoaded | LoadState::Loading) {
             app.update();
         }
+        assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
+        // Its pictures by label: the file is read, so these are the handles of that read (no second read).
+        let leaf: Handle<Image> = server.load(GltfAssetLabel::Texture(0).from_asset("tree.glb"));
+        let ramp: Handle<Image> = server.load(GltfAssetLabel::Texture(1).from_asset("tree.glb"));
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         {
@@ -1564,6 +1573,22 @@ mod chain_tests {
         assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
         let lg = app.world().resource::<LgImages>();
         assert!(lg.gpu.contains(&leaf.id()) && lg.gpu.contains(&ramp.id()));
+        // A second read of the file puts a fresh copy in its place, as the loader makes it (its pixels for both worlds, the default
+        // sampler): that copy is GPU-only before the next extraction too, and the CPU mip queue still takes nothing.
+        let fresh = {
+            let images = app.world().resource::<Assets<Image>>();
+            let mut copy = images.get(&leaf).expect("the leaf is still in this app's main world (it has no render world)").clone();
+            copy.asset_usage = RenderAssetUsages::default();
+            copy.sampler = ImageSampler::Default;
+            copy
+        };
+        app.world_mut().resource_mut::<Assets<Image>>().insert(leaf.id(), fresh).expect("the leaf's place takes the fresh copy");
+        app.update();
+        let images = app.world().resource::<Assets<Image>>();
+        let again = images.get(&leaf).expect("the fresh copy is in the main world until the render world takes it");
+        assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "a second read's copy is the render world's alone");
+        assert!(matches!(&again.sampler, ImageSampler::Descriptor(d) if d.anisotropy_clamp == 8), "a second read's copy has the chain's filtering");
+        assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 }
