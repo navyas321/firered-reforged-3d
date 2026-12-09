@@ -272,6 +272,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The failcopycat flag, for COPYCAT (moves.ts copycat onHit).
     if flags.get('failcopycat'):
         fire.append('FLAG_FAILS_COPYCAT')
+    # The metronome flag, for METRONOME's draw (moves.ts metronome onHit: the flag, and isNonstandard empty or 'Unobtainable').
+    if flags.get('metronome') and m.get('isNonstandard') in (None, 'Unobtainable'):
+        fire.append('FLAG_METRONOME')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
