@@ -17,6 +17,8 @@ pub(super) enum Then {
     Waterfall,
     /// Light the cave.
     Flash,
+    /// CUT before the Dotted Hole's door in Ruin Valley: the scene, then the door opens (field_screen.rs `dotted_door`).
+    DottedHoleDoor,
     /// STRENGTH: the scene only; pushing stays always on.
     Strength,
     /// FLY: the Pokemon takes him up and away to the destination.
@@ -119,6 +121,15 @@ pub(super) fn drive(
             if let Some(species) = species_of(&session, u.who) {
                 field.fx = Some(field_screen::FieldMoveFx::new(u.who.slot(), species, move_id, target));
                 field.flash_use = true;
+                s.game.script_locked = true;
+            } else {
+                s.game.script_locked = false;
+            }
+        }
+        Then::DottedHoleDoor => {
+            if let Some(species) = species_of(&session, u.who) {
+                field.fx = Some(field_screen::FieldMoveFx::new(u.who.slot(), species, move_id, target));
+                field.dotted_door = true;
                 s.game.script_locked = true;
             } else {
                 s.game.script_locked = false;

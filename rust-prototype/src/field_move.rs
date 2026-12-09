@@ -46,6 +46,33 @@ pub const CANT_USE_HERE: &str = "Can't use that here.";
 /// FireRed's own words for STRENGTH once it is in use (Text_StrengthMadeMovingBouldersPossible): the card's STRENGTH says them under
 /// Modern, where it is always in use.
 pub const STRENGTH_IN_USE: &str = "STRENGTH made it possible to move\nboulders around.";
+/// FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE (include/constants/flags.h 766): the Dotted Hole's door in Ruin Valley is open.
+pub const FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE: u16 = 0x2E3;
+/// METATILE_SeviiIslands67_DottedHoleDoor_Open (include/constants/metatile_labels.h 207).
+pub const DOTTED_HOLE_DOOR_OPEN: u16 = 0x358;
+/// The Dotted Hole's door, a map cell: CutMoveOpenDottedHoleDoor's (31, 31) less the map border of 7 (MAP_OFFSET), the cell
+/// SixIsland_RuinValley_EventScript_OpenDottedHoleDoor sets on load (`setmetatile 24, 24`).
+pub const DOTTED_HOLE_DOOR: crate::Cell = crate::Cell(24, 24);
+
+/// CutMoveRuinValleyCheck (field_specials.c 2296-2307), the first thing SetUpFieldMove_Cut asks (fldeff_cut.c 118-126): CUT opens the
+/// Dotted Hole's door when it is not open yet, in Ruin Valley (`map_source` the map's FireRed name), from (24, 25) facing north.
+pub fn cuts_the_dotted_hole_door(state: &State, map_source: &str, at: crate::Cell, facing: crate::Cell) -> bool {
+    !state.events.flag_get(FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE) && map_source == "SixIsland_RuinValley" && at == crate::Cell(24, 25) && facing == crate::NORTH
+}
+
+/// CutMoveOpenDottedHoleDoor (field_specials.c 2309-2316): the door's metatile is the open one (MapGridSetMetatileIdAt with no collision
+/// bit: one walks into it, onto its warp) and the flag is set. The caller redraws the map (DrawWholeMapView) and plays SE_BANG.
+pub fn open_dotted_hole_door(map: &mut crate::Map, state: &mut State) -> Result<(), String> {
+    if map.source != "SixIsland_RuinValley" {
+        return Err(format!("The Dotted Hole's door is in Ruin Valley, not on {}", map.source));
+    }
+    map.set_metatile(DOTTED_HOLE_DOOR, DOTTED_HOLE_DOOR_OPEN, false);
+    if !state.events.flag_set(FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE) {
+        return Err("FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE could not be set".into());
+    }
+    Ok(())
+}
+
 /// The field move a move number is (the index into FIELD_MOVES), if it is one.
 pub fn index_of(data: &Data, move_id: u16) -> Option<usize> {
     FIELD_MOVES.iter().position(|(name, _)| move_id != 0 && data.ids.get(*name) == Some(&move_id))

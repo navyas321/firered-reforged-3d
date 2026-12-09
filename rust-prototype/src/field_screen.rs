@@ -193,6 +193,9 @@ pub(super) struct Field {
     /// FLASH chosen in the party card (fldeff_flash.c FieldCallback_Flash): the Pokemon's scene is playing; once it is released
     /// FldEff_UseFlash lights the cave (the flag) and runs EventScript_FldEffFlash.
     pub(super) flash_use: bool,
+    /// CUT chosen in the party card before the Dotted Hole's door in Ruin Valley (fldeff_cut.c SetUpFieldMove_Cut, CutMoveRuinValleyCheck): the
+    /// Pokemon's scene is playing; once it is over the door opens (CutMoveOpenDottedHoleDoor).
+    pub(super) dotted_door: bool,
     /// SWEET SCENT chosen in the party card: the frames of the scent since the Pokemon's scene was released (64 of them, then the encounter).
     pub(super) sweet_use: Option<firered_native_prototype::field_move::Scent>,
     /// TELEPORT chosen in the party card (fldeff_teleport.c): where the last heal spot is, the way he faces, and whether the spin out has begun.
@@ -498,6 +501,7 @@ impl Field {
             hof_reshow: false,
             hof_fade: false,
             flash_use: false,
+            dotted_door: false,
             sweet_use: None,
             teleport_use: None,
             hm_use: None,
@@ -3652,6 +3656,17 @@ pub(super) fn update(
                 sound.sounds.effect("SE_M_REFLECT");
                 firered_native_prototype::flash::light(&mut session.state);
                 simulation.game.pending_script = Some(("EventScript_FldEffFlash".into(), String::new()));
+            }
+            // CUT at the Dotted Hole's door: once the Pokemon's scene is over, CutMoveOpenDottedHoleDoor (field_specials.c 2309-2316): the door
+            // opens (the map drawn again), SE_BANG, the flag, and the player's controls back (UnlockPlayerFieldControls).
+            if field.dotted_door && field.fx.is_none() {
+                field.dotted_door = false;
+                let here = simulation.game.map.clone();
+                let map = simulation.world.maps.iter_mut().find(|m| m.id == here).ok_or_else(|| format!("CUT at the Dotted Hole's door: no map {here}"))?;
+                firered_native_prototype::field_move::open_dotted_hole_door(map, &mut session.state)?;
+                simulation.dirty = true;
+                sound.sounds.effect("SE_BANG");
+                simulation.game.script_locked = false;
             }
             // AnimateFlash's task (UpdateFlashLevelEffect), a call a frame.
             if let Some(o) = field.flash_open.as_mut() {
@@ -9107,8 +9122,6 @@ pub(crate) mod chooser_tests {
         assert!(has(session), "the pouch and a berry");
     }
 
-    /// The boards of the Joyful Game Corner and of Cerulean's House 5 as a game never played shows them: FireRed's own words with every record 0,
-    /// up until A or B closes the window and the script ends (releaseall).
     /// A braille sign of the Dotted Hole (SixIsland_DottedHole_1F scripts): `braillemessage` puts the text in the dialogue frame in the braille
     /// font and the script waits for the button; the cells are the `.braille "UP$"` string's, never a line of the story's.
     #[test]
@@ -9120,6 +9133,43 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
         assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// braille-signs (the row: the Dotted Hole's door script runs to its end and the door opens after CUT): Ruin Valley's door
+    /// (SixIsland_RuinValley_EventScript_DottedHoleDoor) asks, says there are dots and shows Braille_Text_Cut's cells until the button; CUT
+    /// from (24, 25) facing north (CutMoveRuinValleyCheck, field_specials.c 2296-2307; from no other cell or facing) opens it
+    /// (CutMoveOpenDottedHoleDoor: the open metatile, one walks into the door's warp, the flag), and the door then says it is open.
+    #[test]
+    fn the_dotted_hole_door_shows_its_braille_and_opens_after_cut() {
+        use firered_native_prototype::field_move as fm;
+        let field = firered_native_prototype::field::Data::source();
+        let cut = firered_native_prototype::braille::page(&firered_native_prototype::braille::encode(field.text(field.labels["Braille_Text_Cut"]).unwrap()).unwrap());
+        let mut app = app_in("SixIsland_RuinValley", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "SixIsland_RuinValley_EventScript_DottedHoleDoor", &[0], Pick::Cancel).said;
+        assert_eq!(said.last(), Some(&cut), "the door's braille, last: {said:?}");
+        assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
+        {
+            let world = app.world_mut();
+            let state = world.resource::<Session>().state.clone();
+            let north = firered_native_prototype::NORTH;
+            assert!(fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", firered_native_prototype::Cell(24, 25), north));
+            assert!(!fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", firered_native_prototype::Cell(24, 25), firered_native_prototype::SOUTH));
+            assert!(!fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", firered_native_prototype::Cell(23, 25), north));
+            assert!(!fm::cuts_the_dotted_hole_door(&state, "SixIsland_DottedHole_1F", firered_native_prototype::Cell(24, 25), north));
+            let here = world.resource::<Simulation>().game.map.clone();
+            let mut sim = world.resource_mut::<Simulation>();
+            let map = sim.world.maps.iter_mut().find(|m| m.id == here).unwrap();
+            assert!(!map.walkable(fm::DOTTED_HOLE_DOOR), "the door is shut before CUT");
+            let mut state = state;
+            fm::open_dotted_hole_door(map, &mut state).unwrap();
+            assert!(map.walkable(fm::DOTTED_HOLE_DOOR), "the door is open after CUT");
+            assert_eq!(map.cells[(fm::DOTTED_HOLE_DOOR.1 as usize) * map.width() + fm::DOTTED_HOLE_DOOR.0 as usize] & 0x3ff, fm::DOTTED_HOLE_DOOR_OPEN);
+            assert!(state.events.flag_get(fm::FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE));
+            assert!(!fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", firered_native_prototype::Cell(24, 25), north), "once only");
+            world.resource_mut::<Session>().state = state;
+        }
+        let said = run_script(&mut app, "SixIsland_RuinValley_EventScript_DottedHoleDoor", &[], Pick::Cancel).said;
+        assert_eq!(said, vec!["The door is open.".to_string()]);
     }
 
     /// The Ruby Path's B5F sign (MtEmber_RubyPath_B5F scripts, `braillemessage_wait`): each of its seven lines is shown, its width asked
@@ -9142,6 +9192,8 @@ pub(crate) mod chooser_tests {
         assert!(app.world().resource::<Field>().braille_cursor.is_none(), "the cursor is gone when the script ends");
     }
 
+    /// The boards of the Joyful Game Corner and of Cerulean's House 5 as a game never played shows them: FireRed's own words with every record 0,
+    /// up until A or B closes the window and the script ends (releaseall).
     #[test]
     fn the_record_boards_show_a_game_never_played_and_close_on_a_button() {
         for (map, script, words) in [
