@@ -81,11 +81,17 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             fade.calm = if dt < SLOW_FRAME { fade.calm + 1 } else { 0 };
             // The arriving map's Let's Go scenes count like a person's model: waited for, no longer than the same hold.
             let scenes = if p.letsgo_scenery && !s.world.map(&s.game.map).indoor { residency.pending(&s.game.map, &|h| server.is_loaded_with_dependencies(h)) } else { 0 };
-            // ... and so do their meshes, handed to the render world all at once in the dark (`models::hand_over_meshes`), until they are on
-            // the GPU: a map file that landed as the darkness lifted made a 514 ms frame in the light (hms-stutter4, Route 2's door, 12-09).
+            // ... and so do their meshes, handed to the render world all at once in the dark (`models::give_meshes`, with no upload limit
+            // while it is dark: `upload_limit`), until they are on the GPU: a map file that landed as the darkness lifted made a 514 ms frame
+            // in the light (hms-stutter4, Route 2's door, 12-09).
             let meshes = usize::from(p.letsgo_scenery && hand.on_the_way(&uploads));
-            let waiting = people_waiting(&people, &s, VIEW_CELLS) + scenes + meshes;
+            let people_left = people_waiting(&people, &s, VIEW_CELLS);
+            let waiting = people_left + scenes + meshes;
             if lifts(fade.calm, fade.dark, waiting) {
+                if waiting > 0 {
+                    eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}",
+                        fade.dark, meshes > 0);
+                }
                 fade.lift = Some(0.);
             }
         }
@@ -104,6 +110,21 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     let a = fade.alpha();
     if let Ok(mut fill) = fills.get_mut(root) {
         fill.0 = (if fade.white { Color::WHITE } else { Color::BLACK }).with_alpha(a);
+    }
+}
+
+/// No upload limit while a way through's darkness is full (`RenderAssetBytesPerFrame`, the soft limit of every mesh and picture a frame,
+/// main.rs `RENDER_ASSET_BYTES_PER_FRAME`): a long frame in the dark is not seen, and the meshes handed over in it are on the GPU before
+/// the light comes back (`MeshHandover::on_the_way`). Kept to that limit, a map's meshes took the 2 s hold to prepare (hms-stutter6, 12-09).
+/// As the title's cover does (title_gate.rs, ST-5); the limit is put back when the lift starts, by this system only if it took it away.
+pub(super) fn upload_limit(fade: Res<Fade>, mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>, mut lifted: Local<bool>) {
+    let dark = fade.alpha() >= 1.;
+    if dark && limit.max_bytes.is_some() {
+        limit.max_bytes = None;
+        *lifted = true;
+    } else if !dark && *lifted {
+        limit.max_bytes = Some(super::RENDER_ASSET_BYTES_PER_FRAME);
+        *lifted = false;
     }
 }
 
@@ -130,6 +151,29 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// held-map-set (hms-stutter6, 12-09): no upload limit while the darkness is full, put back when the lift starts; a limit someone
+    /// else took away (the title's cover) is not put back by the fade.
+    #[test]
+    fn the_upload_limit_is_off_while_the_darkness_is_full_and_back_when_it_lifts() {
+        use bevy::render::render_asset::RenderAssetBytesPerFrame;
+        let mut app = App::new();
+        app.insert_resource(Fade { root: Some(Entity::PLACEHOLDER), ..default() });
+        app.insert_resource(RenderAssetBytesPerFrame::new(crate::RENDER_ASSET_BYTES_PER_FRAME));
+        app.add_systems(Update, upload_limit);
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None, "dark: no limit");
+        app.world_mut().resource_mut::<Fade>().lift = Some(0.);
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::RENDER_ASSET_BYTES_PER_FRAME), "lifting: the limit is back");
+        // The cover took the limit away: a fade that starts and ends under it leaves it away.
+        app.world_mut().resource_mut::<RenderAssetBytesPerFrame>().max_bytes = None;
+        app.world_mut().resource_mut::<Fade>().lift = None;
+        app.update();
+        app.world_mut().resource_mut::<Fade>().lift = Some(0.);
+        app.update();
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None);
+    }
 
     #[test]
     fn the_fade_is_dark_then_lifts_within_its_times() {

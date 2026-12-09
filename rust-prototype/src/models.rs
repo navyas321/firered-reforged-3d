@@ -1383,7 +1383,7 @@ impl SceneResidency {
 /// Bevy 0.17 writes EVERY mesh the render world takes in during one frame (`allocate_and_free_meshes`, bevy_render mesh/allocator.rs:
 /// 362-381, before `prepare_assets::<RenderMesh>`); unlike the pictures it does not keep to `RenderAssetBytesPerFrame`. A map's files
 /// (its `_fills` file alone 93 to 262 MB) landing together made one frame of 260 to 395 ms at a crossing. So the scene files load their
-/// meshes for the main world only (`load_scenery_glb`), and `hand_over_meshes` gives them to the render world within the same budget a
+/// meshes for the main world only (`load_scenery_glb`), and `collect_meshes` / `give_meshes` give them to the render world within the same budget a
 /// frame as the pictures: the player's own map at once, then the other maps drawn in the order `SceneResidency::now` holds them (the
 /// map's connections first, the maps further out last).
 #[derive(Resource, Default)]
@@ -1396,9 +1396,10 @@ pub(super) struct MeshHandover {
 }
 
 impl MeshHandover {
-    /// Meshes the darkness still waits for: some are held back, or the last ones handed over are not on the GPU yet.
+    /// Meshes the darkness still waits for: some of the drawn maps' are held back (`GpuUploads::held_back`, `give_meshes`), or the last
+    /// ones handed over are not on the GPU yet.
     pub fn on_the_way(&self, uploads: &super::gpu_uploads::GpuUploads) -> bool {
-        !self.waiting.is_empty() || self.given_at.is_some_and(|at| !uploads.done_since(at))
+        uploads.held_back > 0 || self.given_at.is_some_and(|at| !uploads.done_since(at))
     }
 }
 
@@ -1434,18 +1435,15 @@ pub(super) fn handover_pick(waiting: &[(&str, usize)], own: &str, order: &[Strin
     out
 }
 
-/// Gives the scene files' meshes to the render world a budget a frame (`MeshHandover`), and says how many still wait (`GpuUploads`).
-pub(super) fn hand_over_meshes(
+/// Notes each mesh a scene file loads for the main world only (`load_scenery_glb`) with its map, for `give_meshes`. A main-world-only mesh
+/// with no scene file of a map behind it is a fault (only `load_scenery_glb` loads meshes so): it is named on stderr and given to the
+/// render world at once, so it is drawn.
+pub(super) fn collect_meshes(
     mut events: MessageReader<AssetEvent<Mesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     server: Res<AssetServer>,
     scenery: Res<Scenery>,
-    held: Res<SceneResidency>,
-    limit: Res<bevy::render::render_asset::RenderAssetBytesPerFrame>,
-    fade: Option<Res<super::fade::Fade>>,
-    s: Res<Simulation>,
     mut hand: ResMut<MeshHandover>,
-    mut uploads: ResMut<super::gpu_uploads::GpuUploads>,
     mut owner: Local<HashMap<String, String>>,
 ) {
     use bevy::asset::RenderAssetUsages;
@@ -1455,22 +1453,46 @@ pub(super) fn hand_over_meshes(
         if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD {
             continue;
         }
-        let Some(file) = server.get_path(*id).map(|p| p.path().to_string_lossy().replace('\\', "/")) else { continue };
+        let file = server.get_path(*id).map(|p| p.path().to_string_lossy().replace('\\', "/"));
         if owner.is_empty() {
             // Each scene file's map (the files do not change while the game runs).
             *owner = scenery.scenes.iter().flat_map(|(m, files)| files.iter().map(move |f| (f.replace('\\', "/"), m.clone()))).collect();
         }
-        let Some(map) = owner.get(&file).cloned() else { continue };
-        let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
-        hand.waiting.push((*id, map, bytes));
+        match file.as_ref().and_then(|f| owner.get(f)) {
+            Some(map) => {
+                let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+                hand.waiting.push((*id, map.clone(), bytes));
+            }
+            None => {
+                eprintln!("[handover] ERROR: mesh {id:?} ({}) is for the main world only and is no map's scene file: given to the render world now",
+                    file.as_deref().unwrap_or("no path"));
+                if let Some(mesh) = meshes.get_mut(*id) {
+                    mesh.asset_usage = RenderAssetUsages::default();
+                }
+            }
+        }
     }
-    // A mesh whose file was let go (its map left the set) is gone or soon will be: it is not handed over.
-    hand.waiting.retain(|(id, map, _)| meshes.contains(*id) && held.now.contains(map));
+}
+
+/// Gives the waiting meshes to the render world a budget a frame (`MeshHandover`, `handover_pick`): the player's map (`SceneResidency::
+/// for_map`) whole, then the other drawn maps in `SceneResidency::now`'s order; all of the drawn maps' at once while a way through's
+/// darkness is full. A mesh of a map not drawn now waits (its map may be drawn again while the mesh is still loaded: no second `Added`
+/// comes for it); one whose asset is gone leaves the list. `GpuUploads::held_back` counts the drawn maps' meshes still waiting.
+pub(super) fn give_meshes(
+    mut meshes: ResMut<Assets<Mesh>>,
+    held: Res<SceneResidency>,
+    limit: Res<bevy::render::render_asset::RenderAssetBytesPerFrame>,
+    fade: Option<Res<super::fade::Fade>>,
+    mut hand: ResMut<MeshHandover>,
+    mut uploads: ResMut<super::gpu_uploads::GpuUploads>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    hand.waiting.retain(|(id, _, _)| meshes.contains(*id));
     if !hand.waiting.is_empty() {
         let dark = fade.as_ref().is_some_and(|f| f.alpha() >= 1.);
         let budget = if dark { None } else { limit.max_bytes };
         let list: Vec<(&str, usize)> = hand.waiting.iter().map(|(_, m, b)| (m.as_str(), *b)).collect();
-        let picked: HashSet<usize> = handover_pick(&list, &s.game.map, &held.now, budget).into_iter().collect();
+        let picked: HashSet<usize> = handover_pick(&list, &held.for_map, &held.now, budget).into_iter().collect();
         let mut n = 0;
         hand.waiting.retain(|(id, _, _)| {
             let go = picked.contains(&n);
@@ -1486,7 +1508,7 @@ pub(super) fn hand_over_meshes(
             hand.given_at = Some(uploads.extracts);
         }
     }
-    uploads.held_back = hand.waiting.len();
+    uploads.held_back = hand.waiting.iter().filter(|(_, m, _)| held.now.contains(m)).count();
 }
 
 fn load_scenery() -> Scenery {
@@ -3446,21 +3468,73 @@ mod tests {
         assert_eq!(handover_pick(&waiting, "route2", &order, None), vec![0, 1, 2, 3, 5, 6]);
     }
 
-    /// held-map-set (hms-stutter4, 12-09): a way through's darkness waits for the meshes handed over in it until they are on the GPU: while any
-    /// is held back, and until the render world's report two extracts after the hand-over says nothing waits (`GpuUploads::done_since`).
+    /// held-map-set (hms-stutter4, 12-09): a way through's darkness waits for the meshes handed over in it until they are on the GPU: while a
+    /// drawn map's mesh is held back, and until the render world's report two extracts after the hand-over says nothing waits.
     #[test]
     fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
         use super::MeshHandover;
-        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
-        assert!(!MeshHandover::default().on_the_way(&at(5, false)), "nothing handed over: nothing to wait for");
-        let held = MeshHandover { waiting: vec![(bevy::asset::AssetId::default(), "route2".into(), 1)], given_at: None };
-        assert!(held.on_the_way(&at(5, false)), "a mesh still held back");
+        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back };
+        assert!(!MeshHandover::default().on_the_way(&at(5, false, 0)), "nothing handed over: nothing to wait for");
+        assert!(MeshHandover::default().on_the_way(&at(5, false, 2)), "a drawn map's mesh still held back");
         let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };
-        assert!(given.on_the_way(&at(10, false)), "handed over this frame: not extracted yet");
-        assert!(given.on_the_way(&at(11, false)), "extracted, its prepare not reported yet");
-        assert!(given.on_the_way(&at(12, true)), "the prepare used its whole budget: some may still wait");
-        assert!(!given.on_the_way(&at(12, false)), "on the GPU");
+        assert!(given.on_the_way(&at(10, false, 0)), "handed over this frame: not extracted yet");
+        assert!(given.on_the_way(&at(11, false, 0)), "extracted, its prepare not reported yet");
+        assert!(given.on_the_way(&at(12, true, 0)), "the prepare used its whole budget: some may still wait");
+        assert!(!given.on_the_way(&at(12, false, 0)), "on the GPU");
+    }
+
+    /// held-map-set: `give_meshes` on a real app and a real `Assets<Mesh>`: the player's map's meshes go to the render world whole, the
+    /// other drawn maps' within the budget (at least one a frame), a map not drawn waits and is not counted as held back, it goes when its
+    /// map is drawn again (no second `Added` comes for it), a mesh whose asset is gone leaves the list, and `given_at` is the extract
+    /// number of the last hand-over.
+    #[test]
+    fn the_meshes_wait_for_their_map_and_go_to_the_render_world_on_a_real_app() {
+        use super::{give_meshes, MeshHandover, SceneResidency};
+        use crate::gpu_uploads::GpuUploads;
+        use bevy::asset::RenderAssetUsages;
+        use bevy::prelude::{App, AssetApp, AssetPlugin, Assets, Mesh, MinimalPlugins, Rectangle, Update};
+        use bevy::render::render_asset::RenderAssetBytesPerFrame;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>();
+        app.insert_resource(SceneResidency { now: vec!["route1".into(), "pallet".into()], for_map: "route1".into(), ..Default::default() });
+        app.insert_resource(RenderAssetBytesPerFrame::new(1));
+        app.insert_resource(GpuUploads { extracts: 7, ..Default::default() }).init_resource::<MeshHandover>();
+        app.add_systems(Update, give_meshes);
+        let add = |app: &mut App, map: &str| {
+            let mut m = Mesh::from(Rectangle::new(1., 1.));
+            m.asset_usage = RenderAssetUsages::MAIN_WORLD;
+            let bytes = m.get_vertex_buffer_size();
+            let id = app.world_mut().resource_mut::<Assets<Mesh>>().add(m).id();
+            app.world_mut().resource_mut::<MeshHandover>().waiting.push((id, map.into(), bytes));
+            id
+        };
+        let usage = |app: &App, id| app.world().resource::<Assets<Mesh>>().get(id).map(|m: &Mesh| m.asset_usage);
+        let (own1, own2, near, far) = (add(&mut app, "route1"), add(&mut app, "route1"), add(&mut app, "pallet"), add(&mut app, "viridian"));
+        app.update();
+        // The player's map whole, past the budget of one byte; nothing else that frame; Viridian (not drawn) waits and is not counted.
+        assert_eq!([usage(&app, own1), usage(&app, own2)], [Some(RenderAssetUsages::default()); 2]);
+        assert_eq!([usage(&app, near), usage(&app, far)], [Some(RenderAssetUsages::MAIN_WORLD); 2]);
+        assert_eq!(app.world().resource::<GpuUploads>().held_back, 1, "Pallet's mesh is held back; Viridian's is not a drawn map's");
+        assert_eq!(app.world().resource::<MeshHandover>().given_at, Some(7));
+        app.world_mut().resource_mut::<GpuUploads>().extracts = 8;
+        app.update();
+        // One a frame though it is past the budget.
+        assert_eq!(usage(&app, near), Some(RenderAssetUsages::default()));
+        assert_eq!(app.world().resource::<GpuUploads>().held_back, 0);
+        assert_eq!(app.world().resource::<MeshHandover>().given_at, Some(8));
+        assert_eq!(usage(&app, far), Some(RenderAssetUsages::MAIN_WORLD), "a map not drawn keeps waiting");
+        // Viridian is drawn again: its mesh, still loaded, goes.
+        app.world_mut().resource_mut::<SceneResidency>().now.push("viridian".into());
+        app.update();
+        assert_eq!(usage(&app, far), Some(RenderAssetUsages::default()));
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
+        // A waiting mesh whose asset is gone leaves the list.
+        let gone = add(&mut app, "viridian");
+        app.world_mut().resource_mut::<Assets<Mesh>>().remove(gone);
+        app.world_mut().resource_mut::<SceneResidency>().now.clear();
+        app.update();
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
     }
 
     /// held-map-set: a map that leaves the held set is freed in the frame after: its scenes leave `Assets<Scene>` (the count falls) once
