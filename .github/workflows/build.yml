@@ -350,7 +350,7 @@ jobs:
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Python packages for the importers
-        run: python -m pip install --disable-pip-version-check pillow
+        run: python -m pip install --disable-pip-version-check pillow pytest
 
       - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
         run: |
@@ -518,6 +518,10 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # The world census's own tests on small made-up maps (no game files): the seams it measures from each map's own gaps
+          # equal the seams over every map's triangles (pc-memory-spikes-1207).
+          python -I tools/test_world_gaps_report.py
+          if ($LASTEXITCODE) { throw 'test_world_gaps_report.py failed' }
           # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
           python -I tools/test_dropped_warps.py
           if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
@@ -529,6 +533,12 @@ jobs:
           # The town map's pictures come out of a made-up file naming every piece of FireRed's region map the screen draws.
           python -I tools/test_town_map_art.py
           if ($LASTEXITCODE) { throw 'the town map import does not name every piece (test_town_map_art.py)' }
+          # The horizontal fog's picture (field weather) comes out of a made-up file with FireRed's blend in its colours.
+          python -I tools/test_weather_fog_art.py
+          if ($LASTEXITCODE) { throw 'the fog import is not FireRed blend (test_weather_fog_art.py)' }
+          # The POKeDEX area screen's pictures come out of a made-up file: maps, markers, ellipse, the markers' red read from BG1's tile 15.
+          python -I tools/test_pokedex_area_art.py
+          if ($LASTEXITCODE) { throw 'the POKeDEX area pictures are not made from the file (test_pokedex_area_art.py)' }
           # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
           python -I tools/test_species_art.py
           if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
@@ -538,6 +548,9 @@ jobs:
           # The 1.0.0 notes, SUPPORT.md and the issue chooser (LAUNCH-v1 LV-7, LV-10): the notes hold the known problems as the file makes them.
           python -I tools/test_release_notes.py
           if ($LASTEXITCODE) { throw 'the 1.0.0 notes, SUPPORT.md or the issue chooser is wrong (test_release_notes.py)' }
+          # Check C13's paired rule (D-824): the build at or below the base on the stutter smoke's own files, each rule named.
+          python -I tools/test_stutter_paired.py
+          if ($LASTEXITCODE) { throw 'the paired stutter rule of check C13 is wrong (test_stutter_paired.py)' }
           # The README's "What you need" is made from docs/needs.json, the numbers the setup proof measured (none measured, none written).
           python -I tools/test_needs_readme.py
           if ($LASTEXITCODE) { throw 'the README differs from docs/needs.json (test_needs_readme.py)' }
@@ -564,6 +577,9 @@ jobs:
           # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
           python -I tools/letsgo/test_lg_effects.py
           if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
+          # The Brilliant Diamond importer's stages on made-up bytes (pytest style).
+          python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py tools/letsgo/test_bdsp_one_bone_skin.py
+          if ($LASTEXITCODE) { throw 'the Brilliant Diamond importer fails its tests (tools/letsgo/test_bdsp_*.py)' }
           # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
           python -I tools/test_move_sounds.py
           if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
