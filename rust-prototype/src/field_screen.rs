@@ -308,6 +308,8 @@ pub(super) struct Field {
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
     pub(super) braille_cursor: Option<(u16, u16)>,
+    /// BRAILLE READING (core::Rules::braille_reading): the page of the braille sign up now and the words it was written with, under Modern only.
+    pub(super) braille_reading: Option<(String, Vec<String>)>,
     /// Its keys as ReadKeys gives them (joypad.rs), the time not yet run as whole game frames, and the presses that came and went
     /// between two game frames (a tap shorter than a frame still reaches the next one).
     easy_chat_pad: firered_native_prototype::joypad::Joypad,
@@ -538,6 +540,7 @@ impl Field {
             item_pc: None,
             easy_chat: None,
             braille_cursor: None,
+            braille_reading: None,
             easy_chat_pad: Default::default(),
             easy_chat_time: 0.,
             easy_chat_taps: 0,
@@ -724,6 +727,7 @@ impl Field {
         self.item_pc = None;
         self.easy_chat = None;
         self.braille_cursor = None;
+        self.braille_reading = None;
         // A fade that was still going stops at once, and a colour it held is gone.
         self.fade.abandon();
     }
@@ -4734,9 +4738,12 @@ pub(super) fn update(
                     // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame with the text in the braille font (the cells as
                     // braille patterns); the script waits for its button by itself.
                     Host::BrailleMessage(address) => {
-                        let lines = firered_native_prototype::braille::encode(field.data.text(address)?)?;
+                        let raw = field.data.text(address)?;
+                        let lines = firered_native_prototype::braille::encode(raw)?;
+                        let page = firered_native_prototype::braille::page(&lines);
+                        field.braille_reading = session.state.rules().braille_reading().then(|| (page.clone(), firered_native_prototype::braille::reading(raw)));
                         field.speaker = String::new();
-                        simulation.game.dialogue = Some((String::new(), vec![firered_native_prototype::braille::page(&lines)], 0));
+                        simulation.game.dialogue = Some((String::new(), vec![page], 0));
                         field.message_ack = false;
                     }
                     // ScrCmd_getbraillestringwidth (scrcmd.c 1570-1578): 16 pixels a cell of the widest line, in VAR_0x8004.
@@ -8900,6 +8907,8 @@ pub(crate) mod chooser_tests {
         at_a: Option<u16>,
         /// Where a braille sign's cursor was put, in order (BrailleCursorToggle).
         pub(super) cursors: Vec<(u16, u16)>,
+        /// The last braille page kept with its reading (BRAILLE READING), as the field held it while the page was up.
+        pub(super) reading: Option<(String, Vec<String>)>,
     }
 
     /// The player walks up to the person whose script is `script` and presses A (`Game::interact`), then plays the talk to its end:
@@ -8932,6 +8941,7 @@ pub(crate) mod chooser_tests {
         let (mut said, mut started, mut answered, mut at_a) = (Vec::new(), false, 0, None);
         let mut dark = Vec::new();
         let (mut cursors, mut cursor) = (Vec::new(), None);
+        let mut reading = None;
         for frame in 0..6000 {
             app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             let on_easy_chat = app.world().resource::<Field>().easy_chat_screen_up();
@@ -8949,6 +8959,9 @@ pub(crate) mod chooser_tests {
             // The sound player's clock runs a fanfare out (`waitfanfare`), as its own system does in the game.
             app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(0.05);
             app.update();
+            if let Some(r) = app.world().resource::<Field>().braille_reading.clone() {
+                reading = Some(r);
+            }
             let now = app.world().resource::<Field>().braille_cursor;
             if now != cursor {
                 cursors.extend(now);
@@ -9038,7 +9051,7 @@ pub(crate) mod chooser_tests {
             }
             let sim = app.world().resource::<Simulation>();
             if started && !app.world().resource::<Field>().active() && sim.game.dialogue.is_none() && app.world().resource::<Evolution>().run.is_none() {
-                return Talk { said, dark, at_a, cursors };
+                return Talk { said, dark, at_a, cursors, reading };
             }
         }
         panic!("{script} did not end: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
@@ -9133,6 +9146,20 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
         assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// BRAILLE READING (core::Rules::braille_reading, follows the preset): the Dotted Hole's UP sign keeps the words it was written with
+    /// ("UP") beside its page under Modern, for the window to show under the dots; under FireRed original only the dots.
+    #[test]
+    pub(crate) fn a_braille_sign_s_reading_is_kept_only_under_modern() {
+        let page = |text: &str| firered_native_prototype::braille::page(&firered_native_prototype::braille::encode(text).unwrap());
+        for (rules, want) in [(firered_native_prototype::core::Rules::modern(), Some((page("UP$"), vec!["UP".to_string()]))), (firered_native_prototype::core::Rules::firered(), None)] {
+            let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
+            app.world_mut().resource_mut::<Session>().state.rules = Some(rules);
+            let talk = run_script(&mut app, "SixIsland_DottedHole_B1F_EventScript_BrailleUp", &[], Pick::Cancel);
+            assert_eq!(talk.said, vec![page("UP$")]);
+            assert_eq!(talk.reading, want);
+        }
     }
 
     /// braille-signs (the row: the Dotted Hole's door script runs to its end and the door opens after CUT): Ruin Valley's door

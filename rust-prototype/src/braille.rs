@@ -87,6 +87,12 @@ pub fn encode(raw: &str) -> Result<Vec<Vec<u8>>, String> {
     Ok(lines)
 }
 
+/// The words a braille string was written with, a line each (the build's `.braille` letters up to `$`, its `\n` the line breaks):
+/// what BRAILLE READING shows under the dots (core::Rules::braille_reading).
+pub fn reading(raw: &str) -> Vec<String> {
+    raw.split('$').next().unwrap_or_default().split("\\n").map(str::to_string).collect()
+}
+
 /// GetStringWidth(FONT_BRAILLE, ...): the width of the widest line.
 pub fn width(lines: &[Vec<u8>]) -> u16 {
     lines.iter().map(|l| l.len() as u16 * CELL_WIDTH).max().unwrap_or(0)
