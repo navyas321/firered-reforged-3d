@@ -83,8 +83,9 @@ function Remove-Work([string]$dir) {
     if (-not (Test-Path -LiteralPath $dir)) { return }
     foreach ($r in 'pokefirered', 'pokemon-showdown') {
         $link = Join-Path $dir "rust-prototype\reference\$r"
-        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
+        # No silenced read: a path that is not there is skipped by Exists (an older work folder without that checkout); any other failure
+        # to read the link throws here, before the recursive removal below could walk through it.
+        if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($link, $false) }
     }
     Remove-Item -LiteralPath $dir -Recurse -Force
 }
