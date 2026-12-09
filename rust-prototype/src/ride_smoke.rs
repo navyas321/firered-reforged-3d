@@ -1475,6 +1475,13 @@ pub(super) fn drive(
                 } else if loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true)) {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
+                } else if sm.t % 600 == 0 {
+                    // What the place still waits for, in the log now and then, as the Scenery step says it: a place that never settles is
+                    // named with its reason, not only by the last "placed" line (#685's route16 sat 20 min with nothing after "placed").
+                    eprintln!(
+                        "[ride-smoke] capture {name}: still waiting for the scenery of {} (loaded {}, on the GPU {}): {:?}",
+                        s.game.map, loaded.is(&s.game.map), loaded.uploaded, loaded.waiting
+                    );
                 }
                 // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
                 // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
