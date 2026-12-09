@@ -2,7 +2,8 @@
 //! run takes is checked for ground drawn in the sky, from the game's own camera and meshes, not from the picture's colours.
 //!
 //! What counts as ground is what the field import counts (tools/letsgo/scenery_kinds.py over letsgo_kinds.json, the same table, read here):
-//! the parts of a map's Let's Go scene whose material is of the kind ground or paving (R-15b's kinds; the importer's own drop rule,
+//! the parts of a map's Let's Go scene whose material (its Let's Go name: gf2glb names a material "<name>|<texture>", and the import's
+//! tools read the part before the "|") is of the kind ground or paving (R-15b's kinds; the importer's own drop rule,
 //! area_rules.in_the_sky). The bound is the map's own height grid: the highest ground the game stands people on (`Scenery::ground` over
 //! every sample of `<map>_height.json`). No number is chosen.
 //!
@@ -11,11 +12,13 @@
 //!   part) and keeps those that lie wholly above the map's highest ground. A map's `_fills` file is left out: the fills stand between maps,
 //!   beyond the map's grid. A mesh is read once and its result kept by mesh and place, so a scene made again (its bytes gone) is checked too;
 //!   a ground part whose bytes are gone and that was never read is a fault, named.
-//! * When a field picture is taken (`flat_check::shoot`, the moment the still is released) on a map that is not indoor, with the field camera
-//!   on, `check` takes each kept triangle of a drawn part to the world and fails the picture when one is in view (clipped against the camera's
-//!   frustum) and wholly above the horizon (every corner above the eye). The fault names the picture, the map, the part and its material, the
+//! * When a field picture is taken (`flat_check::shoot`, the moment the still is released) on a map that is not indoor, with the scene
+//!   camera on, `check` takes each kept triangle of a drawn part to the world and fails the picture when one is in view (clipped against the
+//!   camera's frustum, its far plane included: a battle's stage stands thousands of units from the field, so the field is not in its view)
+//!   and wholly above the horizon (every corner above the eye). The fault names the picture, the map, the part and its material, the
 //!   triangle's height and its map's highest ground.
-//! * A smoke's result is judged by its pictures (`flat_check::judge` calls `judge`): `passed` false and `sky_band` names the faults.
+//! * A smoke's result is judged by its pictures (`flat_check::judge` calls `judge`): `passed` false and `sky_band` names the faults; a
+//!   picture checked after the result was written judges the file again (`flat_check::late`).
 //!
 //! Only in test runs (`SkyBand::on`): a player's game reads no mesh for it. Not in the stutter smoke either: it times every frame of the
 //! crossings, and reading a map's ground as it lands would be timed with them.
@@ -162,7 +165,11 @@ impl Kinds {
         for r in rows {
             let kind = r["kind"].as_str().ok_or_else(|| format!("a materials row without a kind: {r}"))?;
             let pats = r["patterns"].as_array().ok_or_else(|| format!("the {kind} row has no patterns"))?;
-            out.push((kind.to_string(), pats.iter().map(|p| parse(p.as_str().unwrap_or_default())).collect::<Result<Vec<_>, _>>()?));
+            let mut row = Vec::new();
+            for p in pats {
+                row.push(parse(p.as_str().ok_or_else(|| format!("the {kind} row has a pattern that is not a string: {p}"))?)?);
+            }
+            out.push((kind.to_string(), row));
         }
         Ok(Kinds(out))
     }
@@ -173,6 +180,12 @@ impl Kinds {
     pub fn is_ground(&self, material: &str) -> bool {
         self.kind(material).is_some_and(|k| GROUND_KINDS.contains(&k))
     }
+}
+
+/// The Let's Go name of a field material: gf2glb names it "<name>|<texture>" (gf2glb.py), and the import's tools read the part before the
+/// "|" (harbour_rules.py, world_fit.py), so a texture's name never decides the kind.
+pub(super) fn letsgo_name(material: &str) -> &str {
+    material.split('|').next().unwrap_or("")
 }
 
 /// A ground triangle that lies wholly above its map's highest ground, in its mesh's own frame.
@@ -279,7 +292,7 @@ pub(super) fn note(
     sky.parts.retain(|e, _| up.contains(*e));
     let Some(kinds) = sky.kinds.as_ref() else { return };
     for (e, mesh, material, name) in &new {
-        let Some(material) = material.filter(|m| kinds.is_ground(&m.0)) else { continue };
+        let Some(material) = material.filter(|m| kinds.is_ground(letsgo_name(&m.0))) else { continue };
         // The scene it is part of, and its place in the scene (its transform and those of the nodes above it, up to the root).
         let (mut rel, mut at) = (bevy::math::Affine3A::IDENTITY, e);
         let scene = loop {
@@ -298,7 +311,8 @@ pub(super) fn note(
         if file.ends_with("_fills.glb") {
             continue;
         }
-        let node = name.or_else(|| up.get(e).ok().and_then(|(_, p)| p).and_then(|p| names.get(p.parent()).ok())).map_or_else(|| format!("{e:?}"), |n| n.as_str().to_string());
+        // The glTF node above the drawn part (the part's own name is "<mesh>.<material>"), else the part's.
+        let node = up.get(e).ok().and_then(|(_, p)| p).and_then(|p| names.get(p.parent()).ok()).or(name).map_or_else(|| format!("{e:?}"), |n| n.as_str().to_string());
         let part = format!("{node}/{}", material.0);
         let Some(top) = sky.tops.get(&scene.0).copied().or_else(|| top_ground(&scenery, &scene.0)) else {
             sky.unread.push(format!("{} {part}: its map has no height grid to bound it", scene.0));
@@ -329,10 +343,11 @@ pub(super) fn note(
     }
 }
 
-/// Whether any of a triangle (corners in clip space) is inside the view: what is left after clipping it against the six planes of the
-/// frustum (Bevy's reverse-z: -w <= x, y <= w and 0 <= z <= w).
-pub(super) fn in_view(clip: [Vec4; 3]) -> bool {
-    let planes: [fn(Vec4) -> f32; 6] = [|v| v.w + v.x, |v| v.w - v.x, |v| v.w + v.y, |v| v.w - v.y, |v| v.z, |v| v.w - v.z];
+/// Whether any of a triangle (corners in clip space) is inside the view: what is left after clipping it against the planes of the frustum
+/// (Bevy's reverse-z: -w <= x, y <= w and 0 <= z <= w) and its far plane `far` (Bevy's perspective has none in its matrix, but culls at it:
+/// w is the depth there; an orthographic w is 1 and its z planes bound the depth).
+pub(super) fn in_view(clip: [Vec4; 3], far: f32) -> bool {
+    let planes: [&dyn Fn(Vec4) -> f32; 7] = [&|v| v.w + v.x, &|v| v.w - v.x, &|v| v.w + v.y, &|v| v.w - v.y, &|v| v.z, &|v| v.w - v.z, &|v| far - v.w];
     let mut poly: Vec<Vec4> = clip.to_vec();
     for d in planes {
         let mut out = Vec::new();
@@ -355,8 +370,8 @@ pub(super) fn in_view(clip: [Vec4; 3]) -> bool {
 }
 
 /// What a picture found: (map, part, the highest of its triangles in the sky, how many, its map's highest ground). Pure: the parts drawn,
-/// each with its world transform; the camera's clip-from-world and the eye's height.
-pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalTransform)>, clip_from_world: Mat4, eye: f32) -> Vec<String> {
+/// each with its world transform; the camera's clip-from-world, its far plane and the eye's height.
+pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalTransform)>, clip_from_world: Mat4, far: f32, eye: f32) -> Vec<String> {
     let mut out = Vec::new();
     for (n, g) in drawn {
         let seen: Vec<&HighTriangle> = n
@@ -364,7 +379,7 @@ pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalT
             .iter()
             .filter(|t| {
                 let world = t.corners.map(|p| g.transform_point(p));
-                world.iter().all(|p| p.y > eye) && in_view(world.map(|p| clip_from_world * p.extend(1.)))
+                world.iter().all(|p| p.y > eye) && in_view(world.map(|p| clip_from_world * p.extend(1.)), far)
             })
             .collect();
         if let Some(highest) = seen.iter().map(|t| t.low).reduce(f32::max) {
@@ -383,20 +398,20 @@ pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalT
 /// The faults of each field picture checked, by its file.
 static FAULTS: Mutex<Vec<(PathBuf, Vec<String>)>> = Mutex::new(Vec::new());
 
-/// The check of one field picture, the frame it is taken (queued by `flat_check::shoot`). A picture of a room, or one with the field camera
-/// off (a battle, a screen), is not a picture of the sky: nothing is checked.
-pub(super) fn check(world: &mut World, file: &Path) {
+/// The check of one field picture, the frame it is taken (queued by `flat_check::shoot`). A picture of a room, or one with the scene camera
+/// off, is not a picture of the sky: nothing is checked. (`World` here is Bevy's: the crate root's `World` is the game's map data.)
+pub(super) fn check(world: &mut bevy::ecs::world::World, file: &Path) {
     let mut cams = world.query_filtered::<(&Camera, &Projection, &GlobalTransform), With<SceneCamera>>();
     let camera = cams
         .iter(world)
         .find(|(c, _, _)| c.is_active)
-        .map(|(_, p, g)| (p.get_clip_from_view() * Mat4::from(g.affine().inverse()), g.translation().y));
+        .map(|(_, p, g)| (p.get_clip_from_view() * Mat4::from(g.affine().inverse()), p.far(), g.translation().y));
     let Some(sky) = world.get_resource::<SkyBand>().filter(|s| s.on) else { return };
     let Some(s) = world.get_resource::<Simulation>() else { return };
     if s.world.map(&s.game.map).indoor {
         return;
     }
-    let Some((clip_from_world, eye)) = camera else { return };
+    let Some((clip_from_world, far, eye)) = camera else { return };
     let mut drawn = Vec::new();
     for (e, n) in &sky.parts {
         let Ok(r) = world.get_entity(*e) else { continue };
@@ -407,7 +422,7 @@ pub(super) fn check(world: &mut World, file: &Path) {
             drawn.push((n, g));
         }
     }
-    let mut faults = in_the_sky(drawn.into_iter(), clip_from_world, eye);
+    let mut faults = in_the_sky(drawn.into_iter(), clip_from_world, far, eye);
     faults.extend(sky.unread.iter().map(|u| format!("not read, so not checked: {u}")));
     let name = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
     if faults.is_empty() {
@@ -419,8 +434,13 @@ pub(super) fn check(world: &mut World, file: &Path) {
 }
 
 pub(super) fn record(file: &Path, faults: Vec<String>) {
+    let any = !faults.is_empty();
     if let Ok(mut v) = FAULTS.lock() {
         v.push((file.to_path_buf(), faults));
+    }
+    // A smoke that wrote its result before this picture was checked: the file is judged again.
+    if any {
+        super::flat_check::late();
     }
 }
 
@@ -480,6 +500,9 @@ mod tests {
             assert_eq!(k.kind(name), kind, "{name}");
         }
         assert!(k.is_ground("grass01") && k.is_ground("tile3") && !k.is_ground("rock01") && !k.is_ground("tree01"));
+        // A field material is "<name>|<texture>" (gf2glb): its Let's Go name decides, never its texture's.
+        assert_eq!(k.kind("grass01|route3_tree_edge"), Some("tree"), "the whole name would be read as a tree");
+        assert!(k.is_ground(letsgo_name("grass01|route3_tree_edge")) && !k.is_ground(letsgo_name("tree01|grass01")));
         for bad in ["a.b", "x*", "(ab)", "\\w", "a$b"] {
             assert!(parse(bad).is_err(), "{bad} is refused by name, not read wrongly");
         }
@@ -535,28 +558,31 @@ mod tests {
         let ground = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh([tri(1.), tri(10.)].concat()));
         let tree = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh(tri(10.)));
         let root = app.world_mut().spawn((presentation::LetsGoScene("route3".into(), 0), Transform::IDENTITY, GlobalTransform::IDENTITY)).id();
-        let part = |app: &mut App, m: &Handle<Mesh>, material: &str, node: &str| {
+        let part = |app: &mut App, parent: Entity, m: &Handle<Mesh>, material: &str, node: &str| {
             app.world_mut()
                 .spawn((
                     Mesh3d(m.clone()),
                     bevy::gltf::GltfMaterialName(material.into()),
-                    Name::new(node.to_string()),
+                    Name::new(format!("{node}_mesh.{material}")),
                     Transform::IDENTITY,
                     GlobalTransform::IDENTITY,
                     InheritedVisibility::VISIBLE,
                     Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
-                    ChildOf(root),
+                    ChildOf(parent),
                 ))
                 .id()
         };
-        part(&mut app, &ground, "grass01", "area_ground");
-        part(&mut app, &tree, "tree01", "area_tree");
+        // A node above each part, as glTF spawns them (the part's own name is "<mesh>.<material>").
+        let node = |app: &mut App, name: &str| app.world_mut().spawn((Name::new(name.to_string()), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root))).id();
+        let (ground_node, tree_node) = (node(&mut app, "area_ground"), node(&mut app, "area_tree"));
+        part(&mut app, ground_node, &ground, "grass01|route3_tree_edge", "area_ground");
+        part(&mut app, tree_node, &tree, "tree01|tree01", "area_tree");
         app.update();
         {
             let sky = app.world().resource::<SkyBand>();
             assert_eq!(sky.parts.len(), 1, "only the ground part is kept");
             let n = sky.parts.values().next().unwrap();
-            assert_eq!((n.map.as_str(), n.part.as_str(), n.top, n.high.len()), ("route3", "area_ground/grass01", 2., 1), "only its high triangle");
+            assert_eq!((n.map.as_str(), n.part.as_str(), n.top, n.high.len()), ("route3", "area_ground/grass01|route3_tree_edge", 2., 1), "only its high triangle");
             assert!(sky.unread.is_empty(), "{:?}", sky.unread);
         }
         let camera = |app: &mut App, at: Vec3, toward: Vec3| {
@@ -580,7 +606,7 @@ mod tests {
         check(app.world_mut(), &seen.join("tour-route3-n.png"));
         let faults = faults_of(&seen.join("result.json"));
         assert_eq!(faults.len(), 1, "{faults:?}");
-        assert!(faults[0].starts_with("tour-route3-n.png: route3 area_ground/grass01: 1 triangle(s)") && faults[0].contains("at 10.00") && faults[0].contains("ground 2.00"), "{faults:?}");
+        assert!(faults[0].starts_with("tour-route3-n.png: route3 area_ground/grass01|route3_tree_edge: 1 triangle(s)") && faults[0].contains("at 10.00") && faults[0].contains("ground 2.00"), "{faults:?}");
         crate::smoke_report::write(seen.join("result.json"), serde_json::json!({ "passed": true, "checks": [] }).to_string()).unwrap();
         let out: serde_json::Value = serde_json::from_slice(&std::fs::read(seen.join("result.json")).unwrap()).unwrap();
         assert_eq!(out["passed"], false, "a smoke that said it passed fails on ground in the sky");
@@ -597,12 +623,13 @@ mod tests {
         // A ground part whose bytes left before it was ever read: every picture after names it.
         let gone = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh(tri(1.)));
         app.world_mut().resource_mut::<Assets<Mesh>>().remove(gone.id());
-        part(&mut app, &gone, "soil", "area_soil");
+        let soil_node = node(&mut app, "area_soil");
+        part(&mut app, soil_node, &gone, "soil|soil01", "area_soil");
         app.update();
         let unread = dir("unread");
         check(app.world_mut(), &unread.join("tour-route3-w.png"));
         let faults = faults_of(&unread.join("result.json"));
-        assert!(faults.iter().any(|f| f.contains("not read, so not checked: route3 area_soil/soil")), "{faults:?}");
+        assert!(faults.iter().any(|f| f.contains("not read, so not checked: route3 area_soil/soil|soil01")), "{faults:?}");
         FAULTS.lock().unwrap().retain(|(f, _)| ![&seen, &away, &unread].iter().any(|d| f.starts_with(d)));
     }
 
@@ -611,8 +638,13 @@ mod tests {
     fn a_triangle_is_in_view_when_any_of_it_is() {
         let clip = Projection::Perspective(PerspectiveProjection { aspect_ratio: 1., ..default() }).get_clip_from_view();
         let at = |p: [f32; 3]| clip * Vec3::from(p).extend(1.);
-        assert!(in_view([at([-100., 1., -10.]), at([100., 1., -10.]), at([0., 1.5, -10.])]), "spans the view, corners outside");
-        assert!(!in_view([at([-1., 1., 10.]), at([1., 1., 10.]), at([0., 2., 10.])]), "behind the eye");
-        assert!(!in_view([at([50., 1., -10.]), at([60., 1., -10.]), at([55., 2., -10.])]), "off to the side");
+        let far = 1000.;
+        // About +-4.14 of the view at depth 10: every corner is outside, and the triangle covers the middle of the view.
+        assert!(in_view([at([-100., -1., -10.]), at([100., -1., -10.]), at([0., 100., -10.])], far), "spans the view, corners outside");
+        assert!(in_view([at([-1., 1., -10.]), at([1., 1., -10.]), at([0., 2., -10.])], far), "wholly inside");
+        assert!(!in_view([at([-1., 1., 10.]), at([1., 1., 10.]), at([0., 2., 10.])], far), "behind the eye");
+        assert!(!in_view([at([50., 1., -10.]), at([60., 1., -10.]), at([55., 2., -10.])], far), "off to the side");
+        assert!(!in_view([at([-1., 1., -2000.]), at([1., 1., -2000.]), at([0., 2., -2000.])], far), "past the far plane (a battle's stage looking at the field)");
+        assert!(in_view([at([-1., 1., -900.]), at([1., 1., -2000.]), at([0., 2., -2000.])], far), "partly before the far plane");
     }
 }

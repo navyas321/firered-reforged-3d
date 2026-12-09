@@ -132,8 +132,8 @@ pub fn wrote(path: &std::path::Path) {
     }
 }
 
-/// A picture landed flat after the result was written: the file is judged again.
-fn late() {
+/// A picture landed flat (or showed ground in the sky, `sky_band`) after the result was written: the file is judged again.
+pub(super) fn late() {
     let Some(path) = REPORT.lock().ok().and_then(|r| r.clone()) else { return };
     let Ok(Ok(serde_json::Value::Object(mut m))) = std::fs::read(&path).map(|b| serde_json::from_slice(&b)) else { return };
     judge(&mut m, &path);
