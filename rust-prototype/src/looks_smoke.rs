@@ -354,9 +354,10 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
-    // The frame just ended, timed from this check's own run to its run a frame later: its wall time, and its CPU and the PC's from Windows. The
-    // frame's own (Time<Real>'s delta is not: its instants are sent by the render world after it presents, bevy_render 0.17.3 renderer/mod.rs 108-110,
-    // read by bevy_time 0.17.3 lib.rs 154-171, so a frame's delta is an earlier frame's render, not the work this check sees done).
+    // The frame just ended, timed from this check's own run to its run a frame later: its wall time, and its CPU and the PC's from Windows.
+    // (Time<Real>'s delta is the gap between the render world's present instants, bevy_render 0.17.3 renderer/mod.rs 108-110, read by bevy_time
+    // 0.17.3 lib.rs 154-171.) With pipelined rendering this main-world time still holds the wait at extract for the render world's frame before
+    // (pipelined_rendering.rs 183-197): a slow present shows here too, and the frame's line says what the render world and the PC did beside it.
     let now = std::time::Instant::now();
     let frame_ms = sm.last_drive.map(|t| (now - t).as_secs_f32() * 1000.);
     let frame_from = sm.last_drive;
