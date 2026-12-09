@@ -838,6 +838,13 @@ impl Field {
                 && firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position))
             {
                 session.state.events.var_set(0x4001, 1)?;
+                // SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING): he lands on the water surfing, with FH-17's Pokemon (as
+                // ForcePlayerToStartSurfing); the arrival rule (surf::keep) leaves him on foot on these two floors' water otherwise.
+                if simulation.game.surf.is_none() {
+                    let who = firered_native_prototype::field_move::pick(&session.data, &session.state, firered_native_prototype::field_move::SURF, None, &|_| true);
+                    simulation.game.surf = who.and_then(|who| firered_native_prototype::surf::Surfer::of(who, &session.state.party));
+                    simulation.game.mount = None;
+                }
             }
             // FireRed gives the player no step before the map's entry scripts and its OnFrame scenes have run: a way
             // through ends with the player held (not a step while the screen is dark), so a scripted walk starts
