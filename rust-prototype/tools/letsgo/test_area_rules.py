@@ -245,3 +245,17 @@ def test_a_fill_is_judged_by_the_triangles_it_emitted_not_by_the_nearest_fill_ce
     assert dropped == {(16, 8)}, dropped
     left = [t for cell, t in tris if cell not in dropped]
     assert len(on_cell(left + other)) < half
+
+
+def test_cull_takes_nothing_whose_middle_stands_on_a_cell_firered_blocks():
+    # Route 17 (second reviewer): a piece is taken away only where FireRed's cell is walkable. A fence with no FireRed fence run
+    # on a blocking cell stays; a tree on a blocking cell stays even when its triangles reach a walkable cell beside it.
+    fm = made_map(['X.', 'X.'])
+    fence = part('fence', (0, 0), ('area02_fence1',), size=0.45)
+    big_tree = part('tree', (0, 1), ('area02_tree1_tree_miki',), size=0.9)
+    gone, kept, n = area_rules.cull([fence, big_tree], fm, lambda x, z: 0.0)
+    assert gone == set() and n == 0 and len(kept) == 2, (gone, n, len(kept))
+    # the same fence on a walkable cell, still with no run to fit, goes
+    fm2 = made_map(['.X', '.X'])
+    gone, kept, n = area_rules.cull([fence], fm2, lambda x, z: 0.0)
+    assert n == 1 and gone == {fence['key']}, (gone, n)

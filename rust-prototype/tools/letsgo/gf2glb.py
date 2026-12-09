@@ -38,8 +38,13 @@ def read_file(path):
     return _FILES[path]
 
 
+_FITTED = {}
+
+
 def load_model(mdl_path):
     """gfbmdl.load of a model file, once per content (a model is converted again for every building and fill it gives)."""
+    if mdl_path in _FITTED:      # R17: a model fitted to a lane map is kept here under its own file's name
+        return _FITTED[mdl_path]
     d = open(mdl_path, 'rb').read()
     key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
@@ -79,6 +84,8 @@ def decode_vertices(mesh):
         if a['type'] not in cols:
             cols[a['type']] = [r[at:end] for r in rows]
         at = end
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        cols[0] = mesh['_pos']
     return n, cols
 
 def decode_column(mesh, kind):
@@ -89,6 +96,8 @@ def decode_column(mesh, kind):
     stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
     data = mesh['data']
     n = len(data) // stride
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        return n, mesh['_pos']
     fmt, found = '<', False
     for a in attrs:
         ch, size = FS[a['fmt']]
