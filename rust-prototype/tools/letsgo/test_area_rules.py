@@ -208,7 +208,7 @@ def test_every_firered_way_out_is_open():
         w = len(fm['tiles'][0])
         ways = area_rules.ways_in(fm)
         for wp in fm['warps']:
-            step = world_fit.ARROW_WARPS.get(fm['behaviors'][wp['at'][1] * w + wp['at'][0]])
+            step = world_fit.ARROW_WARP_STEP.get(fm['behaviors'][wp['at'][1] * w + wp['at'][0]])
             if step is not None:
                 n += 1
                 assert (wp['at'][0] + step[0], wp['at'][1] + step[1]) in ways, (mid, wp['at'])

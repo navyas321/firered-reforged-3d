@@ -909,7 +909,7 @@ def ways_in(fm):
     behaviors = fm.get('behaviors') or []
     for wp in fm.get('warps', []):
         x, z = wp['at']
-        step = world_fit.ARROW_WARPS.get(behaviors[z * w + x]) if behaviors else None
+        step = world_fit.ARROW_WARP_STEP.get(behaviors[z * w + x]) if behaviors else None
         if step is not None:
             out.add((x + step[0], z + step[1]))
     for c in fm['connections']:

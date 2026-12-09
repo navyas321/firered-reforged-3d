@@ -206,7 +206,7 @@ def entries(fm, maps):
 
 
 # pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
-ARROW_WARPS = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
+ARROW_WARP_STEP = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
 
 
 def cave_exits(fm, maps, cave_maps):
@@ -218,7 +218,7 @@ def cave_exits(fm, maps, cave_maps):
     out = []
     for wp in fm['warps']:
         x, z = wp['at']
-        step = ARROW_WARPS.get(fm['behaviors'][z * w + x])
+        step = ARROW_WARP_STEP.get(fm['behaviors'][z * w + x])
         to = maps.get(wp['map'], {})
         if step is None or wp['map'] in cave_maps or to.get('map_type') == 'MAP_TYPE_UNDERGROUND':
             continue
