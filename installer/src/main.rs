@@ -190,6 +190,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         desktop: shortcuts,
         // A test or proof run never writes the player's own Add/Remove Programs entry.
         register: !flag("--no-register"),
+        registry: system::Registry::real(),
         rom,
         letsgo,
         // D-424: files handed to a window-less run make only what is not current for them (handing the same files
