@@ -260,8 +260,12 @@ impl Flow {
         Cursors { alpha: self.alpha, group_rows_above: self.g_above, word_rows_above: self.w_above }
     }
 
+    /// Whether the POKeMON a word names is seen (a word that names none: false); a name the game's data lacks stops by name.
     fn seen(&self, data: &Data, state: &State, mon: &Option<String>) -> bool {
-        mon.as_ref().and_then(|m| data.ids.get(m)).is_some_and(|id| state.pokedex.seen(*id))
+        mon.as_ref().is_some_and(|m| {
+            let id = data.ids.get(m).unwrap_or_else(|| panic!("Easy Chat POKeMON word {m}: no species of that name in the game's data"));
+            state.pokedex.seen(*id)
+        })
     }
 
     /// The groups the screen offers (easy_chat.c PopulateECGroups).

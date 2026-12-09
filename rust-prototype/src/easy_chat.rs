@@ -55,9 +55,9 @@ impl EasyChat {
         serde_json::from_str(&crate::made(include_str!(concat!(env!("FR3D_DATA_DIR"), "/easy_chat.json")))).expect("Original Easy Chat words")
     }
 
-    /// The value of a plain word by its name (`EC_WORD_I_AM`).
+    /// The value of a plain word by its name (`EC_WORD_I_AM`); a name the imported table lacks stops by name (the names are the decomp's).
     pub fn value(&self, name: &str) -> u16 {
-        self.values.get(name).copied().unwrap_or(EMPTY)
+        self.values.get(name).copied().unwrap_or_else(|| panic!("Easy Chat word {name} is not in the imported table (data/easy_chat.json)"))
     }
 
     /// CopyEasyChatWord: the text of a saved word value, "" for none and "???" for one no group lists.
