@@ -11572,7 +11572,7 @@ mod twins_battle_tests {
     /// the WATER one (it is weighed against the GRASS) and absent right picks the GRASS one.
     #[test]
     fn a_double_foe_place_that_fell_is_refilled_by_firereds_choice() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (absent, expect_water) in [(0usize, true), (2usize, false)] {
             let mut game = Game::new(&world, "route8");
             let mut session = Session::open(Default::default(), false, &mut game, &world);
