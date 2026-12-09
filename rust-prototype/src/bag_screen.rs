@@ -114,6 +114,9 @@ pub(super) struct BagScreen {
     /// Opened from a card's ITEM menu, GIVE (party_menu.c CursorCB_Give: the BAG in PARTY_GIVE mode): A on an item gives it to the
     /// Pokemon in this slot at once, no menu; B goes back to the card.
     pub give: Option<usize>,
+    /// Opened from the boxes' ITEM menu, GIVE (the PC's MENU_TEXT_GIVE2 -> GoToBagMenu): A on an item gives it to the Pokémon at this
+    /// place at once; B goes back to the boxes.
+    pub pc_give: Option<firered_native_prototype::held_items::At>,
     /// SELECT's move: the place in the list the lifted item came from (it is carried up and down, A or SELECT puts it down, B puts it back).
     pub moving: Option<usize>,
 }
@@ -137,6 +140,11 @@ firered_native_prototype::directional_press!(Press);
 pub(super) const ACTIONS_SHAPE: Shape = Shape::Row;
 
 impl BagScreen {
+    /// Whether the BAG answers this frame's press itself, so menu_sounds plays no SE_SELECT for it: B on a refusal said while the BAG picks
+    /// for a GIVE does nothing (Task_WaitAButtonAndCloseContextMenu, item_menu.c 1639-1644, reads only A). Read before the keys are.
+    pub(super) fn answers_itself(&self, hook: &str) -> bool {
+        self.open && hook == "menu.back" && (self.give.is_some() || self.pc_give.is_some()) && matches!(self.mode, Mode::Message(_))
+    }
     /// The shape of what is on screen to choose from, when the BAG is open.
     pub(super) fn shape(&self) -> Option<Shape> {
         self.open.then_some(()).and_then(|_| match self.mode {
@@ -225,7 +233,9 @@ fn item_type(data: &Data, id: u16) -> String {
 /// SELECT and X in the list (and, while an item is lifted, the arrows, A and B): true when the frame's key was theirs.
 fn reorder(bag: &mut BagScreen, session: &mut persistence::Session, keys: &ButtonInput<KeyCode>) -> bool {
     let pocket = bag.pocket;
-    if bag.give.is_some() || in_pouch(pocket) || !matches!(bag.mode, Mode::List) {
+    // FireRed moves an item with SELECT only in the BAG opened from the field (item_menu.c 1059: ITEMMENULOCATION_FIELD): never while it
+    // picks an item for GIVE, a card's or the boxes'.
+    if bag.give.is_some() || bag.pc_give.is_some() || in_pouch(pocket) || !matches!(bag.mode, Mode::List) {
         bag.moving = None;
         return false;
     }
@@ -527,8 +537,21 @@ pub(super) fn controls(
     mut menu: ResMut<super::start_menu::StartMenu>,
     mut fame: ResMut<super::fame_screen::FameScreen>,
     mut field: ResMut<super::field_screen::Field>,
+    mut boxes: Option<ResMut<super::boxes_screen::BoxesScreen>>,
 ) {
     bag.just_closed = false;
+    // GIVE in the boxes' ITEM menu: the boxes step aside and the BAG opens to pick the item.
+    if let Some(at) = boxes.as_mut().and_then(|b| b.want_bag.take()) {
+        bag.open_bag();
+        bag.pocket = 0;
+        bag.pc_give = Some(at);
+        if let Some(b) = boxes.as_mut() {
+            b.open = false;
+            b.bag_pick = true;
+        }
+        hand.by_key();
+        return;
+    }
     if !bag.open || bag.hidden || evolution.run.is_some() {
         return;
     }
@@ -671,10 +694,75 @@ pub(super) fn controls(
                 break;
             }
         }
+        // GIVE from the boxes' ITEM menu (Task_ItemContext_PcBoxGive, item_menu.c 1743-1770): the BAG only picks. B goes back to the boxes;
+        // A on an item the Pokémon can hold gives it at once.
+        if let Some(at) = bag.pc_give {
+            if matches!(bag.mode, Mode::Message(_)) {
+                // Task_WaitAButtonAndCloseContextMenu (item_menu.c 1639-1644): only A closes a refusal (its SE_SELECT is menu_sounds'), and
+                // the list is back; the pick goes on.
+                if press == Press::Confirm {
+                    bag.mode = Mode::List;
+                }
+                break;
+            } else if press == Press::Back && !in_pouch(bag.pocket) {
+                bag.open = false;
+                bag.pc_give = None;
+                bag.just_closed = true;
+                bag.mode = Mode::List;
+                if let Some(b) = boxes.as_mut() {
+                    b.resume();
+                }
+                hand.by_key();
+                break;
+            } else if press == Press::Confirm && matches!(bag.mode, Mode::List) {
+                if let Some((id, _)) = current {
+                    if let Some(pouch) = firered_native_prototype::tm_case::pouch_of(&session.data, id).filter(|_| bag.pocket == 1) {
+                        bag.pocket = pouch;
+                        bag.cursors[pouch] = 0;
+                        break;
+                    }
+                    match firered_native_prototype::held_items::offer(&session.data, id) {
+                        firered_native_prototype::held_items::Offer::Hold => {
+                            bag.open = false;
+                            bag.pc_give = None;
+                            bag.just_closed = true;
+                            bag.mode = Mode::List;
+                            // GiveChosenBagItem (pokemon_storage_system_tasks.c 2086-2100): the item is set on the Pokemon and leaves the
+                            // BAG, and the boxes reopen without a line. It has no failure branch: the boxes offer GIVE only to a Pokemon
+                            // holding nothing, and the BAG offers only what it holds, so a refused give is a broken rule, said as an error.
+                            let persistence::Session { data, state, error, .. } = &mut *session;
+                            if !firered_native_prototype::held_items::give_at(data, state, at, id) {
+                                *error = format!("GIVE in the boxes could not put item {id} on the Pokemon at {at:?}: it is an EGG, holds an item already, or the BAG lacks it.");
+                            }
+                            if let Some(b) = boxes.as_mut() {
+                                b.resume();
+                            }
+                            hand.by_key();
+                        }
+                        // Task_PrintItemCantBeHeld and gText_CantWriteMailHere (item_menu.c 1632-1636, 1705, 1749): said with no sound of
+                        // their own (DisplayItemMessageInBag 1018-1025; the list's A made SE_SELECT).
+                        firered_native_prototype::held_items::Offer::CantBeHeld => {
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
+                        }
+                        firered_native_prototype::held_items::Offer::Mail => {
+                            bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
+                        }
+                    }
+                }
+                break;
+            } else if press == Press::Confirm {
+                break;
+            }
+        }
         // GIVE from a card's ITEM menu: the BAG only picks (PARTY_GIVE). B goes back to the card; A on an item gives it at once.
         if let Some(slot) = bag.give {
             if matches!(bag.mode, Mode::Message(_)) {
-                // A refusal is said until A or B, and the list is back (bag.press); the pick goes on.
+                // Task_WaitAButtonAndCloseContextMenu (item_menu.c 1639-1644): only A closes a refusal (its SE_SELECT is menu_sounds'), and
+                // the list is back; the pick goes on.
+                if press == Press::Confirm {
+                    bag.mode = Mode::List;
+                }
+                break;
             } else if press == Press::Back && !in_pouch(bag.pocket) {
                 bag.open = false;
                 bag.give = None;
@@ -701,12 +789,12 @@ pub(super) fn controls(
                             super::item_flow::give_chosen(&mut team, state, data, id, slot);
                             hand.by_key();
                         }
+                        // Task_PrintItemCantBeHeld and gText_CantWriteMailHere (item_menu.c 1632-1636, 1705, 1749): said with no sound of
+                        // their own (DisplayItemMessageInBag 1018-1025; the list's A made SE_SELECT).
                         firered_native_prototype::held_items::Offer::CantBeHeld => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
                         }
                         firered_native_prototype::held_items::Offer::Mail => {
-                            super::sound_device::ask("menu.refuse");
                             bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
                         }
                     }

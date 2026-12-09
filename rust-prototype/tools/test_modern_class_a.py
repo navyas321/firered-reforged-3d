@@ -227,9 +227,10 @@ def test_kings_rock_as_most_of_firered_s_moves_with_the_effect():
 
 
 def test_an_effect_no_firered_move_uses_is_not_taken():
-    # A SP. ATK drop of two by a status move would be EFFECT_SPECIAL_ATTACK_DOWN_2, whose script is the plain hit's.
-    _, left = run()
-    assert 'no script of its own' in left['MOVE_GLUM_SPARK']
+    # A SP. ATK drop of two by a status move is EFFECT_SPECIAL_ATTACK_DOWN_2: FireRed's script for it is the plain hit's, so the row takes it only
+    # because the engine gives it a script of its own (MODERN_EFFECTS, added-moves-rest).
+    rows, left = run()
+    assert 'MOVE_GLUM_SPARK' not in left and rows['MOVE_GLUM_SPARK']['effect'] == 'EFFECT_SPECIAL_ATTACK_DOWN_2'
 
 
 def test_recoil_with_a_secondary_is_the_secondary_s_effect_with_the_share():

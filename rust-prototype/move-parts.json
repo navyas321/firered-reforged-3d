@@ -1,6 +1,6 @@
 {
  "format": 1,
- "about": "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. `stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used.",
+ "about": "Made by tools/build_move_parts.py; never edited by hand (MO-2). One row for each effect picture (sprite template) FireRed's move scripts name: the form it stands for in our own 3D kit, a mesh shape or an emitter's picture, its path, size and life. `stage` and `body` rows are tasks of the stage and of the user's body, not parts. Only the names of FireRed's scripts are used. `tags` says what each sprite graphics tag a script loads stands for, `added` the forms of the moves FireRed has no script for, from Showdown's animation of them.",
  "forms": {
   "orb": {
    "kind": "mesh",
@@ -587,6 +587,69 @@
    "kind": "body"
   }
  },
+ "tags": {
+  "ANIM_TAG_HANDS_AND_FEET": "foot",
+  "ANIM_TAG_RAPID_SPIN": "whirl",
+  "ANIM_TAG_ROCKS": "rocks",
+  "ANIM_TAG_MUD_SAND": "dust",
+  "ANIM_TAG_SWEAT_DROP": "drops"
+ },
+ "no_form_tags": [
+  "ANIM_TAG_IMPACT",
+  "ANIM_TAG_ROUND_SHADOW",
+  "ANIM_TAG_ICE_CRYSTALS",
+  "ANIM_TAG_GLOWY_BLUE_ORB",
+  "ANIM_TAG_HORN_HIT",
+  "ANIM_TAG_HORN_HIT_2",
+  "ANIM_TAG_RED_BALL",
+  "ANIM_TAG_GHOSTLY_SPIRIT",
+  "ANIM_TAG_NAIL",
+  "ANIM_TAG_WHITE_SHADOW",
+  "ANIM_TAG_RAIN_DROPS",
+  "ANIM_TAG_SPEED_DUST",
+  "ANIM_TAG_HAIL",
+  "ANIM_TAG_BLUEGREEN_ORB",
+  "ANIM_TAG_PURPLE_FLAME",
+  "ANIM_TAG_ICE_CHUNK",
+  "ANIM_TAG_SPARKLE_6",
+  "ANIM_TAG_WATER_IMPACT",
+  "ANIM_TAG_ICE_CUBE"
+ ],
+ "added": {
+  "MOVE_CIRCLE_THROW": {
+   "forms": [
+    "glow",
+    "fist"
+   ]
+  },
+  "MOVE_DOUBLE_HIT": {
+   "forms": [
+    "glow"
+   ]
+  },
+  "MOVE_FORCE_PALM": {
+   "forms": [
+    "fist"
+   ]
+  },
+  "MOVE_LOW_SWEEP": {
+   "forms": [
+    "foot"
+   ]
+  },
+  "MOVE_PLAY_ROUGH": {
+   "forms": [
+    "fist",
+    "dust",
+    "foot",
+    "hearts",
+    "mist"
+   ]
+  },
+  "MOVE_ROCK_CLIMB": {
+   "forms": []
+  }
+ },
  "templates": {
   "gAbsorptionOrbSpriteTemplate": {
    "form": "charge_orb",
@@ -645,7 +708,67 @@
    "life": 10,
    "white": 0.5
   },
-  "gAncientPowerRockSpriteTemplate": {
+  "gAncientPowerRockSpriteTemplate/sAnim_Rock_Big": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gAncientPowerRockSpriteTemplate/sAnim_Rock_Bigger": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gAncientPowerRockSpriteTemplate/sAnim_Rock_Small": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gAncientPowerRockSpriteTemplate/sAnim_Rock_Smaller": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gAncientPowerRockSpriteTemplate/sAnim_Rock_Smallest": {
    "form": "rocks",
    "kind": "emitter",
    "picture": "shard",
@@ -991,7 +1114,16 @@
    "life": 10,
    "white": 0.3
   },
-  "gClawSlashSpriteTemplate": {
+  "gClawSlashSpriteTemplate/sAnim_ClawSlash_0": {
+   "form": "slash",
+   "kind": "mesh",
+   "shape": "slash",
+   "path": "at_target",
+   "r": 0.5,
+   "life": 10,
+   "white": 0.5
+  },
+  "gClawSlashSpriteTemplate/sAnim_ClawSlash_1": {
    "form": "slash",
    "kind": "mesh",
    "shape": "slash",
@@ -1418,7 +1550,37 @@
    "gravity": 0.7,
    "count": 2
   },
-  "gFallingRockSpriteTemplate": {
+  "gFallingRockSpriteTemplate/sAnim_FlyingRock_0": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gFallingRockSpriteTemplate/sAnim_FlyingRock_1": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gFallingRockSpriteTemplate/sAnim_FlyingRock_2": {
    "form": "rocks",
    "kind": "emitter",
    "picture": "shard",
@@ -1461,7 +1623,37 @@
    "white": 0.5,
    "count": 2
   },
-  "gFastFlyingMusicNotesSpriteTemplate": {
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds1": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.42,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.42,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gFastFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -1585,7 +1777,16 @@
    "gravity": -0.9,
    "count": 4
   },
-  "gFistFootRandomPosSpriteTemplate": {
+  "gFistFootRandomPosSpriteTemplate/sAnim_Fist": {
+   "form": "fist",
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "travel",
+   "r": 0.16,
+   "life": 10,
+   "white": 0.3
+  },
+  "gFistFootRandomPosSpriteTemplate/sAnim_FootWide": {
    "form": "foot",
    "kind": "mesh",
    "shape": "cone",
@@ -1594,7 +1795,25 @@
    "life": 10,
    "white": 0.3
   },
-  "gFistFootSpriteTemplate": {
+  "gFistFootRandomPosSpriteTemplate/sAnim_HandLeft": {
+   "form": "fist",
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "travel",
+   "r": 0.16,
+   "life": 10,
+   "white": 0.3
+  },
+  "gFistFootSpriteTemplate/sAnim_Fist": {
+   "form": "fist",
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "travel",
+   "r": 0.16,
+   "life": 10,
+   "white": 0.3
+  },
+  "gFistFootSpriteTemplate/sAnim_FootWide": {
    "form": "foot",
    "kind": "mesh",
    "shape": "cone",
@@ -1714,7 +1933,7 @@
    "white": 0.7,
    "pulse": true
   },
-  "gFrenzyPlantRootSpriteTemplate": {
+  "gFrenzyPlantRootSpriteTemplate/sIngrainRootAnimCmds1": {
    "form": "leaves",
    "kind": "emitter",
    "picture": "leaf",
@@ -1729,7 +1948,62 @@
    "gravity": 0.5,
    "count": 3
   },
-  "gFurySwipesSpriteTemplate": {
+  "gFrenzyPlantRootSpriteTemplate/sIngrainRootAnimCmds2": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gFrenzyPlantRootSpriteTemplate/sIngrainRootAnimCmds3": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gFrenzyPlantRootSpriteTemplate/sIngrainRootAnimCmds4": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gFurySwipesSpriteTemplate/sAnim_FurySwipes": {
+   "form": "needle",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.04,
+   "life": 10,
+   "white": 0.4,
+   "tail": 0.3
+  },
+  "gFurySwipesSpriteTemplate/sAnim_FurySwipes_Flipped": {
    "form": "needle",
    "kind": "mesh",
    "shape": "streak",
@@ -1813,7 +2087,17 @@
     1.7
    ]
   },
-  "gGuillotineSpriteTemplate": {
+  "gGuillotineSpriteTemplate/sGuillotineAnimCmds1": {
+   "form": "fang",
+   "kind": "mesh",
+   "shape": "cone",
+   "path": "at_target",
+   "r": 0.12,
+   "life": 12,
+   "white": 0.5,
+   "count": 2
+  },
+  "gGuillotineSpriteTemplate/sGuillotineAnimCmds2": {
    "form": "fang",
    "kind": "mesh",
    "shape": "cone",
@@ -2121,7 +2405,52 @@
    "life": 24,
    "white": 0.4
   },
-  "gIngrainRootSpriteTemplate": {
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds1": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds2": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds3": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gIngrainRootSpriteTemplate/sIngrainRootAnimCmds4": {
    "form": "leaves",
    "kind": "emitter",
    "picture": "leaf",
@@ -2160,7 +2489,7 @@
    "life": 10,
    "white": 0.3
   },
-  "gKarateChopSpriteTemplate": {
+  "gKarateChopSpriteTemplate/sAnim_HandLeft": {
    "form": "fist",
    "kind": "mesh",
    "shape": "sphere",
@@ -2375,7 +2704,16 @@
    "white": 0.7,
    "pulse": true
   },
-  "gMegaPunchKickSpriteTemplate": {
+  "gMegaPunchKickSpriteTemplate/sAnim_Fist": {
+   "form": "fist",
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "travel",
+   "r": 0.16,
+   "life": 10,
+   "white": 0.3
+  },
+  "gMegaPunchKickSpriteTemplate/sAnim_FootWide": {
    "form": "foot",
    "kind": "mesh",
    "shape": "cone",
@@ -2703,7 +3041,52 @@
    "gravity": -0.3,
    "count": 2
   },
-  "gPerishSongMusicNoteSpriteTemplate": {
+  "gPerishSongMusicNoteSpriteTemplate/sWavyMusicNotesAnimCmds1": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gPerishSongMusicNoteSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gPerishSongMusicNoteSpriteTemplate/sWavyMusicNotesAnimCmds3": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gPerishSongMusicNoteSpriteTemplate/sWavyMusicNotesAnimCmds4": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -2952,8 +3335,20 @@
    ]
   },
   "gRapidSpinSpriteTemplate": {
-   "form": "body",
-   "kind": "body"
+   "form": "whirl",
+   "kind": "emitter",
+   "picture": "streak",
+   "path": "orbit",
+   "size": [
+    0.08,
+    0.04
+   ],
+   "life": 0.6,
+   "speed": 0.8,
+   "spread": 180,
+   "gravity": 0.0,
+   "count": 3,
+   "trail": true
   },
   "gRazorLeafCutterSpriteTemplate": {
    "form": "leaves",
@@ -3145,7 +3540,7 @@
    "gravity": 2.6,
    "count": 2
   },
-  "gRockFragmentSpriteTemplate": {
+  "gRockFragmentSpriteTemplate/sAnim_FlyingRock_1": {
    "form": "rocks",
    "kind": "emitter",
    "picture": "shard",
@@ -3160,7 +3555,7 @@
    "gravity": 2.6,
    "count": 2
   },
-  "gRockScatterSpriteTemplate": {
+  "gRockFragmentSpriteTemplate/sAnim_FlyingRock_2": {
    "form": "rocks",
    "kind": "emitter",
    "picture": "shard",
@@ -3175,7 +3570,52 @@
    "gravity": 2.6,
    "count": 2
   },
-  "gRockTombRockSpriteTemplate": {
+  "gRockScatterSpriteTemplate/sAnim_Rock_Big": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gRockScatterSpriteTemplate/sAnim_Rock_Small": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gRockScatterSpriteTemplate/sAnim_Rock_Smaller": {
+   "form": "rocks",
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.14,
+    0.12
+   ],
+   "life": 0.5,
+   "speed": 0.6,
+   "spread": 20,
+   "gravity": 2.6,
+   "count": 2
+  },
+  "gRockTombRockSpriteTemplate/sAnim_Rock_Biggest": {
    "form": "rocks",
    "kind": "emitter",
    "picture": "shard",
@@ -3399,10 +3839,60 @@
    "kind": "body"
   },
   "gSlidingKickSpriteTemplate": {
-   "form": "body",
-   "kind": "body"
+   "form": "foot",
+   "kind": "mesh",
+   "shape": "cone",
+   "path": "travel",
+   "r": 0.2,
+   "life": 10,
+   "white": 0.3
   },
-  "gSlowFlyingMusicNotesSpriteTemplate": {
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds1": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "arc",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.84,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gSlowFlyingMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds4": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -3538,7 +4028,67 @@
    "life": 22,
    "white": 0.3
   },
-  "gSolarBeamBigOrbSpriteTemplate": {
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds1": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds2": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds3": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds4": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds5": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds6": {
+   "form": "beam",
+   "kind": "mesh",
+   "shape": "streak",
+   "path": "travel",
+   "r": 0.126,
+   "life": 14,
+   "white": 0.5,
+   "tail": 0.6
+  },
+  "gSolarBeamBigOrbSpriteTemplate/sSolarBeamBigOrbAnimCmds7": {
    "form": "beam",
    "kind": "mesh",
    "shape": "streak",
@@ -3648,7 +4198,16 @@
    "life": 10,
    "white": 0.3
   },
-  "gSpinningHandOrFootSpriteTemplate": {
+  "gSpinningHandOrFootSpriteTemplate/sAnim_Fist": {
+   "form": "fist",
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "orbit",
+   "r": 0.16,
+   "life": 10,
+   "white": 0.3
+  },
+  "gSpinningHandOrFootSpriteTemplate/sAnim_FootWide": {
    "form": "foot",
    "kind": "mesh",
    "shape": "cone",
@@ -3681,7 +4240,22 @@
    "life": 24,
    "white": 0.4
   },
-  "gSporeParticleSpriteTemplate": {
+  "gSporeParticleSpriteTemplate/sSporeParticleAnimCmds1": {
+   "form": "spores",
+   "kind": "emitter",
+   "picture": "soft",
+   "path": "at_target",
+   "size": [
+    0.06,
+    0.05
+   ],
+   "life": 0.7,
+   "speed": 0.3,
+   "spread": 180,
+   "gravity": 0.3,
+   "count": 4
+  },
+  "gSporeParticleSpriteTemplate/sSporeParticleAnimCmds2": {
    "form": "spores",
    "kind": "emitter",
    "picture": "soft",
@@ -3861,7 +4435,22 @@
    "life": 24,
    "white": 0.4
   },
-  "gSweetScentPetalSpriteTemplate": {
+  "gSweetScentPetalSpriteTemplate/sSweetScentPetalAnimCmds1": {
+   "form": "leaves",
+   "kind": "emitter",
+   "picture": "leaf",
+   "path": "scatter",
+   "size": [
+    0.1,
+    0.08
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 180,
+   "gravity": 0.5,
+   "count": 3
+  },
+  "gSweetScentPetalSpriteTemplate/sSweetScentPetalAnimCmds2": {
    "form": "leaves",
    "kind": "emitter",
    "picture": "leaf",
@@ -4251,7 +4840,82 @@
     1.7
    ]
   },
-  "gWavyMusicNotesSpriteTemplate": {
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds2": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds3": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds4": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds6": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds7": {
+   "form": "notes",
+   "kind": "emitter",
+   "picture": "ring",
+   "path": "travel",
+   "size": [
+    0.06,
+    0.1
+   ],
+   "life": 0.6,
+   "speed": 0.5,
+   "spread": 30,
+   "gravity": -0.3,
+   "count": 2
+  },
+  "gWavyMusicNotesSpriteTemplate/sWavyMusicNotesAnimCmds8": {
    "form": "notes",
    "kind": "emitter",
    "picture": "ring",
@@ -4417,7 +5081,34 @@
    "count": 3,
    "trail": true
   },
-  "gWillOWispOrbSpriteTemplate": {
+  "gWillOWispOrbSpriteTemplate/sAnim_WillOWispOrb_0": {
+   "form": "orb_homing",
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "homing",
+   "r": 0.2,
+   "life": 24,
+   "white": 0.4
+  },
+  "gWillOWispOrbSpriteTemplate/sAnim_WillOWispOrb_1": {
+   "form": "orb_homing",
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "homing",
+   "r": 0.2,
+   "life": 24,
+   "white": 0.4
+  },
+  "gWillOWispOrbSpriteTemplate/sAnim_WillOWispOrb_2": {
+   "form": "orb_homing",
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "homing",
+   "r": 0.2,
+   "life": 24,
+   "white": 0.4
+  },
+  "gWillOWispOrbSpriteTemplate/sAnim_WillOWispOrb_3": {
    "form": "orb_homing",
    "kind": "mesh",
    "shape": "glow",

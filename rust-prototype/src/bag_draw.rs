@@ -64,8 +64,8 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
     match bag.mode {
         _ if bag_screen::in_pouch(bag.pocket) && !matches!(bag.mode, Mode::Message(_) | Mode::TossCount(_) | Mode::TossConfirm(..)) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Message(_) | Mode::Mail => vec![p(a, "OK")],
-        // GIVE from a card's ITEM menu: A gives the highlighted item at once.
-        Mode::List if bag.give.is_some() => vec![p(a, "GIVE"), p(b, "BACK")],
+        // GIVE from a card's ITEM menu or the boxes' ITEM menu: A gives the highlighted item at once (no MOVE, no SORT).
+        Mode::List if bag.give.is_some() || bag.pc_give.is_some() => vec![p(a, "GIVE"), p(b, "BACK")],
         Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
         Mode::TossConfirm(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
         Mode::Actions(_) => vec![p(bag_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
@@ -227,11 +227,15 @@ pub(super) fn draw(
                         });
                         // The description takes what is left, never more (a long one is clipped, the buttons stay at the bottom).
                         p.spawn(Node { flex_grow: 1., flex_shrink: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
-                        p.spawn(Node { flex_shrink: 0., height: px(t::PANEL_BUTTON_H), ..parts::choice_node(bag_screen::ACTIONS_SHAPE) }).with_children(|r| {
-                            for (i, a) in actions.iter().enumerate() {
-                                parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
-                            }
-                        });
+                        // Picking for a GIVE (a card's or the boxes'), A gives at once and the BAG has no item menu (Task_ItemContext_PcBoxGive,
+                        // item_menu.c 1743; PARTY_GIVE): no USE, GIVE, TOSS buttons are drawn.
+                        if bag.give.is_none() && bag.pc_give.is_none() {
+                            p.spawn(Node { flex_shrink: 0., height: px(t::PANEL_BUTTON_H), ..parts::choice_node(bag_screen::ACTIONS_SHAPE) }).with_children(|r| {
+                                for (i, a) in actions.iter().enumerate() {
+                                    parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
+                                }
+                            });
+                        }
                     },
                 );
             });
