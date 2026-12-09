@@ -144,6 +144,13 @@ def world():
     return register_areas.world()
 
 
+def ladder_places(fm):
+    """MC-3 (kanto-rest-cave-floors-and-ladders): the warps of the cave map `fm` a ladder of its model stands on: [(cell, destination map)], each
+    a warp FireRed puts on a ladder cell (MB_LADDER), wherever it leads. A warp to another floor on a hole (MB_FALL_WARP), on the cell a fall
+    lands on or in a current is no ladder (Seafoam's floors: 16 of their 54 warps to another floor)."""
+    return [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if wp['map'] != fm['id'] and area_rules.is_ladder_cell(fm, *wp['at'])]
+
+
 FILL_KINDS = ('tree', 'sign', 'fence')      # the kinds of thing area_rules.fill takes from another model (and 'rock', from its boulders)
 
 
@@ -1431,9 +1438,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=()):
         # MC-2: a cave's closed ledge cells (wall-top decoration FireRed never lets one walk) are wall.
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
-    # MC-3 (kanto-rest-cave-floors-and-ladders): a ladder's place is a warp FireRed puts on a ladder cell (MB_LADDER), wherever it leads. A warp to
-    # another floor on a hole (MB_FALL_WARP), on the cell a fall lands on or in a current is no ladder (Seafoam's floors: 16 of their 54).
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and wp['map'] != mid and area_rules.is_ladder_cell(fm, *wp['at'])]
+    cave_warps = ladder_places(fm) if cave else []
     res = md_list[0]['res']
     own_grid = join_heights(md_list, res, w, h)
     flat, n_ledges = ledges_unstepped(fm, res, own_grid)

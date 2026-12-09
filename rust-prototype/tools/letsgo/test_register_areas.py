@@ -281,8 +281,8 @@ def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rule
     for m, row in want.items():
         assert rows.get(m) == [row], (m, rows.get(m))
         assert m in f.MAPS and f.map_generation(m) == 5, m
-        # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors have no options.
-        assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict()), (m, f.MAPS[m])
+        # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors are terraced (MC-10: their floor is bent, never taken away).
+        assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict(terraced=True)), (m, f.MAPS[m])
     assert {m for m in f.MAPS if f.map_generation(m) == 5} == set(f.K2_MAPS)
     assert not t.get('pending'), 'every pending row is placed'
 
@@ -300,6 +300,39 @@ def test_a_rows_cave_is_firereds_underground_map():
     assert register_areas.is_cave(dict(map_type='MAP_TYPE_UNDERGROUND'))
     assert not register_areas.is_cave(dict(map_type='MAP_TYPE_ROUTE'))
 
+
+def test_a_caves_shadow_table_is_its_floor_and_outdoors_a_trees_shade():
+    """kanto-rest-cave-floors-and-ladders: Seafoam's floor material (shadowtable02_t over its ground picture) is ground in a cave: the heightmap,
+    the floor-face rule and the registration's floor read it; outdoors the same material stays the tree kind's shade."""
+    import scenery_kinds
+    assert scenery_kinds.kind('shadowtable02_t', cave=True) == 'ground'
+    assert scenery_kinds.is_ground('shadowtable02_t', cave=True) and scenery_kinds.is_floor_face('shadowtable02_t', 1.0, cave=True)
+    assert scenery_kinds.kind('shadowtable02_t') == 'tree' and not scenery_kinds.is_ground('shadowtable02_t')
+    # Every other material keeps its kind in a cave.
+    for name in ('cliff001_01_r020d01_grd002_01', 'grass08_3_com', 'greenblend01_com', 'ladder001_r023d01', 'sea_com'):
+        assert scenery_kinds.kind(name, cave=True) == scenery_kinds.kind(name), name
+
+
+def test_a_ladders_place_is_a_firered_ladder_cell():
+    """MC-3 (kanto-rest-cave-floors-and-ladders): on the real world.json, Seafoam's floors' ladder places are exactly their warps on MB_LADDER cells:
+    1F's three (10,6), (28,19), (31,4), not its holes (21,8), (30,8) (MB_FALL_WARP) nor its two ways out to Route 20; B3F's currents' warps
+    (23,9), (24,9) and B4F's (8,17), (9,17) are none. Skipped without the world."""
+    import import_letsgo_field as f
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        if skip('no FireRed world.json: %s' % e):
+            return
+    places = lambda mid: sorted(c for c, _ in f.ladder_places(maps[mid]))
+    assert places('seafoam_islands_1f') == [(10, 6), (28, 19), (31, 4)]
+    assert places('seafoam_islands_b3f') == [(8, 14), (12, 9), (29, 5), (31, 4), (31, 16)]
+    assert places('seafoam_islands_b4f') == [(15, 9), (32, 5)]
+    assert places('cerulean_cave_b1f') == [(5, 7)]
+    for mid in ('seafoam_islands_1f', 'seafoam_islands_b1f', 'seafoam_islands_b2f', 'seafoam_islands_b3f', 'seafoam_islands_b4f'):
+        fm = maps[mid]
+        w = len(fm['tiles'][0])
+        assert all(fm['behaviors'][c[1] * w + c[0]] == 0x61 for c in places(mid)), mid
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -314,5 +347,7 @@ if __name__ == '__main__':
     test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed()
     test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules()
     test_a_rows_cave_is_firereds_underground_map()
+    test_a_caves_shadow_table_is_its_floor_and_outdoors_a_trees_shade()
+    test_a_ladders_place_is_a_firered_ladder_cell()
     test_the_tool_gives_the_table()
     print('ok')
