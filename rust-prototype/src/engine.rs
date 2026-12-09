@@ -7089,8 +7089,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // TRANSFORMed, there is none, or the user knows it already: then it jumps (fails). Else it takes MIMIC's
             // slot with at most 5 PP (the move's own if fewer), its name in gBattleTextBuff1, the slot marked mimicked.
             "mimicattackcopy" => {
-                // COPYCAT and BELCH, added moves, have Showdown's failmimic flag (moves.ts 2860 and 1205).
-                const FORBIDDEN: [&str; 7] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COPYCAT", "MOVE_BELCH", MOVE_UNAVAILABLE];
+                // COPYCAT, BELCH and CELEBRATE, added moves, have Showdown's failmimic flag (moves.ts 2860, 1205 and 2258).
+                const FORBIDDEN: [&str; 8] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COPYCAT", "MOVE_BELCH", "MOVE_CELEBRATE", MOVE_UNAVAILABLE];
                 r.chosen_unavailable = true;
                 let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()) && may_take(b, data, m));
                 let copied = last.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !b.mons[actor].moves.contains(m));
@@ -13982,27 +13982,25 @@ mod tests {
         assert_eq!(knows.mons[0].mimicked, 0);
     }
 
-    /// BELCH (an added move) has Showdown's failmimic flag (moves.ts 1205), as COPYCAT has: MIMIC after the foe's BELCH fails and copies nothing, where
-    /// the same turn after the foe's TACKLE copies it.
+    /// BELCH and CELEBRATE (added moves) have Showdown's failmimic flag (moves.ts 1205, 2258), as COPYCAT has: under the modern rules, which take an added
+    /// move (may_take), MIMIC after the foe's TACKLE copies it, and after the foe's BELCH or CELEBRATE fails and copies nothing.
     #[test]
-    fn mimic_cannot_copy_belch() {
-        let (d, all) = data();
-        let _ = DATA.set(Some(all.clone()));
-        assert!(runs_today(&all, "MOVE_MIMIC"), "{:?}", missing(&all, "MOVE_MIMIC", BUILT));
+    fn mimic_cannot_copy_belch_or_celebrate() {
         let after = |last: &str| {
-            let mut b = Battle::new(&d, 7);
-            b.flags = 3;
-            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MIMIC", "MOVE_GROWL"], &all);
-            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+            let (mut b, all) = own_battle(&["MOVE_MIMIC", "MOVE_GROWL"], "Rattata");
+            assert!(runs_today(&all, "MOVE_MIMIC") && runs_today(&all, last), "{:?}", missing(&all, last, BUILT));
             b.mons[1].last_move = Some(last.into());
             run_move(&mut b, &all, 0, 0).unwrap();
             b
         };
-        let belch = after("MOVE_BELCH");
-        assert!(belch.log.iter().any(|l| l == "But it failed!"), "{:?}", belch.log);
-        assert_eq!((belch.mons[0].moves[0].as_str(), belch.mons[0].mimicked), ("MOVE_MIMIC", 0));
-        let tackle = after("MOVE_TACKLE");
-        assert_eq!((tackle.mons[0].moves[0].as_str(), tackle.mons[0].mimicked), ("MOVE_TACKLE", 1), "{:?}", tackle.log);
+        // A move MIMIC may take under these rules: it is copied.
+        let sing = after("MOVE_SING");
+        assert_eq!((sing.mons[0].moves[0].as_str(), sing.mons[0].mimicked), ("MOVE_SING", 1), "{:?}", sing.log);
+        for refused in ["MOVE_BELCH", "MOVE_CELEBRATE"] {
+            let b = after(refused);
+            assert!(b.log.iter().any(|l| l == "But it failed!"), "{refused}: {:?}", b.log);
+            assert_eq!((b.mons[0].moves[0].as_str(), b.mons[0].mimicked), ("MOVE_MIMIC", 0), "{refused}");
+        }
     }
 
     /// F1 (engine-tail review): gLastMoves is written at the move's end (MOVEEND_UPDATE_LAST_MOVES 4251-4260), not
