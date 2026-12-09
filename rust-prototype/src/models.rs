@@ -3418,6 +3418,7 @@ mod tests {
     /// first, then the drawn maps in the order held (nearest first), at least one a frame; a map let go gets none; no budget, all of them.
     #[test]
     fn the_meshes_go_to_the_render_world_nearest_first_within_the_budget() {
+        use super::handover_pick;
         let order: Vec<String> = ["route3", "route4", "pewter", "cerulean", "route2"].map(String::from).to_vec();
         let waiting = [("cerulean", 3), ("route3", 5), ("pewter", 2), ("route4", 2), ("viridian", 1), ("route3", 4), ("route4", 2)];
         // The player's map whole (9 bytes past a budget of 4), nothing else that frame.
