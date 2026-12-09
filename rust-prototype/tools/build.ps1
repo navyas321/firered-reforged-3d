@@ -1,7 +1,11 @@
 # -CI: GitHub runner mode. Runners have no GPU and no ROM, so the packaged-exe checks (they open a
 # window and need ROM-only sprites/music) are skipped; core check, tests and the build still run.
 # -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
-param([switch]$Release, [switch]$CI, [switch]$TestsOnly)
+# -NoRun: the core check and every test are compiled, none is run (the working line's own push build: its build cache and its game exe;
+#   the tests ran on the pull request that brought each change, Fable audit 12-09).
+# -NoTests: no check and no test is compiled or run: the game exe and its folder only (a release pull request whose cut tree already
+#   passed the game's full tests, D-868).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoRun, [switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -9,14 +13,20 @@ $env:CARGO_HOME = Join-Path $PSScriptRoot 'cargo'
 $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
 Push-Location $root
 try {
-    cargo run --bin firered-core-check --no-default-features --locked
-    if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
-    cargo test --lib --no-default-features --locked
-    if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
-    # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
-    if ($Release) { cargo test --release --bin firered-native-prototype --locked }
-    else { cargo test --bin firered-native-prototype --locked }
-    if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
+    if ($NoRun -and $NoTests) { throw '-NoRun and -NoTests: give one of them' }
+    if ($NoTests -and $TestsOnly) { throw '-NoTests with -TestsOnly would do nothing' }
+    if (-not $NoTests) {
+        $norun = @(); if ($NoRun) { $norun = @('--no-run') }
+        if ($NoRun) { cargo build --bin firered-core-check --no-default-features --locked }
+        else { cargo run --bin firered-core-check --no-default-features --locked }
+        if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
+        cargo test --lib --no-default-features --locked @norun
+        if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+        # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
+        if ($Release) { cargo test --release --bin firered-native-prototype --locked @norun }
+        else { cargo test --bin firered-native-prototype --locked @norun }
+        if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
+    }
     if ($TestsOnly) { return }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }

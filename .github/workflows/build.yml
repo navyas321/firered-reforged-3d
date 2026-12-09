@@ -13,7 +13,9 @@ name: Tests on every change, releases on a tag
 # - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
 # - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
 #   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
-# - pushes to the release's working branch (next/**) are built as a net nobody waits for.
+# - pushes to the release's working branch (next/**) are built as a net nobody waits for, and only for what the line needs from them
+#   (Fable audit 12-09): the build cache every pull request reads and the game exe the builders fetch (orch-tools/fetch-ci-exe.ps1 -Sha).
+#   The tests are compiled for the cache, never run, and no Setup is packaged: each change's tests ran on the pull request that brought it.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 # An EVERYDAY pull request (not a release pull request) runs only what its change can touch; the table of cases is in
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
@@ -24,7 +26,10 @@ name: Tests on every change, releases on a tag
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
 #   this workflow or its scripts                     everything
-# A release pull request, a tag, a push and a run by hand run everything in the full release build.
+# A release pull request, a tag, a push to main and a run by hand run everything in the full release build. A release pull request whose
+# cut commit's tree already passed the game's full tests in a run of this workflow (an unexpired artifact game-tests-passed-<tree>, which
+# such a run uploads) builds, packages and runs the update test, and does not run the game's tests again (owner 12-09, D-868): matched by
+# the tree hash, never by a time or a name. A release pull request whose cut tree has no such run runs everything.
 
 on:
   push:
@@ -295,6 +300,9 @@ jobs:
 
       - name: Version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           $version = (Get-Content ../VERSION).Trim()
           # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
@@ -327,23 +335,52 @@ jobs:
           # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
           # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request whose Setup file is not made.
           $everyday = ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and (-not $release) -and ('${{ needs.decide.result }}' -eq 'success')
+          # The working line's own push (next/**), which nobody waits for: the build cache and the game exe only (Fable audit 12-09).
+          $linePush = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
+          # D-868: a release pull request whose cut commit's tree passed the game's full tests in a run of this workflow does not run them
+          # again. The cut commit is the first parent of the line's merge of main into the release branch ("Merge remote-tracking branch
+          # 'origin/main' into release/<v>", line.ps1 Run-Cut), found by walking the pull request's first parents; its tree is matched
+          # against the artifact game-tests-passed-<tree> that a run uploads once those tests passed. No such merge, or no such artifact:
+          # everything runs.
+          $testedBy = ''
+          if ($release -and $env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $sha = $env:PR_HEAD; $cut = ''
+            for ($i = 0; $i -lt 8 -and $sha; $i++) {
+              $c = gh api "repos/$env:GITHUB_REPOSITORY/commits/$sha" | ConvertFrom-Json
+              if ($LASTEXITCODE) { throw "reading commit $sha failed" }
+              if ($c.parents.Count -eq 2 -and $c.commit.message.StartsWith("Merge remote-tracking branch 'origin/main' into release/")) { $cut = $c.parents[0].sha; break }
+              if ($c.parents.Count -ne 1) { break }
+              $sha = $c.parents[0].sha
+            }
+            if ($cut) {
+              $tree = (gh api "repos/$env:GITHUB_REPOSITORY/git/commits/$cut" --jq .tree.sha | Out-String).Trim()
+              if ($LASTEXITCODE -or $tree -notmatch '^[0-9a-f]{40}$') { throw "reading the tree of the cut commit $cut failed ($tree)" }
+              $runs = @(gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=game-tests-passed-$tree&per_page=100" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id')
+              if ($LASTEXITCODE) { throw "looking up the artifact game-tests-passed-$tree failed" }
+              if ($runs.Count) { $testedBy = "$($runs[0])" }
+              "Release pull request: cut commit $cut, tree $tree; $(if ($testedBy) { "the game's full tests passed on that tree in run $testedBy" } else { 'no run of this workflow passed the game''s full tests on that tree: they run here' })"
+            } else { "Release pull request: no merge of main into the release branch among its first parents, so no cut commit to look up: everything runs" }
+          }
+          $gameTests = (-not $linePush) -and (-not $testedBy)
           $setup = (-not $everyday) -or ('${{ needs.decide.outputs.setup }}' -ne 'false')
-          $package = (-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')
+          $package = ((-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')) -and (-not $linePush)
           $gameToo = (-not $everyday) -or ('${{ needs.decide.outputs.game }}' -ne 'false')
-          $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
+          $tools = ((-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')) -and (-not $linePush)
           $quick = $everyday -and (-not $package)
           # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
-          # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
+          # push to next/**, which nobody waits for) also compiles the quick profile and saves its cache entry: an
           # everyday pull request then finds the third-party crates already compiled for the quick profile.
-          $warm = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
+          $warm = $linePush
           "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
           "package=$("$package".ToLower())" >> $env:GITHUB_OUTPUT
           "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
-          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
+          "line=$("$linePush".ToLower())" >> $env:GITHUB_OUTPUT
+          "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
+          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } elseif ($linePush) { 'the game exe built in release and every test compiled, none run (the working line: cache and game exe)' } elseif ($testedBy) { "the game built in release, its tests not run again (they passed on the cut tree in run $testedBy, D-868)" } else { 'the game built and tested in the full release build' }
+          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($linePush) { 'built for the cache, not tested, not packaged' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
           $line
@@ -507,6 +544,7 @@ jobs:
         run: ./tools/make_data.ps1 -InPlace
 
       - name: The importers' own tests, and the checks over the data just made
+        if: ${{ steps.version.outputs.gametests == 'true' }}
         run: |
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
           foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_trainer_tower_rules', 'test_fr_forms') {
@@ -603,6 +641,7 @@ jobs:
       # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
       # these steps reads what the long build makes.
       - name: The README's "How far you can go today" table is what the game does
+        if: ${{ steps.version.outputs.gametests == 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
@@ -630,6 +669,7 @@ jobs:
         run: ./tools/test-run-slow-tests.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
+        if: ${{ steps.version.outputs.line != 'true' }}
         run: |
           python tools/test_release_page.py
           if ($LASTEXITCODE) { throw 'release page tests failed' }
@@ -641,17 +681,24 @@ jobs:
           $tools = Resolve-Path ../rust-prototype/tools
           $env:RUSTUP_HOME = "$tools\rustup"; $env:CARGO_HOME = "$tools\cargo"
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked
-          if ($LASTEXITCODE) { throw 'setup unit tests failed' }
+          # The working line's push builds Setup for the build cache only; its tests ran on the pull request that changed it.
+          if ('${{ steps.version.outputs.line }}' -ne 'true') {
+            cargo test --release --locked
+            if ($LASTEXITCODE) { throw 'setup unit tests failed' }
+          }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' }}
-        run: ./tools/build.ps1 -Release -CI
+        run: |
+          # The working line: every test compiled for the cache, none run. A release pull request whose cut tree passed them (D-868): none.
+          if ('${{ steps.version.outputs.line }}' -eq 'true') { ./tools/build.ps1 -Release -CI -NoRun }
+          elseif ('${{ steps.version.outputs.gametests }}' -ne 'true') { ./tools/build.ps1 -Release -CI -NoTests }
+          else { ./tools/build.ps1 -Release -CI }
 
       - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
-        if: ${{ steps.version.outputs.quick != 'true' }}
+        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
         working-directory: rust-prototype
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
@@ -662,6 +709,28 @@ jobs:
       - name: Test the game (quick profile; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
+
+      # D-868: this tree passed the game's full tests (the importers' tests and the checks over the data, the README table, the release
+      # build's tests and the trainer census, all above): a release pull request of the same tree reads this and does not run them again.
+      - name: Record that this tree passed the game's full tests
+        id: passed
+        if: ${{ steps.version.outputs.gametests == 'true' && steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        run: |
+          $tree = (git rev-parse 'HEAD^{tree}' | Out-String).Trim()
+          if ($LASTEXITCODE -or $tree -notmatch '^[0-9a-f]{40}$') { throw "git rev-parse of the tree failed ($tree)" }
+          New-Item -ItemType Directory -Force ../game-tests-passed | Out-Null
+          [ordered]@{ tree = $tree; sha = $env:GITHUB_SHA; run_id = $env:GITHUB_RUN_ID; event = $env:GITHUB_EVENT_NAME; ref = $env:GITHUB_REF } |
+            ConvertTo-Json | Set-Content -Encoding ascii ../game-tests-passed/tree.json
+          "tree=$tree" >> $env:GITHUB_OUTPUT
+          "The game's full tests passed on tree $tree (artifact game-tests-passed-$tree)."
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.passed.outcome == 'success' }}
+        with:
+          name: game-tests-passed-${{ steps.passed.outputs.tree }}
+          path: game-tests-passed/
+          retention-days: 30
+          if-no-files-found: error
 
       # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
       # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
@@ -682,7 +751,7 @@ jobs:
       - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
         if: ${{ steps.version.outputs.warm == 'true' }}
         run: |
-          ./tools/build.ps1 -CI -TestsOnly
+          ./tools/build.ps1 -CI -TestsOnly -NoRun
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           cargo test --no-default-features --locked --test readme_facts --no-run
           if ($LASTEXITCODE) { throw 'the quick profile did not build' }
