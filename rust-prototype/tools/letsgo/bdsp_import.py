@@ -48,6 +48,8 @@ def finish(romfs, out, kinds, catalog, bu, bb):
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
     balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
     import bdsp_clips as bc
+    import bdsp_measure as bm
+    import import_letsgo_pokemon as lp      # drawn_height: Let's Go's size rule (D-16, D-33)
     variants = st.choose_variants(catalog, set(kinds))
     print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
     # A table that cannot be read ends the run (st.TableError, or SystemExit from the reader), named: no numbers and no hit frames is not a model.
@@ -87,18 +89,24 @@ def finish(romfs, out, kinds, catalog, bu, bb):
                     clips, missing = report, rep['missing_roles']
                     speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
             kept = st.keep_looks(made)
-            folder = os.path.join(models, v['key'])
-            os.makedirs(folder, exist_ok=True)
-            for look, (data, _) in kept.items():
-                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
-                    f.write(data)
+            # The tables first: a kind they do not hold fails before any of its files is written (a rerun into the same folder never
+            # keeps files whose manifest entry is an older run's).
             key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
             if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
                 raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
             key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
             if key_f is not None and key_f not in hits:     # the female look takes the female row of the table: without it the run fails
                 raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
-            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None)
+            st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
+            folder = os.path.join(models, v['key'])
+            os.makedirs(folder, exist_ok=True)
+            for look, (data, _) in kept.items():
+                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
+                    f.write(data)
+            # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py)
+            own = bm.own_height(os.path.join(folder, v['key'] + '.glb'))
+            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
+                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own))
             e['missing_roles'] = missing
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal

@@ -486,8 +486,11 @@ def submesh_draws(renderer, submeshes, materials):
 
 
 def visibility_nodes(trs, idle0):
-    """{renderer name: x of its CusAnimVis_<renderer> node at the idle's first frame (its own Transform's when the idle does not key it)}. Every
-    such node of the game hangs straight under the prefab's root (a survey of kinds 152-386, 12-08); one anywhere else raises."""
+    """{renderer name: x of its CusAnimVis_<renderer> node at the idle's first frame}, for the nodes the idle clip keys. A node the idle does
+    not key does not hide its renderer: GARDEVOIR (282) and ROSELIA (315) have every renderer's node at x -0.01 in its own Transform and none
+    keyed by their idles, and the game draws them whole; read as hidden, they were written with nothing shown (0.20.0, the switch-on's
+    measure found no shown mesh). Every such node of the game hangs straight under the prefab's root (a survey of kinds 152-386, 12-08); one
+    anywhere else raises."""
     vis = {}
     for pid, t in trs.items():
         if not t['name'].startswith('CusAnimVis_'):
@@ -495,7 +498,9 @@ def visibility_nodes(trs, idle0):
         parent = t['parent']
         if parent is None or trs[parent]['parent'] is not None:
             raise ValueError('%s: a visibility node that is not a child of the prefab\'s root' % br.tpath(trs, pid))
-        vis[t['name'][len('CusAnimVis_'):]] = idle0.get(bc.crc_path(t['name']), {}).get('pos', t['t'])[0]
+        keyed = idle0.get(bc.crc_path(t['name']), {}).get('pos')
+        if keyed is not None:
+            vis[t['name'][len('CusAnimVis_'):]] = keyed[0]
     return vis
 
 
