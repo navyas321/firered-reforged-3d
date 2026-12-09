@@ -441,18 +441,18 @@ fn daycare_script() -> Vec<Step> {
     v
 }
 
-/// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
-/// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
 /// 0.22.0 (`FR3D_RIDE_SMOKE=easychat`): the Easy Chat screen through FireRed's own script (EventScript_GiveProfile) and the player's keys:
 /// the places and the footer, the group grid, the ABC grid, a letter's words and their second page (SELECT), the word put in its place,
 /// the OK question in the instruction window with its YES/NO menu, and what the script says after the screen. Pictures ride-easychat-*.png.
 fn easychat_script() -> Vec<Step> {
     use EasyChatIs::*;
     let key = Step::EasyChatKey;
+    // No clock: Setup waits for the field to have taken in the map it starts on, and the screen opens once Pallet Town (where Setup puts the
+    // player) is taken in and its scenery loaded (Step::Scenery, the game's own scenery_loaded signal).
     vec![
-        Step::Wait(40),
+        Step::Scenery,
         Step::SetupFame,
-        Step::Wait(60),
+        Step::Scenery,
         Step::EasyChatOpen,
         Step::EasyChatShot("ride-easychat-1-places", Places),
         key(KeyCode::Space),
@@ -472,6 +472,8 @@ fn easychat_script() -> Vec<Step> {
     ]
 }
 
+/// 0.17.0, the FAME CHECKER from the player's own keys: A on the sign of OAK's lab (FAMECHECKER_OAK), the start menu's BAG, the FAME
+/// CHECKER and USE, A on OAK for his facts, B back out to the BAG. Pictures ride-fame-*.png.
 fn fame_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::SignA, Step::Wait(30), Step::Shot("ride-fame-01-sign"), Step::Dismiss, Step::Wait(30)];
     v.extend([Step::UseFame, Step::Wait(60), Step::Check("USE on the FAME CHECKER opens the list"), Step::Shot("ride-fame-02-list")]);

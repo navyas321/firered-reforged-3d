@@ -4988,34 +4988,46 @@ pub(super) fn update(
                             field.waiting = Some(Host::Special { name, destination });
                             return Ok(());
                         }
-                        // ShowEasyChatScreen (easy_chat_2.c 256): the screen of the type VAR_0x8004 names opens and the script waits for it;
-                        // a type the game has no screen for (a mail, a battle phrase) opens nothing, as FireRed's `default: return`.
+                        // ShowEasyChatScreen (easy_chat_2.c 256-283): FireRed opens a screen for the profile, the three battle phrases, the
+                        // questionnaire and a mail (EASY_CHAT_TYPE_PROFILE 0, BATTLE_START/WON/LOST 1-3, MAIL 4, QUESTIONNAIRE 14) and the script
+                        // waits for it; any other type returns with nothing opened (`default: return`). Built here: the profile and the
+                        // questionnaire; a battle phrase or a mail stops the script by name (no script of FireRed's asks for one).
                         "ShowEasyChatScreen" => {
                             let kind = session.state.events.var_get(0x8004)?;
-                            if let Some(flow) = firered_native_prototype::easy_chat_flow::Flow::new(kind, &session.data, &session.state) {
-                                field.easy_chat = Some(flow);
-                                // The keys held as the screen opens are not new to it (the A that answered the script's last line).
-                                field.easy_chat_pad = firered_native_prototype::joypad::Joypad::holding(easy_chat_input(&keys, |k, c| k.pressed(c)));
-                                (field.easy_chat_time, field.easy_chat_taps) = (0., 0);
-                                field.waiting = Some(Host::Special { name, destination });
-                                return Ok(());
+                            match kind {
+                                firered_native_prototype::easy_chat_flow::TYPE_PROFILE | firered_native_prototype::easy_chat_flow::TYPE_QUESTIONNAIRE => {
+                                    let flow = firered_native_prototype::easy_chat_flow::Flow::new(kind, &session.data, &session.state)
+                                        .ok_or_else(|| format!("ShowEasyChatScreen: the Easy Chat screen of type {kind} did not open"))?;
+                                    field.easy_chat = Some(flow);
+                                    // The keys held as the screen opens are not new to it (the A that answered the script's last line).
+                                    field.easy_chat_pad = firered_native_prototype::joypad::Joypad::holding(easy_chat_input(&keys, |k, c| k.pressed(c)));
+                                    (field.easy_chat_time, field.easy_chat_taps) = (0., 0);
+                                    field.waiting = Some(Host::Special { name, destination });
+                                    return Ok(());
+                                }
+                                1..=4 => return Err(format!("ShowEasyChatScreen: Easy Chat type {kind} (a battle phrase or a mail, easy_chat_2.c 264-279) is not built")),
+                                _ => {}
                             }
                         }
-                        // ShowEasyChatMessage (easy_chat.c 276): the saved words of the type VAR_0x8004 (the profile is the one the game keeps) as
-                        // a message the script's `waitmessage` waits for.
                         // BrailleCursorToggle (field_specials.c 2478-2492): VAR_0x8006 0 puts the cursor at x = VAR_0x8004 + 27, y = VAR_0x8005; 1 takes it away.
                         "BrailleCursorToggle" => {
                             let events = &session.state.events;
                             field.braille_cursor = if events.var_get(0x8006)? == 0 { Some((events.var_get(0x8004)? + 27, events.var_get(0x8005)?)) } else { None };
                         }
-                        "ShowEasyChatMessage" => {
-                            if session.state.events.var_get(0x8004)? == firered_native_prototype::easy_chat_flow::TYPE_PROFILE {
+                        // ShowEasyChatMessage (easy_chat.c 276-317): the saved words of the type VAR_0x8004 as a message the script's
+                        // `waitmessage` waits for: the profile (0, two columns, two rows) and the three battle phrases (1-3); any other type shows
+                        // nothing (`default: return`). Built here: the profile (the one the game keeps, else FireRed's default); a battle phrase
+                        // stops the script by name (the game keeps no battle phrases yet).
+                        "ShowEasyChatMessage" => match session.state.events.var_get(0x8004)? {
+                            firered_native_prototype::easy_chat_flow::TYPE_PROFILE => {
                                 let table = firered_native_prototype::easy_chat::EasyChat::source();
                                 let words = if session.state.easy_chat_profile.len() == 4 { session.state.easy_chat_profile.clone() } else { firered_native_prototype::easy_chat_flow::default_profile(&table) };
                                 simulation.game.dialogue = Some((String::new(), vec![table.phrase(&words, 2, 2)], 0));
                                 field.message_ack = false;
                             }
-                        }
+                            kind @ 1..=3 => return Err(format!("ShowEasyChatMessage: the battle phrase of Easy Chat type {kind} (easy_chat.c 285-308) is not built")),
+                            _ => {}
+                        },
                         // The player's PC: the bedroom's and the Center's open the item storage and the script waits for it.
                         "BedroomPC" | "PlayerPC" => {
                             field.item_pc = Some(firered_native_prototype::item_pc::Flow::new(name == "BedroomPC"));
