@@ -18849,8 +18849,7 @@ pub(crate) mod tests {
             b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_FOLLOW_ME"], &all);
             b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
             run_move(&mut b, &all, 0, 0).unwrap();
-            assert_eq!(b.log.iter().any(|l| l.replace('
-', " ") == "But it failed!"), modern, "modern details {modern}: {:?}", b.log);
+            assert_eq!(b.log.iter().any(|l| l.replace(char::from(10), " ") == "But it failed!"), modern, "modern details {modern}: {:?}", b.log);
         }
     }
 
