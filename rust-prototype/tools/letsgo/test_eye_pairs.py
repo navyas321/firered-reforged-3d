@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image
 import char2glb
+import mips
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
 
@@ -135,7 +136,7 @@ def test_gastly_shows_a_pupil_in_both_eyes():
                     continue
                 src = j['images'][j['textures'][mat['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]
                 v = j['bufferViews'][src['bufferView']]
-                img = np.asarray(Image.open(io.BytesIO(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])).convert('RGB'))
+                img = mips.rgba(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])[..., :3]
                 uv = acc(p['attributes']['TEXCOORD_0'], 2)
                 tri = uv[acc(p['indices'], 1).astype(int).ravel()].reshape(-1, 3, 2)
                 g = np.linspace(0, 1, 25)
