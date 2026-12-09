@@ -23,6 +23,8 @@ use crate::core::{Data, Pokemon, State};
 use crate::field_move::{self, Doer, LENT_SLOT, SURF};
 use crate::{collision, surfable_behavior, Cell, Collision, Game, Motion, World};
 
+/// FLAG_SYS_CRUISE_MODE (flags.h: SYS_FLAGS + 0x2): on the cruise a player who comes in is on foot (GetAdjustedInitialTransitionFlags).
+pub const FLAG_SYS_CRUISE_MODE: u16 = 0x802;
 /// PlayerWalkFast (MOVE_SPEED_FAST_1), the run's own speed: eight ticks a tile.
 pub const TICKS_PER_TILE: u8 = 8;
 /// The jump onto the water and onto the land (MovementAction_JumpSpecial*: JUMP_DISTANCE_NORMAL, 16 frames, event_object_movement.c 9091).
@@ -207,11 +209,16 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
         return;
     }
     let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
+    // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) outside a room he is on foot;
+    // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
+    // foot, and only a fall onto it puts him on the water (FieldCB_FallWarpExit, field_effect.c 1283-1287: field_screen.rs).
+    let on_foot_there = (state.events.flag_get(FLAG_SYS_CRUISE_MODE) && !world.map(&game.map).indoor)
+        || matches!(game.map.as_str(), "seafoam_islands_b3f" | "seafoam_islands_b4f");
     let carrier = || field_move::pick(data, state, SURF, None, &|m| fit(m.species)).and_then(|who| Surfer::of(who, &state.party));
     match (game.surf, wet) {
         (Some(s), true) if !s.still(&state.party) => game.surf = carrier(),
         // FL-4: a low flyer skimming the water is still the flyer, never the swimmer.
-        (None, true) if game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
+        (None, true) if !on_foot_there && game.elevation != LAND && !game.mount.is_some_and(|m| crate::flight::is_flyer(m.species)) => {
             game.surf = carrier();
             game.mount = None;
         }
@@ -317,7 +324,37 @@ mod tests {
         let mut g = Game::new(&w, "route19");
         assert!(crate::surfable_behavior(w.map("route19").behavior(g.position)), "Route 19's spawn is sea");
         keep(&mut g, &w, &d, &state, &|_| true);
-        assert!(g.surf.is_some(), "he arrives on Route 19's sea surfing");
+        assert!(g.surf.is_some_and(|s| s.is_lent() && s.species == d.ids["SPECIES_LAPRAS"]), "he arrives on Route 19's sea surfing: {:?}", g.surf);
+    }
+
+    /// GetAdjustedInitialTransitionFlags' exceptions: on the Seafoam Islands' B3F and B4F surfable water he comes in on foot (overworld.c
+    /// 884-885, 898-908), and in cruise mode (FLAG_SYS_CRUISE_MODE) outside a room on foot too; a surfer already on that water stays on it.
+    #[test]
+    fn on_seafoam_b3f_and_b4f_water_and_in_cruise_mode_he_comes_in_on_foot() {
+        let (w, d) = (world(), Data::source());
+        for rules in [Rules::firered(), Rules::modern()] {
+            let state = holding(&d, rules);
+            for map in ["seafoam_islands_b3f", "seafoam_islands_b4f"] {
+                let m = w.map(map);
+                let water = (0..m.tiles.len() as i32)
+                    .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+                    .find(|c| crate::surfable_behavior(m.behavior(*c)))
+                    .expect("the floor has water");
+                let mut g = Game::new(&w, map);
+                g.position = water;
+                g.elevation = m.elevation(water);
+                keep(&mut g, &w, &d, &state, &|_| true);
+                assert_eq!(g.surf, None, "{map} {water:?}: he comes in on foot");
+                g.surf = Surfer::of(field_move::Doer::Lent(d.ids["SPECIES_LAPRAS"]), &state.party);
+                keep(&mut g, &w, &d, &state, &|_| true);
+                assert!(g.surf.is_some(), "{map}: a surfer on it stays on it");
+            }
+            let mut cruise = holding(&d, rules);
+            cruise.events.flag_set(FLAG_SYS_CRUISE_MODE);
+            let mut g = Game::new(&w, "route19");
+            keep(&mut g, &w, &d, &cruise, &|_| true);
+            assert_eq!(g.surf, None, "in cruise mode he comes in on foot");
+        }
     }
 
     /// ForcedMovement_PushedEastByCurrent: a surfer who comes onto an eastward current is carried on at four frames a tile with no key

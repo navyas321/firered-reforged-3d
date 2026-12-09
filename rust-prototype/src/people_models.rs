@@ -373,18 +373,24 @@ pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'stat
     Some(was.unwrap_or(key))
 }
 
-/// Why the field draws a person of `graphics` as the stand-in block (models.rs `Load`: a kind with no row here, a model not imported, or one
-/// that failed to load), or None when its model draws it. `has`: the catalog holds the key (Catalog::has); `failed`: the key's model failed
-/// to load (Character::failed). The key is `model_key_in`'s, the one the field draws with.
+/// Why the field draws a person of `graphics` as the stand-in block, or None when it does not (`Table::drawn`): a picture with no row, or a
+/// row with no model, is the stand-in (PM-1); a model row is the stand-in when its model is not imported (`has`: Catalog::has) or failed
+/// to load (`failed`: Character::failed), with the key `model_key_in` gives, the one the field draws with. A row drawn with its place, flat
+/// or through a variable is no stand-in. (With the people's models switched off every person is the stand-in: the caller says so.)
 pub fn stand_in_reason(graphics: &str, has: impl Fn(&str) -> bool, failed: impl Fn(&str) -> bool) -> Option<String> {
-    if model_key(graphics).is_none() {
-        return Some("no row in people-models.json".to_string());
+    match table().drawn(graphics) {
+        Drawn::StandIn if table().row(graphics).is_none() => Some("no row in people-models.json".to_string()),
+        Drawn::StandIn => Some("its row names no model".to_string()),
+        Drawn::Model(_) => {
+            let key = model_key_in(graphics, &has)?;
+            if !has(key) {
+                Some(format!("{key} not imported"))
+            } else {
+                failed(key).then(|| format!("{key} failed to load"))
+            }
+        }
+        Drawn::WithPlace | Drawn::Flat(_) | Drawn::Variable(_) => None,
     }
-    let key = model_key_in(graphics, &has)?;
-    if !has(key) {
-        return Some(format!("{key} not imported"));
-    }
-    failed(key).then(|| format!("{key} failed to load"))
 }
 #[cfg(test)]
 mod tests {
@@ -399,6 +405,9 @@ mod tests {
         assert_eq!(stand_in_reason("OBJ_EVENT_GFX_SWIMMER_M_WATER", |_| false, |_| false), Some(format!("{key} not imported")));
         assert_eq!(stand_in_reason("OBJ_EVENT_GFX_SWIMMER_M_WATER", |_| true, |k| k == key), Some(format!("{key} failed to load")));
         assert_eq!(stand_in_reason("OBJ_EVENT_GFX_NO_SUCH_PERSON", |_| true, |_| false), Some("no row in people-models.json".to_string()));
+        // The TOWN MAP lies flat (no model, no stand-in), whatever the catalog holds.
+        assert!(matches!(table().drawn("OBJ_EVENT_GFX_TOWN_MAP"), Drawn::Flat(_)));
+        assert_eq!(stand_in_reason("OBJ_EVENT_GFX_TOWN_MAP", |_| false, |_| true), None);
     }
     use crate::actors::Data as Actors;
     use crate::field::Data as Scripts;

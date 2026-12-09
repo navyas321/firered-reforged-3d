@@ -1679,11 +1679,17 @@ pub(super) fn drive(
                                 .map(|r| format!("{} at {:?}: {r}", a.object.graphics, a.at))
                         })
                         .collect();
+                    // The boxes the field shows now, its own count (presentation.rs block_shown), this map's people and the drawn neighbours' (id 0).
+                    let mut shown: Vec<u16> = marks.iter().filter(|(part, _, vis)| part.stand_in() && **vis == Visibility::Inherited).map(|(part, _, _)| part.id).collect();
+                    shown.sort_unstable();
+                    shown.dedup();
                     println!(
-                        "[tour-map] {map}: preset {:?}, surf {:?}, carrier model {:?}, stand-ins {}: {stand_ins:?}",
+                        "[tour-map] {map}: preset {:?}, surf {:?}, carrier model {:?}, people models {} pokemon models {}, stand-ins of this map {}: {stand_ins:?}, block parts shown for ids {shown:?}",
                         session.state.rules().preset(),
                         s.game.surf.map(|x| (x.species, x.slot)),
                         catalog.carrier(&s.game).map(|(_, m)| m.key),
+                        if p.trainer_models { "on" } else { "off" },
+                        if p.pokemon_models { "on" } else { "off" },
                         stand_ins.len()
                     );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {

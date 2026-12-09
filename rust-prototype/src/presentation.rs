@@ -48,6 +48,13 @@ pub(super) struct NpcPart {
     /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
     pokemon: bool,
 }
+impl NpcPart {
+    /// A part of the stand-in block of a person or thing (not an emote mark, not a Master Trainer's bubble): shown only when its model is
+    /// off, missing or failed (`block_shown`).
+    pub(super) fn stand_in(&self) -> bool {
+        !self.emote && !self.marker
+    }
+}
 impl Art {
     /// Whether this material is the one a ledge's lip is drawn with (a battle on the world hides the lips near its lens).
     pub(super) fn is_lip(&self, material: &Handle<StandardMaterial>) -> bool {
