@@ -2599,11 +2599,13 @@ def main(romfs, out, work, only=None, log=print):
         gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+        print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
     for mid in HARBOURS:
         if want is None or mid in want:
             manifest[mid] = make_exterior(mid, models, out)
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, made_here(order, want), log=log)
 

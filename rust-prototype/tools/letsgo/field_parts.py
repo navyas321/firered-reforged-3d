@@ -8,7 +8,8 @@ maps are in it nor on how the parts are scheduled. A part waits for the EARLIER 
 LATER part is read. Several parts that do not wait for each other run at once, each in a folder of its own (its output
 and its work folder), with only those maps' height and kept files in its output folder. How many run at once is also a matter of
 memory (par.MemoryGate): the first part runs alone until one map of it is made; then a part starts only when the PC's commit free now,
-less what the running parts may still take, holds the most a part process has held so far (read from the part processes themselves). The finished part's files are moved into the
+less what the running parts may still take, holds the most a part process has held so far (each part process says its own peak as
+each of its maps is made: "field memory: <map> <bytes> bytes at most"). The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
 """
 import json
@@ -24,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
 
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
+MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
 
 
 def partition(order, v1_maps, size=4):
@@ -55,7 +57,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
     whichever part. `workers` (default par.workers) is the most parts run at once; par.MemoryGate decides each start within it, from the
-    most a part process has held as each of its maps ends (when its next "field:" line comes, and when it ends). A process that fails stops
+    most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
     the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
     each part's, in the parts' order."""
     deps = dependencies(parts, neighbours)
@@ -92,21 +94,25 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
         proc = launch(j, part, part_out, part_work, bases[j])
-        memory = par.ProcessMemory(proc.pid)
-        reader = threading.Thread(target=pump, args=(proc, memory), daemon=True)
+        try:
+            memory = par.ProcessMemory(proc.pid)     # what it holds now, for what the running parts may still take
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        reader = threading.Thread(target=pump, args=(proc,), daemon=True)
         reader.start()
         running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
 
-    def pump(proc, memory):
-        first = True
+    def pump(proc):
         for raw in proc.stdout:
             line = raw.rstrip('\r\n')
             m = FIELD_LINE.match(line)
+            held = MEMORY_LINE.match(line)
             with lock:
+                if held:
+                    gate.measure(int(held.group(2)))      # a map of it is made: the most the process has held by now
                 if m:
-                    if not first:
-                        gate.measure(memory.read()[1])      # the map before this one is made: the most the process has held by now
-                    first = False
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
                 say(line)
@@ -114,8 +120,6 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     def finish(j):
         proc, reader, part_out, part_work, seeds, memory = running.pop(j)
         reader.join()
-        with lock:
-            gate.measure(memory.read()[1])
         memory.close()
         for name in sorted(os.listdir(part_out)):
             if name in seeds or name == 'scenery.json':
@@ -154,6 +158,9 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         for proc, *_ in running.values():
             if proc.poll() is None:
                 proc.terminate()
+        for proc, reader, *_ in running.values():
+            proc.wait()
+            reader.join()      # its reader is done with the process before its memory handle is let go
         raise
     finally:
         for *_, memory in running.values():

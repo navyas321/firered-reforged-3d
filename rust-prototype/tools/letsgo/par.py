@@ -145,7 +145,9 @@ class MemoryGate:
     def __init__(self):
         self.measured = 0
         raw = os.environ.get('FR3D_IMPORT_MEMORY', '').strip()
-        self.share = int(raw) if raw.isdigit() else None
+        if raw and not raw.isdigit():
+            raise ValueError('FR3D_IMPORT_MEMORY must be a whole number of bytes, not %r' % raw)
+        self.share = int(raw) if raw else None
 
     def measure(self, peak):
         self.measured = max(self.measured, peak)
@@ -276,4 +278,6 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
     finally:
         for m in procs.values():
             m.close()
+        pids.close()
+        pids.join_thread()
     return results

@@ -96,7 +96,7 @@ def decode_positions(mesh):
         else:
             fmt += 'x' * (size * a['count'])
     if not found:
-        raise KeyError(0)
+        raise ValueError('the mesh has no position attribute (type 0)')
     return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
 
 

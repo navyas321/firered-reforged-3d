@@ -113,10 +113,11 @@ def test_positions_read_alone_are_the_whole_decode_s_and_shared_parts_are_the_sa
     assert area_rules.model_parts(m, root, False, gf2glb.decode_vertices, placed) == area_rules.model_parts(m, root, False, gf2glb.decode_vertices)
 
 
-def test_bntx_export_skips_only_a_format_it_does_not_read(monkeypatch):
+def test_bntx_export_skips_only_a_format_it_does_not_read(monkeypatch, capsys):
     unread = dict(name='odd', fmt=0x7701, w=1, h=1, block_h=1, data=b'')
     monkeypatch.setattr(bntx, 'textures', lambda d: iter([unread]))
     assert bntx.export(b'', tempfile.mkdtemp()) == []
+    assert capsys.readouterr().out == '  skip odd 0x7701 unsupported format 0x7701' + chr(10), 'the skip is said, with why'
 
     def out_of_memory(t):
         raise MemoryError()

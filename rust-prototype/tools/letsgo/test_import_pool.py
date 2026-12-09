@@ -70,16 +70,33 @@ def hold_a_while(mib):
 
 def test_the_first_unit_runs_alone_until_its_memory_is_measured_then_several_at_once():
     events = []
-    t0 = time.time()
-    got = par.run_ordered(hold_a_while, [64, 8, 8, 8, 8, 8], 3, memory=True,
-                          started=lambda i, unit: events.append(('start', i, time.time() - t0)),
-                          finished=lambda i, unit, result: events.append(('end', i, time.time() - t0)))
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50      # a PC with room for every worker: what runs at once is then the gate's own order
+    try:
+        got = par.run_ordered(hold_a_while, [64, 8, 8, 8, 8, 8], 3, memory=True,
+                              started=lambda i, unit: events.append(('start', i)),
+                              finished=lambda i, unit, result: events.append(('end', i)))
+    finally:
+        par.free_commit = free_commit
     assert got == [64, 8, 8, 8, 8, 8], 'the results in the units order'
-    order = [(e, i) for e, i, _ in events]
-    assert order[:2] == [('start', 0), ('end', 0)], 'nothing else starts before the first unit has been measured: %s' % order
-    at_once = max(sum(1 for e, j, at in events if e == 'start' and at <= t and not any(f == 'end' and k == j and t2 <= t for f, k, t2 in events))
-                  for _, _, t in events)
-    assert at_once >= 2, 'once measured, more than one unit runs at once on a PC with the memory free: %s' % events
+    assert events[:2] == [('start', 0), ('end', 0)], 'nothing else starts before the first unit has been measured: %s' % events
+    assert events[2:5] == [('start', 1), ('start', 2), ('start', 3)], 'once measured, three run at once (n = 3): %s' % events
+    assert sorted(events) == sorted([('start', i) for i in range(6)] + [('end', i) for i in range(6)])
+
+
+def test_a_share_that_is_not_a_number_of_bytes_stops_the_run():
+    old = os.environ.get('FR3D_IMPORT_MEMORY')
+    os.environ['FR3D_IMPORT_MEMORY'] = '4GB'
+    try:
+        par.MemoryGate()
+    except ValueError as e:
+        assert 'FR3D_IMPORT_MEMORY' in str(e) and "'4GB'" in str(e), e
+    else:
+        raise AssertionError('FR3D_IMPORT_MEMORY=4GB was taken')
+    finally:
+        os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        if old is not None:
+            os.environ['FR3D_IMPORT_MEMORY'] = old
 
 
 def test_the_gate_counts_what_running_workers_may_still_take():
@@ -147,6 +164,8 @@ def test_a_part_waits_only_for_the_earlier_parts_beside_it():
 
 FAKE_PART = '''
 import json, os, sys, time, hashlib
+sys.path.insert(0, os.environ['FAKE_PAR'])
+import par
 out = sys.argv[2]
 maps = sys.argv[3:]
 neighbours = json.loads(os.environ['FAKE_NEIGHBOURS'])
@@ -165,6 +184,7 @@ for m in maps:
     made[m] = height
     manifest[m] = dict(scenes=[m + '_0.glb'], heights=m + '_height.json')
     json.dump(manifest, open(path, 'w'), indent=1)
+    print('field memory: %s %d bytes at most' % (m, par.peak_memory()), flush=True)      # as import_letsgo_field says it
 '''
 
 
@@ -181,7 +201,8 @@ def run_fake(parts, capacity, root):
 
     def launch(index, part, part_out, part_work, base):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env=dict(os.environ, FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
+                                env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)),
+                                         FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
     field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'])
     return {n: open(os.path.join(out, n), 'rb').read() for n in sorted(os.listdir(out))}, lines
 
@@ -213,8 +234,12 @@ def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
     with tempfile.TemporaryDirectory() as root:
         _, lines = run_fake(parts, 4, root)
     begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
-    assert begun[:2] == ['a1', 'a2'], 'no other part starts before the first part has made a map and been measured: %s' % begun
     assert sorted(begun) == sorted(m for p in parts for m in p)
+    said = [l.split(' ')[2] for l in lines if l.startswith('field memory: ')]
+    assert sorted(said) == sorted(begun), 'every part process says its own peak as each map is made, a part of one map too: %s' % lines
+    first_measured = lines.index(next(l for l in lines if l.startswith('field memory: a1 ')))
+    others = [i for i, l in enumerate(lines) if l.startswith('field: ') and l.split(' ')[1] in ('c1', 'd1', 'e1')]
+    assert min(others) > first_measured, 'no other part starts before the first part has made a map and said its peak: %s' % lines
 
 
 def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
