@@ -313,15 +313,5 @@ def r_band(r, z):
     return r - 0.5 <= z < r + 0.5
 
 
-def sample(res, grid, x, z):
-    """Bilinear height of a grid at tile coordinates, clamped at the edges (as models.rs Heights::at)."""
-    H, W = len(grid), len(grid[0])
-    gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
-    gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
-    x0, z0 = int(gx), int(gz)
-    x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
-    fx, fz = gx - x0, gz - z0
-    top = grid[z0][x0] * (1 - fx) + grid[z0][x1] * fx
-    bottom = grid[z1][x0] * (1 - fx) + grid[z1][x1] * fx
-    return top * (1 - fz) + bottom * fz
+from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 

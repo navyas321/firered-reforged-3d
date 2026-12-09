@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'let
 import world_fit  # noqa: E402
 import scenery_kinds  # noqa: E402
 import wall_faces  # noqa: E402
+import ledge_rule  # noqa: E402  (the importer's own ledge rule, import_letsgo_field.py imports the same module: ledges() asks it, the report keeps no rule of its own)
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -889,7 +890,7 @@ KIT_LEDGE_TOP = _kit_ledge_top()
 
 def ledges(m, heights, lips, ridge=False):
     """(d) Every ledge cell, whichever way it is jumped (read from its behaviour code; the cut's section 3): the drop
-    across its jump edge and whether the game draws its lip (world_fill.rs ledge_runs). On a map whose ground has the
+    across its jump edge, whether the ground has its own ledge there (the importer's rule) and whether the game draws its lip (world_fill.rs ledge_runs). On a map whose ground has the
     heights the drop is the real step in that ground; on a map dressed with the kit alone (`ridge`) the ground is
     flat and the drop is the ledge cell's own ridge, KIT_LEDGE_TOP at the jump edge (D-360)."""
     out = []
@@ -901,9 +902,14 @@ def ledges(m, heights, lips, ridge=False):
                 continue
             if ridge:
                 drop = KIT_LEDGE_TOP
+                stepped = True      # the kit's own ridge is the ledge
             else:
                 drop = heights.sample(x + 0.3 * d[0], z + 0.3 * d[1]) - heights.sample(x + 0.7 * d[0], z + 0.7 * d[1])
-            out.append(dict(tile=[x, z], drop=round(drop, 2), lip=bool(lips), way='ridge' if ridge else 'ground',
+                # The importer's rule (import_letsgo_field.ledge_ground): the ground has its own ledge here when it falls across the whole
+                # jump (ledge_stepped) or, in a town, from the upper cell to the foot cell (model_steps). No number of the report's own.
+                stepped = ledge_rule.ledge_stepped(heights.res, heights.grid, x, z, d) or (
+                    ledge_rule.town(m) and ledge_rule.model_steps(heights.grid, heights.res, x, z, d))
+            out.append(dict(tile=[x, z], drop=round(drop, 2), stepped=stepped, lip=bool(lips), way='ridge' if ridge else 'ground',
                             jump={(1, 0): 'east', (-1, 0): 'west', (0, -1): 'north', (0, 1): 'south'}[d]))
     return out
 
@@ -1074,12 +1080,12 @@ def write_markdown(r, out):
     L += ["", "## (d) Ledges (drop across the jump edge, east, west or south; lip drawn; the real step or the ledge's ridge)", ""]
     for i, m in r['maps'].items():
         if m.get('ledges'):
-            low = [x for x in m['ledges'] if x['drop'] < 0.45]
+            low = [x for x in m['ledges'] if not x['stepped']]
             nolip = [x for x in m['ledges'] if not x['lip']]
             side = sum(1 for x in m['ledges'] if x.get('jump') in ('east', 'west'))
             ridge = sum(1 for x in m['ledges'] if x.get('way') == 'ridge')
             L.append(f"- **{i}**: {len(m['ledges'])} ledge cells ({side} east or west; {ridge} drawn as the ledge's ridge, "
-                     f"{len(m['ledges']) - ridge} as a step in the map's own ground), {len(low)} with a drop under 0.45, {len(nolip)} without a lip")
+                     f"{len(m['ledges']) - ridge} as a step in the map's own ground), {len(low)} the ground has no ledge at (the importer's rule), {len(nolip)} without a lip")
     L += ["", "## Filled by the game (world_fill.rs)", ""]
     for i, m in r['maps'].items():
         if m.get('filled'):

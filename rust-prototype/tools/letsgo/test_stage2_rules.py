@@ -319,3 +319,15 @@ def test_an_accessor_is_written_as_the_same_bytes_struct_would_pack_without_the_
     g.acc([0, 1, 2, 4000000000], 'SCALAR', comp=5125, target=34963)
     assert joined()[24:40] == struct.pack('<4I', 0, 1, 2, 4000000000)
     assert g.j['accessors'][0]['min'] == [0.5, -1.25, 1e-3] and g.j['accessors'][0]['max'] == [7.0, 0.0, 3.0]
+
+
+def test_the_importer_and_the_gaps_report_call_the_one_ledge_rule():
+    import ledge_rule
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        import world_gaps_report
+    finally:
+        sys.path.pop(0)
+    assert imp.ledge_stepped is ledge_rule.ledge_stepped and imp.model_steps is ledge_rule.model_steps
+    assert imp.town is ledge_rule.town and imp.LEDGE_DROPS is ledge_rule.LEDGE_DROPS
+    assert world_gaps_report.ledge_rule is ledge_rule

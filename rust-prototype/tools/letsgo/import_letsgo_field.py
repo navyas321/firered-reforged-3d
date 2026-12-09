@@ -46,6 +46,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -536,19 +537,7 @@ def _level_once(fm, grid, res, cap, log, free=()):
     return len(delta)
 
 
-# A ledge is a cell whose behaviour is a jump (pokefirered include/constants/metatile_behaviors.h:47-50, MB_JUMP_EAST 0x38 to MB_JUMP_SOUTH 0x3B;
-# src/event_object_movement.c:8303 GetLedgeJumpDirection: the player jumps a cell only by its behaviour), jumped the way the behaviour says.
-LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
-
-
-def ledge_stepped(res, grid, x, z, d):
-    """R24: a ledge is a cell with a jump behaviour (MB_JUMP_*, `LEDGE_DROPS`: the way it is jumped is the behaviour's). The model steps at it when
-    the ground falls across its whole jump: the ground at the ledge cell's middle is higher than at the middle of the cell it is jumped onto. No
-    number: a ground that does not fall there has no ledge and gets FireRed's drop. The two heights are the grid's own samples at the two cells'
-    middles (a middle lies halfway between four samples, `res` being even: each is weighed by a half of a half, so equal samples give their own
-    value exactly), compared as they are."""
-    return terrain.sample(res, grid, x, z) > terrain.sample(res, grid, x + d[0], z + d[1])
 
 
 def ledge_cells(fm):
@@ -590,11 +579,6 @@ def log_ledges(fm, before, after, log=print):
 LEDGE_TOP_AT, LEDGE_FOOT_AT = 0.3, 0.7
 RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
 LIP_MIN_DROP = 0.2  # the least fall the game draws a ledge's lip over (presentation.rs LIP_MIN_DROP): a fall the game reads as a step
-
-
-def town(fm):
-    """D-740: FireRed's own map type says a town: its one-way ledges are short pieces in the streets, never a step of the whole map."""
-    return fm.get('map_type') == 'MAP_TYPE_TOWN'
 
 
 def ledge_ground(fm, grid, res, log=print):
@@ -968,15 +952,6 @@ def join_heights(models, res, w, h, rows=3):
                     v = wt * v + (1 - wt) * (other['grid'][j][i] + other['offset'])
             grid[j][i] = round(v, 3)
     return grid
-
-
-def model_steps(grid, res, x, z, d):
-    """#755 under R24: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d) when the ground falls from where one stands
-    before the jump (the upper cell's centre) to where one lands (the foot cell's centre): `ledge_stepped`'s rule, no number, over the whole
-    line one crosses. Asked only of a cell `ledge_stepped` passed over (the ground does not fall from the ledge cell's middle to the landing
-    cell's), so the fall it finds lies before the ledge cell's middle: Cerulean's model steps a quarter cell inside the upper cell. A plain
-    slope falls across the jump itself as well, so it is the model's step already by `ledge_stepped` and never reaches here."""
-    return terrain.sample(res, grid, x - d[0], z - d[1]) > terrain.sample(res, grid, x + d[0], z + d[1])
 
 
 def ledge_trenches(fm, grid, res):
