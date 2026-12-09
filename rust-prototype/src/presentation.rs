@@ -3657,11 +3657,11 @@ pub(super) fn sway(
         transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
     }
 }
-/// RC-14, MC-7: how a map is lit, by whether it is closed over: a room (FireRed's indoor mark) or under the ground
-/// (FireRed's MAP_TYPE_UNDERGROUND, whatever the cave is drawn from). Gives the distance haze's colour (none when
-/// closed over) and the sun's colour (white when closed over, as Let's Go's dungeon light is).
-fn map_light(indoor: bool, map_type: &str) -> (Option<Color>, Color) {
-    if indoor || map_type == "MAP_TYPE_UNDERGROUND" {
+/// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
+/// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
+/// sun's colour (white when closed over, as Let's Go's dungeon light is).
+fn map_light(closed: bool) -> (Option<Color>, Color) {
+    if closed {
         (None, Color::WHITE)
     } else {
         (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
@@ -3679,7 +3679,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.indoor, &m.map_type).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
@@ -4738,11 +4738,8 @@ mod tests {
     fn a_cave_has_no_haze_and_a_white_sun() {
         let closed = (None, Color::WHITE);
         let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
-        assert_eq!(map_light(false, "MAP_TYPE_UNDERGROUND"), closed);
-        assert_eq!(map_light(true, "MAP_TYPE_INDOOR"), closed);
-        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
-            assert_eq!(map_light(false, kind), open, "{kind}");
-        }
+        assert_eq!(map_light(true), closed);
+        assert_eq!(map_light(false), open);
     }
 
     /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.

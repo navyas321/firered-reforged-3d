@@ -671,6 +671,15 @@ pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
+/// SV-7: the secondary tilesets drawn under the open sky, whatever the map type (tools/letsgo/stand_in.py SKY_TILESETS).
+pub const OPEN_SKY_TILESETS: [&str; 5] = [
+    "secondary/sevii_islands_123",
+    "secondary/sevii_islands_45",
+    "secondary/sevii_islands_67",
+    "secondary/berry_forest",
+    "secondary/viridian_forest",
+];
+
 impl Map {
     /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
     /// types reads its indoor flag.
@@ -679,6 +688,13 @@ impl Map {
             return !self.indoor;
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
+    /// SV-7: closed over, with no sky and the light of a room or a cave: a room (FireRed's indoor mark), or a place under the
+    /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
+    /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
+    pub fn closed_over(&self) -> bool {
+        self.indoor
+            || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
@@ -1761,6 +1777,25 @@ mod tests {
             assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
         }
         assert!(flagged > 100, "{flagged}");
+    }
+    /// SV-7: the sky goes by the tileset: under the ground on a cave's tileset is closed over, on the islands' outdoor one it is
+    /// not (Mt. Ember's summit), a room always is, and the open air never is.
+    #[test]
+    fn under_the_ground_on_an_outdoor_tileset_has_sky() {
+        let mut m = Map::test_grid(1, 1, |_| false);
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        m.tilesets = vec!["primary/general".into(), "secondary/cave".into()];
+        assert!(m.closed_over());
+        m.tilesets[1] = "secondary/sevii_islands_123".into();
+        assert!(!m.closed_over());
+        m.indoor = true;
+        assert!(m.closed_over());
+        m.indoor = false;
+        m.tilesets[1] = "secondary/cave".into();
+        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
+            m.map_type = kind.into();
+            assert!(!m.closed_over(), "{kind}");
+        }
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water

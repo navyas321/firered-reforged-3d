@@ -1268,7 +1268,7 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = (map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND") && !rooms.scenes.contains_key(&map.source);
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
