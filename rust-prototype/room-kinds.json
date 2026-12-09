@@ -144,6 +144,10 @@
   "secondary/island_harbor": {
    "first": 640,
    "count": 79
+  },
+  "secondary/power_plant": {
+   "first": 640,
+   "count": 153
   }
  },
  "kinds": {
@@ -6936,6 +6940,198 @@
    ],
    "kind": "doorway",
    "note": "3x2 harbor door (2c9 walkable)"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "281",
+    "282",
+    "290",
+    "29b",
+    "29d",
+    "29f",
+    "2a2",
+    "2a4",
+    "2a5",
+    "2a6",
+    "2a7",
+    "2b1",
+    "2b2",
+    "2b3",
+    "2c1",
+    "2c3",
+    "2c9",
+    "2ca",
+    "2cb",
+    "2cc",
+    "2be",
+    "2ce",
+    "2d0",
+    "2d1",
+    "2c4",
+    "2b7",
+    "2e1",
+    "2f6",
+    "2f7",
+    "318",
+    "300",
+    "301",
+    "302",
+    "303",
+    "304",
+    "305"
+   ],
+   "kind": "floor",
+   "note": "walkable floor with a behaviour (MB_CAVE): concrete, grates, the entrance"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2c2",
+    "2c6"
+   ],
+   "kind": "exit mat",
+   "note": "red mat at the entrance"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "283",
+    "284",
+    "285",
+    "286",
+    "287",
+    "28b",
+    "28c",
+    "28f",
+    "293",
+    "294",
+    "296",
+    "297",
+    "298",
+    "29c",
+    "29e",
+    "2a0",
+    "2a1",
+    "2a3",
+    "289",
+    "28a",
+    "2a9",
+    "2aa",
+    "2ab",
+    "2ac",
+    "2ad",
+    "2ae",
+    "2b4",
+    "2bc",
+    "2b8",
+    "2c0",
+    "2c8",
+    "2bd",
+    "2c5",
+    "2cd",
+    "2bf",
+    "2c7",
+    "2cf",
+    "2ba",
+    "2b9"
+   ],
+   "kind": "wall",
+   "note": "concrete walls and their edges"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "28d",
+    "291",
+    "292",
+    "299",
+    "29a",
+    "2a8",
+    "2b0",
+    "2d6",
+    "2e6",
+    "2de",
+    "2d7",
+    "2e7",
+    "2df",
+    "2d2",
+    "2d3",
+    "2da",
+    "2db",
+    "2dc",
+    "2dd",
+    "2d4",
+    "2d5",
+    "28e",
+    "295",
+    "2e0"
+   ],
+   "kind": "machine",
+   "note": "pipes and machinery along the walls"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2e8",
+    "2e9",
+    "2ea",
+    "2eb",
+    "2ec",
+    "2ed",
+    "2f0",
+    "2f1",
+    "2f2",
+    "2f3",
+    "2f4",
+    "2f5",
+    "2f8",
+    "2f9",
+    "2fa",
+    "2fb",
+    "2fc",
+    "2fd"
+   ],
+   "kind": "machine",
+   "note": "3x4 domed generator with a grille"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2d8",
+    "2d9"
+   ],
+   "kind": "generator",
+   "note": "small generator with a red core (the electric Pokemon sit by them)"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2ee",
+    "2ef",
+    "308",
+    "310"
+   ],
+   "kind": "computer",
+   "note": "control panels with lights and screens"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2b5",
+    "2b6",
+    "2e2"
+   ],
+   "kind": "rock",
+   "note": "rubble and boulders"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2bb"
+   ],
+   "kind": "floor",
+   "note": "grey grille panel set in the floor between the gratings (walkable, behaviour 8): a floor grating"
   }
  ]
 }

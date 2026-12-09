@@ -1645,6 +1645,7 @@ mod tests {
                 "PokemonTower_5F",
                 "PokemonTower_6F",
                 "PokemonTower_7F",
+                "PowerPlant",
                 "RocketHideout_B1F",
                 "RocketHideout_B2F",
                 "RocketHideout_B3F",

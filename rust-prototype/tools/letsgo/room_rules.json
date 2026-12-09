@@ -35,7 +35,7 @@
  },
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
-  "tilesets": {"secondary/power_plant": "129 metatiles of the Power Plant's tileset have no name yet (batch 3: names.txt)"},
+  "tilesets": {},
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
    "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)",
