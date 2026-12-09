@@ -77,6 +77,12 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
     n < below
 }
 
+/// Whether the picture for `file` has been captured (its `ScreenshotCaptured` reached `on_captured*`, which runs in the same trigger as
+/// `save_to_disk`): a captured picture with no file on disk is a failed save, not one still to come.
+pub fn captured(file: &std::path::Path) -> bool {
+    PICTURES.lock().is_ok_and(|v| v.iter().any(|(f, _, _)| f == file))
+}
+
 fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }

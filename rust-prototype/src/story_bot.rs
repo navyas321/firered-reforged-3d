@@ -13,6 +13,7 @@
 //!   until <map>                        advance text until the player is on that map
 //!   battle                             wait for a battle, use move 1 until it ends
 //!   capture <name>                     wait for the scenery to be drawn and uploaded, screenshot to ../captures/bot_<name>.png, wait for the file (no exit)
+//!   camera <radians>                   turn the follow camera around the player (0 south of him, 3.14159 north of him looking south)
 //!   log                                print map / cell / party / flags summary
 //!   setflag <hex>                      set an event flag (a precondition: the story before the proof's own start)
 //!   mega                               print the KEY STONE count and the Mega Stones in the bag
@@ -105,6 +106,7 @@ pub(super) fn run(
     mut exit: MessageWriter<AppExit>,
     loaded: Res<super::scenery_loaded::SceneryLoaded>,
     asked: Query<(), With<super::flat_check::PendingShot>>,
+    mut prefs: ResMut<super::Preferences>,
 ) {
     if !bot.enabled {
         return;
@@ -280,12 +282,43 @@ pub(super) fn run(
                             return;
                         }
                     }
+                    bot.note(format!("capture {arg}: scenery settled on {}", s.game.map));
                     crate::flat_check::shoot(&mut commands, path);
                     bot.quiet = 1;
                 }
-            } else if asked.is_empty() && std::path::Path::new(&path).exists() {
-                done(&mut bot);
+            } else if asked.is_empty() {
+                // The picture has left the queue (`PendingShot` is gone once it is taken): the file is on disk, or its capture was seen
+                // and the save failed (a named error), or the capture has not come back yet.
+                match std::fs::metadata(&path) {
+                    Ok(m) => {
+                        bot.note(format!("capture {arg}: {path} written, {} bytes", m.len()));
+                        done(&mut bot);
+                    }
+                    Err(_) if crate::flat_check::captured(std::path::Path::new(&path)) => {
+                        let msg = format!("capture {arg}: the picture was captured but {path} was not written");
+                        bot.note(msg.clone());
+                        bot.errors.push(msg);
+                        done(&mut bot);
+                    }
+                    Err(_) => {}
+                }
             }
+        }
+        // `camera <radians>`: the follow camera's turn around the player (Preferences::angle; 0 stands it south of the player, pi north
+        // of him, looking south), as the player sets it with Q/E or the mouse.
+        "camera" => {
+            match arg.parse::<f32>() {
+                Ok(a) if a.is_finite() => {
+                    prefs.angle = a;
+                    bot.note(format!("camera angle {a}"));
+                }
+                _ => {
+                    let msg = format!("camera: {arg:?} is not an angle in radians");
+                    bot.note(msg.clone());
+                    bot.errors.push(msg);
+                }
+            }
+            done(&mut bot);
         }
         "log" => {
             let party: Vec<String> = session.state.party.iter().map(|m| format!("species{} Lv{} {}hp", m.species, m.level, m.hp)).collect();
