@@ -2882,6 +2882,21 @@ const FORBIDDEN_TO_COPY: [&str; 18] = [
     "MOVE_DESTINY_BOND", "MOVE_SLEEP_TALK", "MOVE_THIEF", "MOVE_FOLLOW_ME", "MOVE_SNATCH", "MOVE_HELPING_HAND", "MOVE_COVET", "MOVE_TRICK", "MOVE_FOCUS_PUNCH",
 ];
 
+/// Whether a move has the simulator's metronome flag (moves.ts metronome onHit: `move.flags['metronome']`, with isNonstandard empty or 'Unobtainable'),
+/// which Modern's table keeps for FireRed's own moves (import_modern.py fire_move_row: `metronome`) and an added move's row has as FLAG_METRONOME
+/// (modern_class_a.py).
+fn metronome_flagged(data: &BattleData, id: &str) -> bool {
+    data.moves.get(id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_METRONOME")) || crate::battle::modern_table()["moves"][id]["metronome"].as_bool() == Some(true)
+}
+
+/// MODERN BATTLES' METRONOME pool (D-374's ruling, moves.ts metronome onHit): the moves with the metronome flag that the engine claims, in name order
+/// (the simulator sorts by number; the draw here is by position in this order, "metronome:move" names it).
+pub(crate) fn modern_metronome_pool(b: &Battle, data: &BattleData) -> Vec<String> {
+    let mut pool: Vec<String> = data.moves.keys().filter(|m| m.as_str() != "MOVE_NONE" && metronome_flagged(data, m) && may_take(b, data, m)).cloned().collect();
+    pool.sort();
+    pool
+}
+
 /// A move COPYCAT cannot copy: the simulator's failcopycat flag (moves.ts copycat onHit, `move.flags['failcopycat']`), which Modern's table keeps
 /// for FireRed's own moves (import_modern.py fire_move_row: `fails_copycat`) and an added move's row has as FLAG_FAILS_COPYCAT (modern_class_a.py).
 fn copycat_refuses(data: &BattleData, id: &str) -> bool {
@@ -6990,12 +7005,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let numbers = move_numbers(data);
                 let mut called = None;
                 if b.modern_details {
-                    // MODERN BATTLES (D-374's ruling): any move the engine claims but the forbidden ones, in name order,
+                    // MODERN BATTLES (D-374's ruling): any move the engine claims that the simulator's METRONOME draws (its metronome flag), in name order,
                     // drawn by Random() % their number ("metronome:move" names it).
-                    let mut pool: Vec<&String> = data.moves.keys().filter(|m| m.as_str() != "MOVE_NONE" && !FORBIDDEN_TO_COPY.contains(&m.as_str()) && may_take(b, data, m)).collect();
-                    pool.sort();
+                    let pool = modern_metronome_pool(b, data);
                     let drawn = b.rng.told("metronome:move", |v| v.as_str().and_then(|m| pool.iter().position(|x| x.as_str() == m)).unwrap_or(0) as u16);
-                    called = pool.get(usize::from(drawn) % pool.len().max(1)).map(|m| (*m).clone());
+                    called = pool.get(usize::from(drawn) % pool.len().max(1)).cloned();
                 }
                 for _ in 0..if called.is_some() { 0 } else { 100_000 } {
                     let drawn = b.rng.told("metronome:move", |v| {
@@ -12809,6 +12823,67 @@ pub(crate) mod tests {
         b.gravity_turns = 5;
         assert_eq!(b.move_refusal(0, 0), Some("BULBASAUR can't use SPLASH because of gravity!".to_string()));
         assert_eq!(b.move_refusal(0, 1), None);
+    }
+
+    /// MODERN METRONOME's pool is the simulator's (moves.ts metronome onHit: `move.flags['metronome']`): COPYCAT, AFTER YOU, QUASH (added moves with no flag),
+    /// METRONOME and THIEF (FireRed's own with none) are not in it; TACKLE and MEGA PUNCH are; and a move is in it exactly when its row carries the flag.
+    #[test]
+    fn modern_metronome_draws_only_moves_with_the_metronome_flag() {
+        let (b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+        assert!(runs_today(&all, "MOVE_METRONOME"), "{:?}", missing(&all, "MOVE_METRONOME", BUILT));
+        let pool = modern_metronome_pool(&b, &all);
+        for flagless in ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"] {
+            assert!(all.moves.contains_key(flagless), "{flagless} is in the data");
+            assert!(!pool.iter().any(|m| m == flagless), "{flagless} has no metronome flag in moves.ts");
+        }
+        for flagged in ["MOVE_TACKLE", "MOVE_MEGA_PUNCH"] {
+            assert!(pool.iter().any(|m| m == flagged), "{flagged} has it");
+        }
+        // Showdown's rule computed independently from the BASE moves.ts rows (metronome onHit, moves.ts 11804-11806): the row's flags hold `metronome: 1` and its
+        // isNonstandard is empty or "Unobtainable". Each move the engine claims is looked up by the simulator's id its table row names.
+        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pokemon-showdown/data/moves.ts")).expect("the pinned moves.ts").replace("\r\n", "\n");
+        let mut drawn_by_showdown = std::collections::HashMap::new();
+        for entry in text.split("\n\t},\n") {
+            let Some(head) = entry.lines().find(|l| l.starts_with('\t') && !l.starts_with("\t\t") && l.ends_with(": {")) else { continue };
+            let sid = head.trim().trim_end_matches(": {").to_string();
+            // The flags object (one line or several, no nested braces): from its opening to the first closing brace.
+            let flagged = entry.find("\n\t\tflags: {").is_some_and(|i| entry[i..].split('}').next().is_some_and(|f| f.contains("metronome: 1")));
+            let standard = !entry.lines().any(|l| l.starts_with("\t\tisNonstandard: ")) || entry.lines().any(|l| l.trim() == "isNonstandard: \"Unobtainable\",");
+            drawn_by_showdown.insert(sid, flagged && standard);
+        }
+        let table = crate::battle::modern_table();
+        let mut checked = 0;
+        for id in all.moves.keys().filter(|id| id.as_str() != "MOVE_NONE" && may_take(&b, &all, id)) {
+            let sid = table["moves"][id.as_str()]["showdown"].as_str().or_else(|| table["added_moves"][id.as_str()]["showdown"].as_str()).unwrap_or_else(|| panic!("{id} has no simulator id in the table"));
+            let expected = *drawn_by_showdown.get(sid).unwrap_or_else(|| panic!("{id}: {sid} is not in moves.ts"));
+            assert_eq!(pool.contains(id), expected, "{id} ({sid}): the simulator's METRONOME {}", if expected { "draws it" } else { "never draws it" });
+            checked += 1;
+        }
+        assert_eq!(checked, all.moves.keys().filter(|id| id.as_str() != "MOVE_NONE" && may_take(&b, &all, id)).count());
+        for past in ["MOVE_DUAL_CHOP", "MOVE_LEAF_TORNADO", "MOVE_POWER_UP_PUNCH", "MOVE_ROCK_CLIMB", "MOVE_KARATE_CHOP"] {
+            assert!(!pool.iter().any(|m| m == past), "{past} is Past in the base moves.ts");
+        }
+    }
+
+    /// METRONOME used in a real battle under the modern rules draws through `modern_metronome_pool`: over 300 seeds the move it calls (the "used X!" line after its
+    /// own) is always one of the pool's, never COPYCAT, AFTER YOU, QUASH, METRONOME or THIEF.
+    #[test]
+    fn metronome_in_a_battle_calls_a_move_of_the_flagged_pool() {
+        let (b0, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+        let pool_ids = modern_metronome_pool(&b0, &all);
+        let banned_ids: Vec<String> = ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"].iter().map(|id| id.to_string()).collect();
+        assert!(banned_ids.iter().all(|id| !pool_ids.contains(id)), "{banned_ids:?}");
+        for seed in 1..=300u32 {
+            let (mut b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
+            b.rng = battle::Rng { state: seed, calls: 0 };
+            // The move it called is the pool's entry at the draw's position (the one roll METRONOME makes, by name order).
+            let draw = battle::Rng { state: seed, calls: 0 }.next();
+            let expected = pool_ids[usize::from(draw) % pool_ids.len()].clone();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            // The move the battle ran as the active one (Showdown's lastMove: a called move is the active one) is the pool's entry at the draw's position.
+            assert_eq!(b.last_move_any.as_ref(), Some(&expected), "seed {seed}: the draw {draw} calls {expected}; said {:?}", said_since(&b, 0));
+            assert!(pool_ids.contains(&expected) && !banned_ids.contains(&expected), "seed {seed}: {expected} is not of the pool");
+        }
     }
 
     /// GRAVITY's onModifyMove (moves.ts 7832-7837): a move METRONOME calls is stopped as the user's own would be. METRONOME draws FLY:
