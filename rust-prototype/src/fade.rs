@@ -55,7 +55,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, unplaced): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<&super::presentation::LetsGoScene, Without<bevy::scene::SceneInstance>>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -91,7 +91,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let meshes = usize::from(p.letsgo_scenery && hand.on_the_way(&uploads));
             // ... and so do their scenes, placed in the world and what they use on the GPU: placed after the lift, the Viridian Center's
             // exit made a 109 ms frame in the light (hms-stutter7f, 12-09; held-map-set-door-lift).
-            let not_placed = if scenes == 0 { unplaced.iter().filter(|sc| residency.now.contains(&sc.0)).count() } else { 1 };
+            let not_placed = if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
             let placing = usize::from(p.letsgo_scenery && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
             let waiting = people_left + scenes + meshes + placing;
@@ -136,6 +136,17 @@ pub(super) fn upload_limit(fade: Res<Fade>, mut limit: ResMut<bevy::render::rend
     }
 }
 
+/// How many Let's Go scenes of the drawn maps are not placed in the world yet: Bevy gives a scene root its `SceneInstance` the frame the root
+/// is queued, before the scene's entities are made, so a scene counts as placed only once the spawner says its instance is ready
+/// (`SceneSpawner::instance_is_ready`, the moment `SceneInstanceReady` is sent).
+pub(super) fn scenes_not_placed(
+    roots: &Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>,
+    spawner: &bevy::scene::SceneSpawner,
+    drawn: &[String],
+) -> usize {
+    roots.iter().filter(|(sc, inst)| drawn.contains(&sc.0) && !inst.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+}
+
 /// Whether every drawn map's scene is placed (`not_placed` of them are not) and what they use is on the GPU: the extract of the frame they
 /// were all first placed is kept in `placed_at`, and the render side's report two extracts later says nothing waits (`done_since`).
 fn placed_and_up(not_placed: usize, placed_at: &mut Option<u64>, uploads: &super::gpu_uploads::GpuUploads) -> bool {
@@ -170,6 +181,37 @@ pub(super) fn lifts(calm: u32, dark: f32, waiting: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// held-map-set-door-lift: a scene counts as placed only once Bevy's own scene spawner has made it, not when its root is queued: on a
+    /// real app with the scene spawner, a root whose scene file has not arrived is not placed (it has its `SceneInstance` already), one whose
+    /// scene arrived is, and a map not drawn is not counted.
+    #[test]
+    fn a_scene_is_placed_once_the_spawner_has_made_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::{Scene, SceneRoot, ScenePlugin, SceneSpawner};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
+        let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(World::new()));
+        let waiting = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+        let elsewhere = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+        app.world_mut().spawn((SceneRoot(ready), crate::presentation::LetsGoScene("route1".into(), 0)));
+        let late = app.world_mut().spawn((SceneRoot(waiting.clone()), crate::presentation::LetsGoScene("route1".into(), 1))).id();
+        app.world_mut().spawn((SceneRoot(elsewhere), crate::presentation::LetsGoScene("pewter".into(), 0)));
+        let drawn = vec!["route1".to_string()];
+        let count = |app: &mut App| {
+            let drawn = drawn.clone();
+            app.world_mut()
+                .run_system_once(move |roots: Query<(&crate::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, spawner: Res<SceneSpawner>| scenes_not_placed(&roots, &spawner, &drawn))
+                .unwrap()
+        };
+        app.update();
+        assert!(app.world().get::<bevy::scene::SceneInstance>(late).is_some(), "the root has its SceneInstance before its scene is made");
+        assert_eq!(count(&mut app), 1, "route1's second scene has not arrived: not placed; pewter is not drawn");
+        app.world_mut().resource_mut::<Assets<Scene>>().insert(waiting.id(), Scene::new(World::new())).unwrap();
+        app.update();
+        app.update();
+        assert_eq!(count(&mut app), 0, "both of route1's scenes are made");
+    }
 
     /// held-map-set-door-lift: the darkness waits while a drawn map's scene is not placed, then until the render side's report two extracts
     /// after the frame they were all placed says nothing waits; a scene not placed again starts it over.
