@@ -169,6 +169,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -1675,6 +1676,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1868,8 +1871,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
