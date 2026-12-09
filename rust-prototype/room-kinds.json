@@ -6073,8 +6073,8 @@
    "ids": [
     "2c8"
    ],
-   "kind": "unclear",
-   "note": "pink panels with dots on the wall: decoration or menus"
+   "kind": "notice",
+   "note": "room-kinds-names-three-tilesets (named from FireRed's picture): the restaurant's menus: two pink panels with dots hung on the back wall over the seats (CeladonCity_Restaurant (1, 1), (2, 1)) (was unclear: pink panels with dots on the wall: decoration or menus)"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -6325,8 +6325,8 @@
     "2a5",
     "2a6"
    ],
-   "kind": "unclear",
-   "note": "red and grey striped panels: shutters or heaters"
+   "kind": "gate",
+   "note": "room-kinds-names-three-tilesets (named from FireRed's picture): the quiz gates in the gym's low walls (CinnabarIsland_Gym (5..6, 9), (17..18, 9), (26..27, 9), (17..18, 16), (5..6, 17)): the shutter a right answer opens (was unclear: red and grey striped panels: shutters or heaters)"
   },
   {
    "tileset": "secondary/cinnabar_gym",
@@ -6464,8 +6464,8 @@
    "ids": [
     "29f"
    ],
-   "kind": "unclear",
-   "note": "pink heart on a gold stand: an ornament"
+   "kind": "picture",
+   "note": "room-kinds-names-three-tilesets (named from FireRed's picture): the heart ornament mounted on the back wall's top (FuchsiaCity_Gym (7, 0)) (was unclear: pink heart on a gold stand: an ornament)"
   },
   {
    "tileset": "secondary/saffron_gym",
@@ -6522,8 +6522,8 @@
    "ids": [
     "2a5"
    ],
-   "kind": "unclear",
-   "note": "gold medallion on the wall: an ornament"
+   "kind": "picture",
+   "note": "room-kinds-names-three-tilesets (named from FireRed's picture): the gold medallion mounted on the wall (SaffronCity_Gym (14, 8)) (was unclear: gold medallion on the wall: an ornament)"
   },
   {
    "tileset": "secondary/condominiums",

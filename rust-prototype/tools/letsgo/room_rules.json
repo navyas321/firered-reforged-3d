@@ -38,11 +38,7 @@
   "tilesets": {},
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
-   "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)",
-   "CinnabarIsland_Gym": "10 cells the kind table calls unclear (batch 3: names.txt)",
-   "CeladonCity_Restaurant": "2 cells the kind table calls unclear (batch 3: names.txt)",
-   "FuchsiaCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)",
-   "SaffronCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)"
+   "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)"
   }
  },
  "no_row_tilesets": ["primary/general"]
