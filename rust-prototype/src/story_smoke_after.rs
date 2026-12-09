@@ -221,7 +221,14 @@ mod tests {
     fn the_triangle_plan_wakes_deoxys_within_the_step_caps() {
         use firered_native_prototype::legend::{COORDS, STEP_CAPS, touch};
         use firered_native_prototype::route::{At, route};
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        use firered_native_prototype::{actors::{Actors, Data as ActorData}, core::{Data as CoreData, State}};
+        // The island's people as the field has them (Actors::sync): the stones are placed by their flag, which World::load alone leaves out.
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (core, actor_data) = (CoreData::source(), ActorData::source());
+        let state = State::new(&core, 42, 1234);
+        let mut actors = Actors::default();
+        actors.load(&actor_data, TRIANGLE_MAP, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
         let plan = triangle_plan(&world).unwrap();
         assert_eq!(plan.len(), COORDS.len());
         let mut w = world.clone();
