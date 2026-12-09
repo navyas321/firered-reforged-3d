@@ -2124,11 +2124,11 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        // 0.20.0 rooms-kanto-rest on the line that built the Sevii rooms (D-840): needs nothing 969 - Power Plant 969 = 0; no rule 1,009 - Power Plant 991
+        // 0.20.0 rooms-kanto-rest on the line that built the Sevii rooms (D-840): needs nothing 969 - Power Plant 969 = 0 (no entry); no rule 1,009 - Power Plant 991
         // - Cinnabar 10 (unclear -> gate) - Restaurant 2 - Fuchsia 1 - Saffron 1 + the unclear the line left (15 - 10 - 2 - 1 - 1 = 1) = porthole 3 + 1 = 4;
         // piece rule 325 - Restaurant 32 - Fuchsia 2 - Saffron 2 - the gates 30 + 30 = 229; structure 5,283 - Restaurant 35 - Fuchsia 99 - Saffron 269
         // - the gates 20 + 20 + Cinnabar 10 = 4,850.
-        assert_eq!(rules, [("needs nothing", 0), ("no rule", 4), ("piece rule", 229), ("structure", 4_850)]);
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 229), ("structure", 4_850)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
