@@ -6,7 +6,10 @@ SETUP-BY-AREA section 5): the height file of each neighbour BEFORE it in the tab
 (`<map>_kept.json`) of each map before it in the table that its fills take from. So what a part makes does not depend on which
 maps are in it nor on how the parts are scheduled. A part waits for the EARLIER parts holding such a map (`dependencies`); nothing of a
 LATER part is read. Several parts that do not wait for each other run at once, each in a folder of its own (its output
-and its work folder), with only those maps' height and kept files in its output folder. The finished part's files are moved into the
+and its work folder), with only those maps' height and kept files in its output folder. How many run at once is also a matter of
+memory (par.MemoryGate): the first part runs alone until one map of it is made; then a part starts only when the PC's commit free now,
+less what the running parts may still take, holds the most a part process has held so far (each part process says its own peak as
+each of its maps is made: "field memory: <map> <bytes> bytes at most"). The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
 """
 import json
@@ -18,94 +21,11 @@ import sys
 import threading
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
 
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
-# The parts' measured memory (receipts 12-06 #20): what the process of each part Setup makes held at its most (its peak commit), read from
-# the lines "field-part-peak: <part> <bytes>" one full import printed (`python field_parts.py --write <log>`). Several parts run at once
-# while the peaks of those running fit in the memory free at the start; a part that is not in the table stops the run before anything is made.
-PEAKS = os.path.join(HERE, 'field_part_peaks.json')
-PEAK_LINE = re.compile(r'^field-part-peak: (\S+) (\d+)\s*$')
-
-
-def part_key(part):
-    """A part's name in the table: its maps in order, joined by '+' (a part that gains or loses a map is a part never measured)."""
-    return '+'.join(part)
-
-
-def own_peak():
-    """The most memory this process has held: its peak commit (the private bytes the commit limit counts, what a MemoryError hits) on
-    Windows, the peak resident size elsewhere."""
-    if sys.platform == 'win32':
-        import ctypes
-        from ctypes import wintypes
-
-        class Counters(ctypes.Structure):
-            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD), ('PeakWorkingSetSize', ctypes.c_size_t),
-                        ('WorkingSetSize', ctypes.c_size_t), ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
-                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
-                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t)]
-        k = ctypes.WinDLL('kernel32', use_last_error=True)      # so ctypes.get_last_error() holds the call's own error code
-        k.GetCurrentProcess.restype = wintypes.HANDLE
-        k.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
-        k.K32GetProcessMemoryInfo.restype = wintypes.BOOL
-        c = Counters()
-        c.cb = ctypes.sizeof(Counters)
-        if not k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(c), c.cb):
-            raise OSError(ctypes.get_last_error(), 'GetProcessMemoryInfo')
-        return int(c.PeakPagefileUsage)
-    import resource
-    kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(kib) if sys.platform == 'darwin' else int(kib) * 1024
-
-
-def say_peak(part):
-    """The line a part's process prints last: its own peak, for the table and for Setup's log."""
-    print('field-part-peak: %s %d' % (part_key(part), own_peak()), flush=True)
-
-
-def read_peaks(lines):
-    """{part: bytes} from a run's log lines (the last line of a part wins: a part made again measures again)."""
-    out = {}
-    for line in lines:
-        m = PEAK_LINE.match(line.strip())
-        if m:
-            out[m.group(1)] = int(m.group(2))
-    return out
-
-
-def peaks_for(parts, table=None):
-    """{part: its measured peak} for each part, from the table (default field_part_peaks.json). A part the table does not name stops the run
-    here, named: no part is ever sized by a guess."""
-    if table is None:
-        with open(PEAKS, encoding='utf-8') as f:
-            table = json.load(f)['peaks']
-    missing = [part_key(p) for p in parts if part_key(p) not in table]
-    if missing:
-        raise SystemExit('field_part_peaks.json has no measured peak for the part(s) %s: measure them with one full import and '
-                         '`python field_parts.py --write <its log>`' % ', '.join(missing))
-    return {part_key(p): int(table[part_key(p)]) for p in parts}
-
-
-def write_table(log_paths, parts, path=PEAKS):
-    """field_part_peaks.json from the logs of one full import: every part of `parts` (Setup's), in their order, and no other."""
-    got = {}
-    for lp in log_paths:
-        with open(lp, encoding='utf-8', errors='replace') as f:
-            got.update(read_peaks(f))
-    keys = [part_key(p) for p in parts]
-    missing = [k for k in keys if k not in got]
-    if missing:
-        raise SystemExit('the log has no peak for the part(s) %s' % ', '.join(missing))
-    table = {'_about': 'Each scenery part\'s measured peak commit in bytes (receipts 12-06 #20): written by `python field_parts.py --write <log>` '
-                       'from one full field import; field_parts.run_parts runs parts at once while their peaks fit in the memory free.',
-             'peaks': {k: got[k] for k in keys}}
-    with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(table, f, indent=1)
-        f.write('\n')
-    return table['peaks']
+MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
 
 
 def partition(order, v1_maps, size=4):
@@ -132,34 +52,26 @@ def read_json(path):
         return json.load(f)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), peaks=None, budget=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=()):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
-    whichever part. A process that fails stops the run: the others are ended and the error raised. Returns nothing; scenery.json in `out`
-    then holds the released maps' entries and each part's, in the parts' order.
-    `workers` caps how many run at once (default: every core but one, `par.workers`). With `peaks` ({part: bytes}, `peaks_for`) and a
-    `budget` (bytes), a part also starts only while the peaks of the parts running and its own fit in the budget; a part bigger than the
-    budget runs alone. The parts start in their own order: one that does not fit yet is waited for, never passed by a later one."""
-    if peaks is not None and not budget:
-        raise ValueError('run_parts: measured peaks need a budget to fit them in')
+    whichever part. `workers` (default par.workers) is the most parts run at once; par.MemoryGate decides each start within it, from the
+    most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
+    the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
+    each part's, in the parts' order."""
     deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
     capacity = par.workers(len(parts)) if workers is None else max(1, min(workers, len(parts)))
+    gate = par.MemoryGate()
     manifest_path = os.path.join(out, 'scenery.json')
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
     done, running, pending = set(), {}, list(range(len(parts)))
     lock = threading.Lock()
     begun = [0]
-
-    def fits(j):
-        """Part j's measured peak fits beside the parts running (always, when none is running or nothing is measured)."""
-        if peaks is None or not running:
-            return True
-        return sum(peaks[part_key(parts[i])] for i in running) + peaks[part_key(parts[j])] <= budget
 
     def start(j):
         part = parts[j]
@@ -182,23 +94,33 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
         proc = launch(j, part, part_out, part_work, bases[j])
+        try:
+            memory = par.ProcessMemory(proc.pid)     # what it holds now, for what the running parts may still take
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
         reader = threading.Thread(target=pump, args=(proc,), daemon=True)
         reader.start()
-        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)))
+        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
 
     def pump(proc):
         for raw in proc.stdout:
             line = raw.rstrip('\r\n')
             m = FIELD_LINE.match(line)
+            held = MEMORY_LINE.match(line)
             with lock:
+                if held:
+                    gate.measure(int(held.group(2)))      # a map of it is made: the most the process has held by now
                 if m:
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
                 say(line)
 
     def finish(j):
-        proc, reader, part_out, part_work, seeds = running.pop(j)
+        proc, reader, part_out, part_work, seeds, memory = running.pop(j)
         reader.join()
+        memory.close()
         for name in sorted(os.listdir(part_out)):
             if name in seeds or name == 'scenery.json':
                 continue
@@ -215,11 +137,14 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(pending):
                 if len(running) >= capacity:
                     break
-                if deps[j] <= done:
-                    if not fits(j):
-                        break
-                    pending.remove(j)
-                    start(j)
+                if not deps[j] <= done:
+                    continue
+                with lock:
+                    room = gate.may_start(len(running), [r[5] for r in running.values()])
+                if not room:
+                    break
+                pending.remove(j)
+                start(j)
             time.sleep(0.2)
             for j in list(running):
                 code = running[j][0].poll()
@@ -233,7 +158,13 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         for proc, *_ in running.values():
             if proc.poll() is None:
                 proc.terminate()
+        for proc, reader, *_ in running.values():
+            proc.wait()
+            reader.join()      # its reader is done with the process before its memory handle is let go
         raise
+    finally:
+        for *_, memory in running.values():
+            memory.close()
     manifest = dict(base_entries)
     for part in parts:
         for m in part:
@@ -241,14 +172,3 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 manifest[m] = entries[m]
     with open(manifest_path, 'w') as f:
         json.dump(manifest, f, indent=1)
-
-
-if __name__ == '__main__':
-    # python field_parts.py --write <log> [<log>...]: the table from one full import's log (the parts are Setup's, from import_letsgo_field).
-    if len(sys.argv) >= 3 and sys.argv[1] == '--write':
-        import import_letsgo_field
-        peaks = write_table(sys.argv[2:], partition(import_letsgo_field.setup_order(), import_letsgo_field.V1_MAPS))
-        for k, v in peaks.items():
-            print('%s: %.2f GiB' % (k, v / (1 << 30)))
-    else:
-        raise SystemExit('usage: python field_parts.py --write <log of a full field import> [<log>...]')

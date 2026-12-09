@@ -61,6 +61,85 @@ def test_one_worker_can_be_forced_and_the_count_is_capped():
                 os.environ[k] = v
 
 
+def hold_a_while(mib):
+    """A unit of work that holds `mib` MiB for a moment (its worker's peak memory rises by about that)."""
+    held = bytearray(mib << 20)
+    time.sleep(0.4)
+    return len(held) >> 20
+
+
+def test_the_first_unit_runs_alone_until_its_memory_is_measured_then_several_at_once():
+    events = []
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50      # a PC with room for every worker: what runs at once is then the gate's own order
+    try:
+        got = par.run_ordered(hold_a_while, [64, 8, 8, 8, 8, 8], 3, memory=True,
+                              started=lambda i, unit: events.append(('start', i)),
+                              finished=lambda i, unit, result: events.append(('end', i)))
+    finally:
+        par.free_commit = free_commit
+    assert got == [64, 8, 8, 8, 8, 8], 'the results in the units order'
+    assert events[:2] == [('start', 0), ('end', 0)], 'nothing else starts before the first unit has been measured: %s' % events
+    assert events[2:5] == [('start', 1), ('start', 2), ('start', 3)], 'once measured, three run at once (n = 3): %s' % events
+    assert sorted(events) == sorted([('start', i) for i in range(6)] + [('end', i) for i in range(6)])
+
+
+def test_a_share_that_is_not_a_number_of_bytes_stops_the_run():
+    old = os.environ.get('FR3D_IMPORT_MEMORY')
+    os.environ['FR3D_IMPORT_MEMORY'] = '4GB'
+    try:
+        par.MemoryGate()
+    except ValueError as e:
+        assert 'FR3D_IMPORT_MEMORY' in str(e) and "'4GB'" in str(e), e
+    else:
+        raise AssertionError('FR3D_IMPORT_MEMORY=4GB was taken')
+    finally:
+        os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        if old is not None:
+            os.environ['FR3D_IMPORT_MEMORY'] = old
+
+
+def test_the_gate_counts_what_running_workers_may_still_take():
+    # A real worker process that holds 96 MiB: ProcessMemory reads it, and the gate's figure is the most it has held.
+    child = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; b = bytearray(96 << 20); print("ready", flush=True); sys.stdin.read()'],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == 'ready'
+        memory = par.ProcessMemory(child.pid)
+        now, peak = memory.read()
+        assert peak >= now >= 96 << 20, (now, peak)
+        old = os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        try:
+            gate = par.MemoryGate()
+            assert gate.may_start(0, [memory], free=0), 'a unit always starts while none runs'
+            assert not gate.may_start(1, [memory], free=1 << 40), 'nothing measured yet: the first unit runs alone'
+            figure = 2 * peak
+            gate.measure(figure)
+            still = figure - now                      # the running worker may grow from what it holds to the figure
+            assert gate.may_start(1, [memory], free=still + figure)
+            assert not gate.may_start(1, [memory], free=still + figure - 1), 'the new unit and the running one must both fit'
+            # a unit handed to a worker not yet seen may take the whole figure
+            assert not gate.may_start(2, [memory], free=still + figure)
+            assert gate.may_start(2, [memory], free=still + 2 * figure)
+            os.environ['FR3D_IMPORT_MEMORY'] = str(now + still + figure)
+            assert par.MemoryGate().may_start(1, [memory], free=1 << 40) is False, 'nothing measured in a new gate'
+            shared = par.MemoryGate()
+            shared.measure(figure)
+            assert shared.may_start(1, [memory], free=1 << 40), 'within the share import_all gives the stage'
+            os.environ['FR3D_IMPORT_MEMORY'] = str(now + still + figure - 1)
+            shared = par.MemoryGate()
+            shared.measure(figure)
+            assert not shared.may_start(1, [memory], free=1 << 40), 'never past the share, whatever the PC has free'
+        finally:
+            os.environ.pop('FR3D_IMPORT_MEMORY', None)
+            if old is not None:
+                os.environ['FR3D_IMPORT_MEMORY'] = old
+            memory.close()
+    finally:
+        child.stdin.close()
+        child.wait()
+
+
 # ---- the scenery's parts ----
 V1 = ('route5', 'vermilion', 'route6', 'route11')
 
@@ -85,6 +164,8 @@ def test_a_part_waits_only_for_the_earlier_parts_beside_it():
 
 FAKE_PART = '''
 import json, os, sys, time, hashlib
+sys.path.insert(0, os.environ['FAKE_PAR'])
+import par
 out = sys.argv[2]
 maps = sys.argv[3:]
 neighbours = json.loads(os.environ['FAKE_NEIGHBOURS'])
@@ -103,10 +184,19 @@ for m in maps:
     made[m] = height
     manifest[m] = dict(scenes=[m + '_0.glb'], heights=m + '_height.json')
     json.dump(manifest, open(path, 'w'), indent=1)
+    print('field memory: %s %d bytes at most' % (m, par.peak_memory()), flush=True)      # as import_letsgo_field says it
+    if m == os.environ.get('FAKE_HOLD'):      # stays running until another part has made a map: one started while this part runs
+        parts_dir, t0 = os.path.dirname(os.path.dirname(out)), time.time()
+        while not any(f.endswith('_height.json') and f[:-12] not in maps and f[:-12] not in manifest
+                      for d in os.listdir(parts_dir) if os.path.isdir(os.path.join(parts_dir, d, 'out'))
+                      for f in os.listdir(os.path.join(parts_dir, d, 'out'))):
+            if time.time() - t0 > 30:
+                sys.exit('no other part started while %s held its part open' % m)
+            time.sleep(0.05)
 '''
 
 
-def run_fake(parts, capacity, root):
+def run_fake(parts, capacity, root, hold=''):
     out = os.path.join(root, 'out')
     work = os.path.join(root, 'work')
     os.makedirs(out)
@@ -119,7 +209,8 @@ def run_fake(parts, capacity, root):
 
     def launch(index, part, part_out, part_work, base):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env=dict(os.environ, FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
+                                env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)), FAKE_HOLD=hold,
+                                         FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
     field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'])
     return {n: open(os.path.join(out, n), 'rb').read() for n in sorted(os.listdir(out))}, lines
 
@@ -144,6 +235,25 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     # Setup's progress lines: numbered by the maps begun so far, of all of them
     numbered = [l for l in lines_together if l.startswith('field: ')]
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
+
+
+def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
+    parts = [['a1', 'a2'], ['c1'], ['d1'], ['e1']]
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50      # a PC with room: once part 0 has said its peak, the gate lets the others start
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            _, lines = run_fake(parts, 4, root, hold='a1')      # part 0 stays open after a1 until another part has made a map
+    finally:
+        par.free_commit = free_commit
+    begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
+    assert sorted(begun) == sorted(m for p in parts for m in p)
+    said = [l.split(' ')[2] for l in lines if l.startswith('field memory: ')]
+    assert sorted(said) == sorted(begun), 'every part process says its own peak as each map is made, a part of one map too: %s' % lines
+    first_measured = lines.index(next(l for l in lines if l.startswith('field memory: a1 ')))
+    others = [i for i, l in enumerate(lines) if l.startswith('field: ') and l.split(' ')[1] in ('c1', 'd1', 'e1')]
+    assert min(others) > first_measured, 'no other part starts before the first part has made a map and said its peak: %s' % lines
+    assert min(others) < lines.index(next(l for l in lines if l.startswith('field memory: a2 '))),         'once part 0 has said its peak, another part starts while part 0 still runs: %s' % lines
 
 
 def test_a_texture_folder_asked_for_at_once_is_whole_for_every_asker():
@@ -184,67 +294,6 @@ def test_a_part_that_fails_stops_the_run():
             assert e.returncode == 3
         else:
             raise AssertionError('a failed part must stop the run')
-
-
-def test_parts_run_at_once_while_their_measured_peaks_fit():
-    # receipts 12-06 #20: a part starts while the measured peaks of the parts running and its own fit in the budget; one bigger than the
-    # budget runs alone; the parts start in their order (one that does not fit yet is not passed by a later one).
-    parts = [['p0'], ['p1'], ['p2'], ['p3'], ['p4']]
-    peaks = {'p0': 6, 'p1': 3, 'p2': 3, 'p3': 12, 'p4': 1}
-    budget = 10
-    with tempfile.TemporaryDirectory() as root:
-        out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
-        os.makedirs(out)
-        procs, beside = {}, {}
-
-        def launch(index, part, part_out, part_work, base):
-            name = part[0]
-            beside[name] = sorted(n for n, p in procs.items() if p.poll() is None)
-            procs[name] = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(0.6)'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            return procs[name]
-        field_parts.run_parts(parts, {}, out, work, launch, say=lambda line: None, workers=4, peaks=peaks, budget=budget)
-    order = list(beside)
-    assert order == ['p0', 'p1', 'p2', 'p3', 'p4'], 'the parts start in their own order: %s' % order
-    for name, others in beside.items():
-        if others:
-            assert sum(peaks[n] for n in others) + peaks[name] <= budget, '%s started beside %s: over the budget' % (name, others)
-    assert beside['p1'] == ['p0'], 'two parts whose peaks fit run at once (the flat 4 GiB a part ran only one of them beside the other)'
-    assert beside['p3'] == [], 'a part bigger than the budget runs alone'
-    assert beside['p4'] == [], 'p4 (1) does not fit beside p3 (12) in 10, so it waits for p3 to end: %s' % beside['p4']
-
-
-def test_the_peak_table_names_every_part_setup_makes():
-    # Every part Setup makes has a measured peak, and the table holds no part Setup no longer makes (a part that gains a map is measured again).
-    import import_letsgo_field as f
-    parts = field_parts.partition(f.setup_order(), f.V1_MAPS)
-    with open(field_parts.PEAKS, encoding='utf-8') as fh:
-        table = json.load(fh)['peaks']
-    assert list(table) == [field_parts.part_key(p) for p in parts], 'field_part_peaks.json is not the parts Setup makes: measure again (field_parts.py --write)'
-    assert all(isinstance(v, int) and v > 0 for v in table.values())
-    assert field_parts.peaks_for(parts) == table
-    try:
-        field_parts.peaks_for(parts + [['no_such_map']])
-    except SystemExit as e:
-        assert 'no_such_map' in str(e)
-    else:
-        raise AssertionError('a part with no measured peak must stop the run')
-
-
-def test_a_part_reads_its_own_peak_and_the_table_is_written_from_the_lines():
-    peak = field_parts.own_peak()
-    assert peak > 1 << 20, 'a Python process holds more than a MiB: %d' % peak
-    with tempfile.TemporaryDirectory() as root:
-        log = os.path.join(root, 'import.log')
-        with open(log, 'w', encoding='utf-8') as fh:
-            fh.write('field: a (1 of 3)\nfield-part-peak: a+b 500\nnoise\nfield-part-peak: c 700\nfield-part-peak: old 9\n')
-        got = field_parts.write_table([log], [['a', 'b'], ['c']], path=os.path.join(root, 'peaks.json'))
-        assert got == {'a+b': 500, 'c': 700}, got
-        try:
-            field_parts.write_table([log], [['a', 'b'], ['d']], path=os.path.join(root, 'peaks.json'))
-        except SystemExit as e:
-            assert "'d'" not in str(e) and 'd' in str(e)
-        else:
-            raise AssertionError('a part the log did not measure must not be written')
 
 
 # ---- the stages ----
