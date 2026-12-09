@@ -1708,6 +1708,21 @@ mod tests {
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
     }
+    /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
+    /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
+    /// Each of the four spawns that stood on an object is the one import_world.py names now.
+    #[test]
+    fn every_spawn_is_free_of_objects() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.terrain_walkable(m.spawn), "{}: spawn {:?} is not a cell one can stand on", m.id, m.spawn);
+            let on: Vec<&str> = m.npcs.iter().filter(|n| n.at == m.spawn).map(|n| n.graphics.as_str()).collect();
+            assert!(on.is_empty(), "{}: spawn {:?} is the cell of {:?}", m.id, m.spawn, on);
+        }
+        for (id, at) in [("digletts_cave_north_entrance", Cell(4, 6)), ("digletts_cave_south_entrance", Cell(4, 6)), ("route2", Cell(5, 51)), ("ruin_valley", Cell(24, 26))] {
+            assert_eq!(w.map(id).spawn, at, "{id}");
+        }
+    }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
     fn set_metatile_changes_the_cell_and_keeps_its_elevation() {
