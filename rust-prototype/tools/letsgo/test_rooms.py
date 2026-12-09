@@ -687,6 +687,30 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
+        # 0.19.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
+        # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
+        # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
+        R = self.R
+
+        def tri(x0, x1):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 2.), (x0, 1., 2.)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * 2   # four triangles: one piece
+
+        def model(parts):
+            mdl = R.Model.__new__(R.Model)
+            mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+            mdl.m = {"materials": [{"name": "counter"}], "bones": [{"name": "counter02"}]}
+            mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+            return mdl
+        mdl = model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400))
+        twins = mdl.twins(0)
+        self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
+        self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400)).twins(0), [], "a tube on the mirror plane")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))

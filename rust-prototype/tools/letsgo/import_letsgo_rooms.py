@@ -613,6 +613,30 @@ class Model:
             self.splits[key] = i
         return self.splits[key]
 
+    def twins(self, bone):
+        """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
+        counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
+        'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
+        mirror plane (none on it, none of the tubes BILL's machine joins its twins with), and the two sides hold the same
+        number of triangles over an outline of the same width, height and depth."""
+        key = ("twins", bone)
+        if key not in self.splits:
+            self.splits[key] = []
+            pieces = self.pieces_of(bone)
+            if not [g for g, _, _, _ in pieces if len(g) >= 4]:
+                return []   # no piece twin_cut counts: nothing to cut
+            cut = self.twin_cut(bone)
+            if all(hi < cut or lo > cut for _, _, lo, hi in pieces) and all(abs(cx - cut) >= TWIN_JOIN for _, cx, _, _ in pieces):
+                left = sum(len(g) for g, cx, _, _ in pieces if cx < cut)
+                right = sum(len(g) for g, cx, _, _ in pieces if cx > cut)
+                if left and left == right:
+                    ids = [self.half_object(bone, "left"), self.half_object(bone, "right")]
+                    (lx0, lx1), ly, lz = self.extent([ids[0]])
+                    (rx0, rx1), ry, rz = self.extent([ids[1]])
+                    if lx1 - lx0 == rx1 - rx0 and ly == ry and lz == rz:
+                        self.splits[key] = ids
+        return self.splits[key]
+
     def together(self, ids):
         """RC-12: things that share one support are one piece. Objects of one part that stand on the same support (a
         PC's tower, monitor, keyboard and mouse on their desk) and are unlike (not copies of one object) are taken
@@ -2073,10 +2097,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
-                    # 0.12.0: one twin of a part ('part#left'), as the correction row cut it.
+                    # 0.12.0: one twin of a part ('part#left'), as the correction row cut it or the twins rule took it.
                     twin = re.fullmatch(r"(.+)#(left|right)", part_names[0])
-                    if bone is None and twin and twin.group(1) in by_bone and hand:
-                        bone = mdl.half_object(by_bone[twin.group(1)], twin.group(2), tuple(hand[0].get("leave_materials", ())))
+                    if bone is None and twin and twin.group(1) in by_bone:
+                        bone = mdl.half_object(by_bone[twin.group(1)], twin.group(2), tuple(hand[0].get("leave_materials", ())) if hand else ())
                     if len(part_names) > 1:
                         under = by_bone.get(part_names[1])
                 if bone is None or (len(part_names) > 1 and under is None):
@@ -2214,6 +2238,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
                                     cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
+                                # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
+                                # two long counters stands for each of FireRed's two counter runs; the whole part, both
+                                # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
+                                if not fixed and o not in mdl.objects:
+                                    cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
