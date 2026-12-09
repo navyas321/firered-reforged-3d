@@ -284,6 +284,6 @@ def test_cm1_a_cave_mouth_leaves_the_rock_round_its_door_to_the_fills():
     house, mouth = dict(path='letsgo/m_0.glb', building=True), dict(path='letsgo/m_1.glb', building=True, mouth=True)
     scenes = [(house, wall(5.6, 7.4, 0.6, 2.4)), (mouth, wall(-0.4, 2.4, 0.6, 2.4))]
     fm = fm_of(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX'])
-    assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4)]
+    assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4, 1.0)]          # the box's fifth number is its roof height (D-862): the walls' top
     cells = world_fit.building_cells(fm, world_fit.body_boxes(scenes))
     assert cells == {(6, 1), (6, 2), (7, 1), (7, 2)}          # the house's cells only: none of the mouth's
