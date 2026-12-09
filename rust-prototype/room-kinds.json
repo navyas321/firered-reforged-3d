@@ -6951,18 +6951,11 @@
     "29d",
     "29f",
     "2a2",
-    "2a4",
     "2a5",
-    "2a6",
-    "2a7",
-    "2b1",
     "2b2",
     "2b3",
     "2c1",
     "2c3",
-    "2c9",
-    "2ca",
-    "2cb",
     "2cc",
     "2be",
     "2ce",
@@ -7034,10 +7027,17 @@
     "2c7",
     "2cf",
     "2ba",
-    "2b9"
+    "2b9",
+    "2a4",
+    "2a6",
+    "2a7",
+    "2b1",
+    "2c9",
+    "2ca",
+    "2cb"
    ],
    "kind": "wall",
-   "note": "concrete walls and their edges"
+   "note": "concrete walls and their edges; and the light-grey wall tops 2a4 2a6 2a7 2b1 and the black row under the exit 2c9 2ca 2cb, named floor in names.txt but blocked on every cell FireRed draws them (room-kinds-names-three-tilesets)"
   },
   {
    "tileset": "secondary/power_plant",

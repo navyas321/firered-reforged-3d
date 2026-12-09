@@ -34,10 +34,11 @@
   "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"}
  },
  "waits": {
-  "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
+  "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have rows in room-kinds.json (named in research/furniture-work/names.txt; the rows are added to the JSON in its own format, tools/make_room_kinds.py no longer makes the whole file): whole tilesets, and single maps held by a reason of their own.",
   "tilesets": {},
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
+   "CinnabarIsland_Gym": "its quiz gates (gate, 15 blocked cells the quiz scripts open with setmetatile) have no rule that draws them: as floor they would be gaps one cannot walk through (room-kinds-names-three-tilesets read)",
    "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)"
   }
  },
