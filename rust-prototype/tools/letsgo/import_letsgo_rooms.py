@@ -298,6 +298,8 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
+# RC-11i / RC-19: a piece scaled below this is left out of its room (the game shows its cells as blocks); at or above it, it is drawn.
+DRAWN_BOUND = 0.5
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
 
@@ -2187,7 +2189,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for key in keys:
                             try:
                                 mdl = model(key)
-                            except Exception:
+                            except Exception as ex:
+                                if place == "field kit":
+                                    raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                                 continue
                             box = room_box(mdl)
                             for rank, bone, e in mdl.candidates(words, stairs, names):
@@ -2223,6 +2227,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
+                            if place == "field kit":
+                                raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
@@ -2295,7 +2301,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
-                            if nearest is None or (nearest[1] == place and cost < nearest[0][0]):
+                            # RC-19: the nearest in size of the first place with a candidate, a piece the room draws (scaled no
+                            # further than DRAWN_BOUND) before any below it: a part that would be left out never takes the place
+                            # of one the room can show (Silph Co. 2F and 3F's plants, the 12-09 read).
+                            if nearest is None or (nearest[1] == place and (scale < DRAWN_BOUND, cost) < (nearest[0][6] < DRAWN_BOUND, nearest[0][0])):
                                 nearest = (item, place)
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.

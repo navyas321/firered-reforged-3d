@@ -70,10 +70,13 @@ HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
 # RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
-# 0.19.0 rooms-kanto-rest: a tree too. The one tileset with trees (Celadon's Gym) lays them as hedge rows up to seven
-# cells long and as single bushes; Let's Go's own gym hedge (t007gym01 tree05) is a row of bushes, so one bush laid side
-# by side fills every run.
-REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone", "tree"}
+# rooms-kanto-rest: a rock too (the Power Plant's boulders, one Strength boulder a cell). A tree does not: Let's Go's own gym
+# hedge (t007gym01 tree05) gives no one-cell bush (its lumps are about 1.25 by 1.64 cells), so a repeating tree took another
+# building's potted plant on its shelf and laid rows of shelves (the 12-09 read).
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone", "rock"}
+# rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
+# room's own model: the rock is the Strength boulder.
+KIT = {"rock": ["buildmodel/kairiki_rock"]}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -223,6 +226,8 @@ def make(names, root):
         kinds[kind]["head"] = top
     for kind, rooms in PLAIN.items():
         kinds[kind]["plain"] = rooms
+    for kind, pieces in KIT.items():
+        kinds[kind]["kit"] = pieces
     for kind in REPEAT:
         kinds[kind]["repeat"] = True
     # RC-28: Let's Go's Vermilion Gym has no beam (its barrier is an effect): the importer makes the piece by rule, a beam on each
