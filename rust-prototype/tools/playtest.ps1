@@ -744,6 +744,28 @@ function Get-ErrorLogs($Dir) {
 function Get-DeviceLost($Dir) {
     return @(Get-ErrorLogs $Dir | ForEach-Object { Select-String -LiteralPath $_ -Pattern '^\[gpu\] device lost at ' } | ForEach-Object { Get-Oneline $_.Line 200 })
 }
+# The lines in which the game's shader or asset loading failed, from the run's error logs: Bevy's composer says `error: ...` with the shader file and
+# line under it (v0.19.2: `redefinition of srgb_decode`, shaders/letsgo_field.wgsl:201:4, and no Let's Go model was drawn while the leg "played"), an ERROR
+# line of the render, shader or asset code, a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
+function Get-ShaderErrors($Dir) {
+    $hits = @()
+    foreach ($f in @(Get-ErrorLogs $Dir)) {
+        $lines = @([IO.File]::ReadAllLines($f))
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $l = Get-Plain $lines[$i]
+            $ahead = (@($lines[$i..([Math]::Min($i + 3, $lines.Count - 1))] | ForEach-Object { Get-Plain $_ }) -join ' ')
+            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)ERROR.*(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
+                $hits += (Get-Oneline $l 200)
+            }
+        }
+    }
+    return @($hits | Select-Object -Unique)
+}
+function New-ShaderFault($Dir, $Hits, [string]$Map, $Cell, [string]$Beat, [string]$Label, [string]$Act) {
+    return [pscustomobject]@{ kind = 'shader-error'; text = "the game's log holds a shader or asset error ($(@($Hits).Count) lines): $($Hits[0])"; map = $Map; cell = $Cell
+        label = $Label; beat = $Beat; act = $Act; picture = ''; state_at = ''; file = $null; line = $null
+        path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'shader-error'; log_tail = @($Hits | Select-Object -First 40) }
+}
 # The game's graphics memory lines (gpu_watch.rs memory_line: its own use, its budget, the game instances running), once a minute and at a
 # loss, from the run's error logs: the numbers a device-lost record carries.
 function Get-MemoryLines($Dir) {
@@ -795,6 +817,17 @@ function Get-RunOutcome($Job) {
         $o.ending.log_tail = @($o.ending.log_tail) + @($o.extras | ForEach-Object { "spike: $($_.text)" }) + @($o.assets | ForEach-Object { "missing asset: $($_.line)" })
         $o.extras = @()
         $o.assets = @()
+        return [pscustomobject]$o
+    }
+    # A shader or asset error in the game's own log (v0.19.2: a shader that did not compile drew no Let's Go model, and the legs still reached their beats):
+    # the run is the game's fault with the error lines as its evidence, never a played leg. Its frame spikes and missing assets are no faults of their own here.
+    $broken = @(Get-ShaderErrors $dir)
+    if ($broken.Count) {
+        $o.ending = New-ShaderFault $dir $broken "$(Pick $prog @('map') '')" (Pick $prog @('cell')) "$(Pick $prog @('beat') $beatNow)" "$(Pick $prog @('script_label', 'label') '')" "$(Get-ActWord $prog)"
+        $o.ending.log_tail = @($o.ending.log_tail) + @($o.assets | ForEach-Object { "missing asset: $($_.line)" })
+        $o.extras = @()
+        $o.assets = @()
+        $o.reached_end = $false
         return [pscustomobject]$o
     }
     if (-not $res -and -not $ending.Count -and $msg -match $outside) { $o.env_fault = $msg; return [pscustomobject]$o }
