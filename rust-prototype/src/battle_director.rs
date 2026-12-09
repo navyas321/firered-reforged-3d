@@ -4063,10 +4063,10 @@ fainted!".into(), id: None },
         }
         assert!(p.waiting_for_button() && !p.choosing(), "a minute with no button: still on his first page");
         assert_eq!(p.shown.len(), 3);
-        assert_eq!(p.shown.last(), Some(&after[0]));
+        assert_eq!(p.shown.last(), Some(&after[0].0));
         p.step(1. / 60., true, false);
         p.step(1. / 60., false, false);
-        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1])), "one press, one page");
+        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1].0)), "one press, one page");
         // A held button passes no page (FireRed waits for a new press): a minute of holding leaves the same page up.
         for _ in 0..3600 {
             p.step(1. / 60., false, true);
@@ -4519,7 +4519,7 @@ fainted!".into(), id: None },
 
         // A page that waits for its button is not passed by a held one, in the opening's own beats (any page of it).
         let mut p = Player::default();
-        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &["a page".to_string()]));
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &[("a page".to_string(), false)]));
         for _ in 0..600 {
             p.step(dt, false, true);
         }
