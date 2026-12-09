@@ -1,10 +1,12 @@
-name: Build and release
+name: Tests on every change, releases on a tag
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
 # the setup program (installer/), and smoke-tests an unattended install and uninstall.
 # No ROM, BIOS or Let's Go files are used or published.
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
-#   (and the release game exe, kept 7 days, so pictures and smokes of a pull request run its own tested build)
+#   (and, when it built the game in release, the game exe it built and tested, kept 7 days: the game-exe artifact)
+# - an everyday pull request whose check runs the quick profile builds no release game exe: game-exe.yml builds it, only while
+#   the pull request carries the label game-exe (orch-tools/fetch-ci-exe.ps1 adds it)
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
@@ -17,7 +19,7 @@ name: Build and release
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
 #   words and pictures (README, docs, notes)        the wording and licence checks, no build
 #   a README line a test reads (its table, box ...)  the tests that read it
-#   the game's source or tests                       the game's tests in the quick profile and the release game exe; no Setup
+#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe)
 #   Setup's own source                               Setup's tests and build; no game
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
@@ -218,7 +220,7 @@ jobs:
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, and the game exe built in release' } else { 'the game built and tested in the full release build' }
+          $game = if (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
           $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
@@ -297,24 +299,6 @@ jobs:
           key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
           restore-keys: |
             rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      # Every check builds the game exe in release (the game-exe artifact), so an everyday pull request reads the release build's
-      # cache entry too. It is read first: the quick profile's entry, read next, puts its newer target/debug over this one's.
-      - name: Read the release build's cache for the game exe (an everyday pull request reads, never saves)
-        id: quick-release-cache
-        if: ${{ steps.version.outputs.quick == 'true' }}
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target
-            installer/target
-          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-          restore-keys: |
-            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Read the quick profile's build cache (an everyday pull request reads, never saves)
         id: quick-cache
@@ -396,17 +380,6 @@ jobs:
           }
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          # An everyday pull request also builds the game exe in release, from the release build's entry.
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') {
-            $release = '${{ steps.quick-release-cache.outputs.cache-matched-key }}'
-            if ($release) { $line = "Release build cache for the game exe: read ($release)." }
-            else {
-              $line = 'Release build cache for the game exe: NO ENTRY WAS READ; the game exe compiles every crate from scratch in release (about 20 minutes more).'
-              "::warning::$line"
-            }
-            $line
-            "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          }
 
       - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
         run: ./tools/make_data.ps1 -InPlace
@@ -564,50 +537,16 @@ jobs:
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
 
-      # An everyday pull request's game exe: its tests ran in the quick profile above, its exe is built in release (the third-party
-      # crates come from the release build's cache entry, read before the quick profile's), so its pictures and smokes run the
-      # build a release makes.
-      - name: Build the game exe (release; an everyday pull request)
-        if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
-        run: |
-          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo build --release --locked
-          if ($LASTEXITCODE) { throw 'the game exe did not build in release' }
-
-      # The game exe this check built and tested, for a pull request's pictures, smokes and play tests (gh run download -n game-exe),
-      # so a development PC runs the game instead of compiling it. Beside it: the MinGW DLLs it starts with, the data/*.json it was built
-      # from (made from the decomp, no ROM: what Setup ships beside the game) and its shader, in shaders/ as the tree has it (no assets
-      # folder: the game takes an assets folder beside its exe over any other, so one here would hide the assets a run is given). No
-      # imported pictures, models or music: a run goes through tools/run-smoke.ps1 -Exe, which puts the exe in its run folder with the
-      # assets it is given. ci-exe.json says which pull request, head and built commit
-      # (a pull request's check builds its merge with the base; the exe's own stamp names that commit). Every check that builds
-      # the game uploads it: the full release build's exe, or an everyday pull request's (its tests stay in the quick profile).
-      # The DLLs and data come from where tools/build.ps1 takes them for the game's output folder.
+      # The game exe this check built and tested in the full release build (a push, a tag, a run by hand, a release pull request or
+      # a pull request with the full build), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
+      # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
+      # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
-        if: ${{ steps.version.outputs.game == 'true' }}
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          $dir = (New-Item -ItemType Directory -Force ../ci-exe).FullName
-          Copy-Item target/release/firered-native-prototype.exe $dir
-          foreach ($dll in 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll') { Copy-Item "C:/msys64/mingw64/bin/$dll" $dir }
-          New-Item -ItemType Directory -Force "$dir/data", "$dir/shaders" | Out-Null
-          Copy-Item data/*.json "$dir/data"
-          # The one shader the game reads (tools/build.ps1 copies the same file by name).
-          Copy-Item shaders/letsgo_field.wgsl "$dir/shaders"
-          # The files the game cannot start without (installer/make_payload.py checks the same).
-          foreach ($need in 'world.json', 'battle_all.json', 'intro.json', 'shops.json') { if (-not (Test-Path "$dir/data/$need")) { throw "the game exe's data lacks $need" } }
-          . ./tools/exe-stamp.ps1
-          $stamp = Get-ExeStamp "$dir/firered-native-prototype.exe"
-          # The checkout is the one commit this check builds (GITHUB_SHA), so a clean build's stamp is exactly it ('unknown', '-dirty-' or another commit is not).
-          if ($stamp -ne $env:GITHUB_SHA) { throw "the game exe's stamp is '$stamp', not the commit this check built ($env:GITHUB_SHA)" }
-          [ordered]@{ pr = "$env:PR"; head_sha = $env:HEAD_SHA; built_sha = $env:GITHUB_SHA; stamp = $stamp; run_id = $env:GITHUB_RUN_ID; version = '${{ steps.version.outputs.version }}'; profile = 'release' } |
-            ConvertTo-Json | Set-Content -Encoding ascii "$dir/ci-exe.json"
-          Get-Content "$dir/ci-exe.json"
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
 
       - uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.game == 'true' }}
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
         with:
           name: game-exe
           path: ci-exe/
