@@ -1,0 +1,77 @@
+"""glb_merge keeps each mesh to the vertices its primitives use (letsgo-fills-glb-size): a fill is a few parts of a Let's Go model
+whose primitives index into the model's whole vertex list, and route2_fills.glb carried that list once per fill (221 MB, 27 MB
+distinct). The source here is written as gf2glb writes a model cut by skip_parts: two meshes over ONE shared vertex list, each
+drawing a few of its vertices."""
+import os
+import struct
+import tempfile
+
+import glb_merge
+
+
+def _source(path):
+    """Twelve vertices (position, normal, colour); mesh 0 draws vertices 2, 3, 4 and 9, 10, 11 in two primitives, mesh 1 draws 7, 5, 6."""
+    o = glb_merge.Out()
+    pos = [(float(i), float(i % 3), -float(i)) for i in range(12)]
+    nrm = [(0.0, 1.0, 0.0)] * 12
+    col = [(i * 20, 255 - i * 20, 7, 255) for i in range(12)]
+
+    def acc(vals, kind, comp, ch, target, minmax=False):
+        flat = [c for v in vals for c in v] if isinstance(vals[0], tuple) else list(vals)
+        a = dict(bufferView=o.view(struct.pack('<%d%s' % (len(flat), ch), *flat), {'target': target}), componentType=comp, count=len(vals), type=kind)
+        if minmax:
+            a['min'] = [min(c) for c in zip(*vals)]
+            a['max'] = [max(c) for c in zip(*vals)]
+        o.j['accessors'].append(a)
+        return len(o.j['accessors']) - 1
+    attrs = dict(POSITION=acc(pos, 'VEC3', 5126, 'f', 34962, True), NORMAL=acc(nrm, 'VEC3', 5126, 'f', 34962),
+                 COLOR_0=acc(col, 'VEC4', 5121, 'B', 34962))
+    tri = lambda ix: acc(ix, 'SCALAR', 5125, 'I', 34963)
+    o.j['meshes'] = [dict(name='part', primitives=[dict(attributes=attrs, indices=tri([4, 2, 3])), dict(attributes=attrs, indices=tri([9, 11, 10]))]),
+                     dict(name='other', primitives=[dict(attributes=attrs, indices=tri([7, 5, 6]))])]
+    o.j['nodes'] = [dict(mesh=0), dict(mesh=1)]
+    o.j['scenes'][0]['nodes'] = [0, 1]
+    o.save(path)
+    return pos, col
+
+
+def _corners(j, b, p):
+    idx = glb_merge.accessor_values(j, b, p['indices'])[0]
+    out = []
+    for i in idx:
+        c = {}
+        for k, a in p['attributes'].items():
+            vals, w, _ = glb_merge.accessor_values(j, b, a)
+            c[k] = vals[i * w:(i + 1) * w]
+        out.append(c)
+    return out
+
+
+def test_each_mesh_keeps_only_the_vertices_it_draws_and_draws_the_same_triangles():
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, 'thing.glb'), os.path.join(d, 'fills.glb')
+        pos, col = _source(src)
+        glb_merge.merge([(src, [(1.0, 0.0, 2.0), (5.0, 0.0, 2.0)])], dst)
+        sj, sb = glb_merge.read(src)
+        j, b = glb_merge.read(dst)
+        # The same triangles, corner by corner, every attribute.
+        for sm, m in zip(sj['meshes'], j['meshes']):
+            for sp, p in zip(sm['primitives'], m['primitives']):
+                assert _corners(j, b, p) == _corners(sj, sb, sp)
+        # Mesh 0's two primitives share its kept list: vertices 2, 3, 4, 9, 10, 11 in their order; mesh 1 keeps 5, 6, 7.
+        a0 = j['meshes'][0]['primitives'][0]['attributes']
+        assert j['meshes'][0]['primitives'][1]['attributes'] == a0
+        p0 = glb_merge.accessor_values(j, b, a0['POSITION'])[0]
+        assert [p0[i:i + 3] for i in range(0, len(p0), 3)] == [pos[v] for v in (2, 3, 4, 9, 10, 11)]
+        assert glb_merge.accessor_values(j, b, j['meshes'][0]['primitives'][0]['indices'])[0] == (2, 0, 1)
+        assert glb_merge.accessor_values(j, b, j['meshes'][0]['primitives'][1]['indices'])[0] == (3, 5, 4)
+        a1 = j['meshes'][1]['primitives'][0]['attributes']
+        c1 = glb_merge.accessor_values(j, b, a1['COLOR_0'])[0]
+        assert [c1[i:i + 4] for i in range(0, len(c1), 4)] == [col[v] for v in (5, 6, 7)]
+        assert glb_merge.accessor_values(j, b, j['meshes'][1]['primitives'][0]['indices'])[0] == (2, 0, 1)
+        # Every accessor's count is what it holds, and a position's bounds are those of the kept vertices.
+        assert [j['accessors'][a]['count'] for a in a0.values()] == [6, 6, 6]
+        pa = j['accessors'][a0['POSITION']]
+        assert pa['min'] == [2.0, 0.0, -11.0] and pa['max'] == [11.0, 2.0, -2.0]
+        # Both places stand, with the meshes written once.
+        assert len(j['meshes']) == 2 and [n.get('translation') for n in j['nodes'] if n.get('name') == 'fill'] == [[1.0, 0.0, 2.0], [5.0, 0.0, 2.0]]
