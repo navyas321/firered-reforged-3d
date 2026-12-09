@@ -2,10 +2,12 @@
 whole decode gives (gf2glb.decode_vertices), value for value, in the same order; normals likewise (import_letsgo_kit.norms); and
 a model's polygon lists hold the vertex numbers of the file.
 The made-up mesh runs in CI; the check over every room model of the game needs your own Let's Go files (FIRERED_LETSGO_ROMFS)."""
+import json
 import os
 import random
 import struct
 import sys
+import types
 
 import pytest
 
@@ -67,3 +69,24 @@ def test_every_room_model_reads_the_columns_and_normals_a_whole_decode_gives():
                 assert [list(p['faces']) for p in kept['polys']] == [p['faces'] for p in mesh['polys']], 'the same vertex numbers'
                 count += same_as_whole_decode(mesh)
     assert count, 'room models with vertices'
+
+
+def test_each_room_starts_with_no_model_an_earlier_room_read():
+    """A room is made from models read for it alone: make_rooms empties the process's model cache as each room begins, so no model,
+    and nothing an earlier room worked out on it, reaches the next room (the Safari Zone Office took one table made alone and another
+    after other rooms in one process). Through make_rooms itself, over the rows of the repository's rooms.json it passes over (rows
+    with a status); each room leaves a model in the cache as a room that reads one does."""
+    proto = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+    rows = [r for r in json.load(open(os.path.join(proto, 'rooms.json'), encoding='utf-8'))['rooms'] if r.get('status') and not r.get('scene')]
+    assert len(rows) >= 2, 'rooms.json has rows with a status'
+    assert not rooms.ONLY, 'FR3D_ONLY_ROOMS is not set for the tests'
+    run = types.SimpleNamespace(romfs=None, proto=proto, rooms_data=None, plans={}, pinned={}, table={}, world={}, work=None, dest=None,
+                                folders=[], cache={'before': 'a model read before the first room'}, lent=set())
+    seen = []
+
+    def announce(name):
+        seen.append((name, dict(run.cache)))
+        run.cache[name] = 'a model this room read'
+    made = rooms.make_rooms(run, rows, log=lambda *a: None, announce=announce)
+    assert seen == [(r['map'], {}) for r in rows], 'each room began with no model in the cache'
+    assert made['rooms'] == {}, 'a row with a status is not built'
