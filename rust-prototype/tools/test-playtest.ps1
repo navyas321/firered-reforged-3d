@@ -470,6 +470,7 @@ json.dump(json.loads(open(sys.argv[0][:-3] + '.rows.json').read()), open(out, 'w
     $cOut = Run-Playtest @('-Census', '-CensusMax', '0')
     $recs = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue') -Recurse -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { "$($_.signature)" -match '^world-look\|(alpha_town|beta_cave)\|' })
     $sigs = @($recs | ForEach-Object { "$($_.signature)" } | Sort-Object)
+    Check ($cOut -match 'census: 1 map\(s\) not counted, their census is \{\} \(not drawn from a Let''s Go area\): beta_cave') "-Census names each map it does not count and why"
     Check ($cOut -match 'census: 2 groups of touching cells' -and ($sigs -join ';') -eq 'world-look|alpha_town|A|3,4;world-look|alpha_town|F|7,1') "-Census files one world-look record per group of a counted map and none for a map whose census is {} ($($sigs -join ';'))"
     '{"maps": {"alpha_town": {"census": {"A": [], "D": [], "F": []}}}}' | Set-Content -Encoding ascii $rows
     $cOut2 = Run-Playtest @('-Census', '-CensusMax', '0')

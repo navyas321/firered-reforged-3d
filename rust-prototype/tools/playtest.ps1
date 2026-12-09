@@ -2086,6 +2086,7 @@ function Invoke-CensusCommand {
     if (-not $rep) { Say "census: NOT A RESULT for classes A, D, E, F: $(Get-Oneline "$pyOut" 220)"; Invoke-WarpCensus $exe $stamp $buildDir; return }
     $what = @{ A = 'a cell one walks on whose top surface is water'; D = "FireRed water drawn as land (planks, pier, ship): an invisible wall"; E = 'FireRed water under two or more water surfaces (two kinds of water)'; F = "a cell one walks on drawn with the game's fall-back green ground" }
     $groups = @()
+    $skipped = @()
     # world_gaps_report.py writes `census` as every class of CENSUS_CLASSES ('ADEF', each a list of groups) for a map drawn from a Let's Go area,
     # and as {} for any other map (its report['maps'][i] row): {} is "not counted", never "none found". A census that lacks a class is a broken
     # report and stops the census, named (12-09: an empty census read as four empty classes threw "Cannot index into a null array").
@@ -2093,12 +2094,14 @@ function Invoke-CensusCommand {
         if (@($mp.Value.PSObject.Properties | ForEach-Object { $_.Name }) -notcontains 'census') { throw "census: the report's row of $($mp.Name) has no census (world_gaps_report.py writes one for every map)" }
         $cen = $mp.Value.census
         $has = @($cen.PSObject.Properties | ForEach-Object { $_.Name })
-        if (-not $has.Count) { continue }
+        if (-not $has.Count) { $skipped += $mp.Name; continue }
         foreach ($c in 'A', 'D', 'E', 'F') {
             if ($has -notcontains $c) { throw "census: the report's census of $($mp.Name) has no class $c (it has $($has -join ', ')): world_gaps_report.py census() writes every class" }
             foreach ($g in @($cen.$c)) { $groups += [pscustomobject]@{ map = $mp.Name; cls = $c; x = [int]$g.first[0]; z = [int]$g.first[1]; cells = [int]$g.cells } }
         }
     }
+    # Every map not counted is named, so a map that should have been counted cannot pass unseen.
+    Say "census: $($skipped.Count) map(s) not counted, their census is {} (not drawn from a Let's Go area): $(($skipped | Sort-Object) -join ', ')"
     Say "census: $(@($groups).Count) groups of touching cells over the outdoor maps"
     $caps = @($groups | Select-Object -First $CensusMax)
     $list = Join-Path $dir 'capture-list.txt'
