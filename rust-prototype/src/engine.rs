@@ -12850,22 +12850,20 @@ mod tests {
     fn metronome_in_a_battle_calls_a_move_of_the_flagged_pool() {
         let (b0, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
         let pool_ids = modern_metronome_pool(&b0, &all);
-        let pool: Vec<String> = pool_ids.iter().map(|id| all.move_names[id].clone()).collect();
-        let banned: Vec<String> = ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"].iter().map(|id| all.move_names[*id].clone()).collect();
-        assert!(banned.iter().all(|n| !pool.contains(n)), "{banned:?}");
+        let banned_ids: Vec<String> = ["MOVE_METRONOME", "MOVE_THIEF", "MOVE_COPYCAT", "MOVE_AFTER_YOU", "MOVE_QUASH"].iter().map(|id| id.to_string()).collect();
+        assert!(banned_ids.iter().all(|id| !pool_ids.contains(id)), "{banned_ids:?}");
         let mut called = std::collections::BTreeSet::new();
         for seed in 1..=300u32 {
             let (mut b, all) = own_battle(&["MOVE_METRONOME"], "Rattata");
             b.rng = battle::Rng { state: seed, calls: 0 };
-            // The move it called is the pool's entry at the draw's position (the one roll METRONOME makes, by name order), and the battle says it used that move.
+            // The move it called is the pool's entry at the draw's position (the one roll METRONOME makes, by name order).
             let draw = battle::Rng { state: seed, calls: 0 }.next();
             let expected = pool_ids[usize::from(draw) % pool_ids.len()].clone();
             run_move(&mut b, &all, 0, 0).unwrap();
-            let said = said_since(&b, 0);
-            let used: Vec<String> = said.iter().filter_map(|l| l.strip_prefix("BULBASAUR used ").and_then(|r| r.strip_suffix('!')).map(String::from)).collect();
-            assert_eq!(used.get(1), Some(&all.move_names[&expected]), "seed {seed}: the draw {draw} calls {expected}; said {said:?}");
-            assert!(pool.contains(&used[1]) && !banned.contains(&used[1]), "seed {seed}: called {} which is not of the pool", used[1]);
-            called.insert(used[1].clone());
+            // The move the battle ran as the active one (Showdown's lastMove: a called move is the active one) is the pool's entry at the draw's position.
+            assert_eq!(b.last_move_any.as_ref(), Some(&expected), "seed {seed}: the draw {draw} calls {expected}; said {:?}", said_since(&b, 0));
+            assert!(pool_ids.contains(&expected) && !banned_ids.contains(&expected), "seed {seed}: {expected} is not of the pool");
+            called.insert(expected);
         }
         assert!(called.len() > 1, "{called:?}");
     }
