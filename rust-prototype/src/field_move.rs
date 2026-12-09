@@ -67,7 +67,7 @@ pub fn open_dotted_hole_door(map: &mut crate::Map, state: &mut State) -> Result<
         return Err(format!("The Dotted Hole's door is in Ruin Valley, not on {}", map.source));
     }
     map.set_metatile(DOTTED_HOLE_DOOR, DOTTED_HOLE_DOOR_OPEN, false);
-    // FlagSet returns nothing (flags.c): the flag is set, there is no answer to check.
+    // FlagSet (event_data.c 287-293) always returns FALSE, and CutMoveOpenDottedHoleDoor (field_specials.c 2315) ignores it: no answer to check.
     state.events.flag_set(FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE);
     Ok(())
 }
