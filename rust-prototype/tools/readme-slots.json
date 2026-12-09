@@ -46,8 +46,8 @@
   "how": "battle-looks-smoke",
   "stand_in": "docs/screenshots/reforged-move-look.jpg",
   "image": "docs/screenshots/readme-4.jpg",
-  "reused_from": "docs/screenshots/readme-4.jpg",
-  "reused_origin": "proof-0260/o3/bodies/CHARIZARD-tail-01.png"
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 5,

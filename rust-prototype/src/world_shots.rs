@@ -442,7 +442,7 @@ mod tests {
     fn a_shot_with_surf_has_the_player_ride_that_pokemon_on_the_water() {
         let shots = parse(r#"[{"name": "s", "map": "route19", "x": 12, "z": 20, "look": 0, "pitch": 0.3, "surf": "lapras"}]"#).unwrap();
         assert_eq!(shots[0].surf.as_deref(), Some("LAPRAS"));
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route19");
         let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", std::process::id()));
         let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
