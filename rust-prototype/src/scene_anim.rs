@@ -60,6 +60,7 @@ impl SceneAnimData {
     pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
         let m = self.materials.get(material)?;
         let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        // An axis the file has no track for is not moved (the identity offset 0); a fixed track of the file is in the sidecar as one key.
         Some(Vec2::new(m.u.as_ref().map_or(0., |t| t.value(frame)), m.v.as_ref().map_or(0., |t| t.value(frame))))
     }
 }
@@ -298,11 +299,62 @@ mod tests {
         );
     }
 
+    /// `play` as the game runs it: a world with the time, the field materials, a scene root with its bound mesh.
+    fn world_with(has_field_material: bool, extras: bool, seen: bool) -> (World, Entity, Handle<FieldMaterial>) {
+        use bevy::gltf::GltfMaterialExtras;
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(250));
+        world.insert_resource(time);
+        let mut assets = Assets::<FieldMaterial>::default();
+        let handle = assets.add(FieldMaterial { base: StandardMaterial::default(), extension: Default::default() });
+        world.insert_resource(assets);
+        let mut mesh = world.spawn_empty();
+        if has_field_material {
+            mesh.insert(MeshMaterial3d(handle.clone()));
+        }
+        if extras {
+            mesh.insert(GltfMaterialExtras { value: "{}".into() });
+        }
+        if seen {
+            mesh.insert(LgSeen);
+        }
+        let mesh = mesh.id();
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"sea":{"tex01_V":{"kind":3,"keys":[[0,-3.0],[3,0.0]]}}}}"#).unwrap();
+        world.spawn(SceneAnimRoot { data: Arc::new(d), bound: Some(Bound { start: 0., targets: vec![(mesh, "sea".to_string())] }) });
+        (world, mesh, handle)
+    }
+
+    fn run_play(world: &mut World) {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once(play).unwrap();
+    }
+
     #[test]
-    fn a_bound_mesh_plays_waits_for_the_loader_or_stops() {
-        assert_eq!(target(true, false), Target::Play);
-        assert_eq!(target(true, true), Target::Play);
-        assert_eq!(target(false, false), Target::Pending);
-        assert_eq!(target(false, true), Target::NotField);
+    fn play_writes_the_clips_offset_to_the_bound_meshs_field_material() {
+        let (mut world, _, handle) = world_with(true, true, true);
+        run_play(&mut world);
+        assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&handle).unwrap().base.uv_transform, bevy::math::Affine2::from_translation(Vec2::new(0., -2.)));
+    }
+
+    #[test]
+    fn a_mesh_the_loader_has_not_finished_is_left_for_the_next_frame() {
+        let (mut world, _, handle) = world_with(false, true, false);
+        run_play(&mut world);
+        assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&handle).unwrap().base.uv_transform, StandardMaterial::default().uv_transform);
+    }
+
+    #[test]
+    #[should_panic(expected = "was finished by the loader without a field material")]
+    fn a_mesh_the_loader_finished_without_a_field_material_stops_by_name() {
+        let (mut world, _, _) = world_with(false, true, true);
+        run_play(&mut world);
+    }
+
+    #[test]
+    #[should_panic(expected = "was finished by the loader without a field material")]
+    fn a_bound_mesh_with_no_gltf_extras_has_no_field_material_and_stops_by_name() {
+        let (mut world, _, _) = world_with(false, false, false);
+        run_play(&mut world);
     }
 }

@@ -6,9 +6,12 @@ value per frame, 3 framed list of u16 frames, the same codes as gfbanm._vec_trac
 kinds 1 and 2; frames at slot 0 and values at slot 1 for kind 3). The layout was read from the bytes (no published schema); a file whose
 layout or track names differ from it is NOT decoded: `MaterialAnimError` names the file's problem, and no sidecar is written.
 
-`decode` keeps only the tracks that MOVE (more than one distinct value). `seamless` is the data's own sign that the clip repeats: for
+`decode` keeps the tracks that MOVE (more than one distinct value), and of a material that has any, also its fixed texture UV translates (as one
+key at frame 0: a fixed offset is the game's own value for that axis, and leaving the axis out would draw it at 0). `seamless` is the data's own sign that the clip repeats: for
 every moving track the last value equals the first, or (a UV translate) the last minus the first is a whole number of texture repeats.
-`write_sidecar` writes `<model>.anim.json` beside the made glb when the clip repeats; else it logs the failing tracks and writes none.
+`write_sidecar` writes `<model>.anim.json` beside the made glb when the clip repeats; a clip that does not repeat, or a file that does not
+decode, raises `MaterialAnimError` naming the file (the import stops: a scene must not ship a still sea unannounced). A model with no
+animation file, or whose file moves no track, has no sidecar and says so in the log.
 """
 import json
 import math
@@ -21,8 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbanm  # noqa: E402
 from gfbmdl import T  # noqa: E402
 
-# Track names the game plays (LOOK-scenery-animations rule 3): a UV translate, the alpha, the emissive strength. Rotate, scale and colour tracks are
-# decoded and listed when they move, but the game plays none of them yet.
+# Track names the game plays (LOOK-scenery-animations rule 3 listed a UV translate, the alpha and the emissive strength; the game plays the
+# UV translate only). Rotate, scale and colour tracks, alpha and emissive are decoded and listed when they move, but the game plays none of them.
 UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
 PLAYED = (UV_TRANSLATE, re.compile(r'^Transparent$'), re.compile(r'^Emissive_Intensity$'))
 
@@ -56,7 +59,8 @@ def _keys(kind, table, width, frames):
 
 
 def decode(data):
-    """{frames, fps, materials: {material: {track: {kind, keys: [[frame, value], ...]}}}} with only the tracks that move."""
+    """{frames, fps, materials: {material: {track: {kind, keys: [[frame, value], ...]}}}}: the tracks that move, and of a material that has
+    one, its fixed texture UV translates (kind 3, the one key [0, value])."""
     try:
         root = T(data, struct.unpack_from('<I', data, 0)[0])
         cfg = root.table(0)
@@ -73,6 +77,7 @@ def decode(data):
         for e in mats.tables(0):
             name = e.string(0)
             tracks = {}
+            fixed = {}
             for slot, width in ((2, 1), (3, 3)):
                 if not e.off(slot):
                     continue
@@ -83,8 +88,10 @@ def decode(data):
                     keys = _keys(kind, val, width, frames)
                     if len({json.dumps(v) for _, v in keys}) > 1:
                         tracks[tname] = {'kind': kind, 'keys': [[f, v] for f, v in keys]}
+                    elif UV_TRANSLATE.match(tname) and UV_TRANSLATE.match(tname).group(1) == '1':
+                        fixed[tname] = {'kind': 3, 'keys': [[0, keys[0][1]]]}
             if tracks:
-                out[name] = tracks
+                out[name] = {**fixed, **tracks}
     except (struct.error, IndexError, UnicodeDecodeError, ValueError) as x:
         raise MaterialAnimError('the layout is not the one read from the bytes: %s' % x)
     return {'frames': frames, 'fps': fps, 'materials': out}
@@ -121,15 +128,15 @@ def sidecar(decoded):
 
 def write_sidecar(anm_path, out_glb, log=print):
     """Writes `<out_glb minus .glb>.anim.json` and returns its path, or None: no animation file beside the model, nothing moves, the
-    file does not decode (named in the log), or a moving track does not wrap seamlessly (named in the log, the clip is not played)."""
-    if not os.path.isfile(anm_path):
-        return None
+    file does not decode or a moving track does not wrap seamlessly (both raise `MaterialAnimError` naming the file and the problem)."""
     name = os.path.basename(anm_path)
+    if not os.path.isfile(anm_path):
+        log(f'animation: {name}: no animation file beside the model, no sidecar')
+        return None
     try:
         d = decode(open(anm_path, 'rb').read())
     except MaterialAnimError as x:
-        log(f'animation: {name}: not decoded, no sidecar: {x}')
-        return None
+        raise MaterialAnimError(f'{name}: not decoded: {x}') from x
     if not d['materials']:
         log(f'animation: {name}: no track moves')
         return None
@@ -137,8 +144,7 @@ def write_sidecar(anm_path, out_glb, log=print):
         log(f'animation: {name}: {m} {t} moves and the game plays no such track')
     bad = failing(d)
     if bad:
-        log(f'animation: {name}: not seamless at the wrap, not played: {bad}')
-        return None
+        raise MaterialAnimError(f'{name}: not seamless at the wrap: {bad}')
     dst = out_glb[:-len('.glb')] + '.anim.json' if out_glb.endswith('.glb') else out_glb + '.anim.json'
     with open(dst, 'w', encoding='utf-8') as f:
         json.dump(sidecar(d), f, separators=(',', ':'))

@@ -171,7 +171,7 @@ def test_a_colour_track_is_decoded_in_three_floats_per_key():
     assert ma.failing(d) == [('a', 'lightColor')]
 
 
-def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():
+def test_sidecar_is_written_beside_the_glb_when_the_clip_repeats_and_a_bad_clip_stops_by_name():
     log = []
     with tempfile.TemporaryDirectory() as t:
         good = os.path.join(t, 'good.gfbanm')
@@ -181,10 +181,28 @@ def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():
         assert json.load(open(out)) == {'frames': 100, 'fps': 30, 'materials': {'sea': {'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [99, 3.0]]}}}}
         bad = os.path.join(t, 'bad.gfbanm')
         open(bad, 'wb').write(clip([('sea', [track('Transparent', 3, [0.0, 1.0], [0, 99])], [])]))
-        assert ma.write_sidecar(bad, os.path.join(t, 'Other_scene.glb'), log.append) is None
+        try:
+            ma.write_sidecar(bad, os.path.join(t, 'Other_scene.glb'), log.append)
+            raise AssertionError('a clip that does not repeat must stop the import')
+        except ma.MaterialAnimError as x:
+            assert str(x) == "bad.gfbanm: not seamless at the wrap: [('sea', 'Transparent')]"
         assert not os.path.exists(os.path.join(t, 'Other_scene.anim.json'))
+        junk = os.path.join(t, 'junk.gfbanm')
+        open(junk, 'wb').write(b'\x00\x01\x02')
+        try:
+            ma.write_sidecar(junk, os.path.join(t, 'Junk_scene.glb'), log.append)
+            raise AssertionError('a file that does not decode must stop the import')
+        except ma.MaterialAnimError as x:
+            assert str(x).startswith('junk.gfbanm: not decoded: ')
         assert ma.write_sidecar(os.path.join(t, 'none.gfbanm'), os.path.join(t, 'X.glb'), log.append) is None
-    assert "animation: bad.gfbanm: not seamless at the wrap, not played: [('sea', 'Transparent')]" in log
+    assert 'animation: none.gfbanm: no animation file beside the model, no sidecar' in log
+
+
+def test_a_fixed_uv_translate_of_a_moving_material_is_kept_as_one_key():
+    d = ma.decode(clip([('sea', [track('Tex01_Translate_U', 3, [0.0, 3.0], [0, 99]), track('Tex01_Translate_V', 1, 0.25), track('Tex02_Translate_U', 1, 0.5)], []),
+                        ('still', [track('Tex01_Translate_V', 1, 0.75)], [])]))
+    assert d['materials'] == {'sea': {'Tex01_Translate_V': {'kind': 3, 'keys': [[0, 0.25]]}, 'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [99, 3.0]]}}}
+    assert ma.failing(d) == []
 
 
 def glb_with(path, nodes, meshes, materials):
