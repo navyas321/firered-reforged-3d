@@ -684,25 +684,8 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
     screen.root = Some(root);
 }
 
-/// The game's last lines (RP-4), kept in memory as they are written: everything the game prints to its
-/// error stream goes through `GameLog::tee` once at start.
-#[derive(Resource, Clone, Default)]
-pub(super) struct GameLog(pub std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
-
-/// Lines kept (RP-4).
-pub(super) const LINES: usize = 300;
-
-/// The one store of the game's last lines, filled from the first line on (before the app exists).
-static LOG: std::sync::OnceLock<GameLog> = std::sync::OnceLock::new();
-pub(crate) fn game_log() -> &'static GameLog {
-    LOG.get_or_init(GameLog::default)
-}
-/// One line the game printed (the crate's `eprintln!` comes through here).
-pub(crate) fn log_line(line: &str) {
-    for l in line.lines() {
-        game_log().push(l);
-    }
-}
+pub(super) use fr3d_app_base::{GameLog, game_log};
+use fr3d_app_base::log_line;
 
 /// The engine's own log (warnings, errors and its info lines, as its filter lets through) into the same
 /// store, beside the screen output Bevy already writes.
@@ -726,21 +709,6 @@ impl<S: bevy::log::tracing::Subscriber> bevy::log::tracing_subscriber::Layer<S> 
         event.record(&mut m);
         let meta = event.metadata();
         log_line(&format!("{} {}: {}", meta.level(), meta.target(), m.0));
-    }
-}
-
-impl GameLog {
-    pub fn lines(&self) -> Vec<String> {
-        self.0.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default()
-    }
-    /// Adds one line, dropping the oldest past `LINES`.
-    pub fn push(&self, line: &str) {
-        if let Ok(mut l) = self.0.lock() {
-            l.push_back(line.trim_end().to_string());
-            while l.len() > LINES {
-                l.pop_front();
-            }
-        }
     }
 }
 
@@ -867,15 +835,35 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         assert!(windows_version().starts_with("Windows"));
     }
 
+    /// The error line of a settings file that cannot be written reaches the report of a problem: the game's `eprintln!` (the base package's) puts
+    /// it in the store, and the report text built from that store (as `press` builds it) carries it.
     #[test]
-    fn the_log_keeps_its_last_lines() {
-        let log = GameLog::default();
-        for i in 0..LINES + 5 {
-            log.push(&format!("line {i}\n"));
+    fn a_failed_save_of_the_settings_is_in_the_report_text() {
+        let wanted = "Cannot save prototype settings: ";
+        let count = |lines: &[String]| lines.iter().filter(|l| l.starts_with(wanted)).count();
+        let before = count(&game_log().lines());
+        // A folder where the file should be: the write fails.
+        let dir = std::env::temp_dir().join(format!("fr3d-save-fails-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::Preferences::load(dir.clone()).save();
+        let lines = game_log().lines();
+        assert!(count(&lines) > before, "the failed save wrote no line to the log");
+        let facts = Facts {
+            version: "v".into(),
+            when: "w".into(),
+            place: "p".into(),
+            open: "o".into(),
+            rules: "r".into(),
+            settings: String::new(),
+            device: "d".into(),
+            screen: "s".into(),
+            imports: Vec::new(),
+            lines: lines.clone(),
+        };
+        let report = text(&facts);
+        let failed: Vec<&String> = lines.iter().filter(|l| l.starts_with(wanted)).collect();
+        for line in failed {
+            assert!(report.lines().any(|r| r == line.as_str()), "the report lacks the line {line:?}");
         }
-        let l = log.lines();
-        assert_eq!(l.len(), LINES);
-        assert_eq!(l[0], "line 5");
-        assert_eq!(l.last().unwrap(), &format!("line {}", LINES + 4));
     }
 }

@@ -1,6 +1,18 @@
 //! The types of the game's program that every module of it shares, below all of them: the simulation the field and the battle both read
 //! and write, the markers the drawing finds its parts by, and the few plain helpers they use (crate split step 1, design/BUILD-crate-split.md).
 //! Moved out of main.rs as they were; only their visibility changed, so a module outside this crate reads and builds them.
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs). The one
+/// macro of the game: the program (`#[macro_use] extern crate fr3d_app_base`) and this package both use it, so it stands in for std's everywhere.
+#[macro_export]
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        ::std::eprintln!("{line}");
+        $crate::log_line(&line);
+    }};
+}
+
 use bevy::prelude::*;
 use firered_native_prototype::{Cell, Game, Input, World};
 
@@ -140,4 +152,67 @@ pub fn font_safe(text: &str) -> String {
         }
     }
     out
+}
+
+/// The game's last lines (RP-4), kept in memory as they are written: everything the game prints to its
+/// error stream goes through [`eprintln!`] (below), which writes the line to stderr and into this store; the report of a problem carries it.
+#[derive(Resource, Clone, Default)]
+pub struct GameLog(pub std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+
+/// Lines kept (RP-4).
+pub const LINES: usize = 300;
+
+/// The one store of the game's last lines, filled from the first line on (before the app exists).
+static LOG: std::sync::OnceLock<GameLog> = std::sync::OnceLock::new();
+pub fn game_log() -> &'static GameLog {
+    LOG.get_or_init(GameLog::default)
+}
+/// One line the game printed (the crate's `eprintln!` comes through here).
+pub fn log_line(line: &str) {
+    for l in line.lines() {
+        game_log().push(l);
+    }
+}
+
+impl GameLog {
+    pub fn lines(&self) -> Vec<String> {
+        self.0.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default()
+    }
+    /// Adds one line, dropping the oldest past `LINES`.
+    pub fn push(&self, line: &str) {
+        if let Ok(mut l) = self.0.lock() {
+            l.push_back(line.trim_end().to_string());
+            while l.len() > LINES {
+                l.pop_front();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_keeps_its_last_lines() {
+        let log = GameLog::default();
+        for i in 0..LINES + 5 {
+            log.push(&format!("line {i}\n"));
+        }
+        let l = log.lines();
+        assert_eq!(l.len(), LINES);
+        assert_eq!(l[0], "line 5");
+        assert_eq!(l.last().unwrap(), &format!("line {}", LINES + 4));
+    }
+
+    /// A line written with the game's `eprintln!` is in the store the report reads, one entry a line, in order.
+    #[test]
+    fn the_games_eprintln_tees_into_the_log() {
+        eprintln!("app-base tee test: first {}", 1);
+        eprintln!("app-base tee test: second
+and a third");
+        let lines = game_log().lines();
+        let at = lines.iter().position(|l| l == "app-base tee test: first 1").expect("the first line is in the log");
+        assert_eq!(&lines[at + 1..at + 3], ["app-base tee test: second", "and a third"]);
+    }
 }

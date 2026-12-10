@@ -1,14 +1,8 @@
 #![windows_subsystem = "windows"]
-/// Every line the game prints also goes into the memory of its last lines that a report of a problem
-/// carries (RP-4, report.rs). Defined before the modules, so it stands in for std's in all of them.
-macro_rules! eprintln {
-    () => { ::std::eprintln!() };
-    ($($t:tt)*) => {{
-        let line = format!($($t)*);
-        ::std::eprintln!("{line}");
-        $crate::report::log_line(&line);
-    }};
-}
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs): the
+/// game's one `eprintln!` is the base package's (app-base), which stands in for std's in every module of this program.
+#[macro_use]
+extern crate fr3d_app_base;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
