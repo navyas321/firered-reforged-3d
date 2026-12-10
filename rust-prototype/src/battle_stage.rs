@@ -1931,6 +1931,21 @@ pub(super) fn camera(
         );
         let _ = out.flush();
     }
+    // Test-only probe (FR3D_SHOE_DETECTOR, row battle-red-too-far-and-camera-static): while a move's look plays, every 10th frame says whether the
+    // move camera is held and what it is doing: the look, its path class, how far the path weighs, the shot, the eye and the point looked at.
+    if std::env::var_os("FR3D_SHOE_DETECTOR").is_some() {
+        static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if let Some(l) = director.player.look.as_ref() {
+            let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n % 10 == 0 {
+                eprintln!(
+                    "[camera-probe] t {:.2} look {} t_in {:.2}/{:.2} holds {holds} pinned {:?} camera_dynamic {} scenes {:?} class {:?} move_k {:.3} shot {} side_k {:.3} eye {:.2},{:.2},{:.2} look_at {:.2},{:.2},{:.2}",
+                    time.elapsed_secs(), l.move_id, l.t, l.length, pin, director.player.battle_camera, director.player.battle_scenes, state.path.class, state.path.move_k,
+                    director.player.shot.is_some(), state.side_k, eye.x - STAGE.x, eye.y, eye.z - STAGE.z, look.x - STAGE.x, look.y, look.z - STAGE.z
+                );
+            }
+        }
+    }
     *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
