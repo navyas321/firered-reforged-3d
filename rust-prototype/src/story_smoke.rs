@@ -521,6 +521,8 @@ struct RepelUse {
     wait: u32,
     /// The bag is being worked for a REPEL (until its menus are shut again).
     going: bool,
+    /// The ITEMS pocket did not list the MAX REPEL the state holds: said once, the menus are shut and the act is not tried again.
+    lost: bool,
 }
 
 #[derive(Default)]
@@ -1926,7 +1928,7 @@ const VAR_REPEL_STEP_COUNT: u16 = 0x4020;
 
 /// Whether a REPEL is active in the state.
 fn repel_active(session: &persistence::Session) -> bool {
-    session.state.events.var_get(VAR_REPEL_STEP_COUNT).is_ok_and(|n| n != 0)
+    session.state.events.var_get(VAR_REPEL_STEP_COUNT).unwrap_or_else(|e| panic!("VAR_REPEL_STEP_COUNT (0x4020) cannot be read: {e}")) != 0
 }
 
 /// Uses a MAX REPEL through the bag when none is active and the bag holds one (D-1029). True while it holds the frame (its keys, its waits, the menus
@@ -1945,12 +1947,12 @@ fn repel(
     }
     let shut = !menu.open && !bag.open && !team.open;
     if !sm.repel.going {
-        if repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
+        if sm.repel.lost || repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
             return false;
         }
         sm.repel.going = true;
     }
-    if repel_active(session) {
+    if sm.repel.lost || repel_active(session) {
         // Used: B leaves the line, the list, the pocket and the menu in turn.
         if shut {
             sm.repel.going = false;
@@ -1976,8 +1978,14 @@ fn repel(
                     keys.press(KeyCode::ArrowUp);
                     sm.repel.wait = 6;
                 }
+                None => {
+                    sm.repel.lost = true;
+                    sm.note("using MAX REPEL: the ITEMS pocket does not list it".to_string());
+                    keys.press(KeyCode::Escape);
+                    sm.repel.wait = 14;
+                }
                 // A on the item opens its choices, A on USE uses it.
-                _ => {
+                Some(_) => {
                     keys.press(KeyCode::Space);
                     sm.repel.wait = 14;
                 }

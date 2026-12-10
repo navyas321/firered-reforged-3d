@@ -605,21 +605,20 @@ impl Maker<'_> {
         for give in gives {
             let species = data.id(&give.species)?;
             let mut mon = Pokemon::create(data, &mut state.rng, species, give.level, 32, None, OtId::Player, state.trainer_id)?;
-            let mut replaced = 0;
+            // The slots a move taught here has taken: none is taught over again.
+            let mut taught = [false; 4];
             for name in &give.teach {
                 let id = data.id(name)?;
                 if mon.moves.contains(&id) {
                     continue;
                 }
                 let mut moves = mon.moves;
-                // A free slot first, else the last slot a move taught here has not taken goes (4 - 1, then 4 - 2, ...).
+                // A free slot first, else the last slot no move taught here has taken goes; with every slot taken, a move cannot be taught.
                 let slot = match moves.iter().position(|&m| m == 0) {
                     Some(free) => free,
-                    None => {
-                        replaced += 1;
-                        4 - replaced
-                    }
+                    None => (0..4).rev().find(|&s| !taught[s]).ok_or_else(|| format!("{} Lv{}: {name} cannot be taught, the four slots already hold moves taught here", give.species, give.level))?,
                 };
+                taught[slot] = true;
                 moves[slot] = id;
                 mon.set_moves(data, moves);
             }
@@ -733,6 +732,26 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A machine's move is taught to a free slot first, else the last slot no move taught here has taken: three machines on a PIKACHU (two level moves)
+    /// leave its first move and all three machine moves; a fourth machine on a full set of taught slots stops by name, it does not overwrite a move just taught.
+    #[test]
+    fn a_taught_move_never_overwrites_one_taught_just_before() {
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect() };
+        maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"])]).unwrap();
+        let moves = maker.session.state.party[0].moves;
+        let ids = |names: &[&str]| names.iter().map(|n| maker.session.data.ids[*n]).collect::<Vec<u16>>();
+        for id in ids(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"]) {
+            assert!(moves.contains(&id), "{id} is not among {moves:?}");
+        }
+        assert_ne!(moves[0], 0, "its first move is kept: {moves:?}");
+        let e = maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH", "MOVE_FLASH", "MOVE_ROCK_SMASH"])]).unwrap_err();
+        assert!(e.contains("MOVE_ROCK_SMASH cannot be taught"), "{e}");
+    }
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fr3d-state-maker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
