@@ -248,19 +248,11 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     Ok(recipe)
 }
 
-/// The options menu's own words (main.rs: TEXT SPEED SLOW, MID, FAST, INSTANT; BATTLE SCENES FULL, PLAIN, OFF): the fast team's options are written
-/// as the menu writes them, and a word the menu cannot produce stops the state maker.
-const TEXT_SPEEDS: [&str; 4] = ["SLOW", "MID", "FAST", "INSTANT"];
-const BATTLE_SCENES: [&str; 3] = ["FULL", "PLAIN", "OFF"];
-
-/// The route's fast team (D-1029) ready for the maker: the lead, the carriers with the number of their HM's flag (read from the route's own `makes`
-/// rows), the bag's extras and the two options as the menu writes them.
+/// The route's fast team (D-1029) ready for the maker: the lead and the carriers with the number of their HM's flag (read from the route's own
+/// `makes` rows).
 pub struct FastPlan {
     lead: Give,
     carriers: Vec<(Give, String, (String, String))>,
-    bag: Vec<(String, u16)>,
-    text_speed: u8,
-    battle_scenes: u8,
 }
 
 fn fast_plan(spec: &str) -> Result<FastPlan, String> {
@@ -271,7 +263,6 @@ fn fast_plan(spec: &str) -> Result<FastPlan, String> {
     let flag = |name: &str| {
         route.legs.iter().flat_map(|l| l.makes.flags.iter()).find(|f| f.name == name).map(|f| (f.name.clone(), f.number.clone())).ok_or_else(|| format!("no leg of {file} sets {name}: the carrier's HM is never given"))
     };
-    let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
     let mut carriers = Vec::new();
     for c in &fast.carriers {
         carriers.push((Give { species: c.species.clone(), level: c.level, teach: vec![c.taught.clone()] }, c.taught.clone(), flag(&c.flag)?));
@@ -279,9 +270,6 @@ fn fast_plan(spec: &str) -> Result<FastPlan, String> {
     Ok(FastPlan {
         lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new() },
         carriers,
-        bag: fast.bag.clone(),
-        text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
-        battle_scenes: word(&BATTLE_SCENES, "BATTLE SCENES", &fast.battle_scenes)?,
     })
 }
 
@@ -533,8 +521,7 @@ impl Maker<'_> {
     }
 
     /// The fast team (D-1029): the lead, then each carrier whose HM the story has given by now (its flag is set in the state being made), a
-    /// carrier's species checked against the game's own TM/HM table first (a species it refuses stops the maker by name, HM given or not); the
-    /// bag's extras (MAX REPEL) by the bag's own add; the two options as the options menu writes them.
+    /// carrier's species checked against the game's own TM/HM table first (a species it refuses stops the maker by name, HM given or not).
     fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
         let mut gives = vec![Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }];
         for (give, taught, (flag_name, flag_number)) in &plan.carriers {
@@ -551,14 +538,6 @@ impl Maker<'_> {
             }
         }
         self.party(&gives)?;
-        for row in &plan.bag {
-            self.item(row)?;
-        }
-        let mut rules = self.session.state.rules();
-        rules.text_speed = Some(plan.text_speed);
-        rules.battle_scenes = Some(plan.battle_scenes);
-        self.session.state.rules = Some(rules);
-        self.changes.push(format!("options: TEXT SPEED {}, BATTLE SCENES {}", TEXT_SPEEDS[usize::from(plan.text_speed)], BATTLE_SCENES[usize::from(plan.battle_scenes)]));
         Ok(())
     }
 
@@ -782,8 +761,7 @@ mod tests {
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
     /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; a carrier is in the team only
-    /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the bag holds the
-    /// MAX REPELs; the options are the menu's FAST and OFF; the marker names the team.
+    /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the marker names the team.
     #[test]
     fn the_fast_team_leads_with_mewtwo_and_carries_only_the_hms_the_story_has_given() {
         let (world, intro) = (world(), intro());
@@ -807,8 +785,6 @@ mod tests {
         for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (3, "MOVE_STRENGTH")] {
             assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
         }
-        assert!(k13.state.bag.has(data, data.ids["ITEM_MAX_REPEL"], 99), "the bag holds MAX REPELs");
-        assert_eq!((k13.state.rules().text_speed(), k13.state.rules().battle_scenes()), (2, 2), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
         assert_eq!(marker["team"].as_str(), Some("fast"));
 
@@ -824,10 +800,10 @@ mod tests {
         assert_eq!(team(&late), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
     }
 
-    /// D-1029: a carrier the game's own TM/HM table refuses stops the state maker, by the species' and the move's name; a team word the options menu
-    /// cannot produce stops it too.
+    /// D-1029: a carrier the game's own TM/HM table refuses stops the state maker, by the species' and the move's name; a team the route does not
+    /// know is refused.
     #[test]
-    fn a_carrier_the_compatibility_table_refuses_and_an_option_the_menu_lacks_stop_the_maker() {
+    fn a_carrier_the_compatibility_table_refuses_and_an_unknown_team_stop_the_maker() {
         let (world, intro) = (world(), intro());
         let dir = folder("fast-refuse");
         let text = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap();
@@ -839,8 +815,6 @@ mod tests {
         };
         let e = try_route("charizard", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_CHARIZARD\"")).unwrap_err();
         assert!(e.contains("SPECIES_CHARIZARD cannot learn MOVE_SURF"), "{e}");
-        let e = try_route("speed", text.replace("\"text_speed\": \"FAST\"", "\"text_speed\": \"WARP\"")).unwrap_err();
-        assert!(e.contains("TEXT SPEED WARP"), "{e}");
         let e = make("new", &route_spec("K13"), &dir.join("other.json"), None, None, Some("slow"), &world, &intro).unwrap_err();
         assert!(e.contains("`fast` only"), "{e}");
     }

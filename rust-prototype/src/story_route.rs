@@ -24,7 +24,7 @@ pub(super) struct Route {
     pub fast: Option<Fast>,
 }
 
-/// The fast team (D-1029): the lead, the carriers of the field moves, the bag's extras and the save's two options, all by FireRed's own names.
+/// The fast team (D-1029): the lead and the carriers of the field moves, by FireRed's own names.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fast {
@@ -32,11 +32,6 @@ pub(super) struct Fast {
     pub lead: String,
     pub level: u8,
     pub carriers: Vec<Carrier>,
-    /// Items the made bag holds at least this many of (MAX REPEL).
-    pub bag: Vec<(String, u16)>,
-    /// The options menu's own words: TEXT SPEED SLOW, MID, FAST, INSTANT; BATTLE SCENES FULL, PLAIN, OFF.
-    pub text_speed: String,
-    pub battle_scenes: String,
 }
 
 /// A party member that carries one field move. It is in the made team only when the story has given the HM by then (`flag` set) and the game's own
