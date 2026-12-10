@@ -1,0 +1,820 @@
+//! `--long-run <dir> [--long-minutes N] [--long-idle] [--long-seed N]` (row idle-and-long-run-proof, design/TESTS-idle-whole-game-run.md),
+//! hidden and silent: the stability of the game over time.
+//! - the loop (default 120 minutes): a Story game with a strong lead walks a loop through at least 40 maps (the maps are planned from the
+//!   world's own connections and doors, each reachable by `route`, none listed by hand), fights every battle it meets, opens the START menu
+//!   every 5 minutes, and every 10 minutes saves the game and loads that save again, as a player does;
+//! - the idle run (`--long-idle`, 60 minutes by the row): the player stands in Pallet Town and presses nothing.
+//! Nothing played is lost (IR-3, IR-8): everything is written the moment it is known into `<dir>`:
+//!   `long-run-progress.json`   written whole and renamed over the old file every 2 seconds and at the end: the command that started the run
+//!                              (the line that plays it again with its seed), the seconds played, the map and cell, the maps walked, the
+//!                              battles, menus, saves and loads, and `ended` ("done" only when the run reached its minutes);
+//!   `long-run-memory.csv`      one row a minute: the working set and the private bytes of the game in MB;
+//!   `long-run-slow-frames.csv` every frame over 250 ms: when, how long, the map, the seconds since the map last changed;
+//!   `saves\`                   the run's own saves folder (a crash writes `crash-log.txt` beside them, crash_log.rs).
+//! The verdict (`judge`) is made from those files alone by `report_dir`, which the run calls when it ends and `--long-run-report <dir>`
+//! calls on a run that died (a crash, a kill, a pushed-aside run: IR-8): `reports/long-run-1.0.0.txt` and `long-run-result.json`.
+//! The pass rules are the row's: no crash, no softlock line, the memory at the end within 10 percent of the memory at minute 10, no frame over
+//! 250 ms after the first minute except within 3 seconds after a map change, the minutes asked played, and for the loop at least 40 maps
+//! walked and a save and a load for every full 10 minutes.
+use super::{Preferences, Simulation, battle_screen, field_screen, files, model_probe, persistence, start_menu, story_smoke};
+use bevy::prelude::*;
+use firered_native_prototype::route::{At, route};
+use firered_native_prototype::{Cell, World};
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const MIN_MAPS: usize = 40;
+/// Maps planned past the least, so a map the walk cannot reach on the day (a person in the way) does not take the loop under it.
+const PLAN_MARGIN: usize = 8;
+const START_MAP: &str = "pallet";
+const SAVE_EVERY_S: f64 = 600.;
+const MENU_EVERY_S: f64 = 300.;
+const SAMPLE_EVERY_S: f64 = 60.;
+const PROGRESS_EVERY_S: f64 = 2.;
+/// A frame over this is slow (the row: no frame over 250 ms).
+pub const SLOW_MS: f64 = 250.;
+/// Frames in the first minute of the run, and within this many seconds after a map change, are not judged (the row).
+pub const FIRST_MINUTE_S: f64 = 60.;
+pub const CHANGE_GRACE_S: f64 = 3.;
+/// The memory at the end must be within this share of the memory at minute 10.
+pub const GROWTH_LIMIT: f64 = 0.10;
+pub const BASELINE_MINUTE: u64 = 10;
+/// Seconds before the first frame is played (the models and pictures load), as walk_check does.
+const FIRST_WAIT_S: f32 = 14.;
+/// A leg that has not arrived after this many seconds is skipped, and the loop says so (the walk's own limit, walk_check).
+const LEG_LIMIT_S: f64 = 240.;
+pub const DEFAULT_SEED: u32 = 20_261_210;
+const LEAD: (&str, u8) = ("SPECIES_VENUSAUR", 50);
+
+// ---------------------------------------------------------------- the plan
+
+/// The maps of the loop, in the order they are walked: a depth-first walk of the world's connections and doors from Pallet Town, keeping only
+/// the maps `route` reaches from Pallet Town's spawn, at least `min` of them (and a few more), then back to Pallet Town. An error names how
+/// many the world gave.
+pub fn plan_loop(w: &World, start: &str, min: usize) -> Result<Vec<String>, String> {
+    let at = |id: &str| {
+        let m = w.maps.iter().find(|m| m.id == id).ok_or(format!("no map {id}"))?;
+        Ok::<At, String>(At { map: id.to_string(), cell: m.spawn, elevation: m.elevation(m.spawn) })
+    };
+    let from = at(start)?;
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut stack = vec![start.to_string()];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(m) = w.maps.iter().find(|m| m.id == id) else { continue };
+        if id != start && route(w, &from, &id, None).is_none() {
+            continue;
+        }
+        order.push(id.clone());
+        if order.len() >= min + PLAN_MARGIN {
+            break;
+        }
+        let next: Vec<String> = m.connections.iter().map(|c| c.map.clone()).chain(m.warps.iter().map(|x| x.map.clone())).collect();
+        for n in next.into_iter().rev() {
+            if !seen.contains(&n) {
+                stack.push(n);
+            }
+        }
+    }
+    if order.len() < min {
+        return Err(format!("the world gives {} maps reachable from {start}, the loop needs {min}", order.len()));
+    }
+    order.push(start.to_string());
+    Ok(order)
+}
+
+// ---------------------------------------------------------------- the files
+
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
+}
+
+fn append(path: &Path, line: &str) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    writeln!(f, "{line}").map_err(|e| format!("{}: {e}", path.display()))
+}
+
+const MEMORY_HEADER: &str = "minute,seconds,working_mb,private_mb,map";
+const SLOW_HEADER: &str = "seconds,ms,map,since_change_s";
+
+// ---------------------------------------------------------------- the verdict
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    pub minute: u64,
+    pub working_mb: f64,
+    pub private_mb: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slow {
+    pub seconds: f64,
+    pub ms: f64,
+    pub map: String,
+    pub since_change_s: f64,
+}
+
+/// What a run left on disk, read back.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub idle: bool,
+    pub target_minutes: u64,
+    pub played_seconds: f64,
+    /// The progress file says "done".
+    pub finished: bool,
+    pub samples: Vec<Sample>,
+    pub slow: Vec<Slow>,
+    pub maps: BTreeSet<String>,
+    pub saves: u32,
+    pub loads: u32,
+    pub battles: u32,
+    pub menus: u32,
+    pub crash: Option<String>,
+    pub softlocks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verdict {
+    pub passed: bool,
+    pub failures: Vec<String>,
+}
+
+pub fn verdict(f: &Facts) -> Verdict {
+    let mut bad: Vec<String> = Vec::new();
+    let minutes = f.played_seconds / 60.;
+    if let Some(c) = &f.crash {
+        bad.push(format!("crash: {c}"));
+    }
+    for l in &f.softlocks {
+        bad.push(format!("softlock: {l}"));
+    }
+    if !f.finished {
+        bad.push(format!("the run ended at {minutes:.1} of {} minutes without finishing (a crash, a kill or a fault ended it)", f.target_minutes));
+    }
+    let expected = (f.played_seconds / SAMPLE_EVERY_S).floor() as usize;
+    if f.samples.len() < expected {
+        bad.push(format!("memory was not recorded every minute: {} rows for {expected} full minutes", f.samples.len()));
+    }
+    match (f.samples.iter().find(|s| s.minute == BASELINE_MINUTE), f.samples.last()) {
+        (Some(base), Some(last)) if last.minute > BASELINE_MINUTE => {
+            let change = (last.working_mb - base.working_mb) / base.working_mb;
+            if change.abs() > GROWTH_LIMIT {
+                bad.push(format!(
+                    "memory at minute {} is {:.0} MB, {:+.1} percent from the {:.0} MB at minute {BASELINE_MINUTE} (the limit is {:.0} percent)",
+                    last.minute,
+                    last.working_mb,
+                    change * 100.,
+                    base.working_mb,
+                    GROWTH_LIMIT * 100.
+                ));
+            }
+        }
+        (Some(_), _) => bad.push(format!("no memory row after minute {BASELINE_MINUTE}")),
+        (None, _) => bad.push(format!("no memory row at minute {BASELINE_MINUTE}")),
+    }
+    let judged: Vec<&Slow> = f.slow.iter().filter(|s| s.seconds >= FIRST_MINUTE_S && s.since_change_s > CHANGE_GRACE_S).collect();
+    for s in judged.iter().take(5) {
+        bad.push(format!("frame of {:.0} ms at {:.1} minutes on {} ({:.1} s after the map changed)", s.ms, s.seconds / 60., s.map, s.since_change_s));
+    }
+    if judged.len() > 5 {
+        bad.push(format!("... and {} more frames over {SLOW_MS:.0} ms", judged.len() - 5));
+    }
+    if !f.idle {
+        if f.maps.len() < MIN_MAPS {
+            bad.push(format!("the loop walked {} maps, {MIN_MAPS} are wanted", f.maps.len()));
+        }
+        let full = (f.played_seconds / SAVE_EVERY_S).floor() as u32;
+        if f.saves < full {
+            bad.push(format!("{} saves in {full} full 10 minutes", f.saves));
+        }
+        if f.loads < full {
+            bad.push(format!("{} loads in {full} full 10 minutes", f.loads));
+        }
+    }
+    Verdict { passed: bad.is_empty(), failures: bad }
+}
+
+/// The text of reports/long-run-1.0.0.txt: the numbers in minutes and MB.
+pub fn report(f: &Facts, v: &Verdict, command: &str) -> String {
+    let mut t = String::new();
+    t.push_str(&format!("long run {}: {}\n", if f.idle { "idle in Pallet Town" } else { "loop" }, if v.passed { "PASS" } else { "FAIL" }));
+    t.push_str(&format!("played {:.1} of {} minutes ({})\n", f.played_seconds / 60., f.target_minutes, if f.finished { "finished" } else { "NOT finished" }));
+    if let (Some(base), Some(last)) = (f.samples.iter().find(|s| s.minute == BASELINE_MINUTE), f.samples.last()) {
+        t.push_str(&format!(
+            "memory: {:.0} MB at minute {BASELINE_MINUTE}, {:.0} MB at minute {} (private {:.0} MB), the most {:.0} MB\n",
+            base.working_mb,
+            last.working_mb,
+            last.minute,
+            last.private_mb,
+            f.samples.iter().map(|s| s.working_mb).fold(0., f64::max)
+        ));
+    } else {
+        t.push_str("memory: no value at minute 10 or no row after it\n");
+    }
+    t.push_str(&format!("maps walked {}, battles {}, menus {}, saves {}, loads {}\n", f.maps.len(), f.battles, f.menus, f.saves, f.loads));
+    let over = f.slow.iter().filter(|s| s.seconds >= FIRST_MINUTE_S && s.since_change_s > CHANGE_GRACE_S).count();
+    t.push_str(&format!("frames over {SLOW_MS:.0} ms: {} in all, {over} judged (after the first minute and {CHANGE_GRACE_S} s after a map change)\n", f.slow.len()));
+    for line in &v.failures {
+        t.push_str(&format!("FAIL {line}\n"));
+    }
+    t.push_str(&format!("to see it again: {command}\n"));
+    t
+}
+
+fn number(v: &serde_json::Value, key: &str) -> Result<f64, String> {
+    v[key].as_f64().ok_or(format!("long-run-progress.json has no number {key}"))
+}
+
+fn csv_rows(path: &Path, header: &str) -> Result<Vec<Vec<String>>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut lines = text.lines();
+    match lines.next() {
+        None => return Ok(Vec::new()),
+        Some(h) if h == header => {}
+        Some(h) => return Err(format!("{}: the first line is `{h}`, not `{header}`", path.display())),
+    }
+    Ok(lines.filter(|l| !l.is_empty()).map(|l| l.split(',').map(str::to_string).collect()).collect())
+}
+
+fn cell(row: &[String], i: usize, file: &Path) -> Result<f64, String> {
+    row.get(i).and_then(|c| c.parse::<f64>().ok()).ok_or(format!("{}: a bad number in column {i} of `{}`", file.display(), row.join(",")))
+}
+
+/// Everything a run left in `dir`, read back.
+pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
+    let progress = dir.join("long-run-progress.json");
+    let text = std::fs::read_to_string(&progress).map_err(|e| format!("{}: {e} (the run left no progress file)", progress.display()))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", progress.display()))?;
+    let mut f = Facts {
+        idle: v["idle"].as_bool().ok_or("long-run-progress.json has no idle")?,
+        target_minutes: number(&v, "target_minutes")? as u64,
+        played_seconds: number(&v, "seconds")?,
+        finished: v["ended"].as_str() == Some("done"),
+        maps: v["maps"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        saves: number(&v, "saves")? as u32,
+        loads: number(&v, "loads")? as u32,
+        battles: number(&v, "battles")? as u32,
+        menus: number(&v, "menus")? as u32,
+        ..Default::default()
+    };
+    let memory = dir.join("long-run-memory.csv");
+    for r in csv_rows(&memory, MEMORY_HEADER)? {
+        f.samples.push(Sample { minute: cell(&r, 0, &memory)? as u64, working_mb: cell(&r, 2, &memory)?, private_mb: cell(&r, 3, &memory)? });
+    }
+    let slow = dir.join("long-run-slow-frames.csv");
+    for r in csv_rows(&slow, SLOW_HEADER)? {
+        f.slow.push(Slow { seconds: cell(&r, 0, &slow)?, ms: cell(&r, 1, &slow)?, map: r.get(2).cloned().unwrap_or_default(), since_change_s: cell(&r, 3, &slow)? });
+    }
+    for c in [dir.join("crash-log.txt"), dir.join("saves").join("crash-log.txt")] {
+        if let Ok(t) = std::fs::read_to_string(&c) {
+            if let Some(first) = t.lines().find(|l| !l.trim().is_empty()) {
+                f.crash = Some(format!("{} ({})", first.trim(), c.display()));
+            }
+        }
+    }
+    // The game's own log (the runner keeps its standard error as a `.log` file in the folder): the softlock watch's lines (softlock.rs).
+    let mut logs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "log"))
+        .collect();
+    logs.sort();
+    for l in logs {
+        let t = std::fs::read_to_string(&l).map_err(|e| format!("{}: {e}", l.display()))?;
+        f.softlocks.extend(t.lines().filter(|x| x.contains("[softlock]")).map(str::to_string));
+    }
+    let command = v["command"].as_str().unwrap_or("(the progress file names no command)").to_string();
+    Ok((f, command))
+}
+
+/// Judges the run in `dir`, writes `reports/long-run-1.0.0.txt` and `long-run-result.json` there, and returns the exit code (0 pass, 1 fail).
+pub fn report_dir(dir: &Path) -> i32 {
+    let (facts, command) = match read_facts(dir) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("long-run: {e}");
+            return 2;
+        }
+    };
+    let v = verdict(&facts);
+    let text = report(&facts, &v, &command);
+    let out = (|| -> Result<(), String> {
+        let reports = dir.join("reports");
+        std::fs::create_dir_all(&reports).map_err(|e| format!("{}: {e}", reports.display()))?;
+        write_whole(&reports.join("long-run-1.0.0.txt"), &text)?;
+        let json = serde_json::json!({ "passed": v.passed, "failures": v.failures, "idle": facts.idle, "minutes_played": facts.played_seconds / 60.,
+            "target_minutes": facts.target_minutes, "finished": facts.finished, "maps": facts.maps.len(), "battles": facts.battles, "menus": facts.menus,
+            "saves": facts.saves, "loads": facts.loads, "samples": facts.samples.len(), "slow_frames": facts.slow.len(), "command": command });
+        super::smoke_report::write(dir.join("long-run-result.json"), serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("long-run-result.json: {e}"))
+    })();
+    print!("{text}");
+    if let Err(e) = out {
+        eprintln!("long-run: {e}");
+        return 2;
+    }
+    i32::from(!v.passed)
+}
+
+// ---------------------------------------------------------------- the run
+
+#[derive(Resource, Default)]
+pub(super) struct LongRun {
+    dir: Option<PathBuf>,
+    idle: bool,
+    target_s: f64,
+    command: String,
+    seed: u32,
+    plan: Vec<String>,
+    leg: usize,
+    begun: bool,
+    wait: f32,
+    since: f32,
+    seconds: f64,
+    frames: u64,
+    next_sample: f64,
+    next_progress: f64,
+    next_save: f64,
+    next_menu: f64,
+    maps: BTreeSet<String>,
+    skipped: Vec<String>,
+    leg_started: f64,
+    last_map: String,
+    since_change: f64,
+    was_in_battle: bool,
+    battle_frames: u32,
+    text_frames: u32,
+    menu_frames: u32,
+    battles: u32,
+    menus: u32,
+    saves: u32,
+    loads: u32,
+    done: bool,
+}
+
+impl LongRun {
+    pub fn from_args(args: &[String]) -> Self {
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+        let Some(dir) = after("--long-run").map(PathBuf::from) else { return Self::default() };
+        let idle = args.iter().any(|a| a == "--long-idle");
+        let minutes: f64 = after("--long-minutes").and_then(|m| m.parse().ok()).unwrap_or(if idle { 60. } else { 120. });
+        let seed = after("--long-seed").and_then(|m| m.parse().ok()).unwrap_or(DEFAULT_SEED);
+        Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, wait: FIRST_WAIT_S, ..default() }
+    }
+    pub fn active(&self) -> bool {
+        self.dir.is_some()
+    }
+    fn progress(&self, s: &Simulation, ended: Option<&str>) -> String {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "command": self.command, "seed": self.seed, "idle": self.idle, "target_minutes": self.target_s / 60., "seconds": self.seconds, "frame": self.frames,
+            "map": s.game.map, "cell": [s.game.position.0, s.game.position.1], "leg": self.leg, "plan": self.plan.len(), "maps": self.maps,
+            "skipped": self.skipped, "battles": self.battles, "menus": self.menus, "saves": self.saves, "loads": self.loads, "ended": ended,
+        }))
+        .unwrap_or_default()
+    }
+    /// Ends the run at a fault of its own (the files could not be written, the save failed): the reason is on the standard error and in the
+    /// progress file's `ended`, and the run's exit code is 1.
+    fn fail(&mut self, why: String, s: &Simulation, exit: &mut MessageWriter<AppExit>) {
+        eprintln!("long-run: {why}");
+        if let Some(dir) = &self.dir {
+            let _ = write_whole(&dir.join("long-run-progress.json"), &self.progress(s, Some(&format!("fault: {why}"))));
+        }
+        self.done = true;
+        exit.write(AppExit::from_code(1));
+    }
+}
+
+const PRESSED: [KeyCode; 12] = [
+    KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Space, KeyCode::Enter, KeyCode::Escape,
+    KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5,
+];
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut lr: ResMut<LongRun>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    mut session: ResMut<persistence::Session>,
+    mut p: ResMut<Preferences>,
+    time: Res<Time<Real>>,
+    field: Res<field_screen::Field>,
+    battle: Res<battle_screen::Screen>,
+    menu: Res<start_menu::StartMenu>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let lr = &mut *lr;
+    let Some(dir) = lr.dir.clone() else { return };
+    for k in PRESSED {
+        keys.release(k);
+    }
+    if lr.done {
+        return;
+    }
+    let s = &mut *s;
+    let dt = f64::from(time.delta_secs());
+    if !lr.begun {
+        // The run's own saves folder and a Story game of its seed with a strong lead, as NEW GAME and the state-maker make one; the player
+        // is put in Pallet Town. Nothing of the player's own saves is read or written.
+        let world = s.world.clone();
+        let saves = dir.join("saves");
+        let made = std::fs::create_dir_all(&saves)
+            .map_err(|e| format!("{}: {e}", saves.display()))
+            .and_then(|()| write_whole(&dir.join("long-run-memory.csv"), &format!("{MEMORY_HEADER}\n")))
+            .and_then(|()| write_whole(&dir.join("long-run-slow-frames.csv"), &format!("{SLOW_HEADER}\n")));
+        if let Err(e) = made {
+            return lr.fail(e, s, &mut exit);
+        }
+        *session = persistence::Session::open_with_seed(files::path(&saves, files::Slot::Manual(1)), true, &mut s.game, &world, lr.seed);
+        let given = {
+            let persistence::Session { data, state, .. } = &mut *session;
+            data.id(LEAD.0).and_then(|species| {
+                let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, species, LEAD.1, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id)?;
+                state.party.clear();
+                state.give_mon(data, mon)
+            })
+        };
+        if let Err(e) = given {
+            return lr.fail(format!("the lead {} could not be made: {e}", LEAD.0), s, &mut exit);
+        }
+        if lr.idle {
+            lr.plan = vec![START_MAP.to_string()];
+        } else {
+            match plan_loop(&world, START_MAP, MIN_MAPS) {
+                Ok(plan) => lr.plan = plan,
+                Err(e) => return lr.fail(e, s, &mut exit),
+            }
+        }
+        // Grid movement and the START menu, as a player's keys play them; battles come from the grass.
+        p.free_move = false;
+        let spawn = world.map(START_MAP).spawn;
+        s.place(START_MAP, spawn, Some(Cell(0, -1)));
+        lr.last_map = START_MAP.to_string();
+        lr.maps.insert(START_MAP.to_string());
+        lr.next_sample = SAMPLE_EVERY_S;
+        lr.next_save = SAVE_EVERY_S;
+        lr.next_menu = MENU_EVERY_S;
+        lr.begun = true;
+        return;
+    }
+    lr.since += time.delta_secs();
+    if lr.since < lr.wait {
+        return;
+    }
+    lr.seconds += dt;
+    lr.frames += 1;
+    if s.game.map != lr.last_map {
+        lr.last_map = s.game.map.clone();
+        lr.maps.insert(s.game.map.clone());
+        lr.since_change = 0.;
+    } else {
+        lr.since_change += dt;
+    }
+    if dt * 1000. > SLOW_MS {
+        let row = format!("{:.3},{:.1},{},{:.3}", lr.seconds, dt * 1000., s.game.map, lr.since_change);
+        if let Err(e) = append(&dir.join("long-run-slow-frames.csv"), &row) {
+            return lr.fail(e, s, &mut exit);
+        }
+    }
+    if lr.seconds >= lr.next_sample {
+        let (working, private) = model_probe::memory_mb();
+        let minute = (lr.next_sample / SAMPLE_EVERY_S) as u64;
+        lr.next_sample += SAMPLE_EVERY_S;
+        let row = format!("{minute},{:.1},{working:.1},{private:.1},{}", lr.seconds, s.game.map);
+        if let Err(e) = append(&dir.join("long-run-memory.csv"), &row) {
+            return lr.fail(e, s, &mut exit);
+        }
+    }
+    if lr.seconds >= lr.next_progress {
+        lr.next_progress = lr.seconds + PROGRESS_EVERY_S;
+        if let Err(e) = write_whole(&dir.join("long-run-progress.json"), &lr.progress(s, None)) {
+            return lr.fail(e, s, &mut exit);
+        }
+    }
+    if lr.seconds >= lr.target_s {
+        // The last minute's row is already written (the sample above); the progress file says done, and the verdict is made from the files.
+        if let Err(e) = write_whole(&dir.join("long-run-progress.json"), &lr.progress(s, Some("done"))) {
+            return lr.fail(e, s, &mut exit);
+        }
+        lr.done = true;
+        exit.write(if report_dir(&dir) == 0 { AppExit::Success } else { AppExit::from_code(1) });
+        return;
+    }
+    if lr.idle {
+        return;
+    }
+    // A battle: fought as a player fights it, a move or the run, with the text between turns passed.
+    if battle.active {
+        if !lr.was_in_battle {
+            lr.battles += 1;
+            lr.battle_frames = 0;
+        }
+        lr.was_in_battle = true;
+        lr.battle_frames += 1;
+        match lr.battle_frames % 40 {
+            1 => keys.press(story_smoke::best_move(&battle)),
+            21 => keys.press(KeyCode::Space),
+            _ => {}
+        }
+        return;
+    }
+    lr.was_in_battle = false;
+    // A script's or a sign's text: passed with A.
+    if field.active() || s.game.dialogue.is_some() {
+        lr.text_frames += 1;
+        if lr.text_frames % 20 == 0 {
+            keys.press(KeyCode::Space);
+        }
+        return;
+    }
+    // The START menu, opened by the loop and closed again.
+    if menu.open {
+        lr.menu_frames += 1;
+        if lr.menu_frames % 30 == 0 {
+            keys.press(KeyCode::Enter);
+        }
+        return;
+    }
+    lr.menu_frames = 0;
+    if s.game.busy() {
+        return;
+    }
+    if lr.seconds >= lr.next_save {
+        lr.next_save += SAVE_EVERY_S;
+        let path = files::path(&dir.join("saves"), files::Slot::Manual(1));
+        if let Err(e) = session.save_now(&s.game) {
+            return lr.fail(format!("the save at {:.1} minutes failed: {e}", lr.seconds / 60.), s, &mut exit);
+        }
+        lr.saves += 1;
+        let world = s.world.clone();
+        *session = persistence::Session::open(path, true, &mut s.game, &world);
+        lr.loads += 1;
+        return;
+    }
+    if lr.seconds >= lr.next_menu {
+        lr.next_menu += MENU_EVERY_S;
+        lr.menus += 1;
+        keys.press(KeyCode::Enter);
+        return;
+    }
+    // The walk: one leg of the loop at a time, from where the player stands. A leg with no way, or past its limit, is named and skipped; the
+    // loop's verdict counts the maps really walked.
+    let Some(goal) = lr.plan.get(lr.leg % lr.plan.len()).cloned() else { return };
+    let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
+    let way = route(&s.world, &at, &goal, None);
+    let arrived = way.as_ref().is_some_and(|v| v.is_empty());
+    let timed_out = lr.seconds - lr.leg_started > LEG_LIMIT_S;
+    if arrived || way.is_none() || timed_out {
+        if !arrived {
+            let why = if way.is_none() { "no way" } else { "not arrived in time" };
+            lr.skipped.push(format!("{goal}: {why} (from {} {:?})", at.map, at.cell));
+        }
+        lr.leg += 1;
+        lr.leg_started = lr.seconds;
+        return;
+    }
+    if let Some(d) = way.and_then(|v| v.first().copied()) {
+        keys.press(story_smoke::arrow(d, &p));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    fn facts() -> Facts {
+        // A run that passes every rule: 120 minutes, memory steady, 44 maps, 12 saves and loads, one slow frame in the first minute.
+        Facts {
+            idle: false,
+            target_minutes: 120,
+            played_seconds: 7200.,
+            finished: true,
+            samples: (1..=120).map(|m| Sample { minute: m, working_mb: 1500. + (m % 3) as f64, private_mb: 1400. }).collect(),
+            slow: vec![Slow { seconds: 20., ms: 900., map: "pallet".into(), since_change_s: 5. }],
+            maps: (0..44).map(|i| format!("map{i}")).collect(),
+            saves: 12,
+            loads: 12,
+            battles: 30,
+            menus: 24,
+            crash: None,
+            softlocks: Vec::new(),
+        }
+    }
+
+    fn wrong(f: &Facts, word: &str) {
+        let v = verdict(f);
+        assert!(!v.passed, "this run passed, and it must fail on `{word}`");
+        assert!(v.failures.iter().any(|l| l.contains(word)), "no failure names `{word}`: {:?}", v.failures);
+        assert_eq!(v.failures.len(), 1, "one rule broken, one failure: {:?}", v.failures);
+    }
+
+    #[test]
+    fn a_run_that_keeps_every_rule_passes() {
+        let v = verdict(&facts());
+        assert!(v.passed, "{:?}", v.failures);
+    }
+
+    #[test]
+    fn each_rule_fails_on_its_own_and_is_named() {
+        let mut f = facts();
+        f.crash = Some("panic".into());
+        wrong(&f, "crash: panic");
+        let mut f = facts();
+        f.softlocks = vec!["[softlock] no progress".into()];
+        wrong(&f, "softlock: [softlock] no progress");
+        let mut f = facts();
+        f.finished = false;
+        wrong(&f, "without finishing");
+        let mut f = facts();
+        f.samples.last_mut().unwrap().working_mb = 1500. * 1.11;
+        wrong(&f, "percent from the");
+        let mut f = facts();
+        f.samples.iter_mut().find(|s| s.minute == 10).unwrap().working_mb = 1700.;
+        f.samples.last_mut().unwrap().working_mb = 1500.;
+        wrong(&f, "percent from the");
+        let mut f = facts();
+        f.samples.remove(30);
+        wrong(&f, "not recorded every minute");
+        let mut f = facts();
+        f.slow.push(Slow { seconds: 61., ms: 251., map: "route1".into(), since_change_s: 3.1 });
+        wrong(&f, "frame of 251 ms");
+        let mut f = facts();
+        for i in 3..8 {
+            f.maps.remove(&format!("map{i}"));
+        }
+        wrong(&f, "walked 39 maps");
+        let mut f = facts();
+        f.saves = 11;
+        wrong(&f, "11 saves in 12");
+        let mut f = facts();
+        f.loads = 0;
+        wrong(&f, "0 loads in 12");
+    }
+
+    #[test]
+    fn the_first_minute_and_a_map_change_are_not_judged_and_memory_within_ten_percent_passes() {
+        let mut f = facts();
+        f.slow.push(Slow { seconds: 59.9, ms: 4000., map: "pallet".into(), since_change_s: 40. });
+        f.slow.push(Slow { seconds: 900., ms: 4000., map: "route1".into(), since_change_s: 3. });
+        f.samples.last_mut().unwrap().working_mb = 1501. * 1.099;
+        assert!(verdict(&f).passed, "{:?}", verdict(&f).failures);
+    }
+
+    #[test]
+    fn a_run_cut_short_is_judged_on_what_it_played() {
+        let mut f = facts();
+        f.finished = false;
+        f.played_seconds = 480.;
+        f.samples.truncate(8);
+        f.saves = 0;
+        f.loads = 0;
+        let v = verdict(&f);
+        assert!(v.failures.iter().any(|l| l.contains("ended at 8.0 of 120 minutes")), "{:?}", v.failures);
+        assert!(v.failures.iter().any(|l| l.contains("no memory row after minute 10")), "{:?}", v.failures);
+        assert!(!v.failures.iter().any(|l| l.contains("saves in")), "no full 10 minutes were played: {:?}", v.failures);
+    }
+
+    #[test]
+    fn the_idle_run_asks_for_no_maps_saves_or_loads() {
+        let mut f = facts();
+        f.idle = true;
+        f.target_minutes = 60;
+        f.played_seconds = 3600.;
+        f.samples.truncate(60);
+        f.maps = ["pallet".to_string()].into();
+        f.saves = 0;
+        f.loads = 0;
+        assert!(verdict(&f).passed, "{:?}", verdict(&f).failures);
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("long-run-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn progress(ended: Option<&str>, seconds: f64) -> String {
+        serde_json::json!({ "command": "game.exe --long-run X --long-seed 7", "seed": 7, "idle": false, "target_minutes": 120, "seconds": seconds,
+            "maps": (0..44).map(|i| format!("map{i}")).collect::<Vec<_>>(), "battles": 3, "menus": 4, "saves": 12, "loads": 12, "ended": ended })
+        .to_string()
+    }
+
+    fn memory_csv(minutes: u64, last_mb: f64) -> String {
+        let mut t = format!("{MEMORY_HEADER}\n");
+        for m in 1..=minutes {
+            t.push_str(&format!("{m},{}.0,{},1400.0,pallet\n", m * 60, if m == minutes { last_mb } else { 1500. }));
+        }
+        t
+    }
+
+    #[test]
+    fn a_finished_run_in_a_folder_is_judged_and_reported_in_minutes_and_mb() {
+        let d = folder("pass");
+        std::fs::write(d.join("long-run-progress.json"), progress(Some("done"), 7200.)).unwrap();
+        std::fs::write(d.join("long-run-memory.csv"), memory_csv(120, 1550.)).unwrap();
+        assert_eq!(report_dir(&d), 0);
+        let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
+        assert!(text.starts_with("long run loop: PASS\n"), "{text}");
+        assert!(text.contains("played 120.0 of 120 minutes (finished)"), "{text}");
+        assert!(text.contains("memory: 1500 MB at minute 10, 1550 MB at minute 120"), "{text}");
+        assert!(text.contains("to see it again: game.exe --long-run X --long-seed 7"), "{text}");
+        let result: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("long-run-result.json")).unwrap()).unwrap();
+        assert_eq!(result["passed"], true);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_game_that_died_is_known_from_its_files_with_its_crash_and_its_softlock_line() {
+        let d = folder("dead");
+        // Killed at 25 minutes: the progress file never said "done".
+        std::fs::write(d.join("long-run-progress.json"), progress(None, 1530.)).unwrap();
+        std::fs::write(d.join("long-run-memory.csv"), memory_csv(25, 1500.)).unwrap();
+        std::fs::create_dir_all(d.join("saves")).unwrap();
+        std::fs::write(d.join("saves").join("crash-log.txt"), "panic at src/x.rs: boom\nbacktrace\n").unwrap();
+        std::fs::write(d.join("game.log"), "start\n[softlock] no progress for 60 game seconds: map route1\n").unwrap();
+        assert_eq!(report_dir(&d), 1);
+        let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
+        assert!(text.contains("long run loop: FAIL"), "{text}");
+        assert!(text.contains("played 25.5 of 120 minutes (NOT finished)"), "{text}");
+        assert!(text.contains("FAIL crash: panic at src/x.rs: boom"), "{text}");
+        assert!(text.contains("FAIL softlock: [softlock] no progress for 60 game seconds: map route1"), "{text}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_without_a_progress_file_or_with_a_changed_column_is_an_error_not_a_pass() {
+        let d = folder("bad");
+        assert_eq!(report_dir(&d), 2);
+        std::fs::write(d.join("long-run-progress.json"), progress(Some("done"), 7200.)).unwrap();
+        std::fs::write(d.join("long-run-memory.csv"), "minute,mb\n1,2\n").unwrap();
+        assert_eq!(report_dir(&d), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_whole_write_leaves_no_half_file_and_an_append_adds_a_line() {
+        let d = folder("write");
+        let p = d.join("a.json");
+        write_whole(&p, "one").unwrap();
+        write_whole(&p, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
+        assert!(!p.with_extension("tmp").exists());
+        let c = d.join("a.csv");
+        append(&c, "x").unwrap();
+        append(&c, "y").unwrap();
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "x\ny\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_loop_goes_through_at_least_forty_maps_all_reachable_from_pallet_town_and_back() {
+        let w = world();
+        let plan = plan_loop(&w, START_MAP, MIN_MAPS).unwrap();
+        let first: BTreeSet<&String> = plan.iter().collect();
+        assert!(first.len() >= MIN_MAPS, "{} distinct maps", first.len());
+        assert_eq!(plan.first().map(String::as_str), Some(START_MAP));
+        assert_eq!(plan.last().map(String::as_str), Some(START_MAP));
+        let m = w.map(START_MAP);
+        let from = At { map: START_MAP.into(), cell: m.spawn, elevation: m.elevation(m.spawn) };
+        for id in &plan {
+            assert!(id == START_MAP || route(&w, &from, id, None).is_some(), "{id} is not reachable from {START_MAP}");
+        }
+        // The same world gives the same loop (a rerun walks the same maps).
+        assert_eq!(plan, plan_loop(&w, START_MAP, MIN_MAPS).unwrap());
+    }
+
+    #[test]
+    fn a_world_that_gives_too_few_maps_is_an_error_naming_how_many() {
+        let w = world();
+        let e = plan_loop(&w, START_MAP, 100_000).unwrap_err();
+        assert!(e.contains("the loop needs 100000"), "{e}");
+        assert!(plan_loop(&w, "no_such_map", 40).unwrap_err().contains("no map no_such_map"));
+    }
+
+    #[test]
+    fn the_arguments_read_the_minutes_the_seed_and_the_idle_mode() {
+        let a = |v: &[&str]| LongRun::from_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(!a(&["x"]).active());
+        let l = a(&["x", "--long-run", "D"]);
+        assert!((l.target_s - 7200.).abs() < f64::EPSILON && !l.idle && l.seed == DEFAULT_SEED);
+        let i = a(&["x", "--long-run", "D", "--long-idle", "--long-seed", "9"]);
+        assert!((i.target_s - 3600.).abs() < f64::EPSILON && i.idle && i.seed == 9);
+        let m = a(&["x", "--long-run", "D", "--long-minutes", "12"]);
+        assert!((m.target_s - 720.).abs() < f64::EPSILON);
+    }
+}
