@@ -60,9 +60,6 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
-// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
-// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
-// carries no tag. Never a label of the game's own.
 use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
@@ -8145,22 +8142,24 @@ pub(crate) mod trainer_battle_tests {
             assert_eq!(game.pending_script, Some((script, SPEAKER_FROM_SCRIPT.to_owned())), "{map}: a thing names no speaker of its own");
             assert_eq!(person_name(world.map(map), local), None, "{map}: the ball is no one to name");
         }
-        // The chip: the first person a command names before the first message, as the field's update takes it.
+        // The chip: the person the last command before the first message names, as the field's update takes it (it sets the name at every
+        // command that names a person while the speaker follows the script). A script that reaches neither its end nor a message stops the
+        // test by name: nothing is dropped.
         let chip = |world: &firered_native_prototype::World, map: &str, label: &str| {
             let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
             let mut vm = Vm::start(&field_data, label).unwrap();
             let mut said = None;
             for _ in 0..64 {
                 match vm.run(&field_data, &core, &mut state, 64).unwrap() {
-                    Step::End => break,
-                    Step::Host(Host::Message(_)) => break,
+                    Step::End => return said,
+                    Step::Host(Host::Message(_)) => return said,
                     Step::Host(host) => {
-                        said = said.or_else(|| host_speaker(world.map(map), &host));
+                        said = host_speaker(world.map(map), &host).or(said);
                     }
-                    _ => {}
+                    Step::Budget => {}
                 }
             }
-            said
+            panic!("{label}: the script reached neither its end nor a message in 64 rounds of 64 steps");
         };
         // Oak's lab: the starter ball's confirmation turns Oak (local id 4) before he speaks; his name is the chip, never ITEM BALL.
         field.actors.load(&field.actor_data, "lab", &state, &[]).unwrap();
