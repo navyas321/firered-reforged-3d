@@ -1992,6 +1992,7 @@ def add_door_panels(out, mid, models, root, area, name, log=print):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     if any(e.get('doors') for e in entry['scenes']):
+        log(f"{mid}: door panels: the manifest already holds a door scene for this map; none added again")
         return
     rec = models.get(area, name, (root[0], root[1], SCALE))
     jobs = []

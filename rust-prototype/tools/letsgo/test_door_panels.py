@@ -364,19 +364,23 @@ def test_a_building_scaled_along_one_axis_is_listed_not_drawn():
     log = []
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     jobs = [(rec, rec['doors'][0], (0.0, 0.0, 0.01), 0.0, 'its building is scaled along one axis')]
-    scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), '.', log.append)
+    import tempfile
+    with tempfile.TemporaryDirectory() as out:
+        scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append)
     assert scene is None and rep['not_drawn'][0][0] == 'town001_00'
 
 
 def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(0, PALLET_FRAMES[0])])
     other = dict(importer_door(0, PALLET_FRAMES[0]), centre=(1.0, 2.0))
-    try:
-        field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None)], FakeModels(PALLET_DOORS), '.', print)
-    except dp.DoorPanelError as e:
-        assert 'town001_00' in str(e)
-    else:
-        raise AssertionError('a door on no frame was taken')
+    import tempfile
+    with tempfile.TemporaryDirectory() as out:
+        try:
+            field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None)], FakeModels(PALLET_DOORS), out, print)
+        except dp.DoorPanelError as e:
+            assert 'town001_00' in str(e)
+        else:
+            raise AssertionError('a door on no frame was taken')
 
 
 def test_the_released_maps_the_pass_touches_are_the_importers_own():
