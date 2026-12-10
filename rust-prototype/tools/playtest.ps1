@@ -749,7 +749,7 @@ function Get-DeviceLost($Dir) {
 }
 # The lines in which the game's shader or asset loading failed, from the run's error logs: Bevy's composer says `error: ...` with the shader file and
 # line under it (v0.19.2: `redefinition of srgb_decode`, shaders/letsgo_field.wgsl:201:4, and no Let's Go model was drawn while the leg "played"), an ERROR
-# line of the render, shader or asset code, a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
+# line of the render or shader code (a missing asset file is its own record, not a shader fault), a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
 function Get-ShaderErrors($Dir) {
     $hits = @()
     foreach ($f in @(Get-ErrorLogs $Dir)) {
@@ -757,7 +757,7 @@ function Get-ShaderErrors($Dir) {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $l = Get-Plain $lines[$i]
             $ahead = (@($lines[$i..([Math]::Min($i + 3, $lines.Count - 1))] | ForEach-Object { Get-Plain $_ }) -join ' ')
-            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
+            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
                 $hits += (Get-Oneline $l 200)
             }
         }
