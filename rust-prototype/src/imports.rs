@@ -65,8 +65,14 @@ fn never_made_of(recipes: &str, assets: &Path) -> Option<String> {
         let rows = r["rows"].as_array().unwrap_or_else(|| panic!("recipes.json: FireRed group {} has no rows", r["group"]));
         let folder = assets.join(folder.strip_prefix("assets/").unwrap_or_else(|| panic!("recipes.json: folder {folder} of a FireRed group is not under assets/")));
         // Anything in the folder (a note, a file) means the group was made: whatever is wrong with it is not "never made".
-        if std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some()) {
-            return None;
+        match std::fs::read_dir(&folder) {
+            Ok(mut d) => {
+                if d.next().is_some() {
+                    return None;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("cannot read {}: {e}", folder.display()),
         }
         groups += 1;
         for g in rows.iter().filter_map(|row| row["gains"].as_str()) {
@@ -120,7 +126,7 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
         }
     }
     let joined = match gains.as_slice() {
-        [] => panic!("recipes.json: the FireRed groups have no row that gains anything"),
+        [] => return None,
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
