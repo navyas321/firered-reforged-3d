@@ -366,7 +366,7 @@ def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
             field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', door_fm(normal=[tile]), log=lambda *a: None)
         entry = json.load(open(os.path.join(out, 'scenery.json')))['pallet']
         assert [sc.get('doors') for sc in entry['scenes']] == [True] and entry['fit']['door_panels']['paired'] == 1
-        assert [(r['cell'], r['facing'], r['sliding'], r['node']) for r in entry['fit']['door_panels']['doors']] == [([3, 4], [0, 1], False, 1)], 'the record is written with the scene'
+        assert [(r['cell'], r['facing'], r['sliding'], r['node'], r['root']) for r in entry['fit']['door_panels']['doors']] == [([3, 4], [0, 1], False, 1, 0)], 'the record is written with the scene'
         (path, pts), = seen['sources']
         assert path == 'town001_door01.glb'
         assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(move[0] + 0.01 * 2386.0, 6), 0.0, round(move[1] + 0.01 * 595.0, 6), 1.0)]
@@ -434,8 +434,8 @@ def test_each_panel_at_a_door_firered_animates_has_its_record_hinged_or_sliding_
     assert rep['paired'] == 3 and rep['not_animated'] == [[7, 4]]
     # door01's file holds the first two points (nodes 1 and 3 of the merged scene), door02's the third (node 5)
     assert rep['doors'] == [
-        dict(cell=[3, 4], facing=[0, 1], sliding=False, node=1, box=dict(lo=[24.88, 0.5, 25.9], hi=[25.88, 2.5, 26.0])),
-        dict(cell=[5, 4], facing=[0, 1], sliding=True, node=3, box=dict(lo=[32.86, 0.5, 25.9], hi=[33.86, 2.5, 26.0])),
+        dict(cell=[3, 4], facing=[0, 1], sliding=False, node=1, root=0, box=dict(lo=[24.88, 0.5, 25.9], hi=[25.88, 2.5, 26.0])),
+        dict(cell=[5, 4], facing=[0, 1], sliding=True, node=3, root=1, box=dict(lo=[32.86, 0.5, 25.9], hi=[33.86, 2.5, 26.0])),
     ]
 
 

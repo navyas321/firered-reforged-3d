@@ -1821,8 +1821,8 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
     the buildings left without a panel, and `doors`: one record per panel drawn at a door FireRed animates (door_panels.door_sound: the metatile
     at its cell is in the door table of field_door.c): its `cell`, the `facing` step out of it, its `box` (`lo`, `hi`: the panel's box on the
-    map, x, height, z in cells), `sliding` (DOOR_SOUND_SLIDING) or hinged, and its `node` (the glTF node number in the scene's file that
-    holds the panel: glb_merge.merge). A door whose metatile the table does not name is listed in `not_animated`: FireRed shows it no animation.)"""
+    map, x, height, z in cells), `sliding` (DOOR_SOUND_SLIDING) or hinged, its `node` (the glTF node number in the scene's file that
+    holds the panel: glb_merge.merge) and its `root` (its place among the scene's top nodes, the order a loader makes them in). A door whose metatile the table does not name is listed in `not_animated`: FireRed shows it no animation.)"""
     by_rec = {}
     drawn_at = set()
     for job in jobs:
@@ -1875,10 +1875,12 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             os.remove(path)
         return None, rep
     nodes_of = glb_merge.merge(sorted(sources.items()), path)
+    root = 0      # the scene lists the panels' nodes in the order merge made them: a panel's place in that list is its `root`
     for (file, _), nodes in zip(sorted(sources.items()), nodes_of):
         for record, node in zip(records[file], nodes):
             if record is not None:
-                rep['doors'].append(dict(record, node=node))
+                rep['doors'].append(dict(record, node=node, root=root))
+            root += 1
     rep['doors'].sort(key=lambda r: r['cell'])
     return dict(path='letsgo/%s' % os.path.basename(path), source="placement.gfpak door instances on the buildings' doorways (find-building-doors-black-holes)",
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
