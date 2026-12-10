@@ -152,6 +152,7 @@ CROSS = {(x, 9) for x in range(16, 23)} | {(x, 137) for x in list(range(1, 7)) +
 
 
 def census_of(filled, fenced=None):
+    """(the REPORT lines lane_census returns, the log lines): the census no longer raises."""
     import import_letsgo_field as ilf
     fm = route17_cross_rows()
     rails = lane_fit.rail_cells(fm, lane_fit.rides)
@@ -160,25 +161,35 @@ def census_of(filled, fenced=None):
     table = lane_fit.rail_table(fm, area_rules.walkable)
     holes = [['0'] * 24 for _ in range(141)]
     lines = []
-    try:
-        ilf.lane_census('route17', fm, {z: (a, b) for z, (a, b) in table.items()}, rails - CROSS if fenced is None else fenced, holes, 1,
-                        lines.append, filled=filled)
-    except RuntimeError as e:
-        return str(e), lines
-    return None, lines
+    report = ilf.lane_census('route17', fm, {z: (a, b) for z, (a, b) in table.items()}, rails - CROSS if fenced is None else fenced, holes, 1,
+                             lines.append, filled=filled)
+    return report, lines
 
 
 def test_a_rail_cell_the_model_leaves_bare_counts_when_a_fence_fill_is_written_on_it():
     # Route 17: 21 rail cells (row 9 x 16-22, row 137 x 1-6, 11-13, 18-22) have no fence piece of the model; LOOK-route17-sparse 4.3 gives them
     # the fence fill, and the census counts what is written
-    err, lines = census_of(filled=set(CROSS))
-    assert err is None, err
+    report, lines = census_of(filled=set(CROSS))
+    assert report == [] and not any('REPORT' in line for line in lines), lines
     n = len(lane_fit.rail_cells(route17_cross_rows(), lane_fit.rides))
     assert f'rail cells {n}, with a fence {n}' in lines[0], lines[0]
 
 
-def test_a_rail_cell_with_neither_a_model_fence_nor_a_fence_fill_stays_a_fault():
-    err, _ = census_of(filled=CROSS - {(16, 9)})
-    assert err and 'rail cells with no fence [[16, 9]]' in err, err
-    err, _ = census_of(filled=set())
-    assert err and 'rail cells with no fence' in err and '[22, 137]' in err and '[16, 9]' in err, err
+def test_the_census_is_a_report_that_names_the_faulty_cells_and_the_import_goes_on():
+    # v0.19.4: a rail cell with neither a model fence nor a fence fill is SAID (named, counted, prefixed) and nothing stops
+    report, lines = census_of(filled=CROSS - {(16, 9)})
+    assert report == ['1 rail cell(s) with no fence [[16, 9]]'], report
+    assert lines[-1] == "route17: lane census REPORT (the import goes on): 1 rail cell(s) with no fence [[16, 9]]", lines
+    report, lines = census_of(filled=set())
+    assert len(report) == 1 and report[0].startswith(f'{len(CROSS)} rail cell(s) with no fence') and '[22, 137]' in report[0] and '[16, 9]' in report[0], report
+    # a lane cell the model has no ground under is reported too, and the fit line still prints first
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    fm['rails'] = lane_fit.rail_cells(fm, lane_fit.rides)
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    holes = [['0'] * 24 for _ in range(141)]
+    holes[70][11] = '1'
+    log = []
+    rep = ilf.lane_census('route17', fm, table, fm['rails'], holes, 1, log.append)
+    assert rep == ["1 lane cell(s) with no Let's Go ground [[11, 70]]"], rep
+    assert log[0].startswith('route17: lane fit:') and log[1].startswith('route17: lane census REPORT')

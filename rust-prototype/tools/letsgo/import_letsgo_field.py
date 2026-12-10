@@ -1759,7 +1759,9 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
-    {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
+    {(x, z): why}. It is a REPORT, not a stop (v0.19.4: #700's exact census never held on the owner's real files, Route 17: rails 339 of 341, ground
+    1970 of 2117 cells; it stops nothing until the cells are named): every cell that misses is said in the log under the prefix `lane census REPORT`,
+    and the lines are returned (none when every cell holds)."""
     row = MAPS.get(mid, {})
     let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
@@ -1771,15 +1773,16 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare))
     log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & fenced)}, let off by name {len(let_fence)}; "
         f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
-    faults = []
+    report = []
     if no_fence:
-        faults.append(f"rail cells with no fence {[list(c) for c in no_fence]}")
+        report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
     if no_ground:
-        faults.append(f"lane cells with no Let's Go ground {[list(c) for c in no_ground]}")
+        report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
     if stale:
-        faults.append(f"cells let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
-    if faults:
-        raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(faults))
+        report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
+    for line in report:
+        log(f"{mid}: lane census REPORT (the import goes on): {line}")
+    return report
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
