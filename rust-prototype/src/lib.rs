@@ -3609,6 +3609,37 @@ mod tests {
         }
     }
 
+    /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
+    /// its gate with `setmetatile`; applied to the gym's own map they leave every cell it names walkable (impassable 0) except the one barrier
+    /// cell the script itself marks impassable, and the gates the map has when it loads are shut (some cell of each is blocked before).
+    #[test]
+    fn the_cinnabar_gym_quiz_scripts_open_their_gates_in_the_map() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let mut world = world();
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        for door in 1..=6 {
+            let label = format!("CinnabarIsland_Gym_EventScript_OpenDoor{door}");
+            let mut vm = Vm::start(&field, &label).unwrap();
+            let mut sets = Vec::new();
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(!sets.is_empty(), "{label} sets no metatile");
+            assert!(sets.iter().any(|(c, _, _)| !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
+            for (c, metatile, impassable) in &sets {
+                map.set_metatile(*c, *metatile, *impassable);
+                assert_eq!(map.terrain_walkable(*c), !impassable, "{label}: {c:?}");
+            }
+        }
+    }
+
     /// R-4: the lifts, one mechanism, through the scripts of FireRed. From a floor of the store the way into the lift remembers the
     /// floor; the lift's script (the specials of lift.rs and `setdynamicwarp`) sends the doors to the floor chosen; the doors
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
