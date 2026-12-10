@@ -1053,6 +1053,12 @@ pub fn camera_direction(x: i32, z: i32, yaw: f32, diagonal: bool) -> Option<Cell
         Some(Cell(0, if z > 0. { 1 } else { -1 }))
     }
 }
+/// FireRed's currentElevation for a step from `cell` of `map` by one who keeps `kept` (`Game::elevation`): 0 on a 0 cell, else the one kept. The one
+/// rule: `Game::collision_elevation` and every search that walks the player (route, flight, the puzzle rigs) read it here.
+pub fn step_elevation(world: &World, map: &str, cell: Cell, kept: u8) -> u8 {
+    if world.map(map).elevation(cell) == 0 { 0 } else { kept }
+}
+
 pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Collision {
     if d.0.abs() == 1 && d.1.abs() == 1 {
         return diagonal_collision(world, id, p, elevation, d);
@@ -1514,7 +1520,7 @@ impl Game {
     /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
     /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
     pub fn collision_elevation(&self, world: &World) -> u8 {
-        if world.map(&self.map).elevation(self.position) == 0 { 0 } else { self.elevation }
+        step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -2518,6 +2524,31 @@ mod tests {
         complete(&mut g, &w, EAST, false);
         complete(&mut g, &w, EAST, false);
         assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
+    }
+    /// `step_elevation`, the one rule every walk of the player reads (Game::collision_elevation, route, flight, the puzzle rigs): FireRed's currentElevation
+    /// (event_object_movement.c 8346-8362, 8400-8412) is 0 on a 0 cell ("any"), and on any other cell, a 15 cell included (which changes nothing), the elevation
+    /// he kept. Pallet Town's top row made 0, 15, 4: whatever he kept, the 0 cell gives 0, the 15 cell and the 4 cell give what he kept.
+    #[test]
+    fn step_elevation_is_zero_on_a_zero_cell_and_the_kept_one_elsewhere() {
+        let mut w = world();
+        let id = "pallet";
+        let width = w.map(id).width();
+        let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+        for (x, e) in [(2usize, 0u16), (3, 15), (4, 4)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        for kept in [0u8, 3, 4, 5] {
+            assert_eq!(step_elevation(&w, id, Cell(2, 2), kept), 0, "a 0 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(3, 2), kept), kept, "a 15 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(4, 2), kept), kept, "a 4 cell, kept {kept}");
+            for x in 2..=4 {
+                let mut g = Game::new(&w, id);
+                g.position = Cell(x, 2);
+                g.elevation = kept;
+                assert_eq!(g.collision_elevation(&w), step_elevation(&w, id, Cell(x, 2), kept), "Game::collision_elevation reads the same rule: cell {x}, kept {kept}");
+            }
+        }
     }
     /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
     /// Town's south shore: the water (8, 17), the land (8, 16).
