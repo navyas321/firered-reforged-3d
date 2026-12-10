@@ -2501,12 +2501,18 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
-/// The item PC's quantity box says "<question>  ×NN": the question and the amount (item_pc_show). `asking` false: the page whole and no amount.
-fn item_pc_question(page: &str, asking: bool) -> (&str, &str) {
-    match page.rfind("  \u{d7}").filter(|_| asking) {
+/// The item PC's quantity box says "<question>  ×NN" (item_pc_show): the pages with the page `index` cut to the question, the question and the
+/// amount (with its separator). `asking` false: the page whole and no amount.
+fn item_pc_keyed(pages: &[String], index: usize, page: &str, asking: bool) -> (Vec<String>, String, String) {
+    let (question, amount) = match page.rfind("  \u{d7}").filter(|_| asking) {
         Some(at) => page.split_at(at),
         None => (page, ""),
+    };
+    let mut keyed = pages.to_vec();
+    if !amount.is_empty() {
+        keyed[index] = question.to_string();
     }
+    (keyed, question.to_string(), amount.to_string())
 }
 /// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
 /// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
@@ -2645,18 +2651,13 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            // The item PC (item_pc.c): the quantity question is printed once and the amount is in a window of its own, so an arrow that changes the
-            // amount is not a new message (the printer is given the question alone, the same message each press, and the amount is drawn after it); a
-            // list row's description is printed at once (speed 0 in its AddTextPrinterParameterized), not typed again for each row the cursor passes.
-            let (question, amount) = item_pc_question(&body[..said], field.item_pc_asking());
-            let mut keyed = pages.clone();
-            if question.len() != said {
-                keyed[*i] = question.to_string();
-            }
-            let at_once = field.item_pc_active() && field.choice().is_some() && !field.item_pc_asking();
+            // The item PC (item_pc.c): the quantity question and the lists' lines (the storages' descriptions, "X is selected.", the WITHDRAW and
+            // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
+            // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
+            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_asking());
             // TEXT SPEED's INSTANT is the setting 3 (talk::SPEEDS).
-            let mut printed = printer.print(&keyed, *i, question, dt, if at_once { 3 } else { speed }, new_press, held);
-            printed.push_str(amount);
+            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { 3 } else { speed }, new_press, held);
+            printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
@@ -3230,18 +3231,22 @@ mod with_printed_page_tests {
     }
 }
 
-/// TEXT SPEED on the item PC's quantity box (item_pc.c prints the question once and the amount in a window of its own): an arrow that changes
-/// the amount keeps the same message, so the printer goes on from where it was and does not type the question again.
+/// TEXT SPEED on the item PC's quantity box (item_pc.c prints the question and the amount in a window of its own): an arrow that changes the
+/// amount keeps the same message, so the printer goes on from where it was and does not type the question again.
 #[cfg(test)]
 mod item_pc_question_tests {
-    use super::item_pc_question;
+    use super::item_pc_keyed;
     use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
 
     #[test]
     fn the_amount_is_split_off_the_question_only_while_asking() {
-        assert_eq!(item_pc_question("Withdraw how many POTION(s)?  \u{d7}02", true), ("Withdraw how many POTION(s)?", "  \u{d7}02"));
-        assert_eq!(item_pc_question("Withdraw how many POTION(s)?  \u{d7}02", false), ("Withdraw how many POTION(s)?  \u{d7}02", ""));
-        assert_eq!(item_pc_question("Take out items from the PC.", true), ("Take out items from the PC.", ""));
+        let split = |page: &str, asking| {
+            let (_, q, a) = item_pc_keyed(&[page.to_string()], 0, page, asking);
+            (q, a)
+        };
+        assert_eq!(split("Withdraw how many POTION(s)?  \u{d7}02", true), ("Withdraw how many POTION(s)?".to_string(), "  \u{d7}02".to_string()));
+        assert_eq!(split("Withdraw how many POTION(s)?  \u{d7}02", false), ("Withdraw how many POTION(s)?  \u{d7}02".to_string(), String::new()));
+        assert_eq!(split("Take out items from the PC.", true), ("Take out items from the PC.".to_string(), String::new()));
     }
 
     #[test]
@@ -3251,9 +3256,8 @@ mod item_pc_question_tests {
         let mut letters = Vec::new();
         for n in [1u16, 1, 1, 2, 2, 3, 3, 4] {
             let pages = vec![page(n)];
-            let (question, _) = item_pc_question(&pages[0], true);
-            let keyed = vec![question.to_string()];
-            printer.print(&keyed, 0, question, FRAME_SECS, MID_SETTING, false, false);
+            let (keyed, question, _) = item_pc_keyed(&pages, 0, &pages[0], true);
+            printer.print(&keyed, 0, &question, FRAME_SECS, MID_SETTING, false, false);
             letters.push(printer.progress().0);
         }
         assert!(letters.windows(2).all(|w| w[1] >= w[0]), "the letters on the box never go back: {letters:?}");

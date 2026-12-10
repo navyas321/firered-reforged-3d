@@ -743,6 +743,12 @@ impl Field {
         self.item_pc.is_some()
     }
     /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
+    /// What the item storage says is printed at once (speed 0 in item_pc.c / player_pc.c): the quantity question and every list's line but the top
+    /// menu's "What would you like to do?" (DisplayItemMessageOnField, at TEXT SPEED).
+    pub(super) fn item_pc_at_once(&self) -> bool {
+        use firered_native_prototype::item_pc::Phase;
+        self.item_pc.as_ref().is_some_and(|f| matches!(f.phase, Phase::Ask { .. } | Phase::Storage(_) | Phase::Withdraw(_) | Phase::WithdrawMenu { .. } | Phase::Deposit(_)))
+    }
     pub(super) fn item_pc_asking(&self) -> bool {
         self.item_pc.as_ref().is_some_and(|f| matches!(f.phase, firered_native_prototype::item_pc::Phase::Ask { .. }))
     }
