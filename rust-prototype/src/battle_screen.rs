@@ -4693,9 +4693,6 @@ mod tests {
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
     }
 
-    /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
-    /// its pocket exactly when its decomp `battleUsage` is set (the SAFARI BALL aside), none of the key items without one
-    /// shows, and a POKe BALL thrown from the filtered list among unusable items still catches.
     /// look-c04-lesson-trade-evolution: the bag's question stands alone in the two-line message box. Under the old man's "What will the / old man
     /// do?" it was a third and a fourth line (the pocket, the question and the keys), and the box showed "old man do?" on top. The keys are the pill's.
     #[test]
@@ -4710,6 +4707,9 @@ mod tests {
         assert!(!bag.contains("Space") && !bag.contains("Pocket"), "no keys in the question");
     }
 
+    /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
+    /// its pocket exactly when its decomp `battleUsage` is set (the SAFARI BALL aside), none of the key items without one
+    /// shows, and a POKe BALL thrown from the filtered list among unusable items still catches.
     #[test]
     fn the_battle_bag_lists_only_items_with_a_battle_use() {
         let mut s = session(Some(0));
