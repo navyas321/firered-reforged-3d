@@ -2313,13 +2313,15 @@ pub(super) fn backdrop(
     time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<super::versus_backdrop::VersusMaterial>>,
-    camera: Single<(&Transform, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    camera: Single<(Entity, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
     mut lines: Query<(&MeshMaterial3d<super::versus_backdrop::VersusMaterial>, &mut Visibility, &mut Transform), (With<SpeedLines>, Without<SceneCamera>)>,
     mut since: Local<Option<f32>>,
 ) {
     if lines.is_empty() {
         let material = materials.add(super::versus_backdrop::VersusMaterial::new());
-        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        // A child of the camera: always square to it and as far in front, whatever order the systems run in (a panel placed from the camera's pose of
+        // the frame before showed slanted, with the clear colour round it).
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, ChildOf(camera.0)));
         return;
     }
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
@@ -2327,25 +2329,29 @@ pub(super) fn backdrop(
         *since = None;
     }
     let t = if versus { time.elapsed_secs() - *since.get_or_insert(time.elapsed_secs()) } else { 0. };
-    let (cam, projection) = (camera.0, camera.1);
-    let (fov, aspect) = match projection {
-        Projection::Perspective(p) => (p.fov, if p.aspect_ratio > 0.5 { p.aspect_ratio } else { 16. / 9. }),
-        _ => (FOV_Y_DEGREES.to_radians(), 16. / 9.),
-    };
+    // The camera's own projection, read each frame: its vertical field of view and the view's shape (bevy keeps `aspect_ratio` at the view's).
+    let Projection::Perspective(projection) = camera.1 else { return };
+    let (fov, aspect) = (projection.fov, projection.aspect_ratio);
     for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
         }
         if versus {
-            // 30 m in front of the camera, turned as it, as big as its picture (a little over, so no edge shows).
-            let height = 2. * BACKDROP_DISTANCE * (fov / 2.).tan() * 1.02;
-            *at = Transform { translation: cam.translation + cam.forward() * BACKDROP_DISTANCE, rotation: cam.rotation, scale: Vec3::new(height * aspect, height, 1.) };
+            // 30 m in front of the camera (its own child: square to it), exactly as big as its view there.
+            let size = backdrop_size(fov, aspect);
+            *at = Transform { translation: Vec3::new(0., 0., -BACKDROP_DISTANCE), rotation: Quat::IDENTITY, scale: size.extend(1.) };
             if let Some(m) = materials.get_mut(&material.0) {
                 m.show(t, aspect, (VERSUS_FOE_AT, 0.56));
             }
         }
     }
+}
+/// The width and height of the plane `BACKDROP_DISTANCE` in front of a camera of vertical field of view `fov` and shape `aspect` (width over
+/// height) that fills its view exactly.
+fn backdrop_size(fov: f32, aspect: f32) -> Vec2 {
+    let height = 2. * BACKDROP_DISTANCE * (fov / 2.).tan();
+    Vec2::new(height * aspect, height)
 }
 /// How far in front of the camera the versus backdrop stands, in metres: behind every person and Pokemon of the stage.
 const BACKDROP_DISTANCE: f32 = 30.;
@@ -2644,6 +2650,24 @@ mod tests {
                     assert!(clip.w > 0. && x.abs() < 1., "in front and inside the width at {w}x{h}");
                     assert!(y <= safe - CATCH_MARGIN + 1e-3, "{w}x{h}: a point of the ball or its shadow at {y:.3}, the box's top at {safe:.3}");
                     assert!(y >= SAFE_TOP + CATCH_MARGIN - 1e-3, "{w}x{h}: a point at {y:.3} under the cards ({SAFE_TOP})");
+                }
+            }
+        }
+    }
+
+    /// The versus panel is a child of the camera and exactly its view's size at its distance: its four corners land on the view's four corners
+    /// (clip x and y at +-1) for each shape a window takes, and at the versus shot's field of view.
+    #[test]
+    fn the_versus_panel_fills_the_view_exactly_at_every_window_shape() {
+        for (w, h) in [(16., 9.), (16., 10.), (4., 3.)] {
+            let aspect = w / h;
+            for fov in [VERSUS_FOV_DEGREES.to_radians(), FOV_Y_DEGREES.to_radians()] {
+                let proj = Mat4::perspective_rh(fov, aspect, 0.1, 600.);
+                let size = backdrop_size(fov, aspect);
+                for (sx, sy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                    let clip = proj * Vec4::new(sx * size.x / 2., sy * size.y / 2., -BACKDROP_DISTANCE, 1.);
+                    let (x, y) = (clip.x / clip.w, clip.y / clip.w);
+                    assert!((x - sx).abs() < 1e-4 && (y - sy).abs() < 1e-4, "{w}:{h} at fov {fov}: a corner lands at ({x}, {y})");
                 }
             }
         }
